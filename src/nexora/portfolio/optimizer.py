@@ -61,7 +61,7 @@ _KNOWN_PROFILES = {
 _TOL = 1e-6
 
 
-def _finite_vector(values: tuple[float, ...], length: int) -> bool:
+def _finite_vector(values, length: int) -> bool:
     return isinstance(values, (tuple, list)) and len(values) == length and all(
         not isinstance(value, bool) and isinstance(value, (int, float))
         and math.isfinite(float(value)) for value in values
@@ -74,16 +74,16 @@ def _result(status: ConstructionStatus, reason: str, solver_status: str | None =
 
 def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
     reasons: list[str] = []
-    n = len(request.instrument_ids)
+    ids_sequence = isinstance(request.instrument_ids, (tuple, list))
+    n = len(request.instrument_ids) if ids_sequence else 0
+    ids_valid = ids_sequence and all(isinstance(item, str) and item.strip() for item in request.instrument_ids)
     if not isinstance(request.profile_id, str) or request.profile_id not in _KNOWN_PROFILES:
         reasons.append("unknown_profile_id")
-    ids_valid = isinstance(request.instrument_ids, (tuple, list)) and all(
-        isinstance(item, str) and item.strip() for item in request.instrument_ids
-    )
     if n < 2 or not ids_valid:
         reasons.append("at_least_two_non_empty_instrument_ids_required")
     if ids_valid and len(set(request.instrument_ids)) != n:
         reasons.append("instrument_ids_must_be_unique")
+
     for name, values in (
         ("max_weights", request.max_weights),
         ("liquidity_max_weights", request.liquidity_max_weights),
@@ -92,7 +92,13 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
     ):
         if not _finite_vector(values, n):
             reasons.append(f"{name}_must_contain_one_finite_value_per_instrument")
-    if not isinstance(request.instrument_eligible, (tuple, list)) or len(request.instrument_eligible) != n or any(type(flag) is not bool for flag in request.instrument_eligible):
+
+    eligible_valid = (
+        isinstance(request.instrument_eligible, (tuple, list))
+        and len(request.instrument_eligible) == n
+        and all(type(flag) is bool for flag in request.instrument_eligible)
+    )
+    if not eligible_valid:
         reasons.append("instrument_eligible_must_contain_one_boolean_per_instrument")
     if request.jurisdiction_approved is not None and type(request.jurisdiction_approved) is not bool:
         reasons.append("jurisdiction_approval_type_invalid")
@@ -104,7 +110,7 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
         reasons.append("jurisdiction_not_approved")
     if request.data_complete is False:
         reasons.append("required_data_incomplete")
-    if len(request.instrument_eligible) == n and any(flag is False for flag in request.instrument_eligible):
+    if eligible_valid and any(flag is False for flag in request.instrument_eligible):
         reasons.append("one_or_more_instruments_not_eligible")
 
     for name, values in (("max_weights", request.max_weights),
@@ -130,14 +136,16 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
         ):
             reasons.append(f"{name}_must_be_finite_and_{'non_negative' if allow_zero else 'positive'}")
 
-    if not isinstance(request.asset_groups, (tuple, list)) or not isinstance(request.asset_group_caps, (tuple, list)):
+    groups_valid = isinstance(request.asset_groups, (tuple, list))
+    caps_valid = isinstance(request.asset_group_caps, (tuple, list))
+    if not groups_valid or not caps_valid:
         reasons.append("asset_group_inputs_must_be_sequences")
     elif request.asset_groups:
         if len(request.asset_groups) != n or any(not isinstance(group, str) or not group.strip() for group in request.asset_groups):
             reasons.append("asset_groups_must_match_instrument_count")
     elif request.asset_group_caps:
         reasons.append("asset_groups_required_when_group_caps_are_supplied")
-    if isinstance(request.asset_group_caps, (tuple, list)):
+    if caps_valid:
         seen_caps: set[str] = set()
         for item in request.asset_group_caps:
             if not isinstance(item, (tuple, list)) or len(item) != 2:
@@ -150,26 +158,28 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
             seen_caps.add(group)
             if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(float(cap)) or not 0 <= cap <= 1:
                 reasons.append("asset_group_cap_must_be_finite_between_zero_and_one")
-            elif request.asset_groups and group not in request.asset_groups:
+            elif groups_valid and request.asset_groups and group not in request.asset_groups:
                 reasons.append("asset_group_cap_references_unknown_group")
 
-    if not isinstance(request.covariance_matrix, (tuple, list)) or len(request.covariance_matrix) != n:
-        reasons.append("covariance_matrix_dimensions_must_match_instruments")
-    elif any(not isinstance(row, (tuple, list)) or len(row) != n for row in request.covariance_matrix):
+    matrix = request.covariance_matrix
+    matrix_shape_valid = (
+        isinstance(matrix, (tuple, list)) and len(matrix) == n
+        and all(isinstance(row, (tuple, list)) and len(row) == n for row in matrix)
+    )
+    if not matrix_shape_valid:
         reasons.append("covariance_matrix_dimensions_must_match_instruments")
     else:
         matrix_values_valid = all(
             not isinstance(value, bool) and isinstance(value, (int, float))
             and math.isfinite(float(value))
-            for row in request.covariance_matrix for value in row
+            for row in matrix for value in row
         )
         if not matrix_values_valid:
             reasons.append("covariance_matrix_must_contain_finite_numeric_values")
-        else:
+        elif ids_valid:
             named = {
                 request.instrument_ids[i]: {
-                    request.instrument_ids[j]: request.covariance_matrix[i][j]
-                    for j in range(n)
+                    request.instrument_ids[j]: matrix[i][j] for j in range(n)
                 } for i in range(n)
             }
             try:
