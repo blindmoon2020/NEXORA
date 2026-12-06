@@ -1,7 +1,7 @@
 # NEXORA — Four-Repository File-Level Capability Audit & Transfer Closure v0.6.0
 
 **Review date:** 2026-12-06  
-**Target:** NEXORA standalone repository, branch `audit/four-source-transfer-v0.6.0`  
+**Target:** NEXORA standalone repository, `main` after merge of PR #21  
 **Base main commit:** `ab2d8b97b6942a43b0f33ceaeb5a4d06c3689464`  
 **Purpose:** close the capability-focused source review and selective transfer before beginning Stage 1 Production Readiness.
 
@@ -121,4 +121,4 @@ These are NEXORA roadmap items. They do not justify merging historical branches 
 
 **CI evidence:** GitHub Actions run #47643471287 on commit `13415333862b5ea11093f0ba0d81fad2850bfd4c` completed successfully. The base suite reports **165 passed, 2 skipped** on Python 3.12; the optional CVXPY optimizer job reports **6 passed** on Python 3.11 (CVXPY 1.9.4 / Clarabel 0.11.1 in that run). The skipped base tests are the optional optimizer tests, which are executed in the dedicated optional-dependency job.
 
-**Closure status in this PR:** capability-file review and selected transfers are documented and CI is green; awaiting PR review/merge. The source repositories are not modified.
+**Closure status:** PR #21 was merged into `main` as commit `0054cc72bcd310a4cf8f31bac1f88cff100bd146`. Post-merge GitHub Actions run #47643836393 completed successfully: base suite 165 passed / 2 skipped; optional CVXPY suite 6 passed. The source repositories are not modified. The source-repository closure gate is therefore satisfied; Stage 1 may now begin as a separate audit.
