@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nexora"
-version = "0.1.1"
-description = "Risk-first portfolio intelligence core"
+version = "0.5.8"
+description = "Risk-first institutional portfolio intelligence foundation"
 requires-python = ">=3.10"
 dependencies = []
 
