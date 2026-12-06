@@ -31,6 +31,21 @@ class DataEgressContext:
     no_retention_contract: bool = False
     deletion_verified: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.classification, DataClassification):
+            raise TypeError("classification must be DataClassification")
+        if not isinstance(self.destination, ProcessingDestination):
+            raise TypeError("destination must be ProcessingDestination")
+        if not isinstance(self.purpose, str) or not self.purpose.strip():
+            raise ValueError("processing purpose is required")
+        for name in (
+            "licensed_for_use", "need_to_know", "customer_approved",
+            "security_approved", "nda_or_dpa", "deidentified",
+            "no_retention_contract", "deletion_verified",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise TypeError(f"{name} must be a strict boolean")
+
 
 @dataclass(frozen=True, slots=True)
 class DataEgressDecision:
@@ -39,8 +54,8 @@ class DataEgressDecision:
 
 
 def evaluate_data_egress(context: DataEgressContext) -> DataEgressDecision:
-    if not context.purpose.strip():
-        return DataEgressDecision(False, ("processing_purpose_required",))
+    if not isinstance(context, DataEgressContext):
+        raise TypeError("context must be DataEgressContext")
     if not context.licensed_for_use:
         return DataEgressDecision(False, ("data_license_or_usage_right_missing",))
     if context.destination == ProcessingDestination.INTERNAL:
