@@ -70,3 +70,17 @@ def test_paper_ledger_rejects_overfill_atomically(tmp_path):
         ledger.apply_fill(Fill("f-1", "o-1", "EURUSD", "buy", 6, 1.1, 101))
     assert ledger.get_order("o-1").filled_quantity == 0
     assert ledger.fill_count("o-1") == 0
+
+def test_paper_ledger_rejects_conflicting_duplicate_fill(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.db")
+    ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
+    ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 2, 1.1, 101))
+    with pytest.raises(ValueError, match="conflicting duplicate"):
+        ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 3, 1.1, 101))
+    assert ledger.get_order("o-1").filled_quantity == 2
+
+
+def test_paper_ledger_rejects_invalid_new_order(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.db")
+    with pytest.raises(ValueError, match="quantity"):
+        ledger.create_order(Order("bad", "EURUSD", "buy", float("nan"), 100))
