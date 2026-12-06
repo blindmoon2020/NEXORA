@@ -84,7 +84,7 @@ def build_walk_forward_splits(*, observation_count: int, initial_train_size: int
         if test_end <= test_start:
             break
         splits.append(WalkForwardSplit(0, train_end, test_start, test_end, embargo_size))
-        train_end += test_size
+        train_end = test_end
     if not splits:
         raise ValueError("not enough observations for one embargoed out-of-sample split")
     return tuple(splits)
