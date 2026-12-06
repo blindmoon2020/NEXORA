@@ -1,0 +1,142 @@
+"""Deterministic technical indicators and point-in-time fundamentals."""
+from __future__ import annotations
+from dataclasses import dataclass
+import math
+from typing import Sequence
+
+
+def _finite_series(values: Sequence[float], *, minimum: int, name: str) -> tuple[float, ...]:
+    data = tuple(float(v) for v in values)
+    if len(data) < minimum or any(not math.isfinite(v) for v in data):
+        raise ValueError(f"{name} requires at least {minimum} finite observations")
+    return data
+
+
+def ema(values: Sequence[float], *, period: int) -> tuple[float, ...]:
+    data = _finite_series(values, minimum=1, name="EMA")
+    if isinstance(period, bool) or period <= 0:
+        raise ValueError("period must be positive")
+    alpha = 2.0 / (period + 1.0)
+    output = [data[0]]
+    for value in data[1:]:
+        output.append(alpha * value + (1.0 - alpha) * output[-1])
+    return tuple(output)
+
+
+def rsi(closes: Sequence[float], *, period: int = 14) -> tuple[float, ...]:
+    data = _finite_series(closes, minimum=period + 1, name="RSI")
+    if period <= 0:
+        raise ValueError("period must be positive")
+    changes = [b - a for a, b in zip(data, data[1:])]
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    output = [50.0] * period
+    def value(gain: float, loss: float) -> float:
+        if loss == 0: return 100.0 if gain > 0 else 50.0
+        rs = gain / loss
+        return 100.0 - 100.0 / (1.0 + rs)
+    output.append(value(avg_gain, avg_loss))
+    for gain, loss in zip(gains[period:], losses[period:]):
+        avg_gain = ((period - 1) * avg_gain + gain) / period
+        avg_loss = ((period - 1) * avg_loss + loss) / period
+        output.append(value(avg_gain, avg_loss))
+    return tuple(output)
+
+
+def atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], *,
+        period: int = 14) -> tuple[float, ...]:
+    high = _finite_series(highs, minimum=period, name="ATR highs")
+    low = _finite_series(lows, minimum=period, name="ATR lows")
+    close = _finite_series(closes, minimum=period, name="ATR closes")
+    if len(high) != len(low) or len(low) != len(close) or period <= 0:
+        raise ValueError("OHLC lengths must match and period must be positive")
+    if any(h < l or l <= 0 for h, l in zip(high, low)) or any(c <= 0 for c in close):
+        raise ValueError("invalid OHLC values")
+    true_ranges = []
+    for i, (h, l) in enumerate(zip(high, low)):
+        previous_close = close[i - 1] if i else close[0]
+        true_ranges.append(max(h - l, abs(h - previous_close), abs(l - previous_close)))
+    current = sum(true_ranges[:period]) / period
+    output = [current]
+    for tr in true_ranges[period:]:
+        current = ((period - 1) * current + tr) / period
+        output.append(current)
+    return tuple(output)
+
+
+def macd(closes: Sequence[float], *, fast_period: int = 12,
+         slow_period: int = 26, signal_period: int = 9) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]:
+    data = _finite_series(closes, minimum=slow_period, name="MACD")
+    if not (0 < fast_period < slow_period and signal_period > 0):
+        raise ValueError("MACD periods must satisfy 0 < fast < slow and signal > 0")
+    fast = ema(data, period=fast_period)
+    slow = ema(data, period=slow_period)
+    line = tuple(a - b for a, b in zip(fast, slow))
+    signal = ema(line, period=signal_period)
+    histogram = tuple(a - b for a, b in zip(line, signal))
+    return line, signal, histogram
+
+
+@dataclass(frozen=True, slots=True)
+class FundamentalObservation:
+    entity_id: str
+    metric_id: str
+    period_end_ts: int
+    published_ts: int
+    observed_ts: int
+    revision_ts: int
+    value: float | None
+    source_id: str
+    filing_id: str
+
+    def __post_init__(self):
+        if not all(isinstance(v, str) and v.strip() for v in (
+            self.entity_id, self.metric_id, self.source_id, self.filing_id
+        )):
+            raise ValueError("entity, metric, source and filing identifiers are required")
+        stamps = (self.period_end_ts, self.published_ts, self.observed_ts, self.revision_ts)
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in stamps):
+            raise ValueError("fundamental timestamps must be non-negative integers")
+        if not self.period_end_ts <= self.published_ts <= self.observed_ts <= self.revision_ts:
+            raise ValueError("fundamental timestamps are inconsistent")
+        if self.value is not None and (isinstance(self.value, bool) or not math.isfinite(float(self.value))):
+            raise ValueError("fundamental value must be finite or missing")
+
+
+def fundamentals_as_of(observations: Sequence[FundamentalObservation], *,
+                       entity_id: str, as_of_ts: int) -> tuple[FundamentalObservation, ...]:
+    if not entity_id.strip() or isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int) or as_of_ts < 0:
+        raise ValueError("entity and valid as-of timestamp required")
+    latest: dict[tuple[str, int], FundamentalObservation] = {}
+    seen: set[str] = set()
+    for item in observations:
+        if item.entity_id != entity_id or item.published_ts > as_of_ts or item.revision_ts > as_of_ts:
+            continue
+        if item.filing_id in seen:
+            raise ValueError("duplicate filing id in as-of input")
+        seen.add(item.filing_id)
+        key = (item.metric_id, item.period_end_ts)
+        old = latest.get(key)
+        if old is None or (item.revision_ts, item.published_ts, item.filing_id) > (
+            old.revision_ts, old.published_ts, old.filing_id
+        ):
+            latest[key] = item
+    return tuple(latest[key] for key in sorted(latest))
+
+
+@dataclass(frozen=True, slots=True)
+class RatioResult:
+    value: float | None
+    status: str
+
+
+def safe_ratio(numerator: float | None, denominator: float | None) -> RatioResult:
+    if numerator is None or denominator is None:
+        return RatioResult(None, "missing_input")
+    if not math.isfinite(float(numerator)) or not math.isfinite(float(denominator)):
+        raise ValueError("ratio inputs must be finite")
+    if denominator == 0:
+        return RatioResult(None, "zero_denominator")
+    return RatioResult(numerator / denominator, "calculated")
