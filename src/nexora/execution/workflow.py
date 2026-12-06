@@ -38,6 +38,8 @@ class PaperExecutionWorkflow:
             raise ValueError("order_id and symbol are required")
         if side not in ("long", "short"):
             raise ValueError("side must be long or short")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
         if not isinstance(human_approved, bool):
             raise TypeError("human_approved must be boolean")
         decision = self.risk_gate.evaluate(symbol=symbol, side=side, entry=entry, stop=stop,
