@@ -2,6 +2,7 @@ import math
 import pytest
 
 from nexora.portfolio import assess_portfolio_risk, stress_correlations
+from nexora.portfolio.risk_budget import validate_covariance_matrix
 from nexora.execution import Fill, Order, OrderStatus, apply_fill, reconcile
 
 
@@ -34,6 +35,22 @@ def test_crisis_stress_preserves_variance_diagonal():
     assert stressed["A"]["A"] == 0.04
     assert stressed["B"]["B"] == 0.09
     assert stressed["A"]["B"] > cov["A"]["B"]
+
+
+@pytest.mark.parametrize("covariance", [
+    {"A": {"A": 1.0, "B": 2.0}, "B": {"A": 2.0, "B": 1.0}},
+    {"A": {"A": 1.0, "B": 0.2}, "B": {"A": 0.3, "B": 1.0}},
+    {"A": {"A": -0.1}},
+])
+def test_covariance_validator_rejects_non_psd_or_asymmetric_matrices(covariance):
+    with pytest.raises(ValueError):
+        validate_covariance_matrix(covariance)
+
+
+def test_crisis_stress_rejects_non_psd_scenario_output():
+    cov = {name: {other: (1.0 if name == other else 0.0) for other in "ABC"} for name in "ABC"}
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        stress_correlations(cov, crisis_correlation=-1.0)
 
 
 def test_fill_updates_order_and_duplicate_is_idempotent():
