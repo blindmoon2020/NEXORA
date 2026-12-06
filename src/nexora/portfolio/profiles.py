@@ -138,8 +138,6 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
             reasons.append("required_drawdown_budget_exceeds_client_capacity_or_tolerance")
         if mandate.horizon_months is not None and mandate.horizon_months < profile.minimum_horizon_months:
             reasons.append("investment_horizon_below_profile_minimum")
-        if mandate.liquidity_need_days is not None and mandate.liquidity_need_days < 30 and profile.liquidity_emphasis in ("horizon_dependent", "instrument_and_mandate_dependent"):
-            reasons.append("liquidity_need_requires_specific_instrument_review")
 
         if reasons:
             status = ProfileSuitabilityStatus.NOT_ELIGIBLE
