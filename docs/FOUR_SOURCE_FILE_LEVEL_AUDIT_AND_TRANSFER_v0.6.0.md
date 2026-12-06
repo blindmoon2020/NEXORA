@@ -77,12 +77,12 @@ All target modules are NEXORA-native implementations. Source commit SHAs below i
 
 | Test file | Coverage |
 |---|---|
-| `tests/test_instruments.py` | Explicit instrument/venue resolution, duplicate rejection, verification and inactive-instrument gates, invalid metadata |
-| `tests/test_news.py` | RSS/Atom parsing, XML size/DTD protections, source-backed calendar, incomplete/stale calendar rejection, high-impact pre/post windows |
-| `tests/test_risk_allocation.py` | ERC balance, zero-variance sleeves, covariance validation and convergence controls |
-| `tests/test_portfolio_profiles.py` | Five visible profiles, capacity vs tolerance, hard jurisdiction/data gates, unassessed states and non-executable output |
-| `tests/test_portfolio_optimizer.py` | Missing approvals, instrument eligibility, covariance and cap failures, optional solver candidate, human-only output and constraints |
-| `tests/test_research_overfitting.py` | CSCV/PBO determinism, tied ranks, bounds, finite inputs, DSR output and trial validation |
+| `tests/test_instruments.py` — `e81f24c612f5dfb5993acc915f1c766e426280f0` | Explicit instrument/venue resolution, duplicate rejection, verification and inactive-instrument gates, invalid metadata |
+| `tests/test_news.py` — `e6d0e5ecfaf586bf2abdf32341158a875b0e23c9` | RSS/Atom parsing, XML size/DTD protections, source-backed calendar, incomplete/stale calendar rejection, high-impact pre/post windows |
+| `tests/test_risk_allocation.py` — `adbcd3eaa9104c4293a7d28c512c62cb5805a6ad` | ERC balance, zero-variance sleeves, covariance validation and convergence controls |
+| `tests/test_portfolio_profiles.py` — `16524a8ca2cdb73324fa30f7ccdf0b43470c932a` | Five visible profiles, capacity vs tolerance, hard jurisdiction/data gates, unassessed states and non-executable output |
+| `tests/test_portfolio_optimizer.py` — `f72670987127d803b28160c545f8e0cdbf7000c8` | Missing approvals, instrument eligibility, covariance and cap failures, optional solver candidate, human-only output and constraints |
+| `tests/test_research_overfitting.py` — `59a2d6b5a38bbbf39dae0bda9fb83cfbc5ab8fd5` | CSCV/PBO determinism, tied ranks, bounds, finite inputs, DSR output and trial validation |
 
 The branch adds an optional `portfolio` dependency extra (`cvxpy>=1.6,<2.0`) while keeping the base installation dependency-free. CI includes a separate Python 3.11 job for the optional optimizer. The exact workflow result is recorded in the PR and must be green before merge.
 
@@ -119,4 +119,6 @@ These are NEXORA roadmap items. They do not justify merging historical branches 
 - Do not start Stage 1 Production Readiness until this audit PR is merged and its CI is green.
 - After source closure, Stage 1 begins with a separate file-by-file audit of the current NEXORA security, identity, authorization, data-egress, secrets, audit and deployment code. The source transfer branch must not be treated as the Stage 1 security audit.
 
-**Closure status in this PR:** capability-file review and selected transfers are documented; awaiting final CI and PR review. The source repositories are not modified.
+**CI evidence:** GitHub Actions run #47643471287 on commit `13415333862b5ea11093f0ba0d81fad2850bfd4c` completed successfully. The base suite reports **165 passed, 2 skipped** on Python 3.12; the optional CVXPY optimizer job reports **6 passed** on Python 3.11 (CVXPY 1.9.4 / Clarabel 0.11.1 in that run). The skipped base tests are the optional optimizer tests, which are executed in the dedicated optional-dependency job.
+
+**Closure status in this PR:** capability-file review and selected transfers are documented and CI is green; awaiting PR review/merge. The source repositories are not modified.
