@@ -62,7 +62,7 @@ _TOL = 1e-6
 
 
 def _finite_vector(values: tuple[float, ...], length: int) -> bool:
-    return len(values) == length and all(
+    return isinstance(values, (tuple, list)) and len(values) == length and all(
         not isinstance(value, bool) and isinstance(value, (int, float))
         and math.isfinite(float(value)) for value in values
     )
@@ -75,11 +75,14 @@ def _result(status: ConstructionStatus, reason: str, solver_status: str | None =
 def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
     reasons: list[str] = []
     n = len(request.instrument_ids)
-    if request.profile_id not in _KNOWN_PROFILES:
+    if not isinstance(request.profile_id, str) or request.profile_id not in _KNOWN_PROFILES:
         reasons.append("unknown_profile_id")
-    if n < 2 or any(not isinstance(item, str) or not item.strip() for item in request.instrument_ids):
+    ids_valid = isinstance(request.instrument_ids, (tuple, list)) and all(
+        isinstance(item, str) and item.strip() for item in request.instrument_ids
+    )
+    if n < 2 or not ids_valid:
         reasons.append("at_least_two_non_empty_instrument_ids_required")
-    if len(set(request.instrument_ids)) != n:
+    if ids_valid and len(set(request.instrument_ids)) != n:
         reasons.append("instrument_ids_must_be_unique")
     for name, values in (
         ("max_weights", request.max_weights),
@@ -89,7 +92,7 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
     ):
         if not _finite_vector(values, n):
             reasons.append(f"{name}_must_contain_one_finite_value_per_instrument")
-    if len(request.instrument_eligible) != n or any(type(flag) is not bool for flag in request.instrument_eligible):
+    if not isinstance(request.instrument_eligible, (tuple, list)) or len(request.instrument_eligible) != n or any(type(flag) is not bool for flag in request.instrument_eligible):
         reasons.append("instrument_eligible_must_contain_one_boolean_per_instrument")
     if request.jurisdiction_approved is not None and type(request.jurisdiction_approved) is not bool:
         reasons.append("jurisdiction_approval_type_invalid")
@@ -103,17 +106,19 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
         reasons.append("required_data_incomplete")
     if len(request.instrument_eligible) == n and any(flag is False for flag in request.instrument_eligible):
         reasons.append("one_or_more_instruments_not_eligible")
+
     for name, values in (("max_weights", request.max_weights),
                          ("liquidity_max_weights", request.liquidity_max_weights)):
-        if len(values) == n and any(value < 0 or value > 1 for value in values):
+        if _finite_vector(values, n) and any(value < 0 or value > 1 for value in values):
             reasons.append(f"{name}_must_be_between_zero_and_one")
-    if len(request.transaction_cost_bps) == n and any(value < 0 for value in request.transaction_cost_bps):
+    if _finite_vector(request.transaction_cost_bps, n) and any(value < 0 for value in request.transaction_cost_bps):
         reasons.append("transaction_costs_must_be_non_negative")
-    if len(request.current_weights) == n:
+    if _finite_vector(request.current_weights, n):
         if any(value < 0 for value in request.current_weights):
             reasons.append("current_weights_must_be_long_only")
         elif abs(sum(request.current_weights) - 1.0) > 1e-8:
             reasons.append("current_weights_must_sum_to_one")
+
     for name, value, allow_zero in (
         ("max_annualized_volatility_pct", request.max_annualized_volatility_pct, False),
         ("max_gross_turnover", request.max_gross_turnover, True),
@@ -124,34 +129,53 @@ def _validate_request(request: PortfolioConstructionRequest) -> tuple[str, ...]:
             or not math.isfinite(float(value)) or (value < 0 if allow_zero else value <= 0)
         ):
             reasons.append(f"{name}_must_be_finite_and_{'non_negative' if allow_zero else 'positive'}")
-    if request.asset_groups:
+
+    if not isinstance(request.asset_groups, (tuple, list)) or not isinstance(request.asset_group_caps, (tuple, list)):
+        reasons.append("asset_group_inputs_must_be_sequences")
+    elif request.asset_groups:
         if len(request.asset_groups) != n or any(not isinstance(group, str) or not group.strip() for group in request.asset_groups):
             reasons.append("asset_groups_must_match_instrument_count")
     elif request.asset_group_caps:
         reasons.append("asset_groups_required_when_group_caps_are_supplied")
-    seen_caps: set[str] = set()
-    for group, cap in request.asset_group_caps:
-        if not isinstance(group, str) or not group.strip() or group in seen_caps:
-            reasons.append("asset_group_caps_must_have_unique_non_empty_group_names")
-            continue
-        seen_caps.add(group)
-        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(float(cap)) or not 0 <= cap <= 1:
-            reasons.append("asset_group_cap_must_be_finite_between_zero_and_one")
-        elif request.asset_groups and group not in request.asset_groups:
-            reasons.append("asset_group_cap_references_unknown_group")
-    if len(request.covariance_matrix) != n or any(len(row) != n for row in request.covariance_matrix):
+    if isinstance(request.asset_group_caps, (tuple, list)):
+        seen_caps: set[str] = set()
+        for item in request.asset_group_caps:
+            if not isinstance(item, (tuple, list)) or len(item) != 2:
+                reasons.append("asset_group_cap_entry_must_be_a_pair")
+                continue
+            group, cap = item
+            if not isinstance(group, str) or not group.strip() or group in seen_caps:
+                reasons.append("asset_group_caps_must_have_unique_non_empty_group_names")
+                continue
+            seen_caps.add(group)
+            if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(float(cap)) or not 0 <= cap <= 1:
+                reasons.append("asset_group_cap_must_be_finite_between_zero_and_one")
+            elif request.asset_groups and group not in request.asset_groups:
+                reasons.append("asset_group_cap_references_unknown_group")
+
+    if not isinstance(request.covariance_matrix, (tuple, list)) or len(request.covariance_matrix) != n:
+        reasons.append("covariance_matrix_dimensions_must_match_instruments")
+    elif any(not isinstance(row, (tuple, list)) or len(row) != n for row in request.covariance_matrix):
         reasons.append("covariance_matrix_dimensions_must_match_instruments")
     else:
-        try:
+        matrix_values_valid = all(
+            not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(float(value))
+            for row in request.covariance_matrix for value in row
+        )
+        if not matrix_values_valid:
+            reasons.append("covariance_matrix_must_contain_finite_numeric_values")
+        else:
             named = {
                 request.instrument_ids[i]: {
                     request.instrument_ids[j]: request.covariance_matrix[i][j]
                     for j in range(n)
                 } for i in range(n)
             }
-            validate_covariance_matrix(named)
-        except (TypeError, ValueError, OverflowError):
-            reasons.append("covariance_matrix_invalid_or_not_positive_semidefinite")
+            try:
+                validate_covariance_matrix(named)
+            except (TypeError, ValueError, OverflowError):
+                reasons.append("covariance_matrix_invalid_or_not_positive_semidefinite")
     return tuple(dict.fromkeys(reasons))
 
 
@@ -165,7 +189,7 @@ def construct_minimum_variance_portfolio(
     if reasons:
         status = (
             ConstructionStatus.UNASSESSED
-            if any("unknown" in reason for reason in reasons)
+            if "mandatory_jurisdiction_or_data_approval_unknown" in reasons
             else ConstructionStatus.INFEASIBLE
         )
         return PortfolioConstructionResult(status, reasons, (), None, None, None, None, None)
@@ -214,10 +238,13 @@ def construct_minimum_variance_portfolio(
     if problem.status != cp.OPTIMAL or weights.value is None:
         return _result(ConstructionStatus.UNASSESSED, f"solver_not_strictly_optimal:{problem.status}", str(problem.status))
 
-    candidate = tuple(float(value) for value in np.asarray(weights.value, dtype=float).reshape(-1))
-    if len(candidate) != n or any(not math.isfinite(value) for value in candidate):
+    raw_candidate = tuple(float(value) for value in np.asarray(weights.value, dtype=float).reshape(-1))
+    if len(raw_candidate) != n or any(not math.isfinite(value) for value in raw_candidate):
         return _result(ConstructionStatus.UNASSESSED, "solver_returned_non_finite_or_wrong_shape_weights", str(problem.status))
-    if any(value < -_TOL or value > upper[i] + _TOL for i, value in enumerate(candidate)):
+    if any(value < -1e-8 for value in raw_candidate):
+        return _result(ConstructionStatus.UNASSESSED, "solver_output_contains_negative_weights", str(problem.status))
+    candidate = tuple(max(value, 0.0) for value in raw_candidate)
+    if any(value > upper[i] + _TOL for i, value in enumerate(candidate)):
         return _result(ConstructionStatus.UNASSESSED, "solver_output_violates_instrument_weight_caps", str(problem.status))
     if abs(sum(candidate) - 1.0) > _TOL:
         return _result(ConstructionStatus.UNASSESSED, "solver_output_not_fully_invested", str(problem.status))
