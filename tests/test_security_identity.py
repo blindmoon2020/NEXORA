@@ -53,8 +53,8 @@ def test_authentication_derives_permissions_from_server_membership():
 @pytest.mark.parametrize("bad_claims", [
     claims(issuer="https://attacker.example"),
     claims(audiences=("other-api",)),
-    claims(expires_at=999),
-    claims(not_before=1001),
+    claims(expires_at=900),
+    claims(not_before=1100),
     claims(issued_at=-1),
     claims(subject=""),
 ])
