@@ -81,14 +81,14 @@ class CalendarSnapshot:
                 raise ValueError(f"{name} must be a non-negative UTC epoch")
         if self.valid_until < self.generated_at:
             raise ValueError("valid_until cannot precede generated_at")
-        if not isinstance(self.source_ids, (tuple, list)) or any(
+        if not isinstance(self.source_ids, tuple) or any(
             not isinstance(source, str) or not source.strip() for source in self.source_ids
         ):
-            raise ValueError("source_ids must be a sequence of non-empty identifiers")
+            raise ValueError("source_ids must be an immutable tuple of non-empty identifiers")
         if len(set(self.source_ids)) != len(self.source_ids):
             raise ValueError("source_ids must be unique")
-        if not isinstance(self.events, (tuple, list)) or any(not isinstance(event, CalendarEvent) for event in self.events):
-            raise ValueError("events must be a sequence of CalendarEvent values")
+        if not isinstance(self.events, tuple) or any(not isinstance(event, CalendarEvent) for event in self.events):
+            raise ValueError("events must be an immutable tuple of CalendarEvent values")
         ids = [event.event_id for event in self.events]
         if len(ids) != len(set(ids)):
             raise ValueError("calendar event identifiers must be unique")
