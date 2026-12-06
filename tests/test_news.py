@@ -69,7 +69,7 @@ def test_complete_current_calendar_blocks_high_impact_pre_and_post_window():
 
 def test_complete_calendar_allows_only_when_no_matching_blocking_event():
     low = event(impact=EventImpact.LOW)
-    other_currency = event(currency="EUR")
+    other_currency = event(event_id="nfp", currency="EUR")
     decision = evaluate_event_risk(snapshot(events=(low, other_currency)), now_ts=1000, currencies=("USD",))
     assert decision.allowed
     assert decision.reason == "calendar_complete_no_blocking_event"
