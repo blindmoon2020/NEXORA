@@ -18,7 +18,7 @@ def test_buy_then_partial_sell_tracks_cash_cost_and_realized_pnl():
     assert position.average_cost_base == 100
     assert state.realized_pnl_base == 80
     assert state.fees_paid_base == 3
-    assert state.cash_base == 9_517
+    assert state.cash_base == 9_477
 
 
 def test_weighted_average_cost_and_close_position():
@@ -30,7 +30,7 @@ def test_weighted_average_cost_and_close_position():
     ])
     assert state.positions == ()
     assert state.realized_pnl_base == 80
-    assert state.cash_base == 1_040
+    assert state.cash_base == 1_080
 
 
 def test_short_position_and_cover_are_accounted():
@@ -40,6 +40,15 @@ def test_short_position_and_cover_are_accounted():
     assert state.positions[0].quantity == -1
     assert state.realized_pnl_base == 20
     assert state.positions[0].average_cost_base == 50
+
+
+def test_reversal_realizes_closed_quantity_and_resets_new_cost():
+    state = AccountingState(0)
+    state = apply_accounting_fill(state, fill("b1", "buy", 2, 100, ts=1))
+    state = apply_accounting_fill(state, fill("s1", "sell", 3, 110, ts=2))
+    assert state.positions[0].quantity == -1
+    assert state.positions[0].average_cost_base == 110
+    assert state.realized_pnl_base == 20
 
 
 def test_fx_multiplier_and_fee_are_converted_to_base_currency():
@@ -52,11 +61,13 @@ def test_fx_multiplier_and_fee_are_converted_to_base_currency():
     assert state.positions[0].average_cost_base == 1_200
 
 
-def test_duplicate_fill_is_idempotent():
+def test_duplicate_fill_is_idempotent_but_conflicting_reuse_is_rejected():
     state = AccountingState(1_000)
     item = fill("same", "buy", 1, 100)
     once = apply_accounting_fill(state, item)
     assert apply_accounting_fill(once, item) == once
+    with pytest.raises(ValueError, match="conflicting duplicate"):
+        apply_accounting_fill(once, fill("same", "buy", 2, 100))
 
 
 @pytest.mark.parametrize("item", [
