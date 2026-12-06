@@ -1,0 +1,60 @@
+"""Fail-closed pre-trade Risk Gate; deliberately has no execution side effects."""
+from __future__ import annotations
+
+import math
+
+from .models import RiskDecision, RiskLimits, RiskState
+
+
+class RiskGate:
+    def __init__(self, limits: RiskLimits):
+        self.limits = limits
+
+    @staticmethod
+    def _reject(reason: str) -> RiskDecision:
+        return RiskDecision(False, 0.0, 0.0, reason)
+
+    def evaluate(self, *, symbol: str, side: str, entry: float, stop: float, equity: float,
+                 state: RiskState, volatility_scalar: float = 1.0) -> RiskDecision:
+        if not isinstance(symbol, str) or not symbol.strip():
+            return self._reject("invalid symbol")
+        if side not in ("long", "short"):
+            return self._reject("side must be long or short")
+        numeric = (entry, stop, equity, volatility_scalar, state.realized_pnl_today, state.unrealized_pnl)
+        if not all(math.isfinite(float(v)) for v in numeric):
+            return self._reject("non-finite numeric input")
+        if entry <= 0 or stop <= 0 or equity <= 0:
+            return self._reject("entry, stop and equity must be positive")
+        if not 0 < volatility_scalar <= 1:
+            return self._reject("volatility_scalar must be in (0, 1]; risk may only be reduced")
+        if state.day_start_equity is None or state.peak_equity is None:
+            return self._reject("missing risk baseline; fail closed")
+        if not math.isfinite(state.day_start_equity) or not math.isfinite(state.peak_equity):
+            return self._reject("non-finite risk baseline")
+        if state.day_start_equity <= 0 or state.peak_equity <= 0:
+            return self._reject("risk baselines must be positive")
+        if state.kill_switch_reason:
+            return self._reject(f"kill switch active: {state.kill_switch_reason}")
+        if (side == "long" and stop >= entry) or (side == "short" and stop <= entry):
+            return self._reject("stop is on the wrong side of entry")
+        daily_pnl = state.realized_pnl_today + state.unrealized_pnl
+        daily_loss_pct = max(0.0, -daily_pnl / state.day_start_equity * 100.0)
+        if daily_loss_pct >= self.limits.daily_loss_cap_pct:
+            return self._reject(f"daily loss cap reached: {daily_loss_pct:.4f}%")
+        drawdown_pct = max(0.0, (state.peak_equity - equity) / state.peak_equity * 100.0)
+        if drawdown_pct >= self.limits.max_total_drawdown_pct:
+            return self._reject(f"total drawdown cap reached: {drawdown_pct:.4f}%")
+        if state.daily_trades >= self.limits.max_daily_trades:
+            return self._reject("daily trade limit reached")
+        if state.open_positions >= self.limits.max_open_positions:
+            return self._reject("open position limit reached")
+        distance = abs(entry - stop)
+        if distance <= 0:
+            return self._reject("zero stop distance")
+        risk_amount = equity * self.limits.risk_per_trade_pct / 100.0 * volatility_scalar
+        units = risk_amount / distance
+        if not math.isfinite(units) or units <= 0:
+            return self._reject("invalid calculated position size")
+        if units * entry > equity * self.limits.max_leverage:
+            return self._reject("maximum leverage exceeded")
+        return RiskDecision(True, units, risk_amount, "approved by independent pre-trade risk checks")
