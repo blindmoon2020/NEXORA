@@ -93,7 +93,7 @@ We are looking for institutional design partners willing to participate in a lim
 ## Current status
 
 - Product version: **0.6.0** (source-transfer branch; not yet merged to main).
-- Four-source capability-file review and selective transfer decisions are documented; PR CI and review are pending.
+- Four-source capability-file review and selective transfer decisions are documented in the audit register; the final recorded CI run passed (165 base tests passed, 2 optional tests skipped in base; 6 optimizer tests passed in the optional job). PR review/merge remains pending.
 - Instrument registry, RSS/Atom parser, event-risk gate, ERC allocation, five profile assessment, optional constrained optimizer and overfitting diagnostics are implemented in the audit branch.
 - External identity/KYC, licensed data, AI providers, broker and production API services are not connected.
 - The dashboard remains a prototype; live execution is disabled.
