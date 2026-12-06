@@ -109,6 +109,11 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
     ):
         raise ValueError("liquidity_need_days must be a non-negative integer or None")
     if mandate.allowed_profile_ids is not None:
+        if not isinstance(mandate.allowed_profile_ids, tuple) or any(
+            not isinstance(profile_id, str) or not profile_id.strip()
+            for profile_id in mandate.allowed_profile_ids
+        ):
+            raise ValueError("allowed_profile_ids must be an immutable tuple of profile identifiers")
         if len(set(mandate.allowed_profile_ids)) != len(mandate.allowed_profile_ids):
             raise ValueError("allowed_profile_ids must be unique")
         known = {profile.profile_id for profile in PROFILES}
