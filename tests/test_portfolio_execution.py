@@ -48,7 +48,9 @@ def test_covariance_validator_rejects_non_psd_or_asymmetric_matrices(covariance)
 
 
 def test_crisis_stress_rejects_non_psd_scenario_output():
-    cov = {name: {other: (1.0 if name == other else 0.0) for other in "ABC"} for name in "ABC"}
+    # Equicorrelation -0.5 is PSD for 3 assets, but not for 4 assets.
+    names = "ABCD"
+    cov = {name: {other: (1.0 if name == other else 0.0) for other in names} for name in names}
     with pytest.raises(ValueError, match="positive semidefinite"):
         stress_correlations(cov, crisis_correlation=-1.0)
 
