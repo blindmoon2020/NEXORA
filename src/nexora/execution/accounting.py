@@ -38,8 +38,22 @@ class AccountingState:
     realized_pnl_base: float = 0.0
     fees_paid_base: float = 0.0
     positions: tuple[Position, ...] = ()
-    applied_fill_ids: tuple[str, ...] = ()
+    applied_fills: tuple[AccountingFill, ...] = ()
     last_timestamp: int = 0
+
+    def __post_init__(self) -> None:
+        if not all(math.isfinite(float(v)) for v in
+                   (self.cash_base, self.realized_pnl_base, self.fees_paid_base)):
+            raise ValueError("accounting state amounts must be finite")
+        if self.fees_paid_base < 0 or self.last_timestamp < 0:
+            raise ValueError("fees and timestamp must be non-negative")
+        if len({p.symbol for p in self.positions}) != len(self.positions):
+            raise ValueError("accounting state contains duplicate position symbols")
+        for p in self.positions:
+            if not p.symbol.strip() or not math.isfinite(p.quantity) or not math.isfinite(p.average_cost_base):
+                raise ValueError("position values must be finite and symbol non-empty")
+            if p.quantity == 0 or p.average_cost_base <= 0:
+                raise ValueError("stored positions must have non-zero quantity and positive cost")
 
 
 def _finite_positive(name: str, value: float) -> None:
@@ -64,10 +78,13 @@ def _validate_fill(fill: AccountingFill) -> None:
 
 
 def apply_accounting_fill(state: AccountingState, fill: AccountingFill) -> AccountingState:
-    """Apply one fill exactly once and return a new immutable accounting snapshot."""
+    """Apply one fill exactly once; conflicting reuse of a fill ID is rejected."""
     _validate_fill(fill)
-    if fill.fill_id in state.applied_fill_ids:
-        return state
+    for previous in state.applied_fills:
+        if previous.fill_id == fill.fill_id:
+            if previous != fill:
+                raise ValueError("conflicting duplicate accounting fill identifier")
+            return state
     if fill.timestamp < state.last_timestamp:
         raise ValueError("fill timestamps must be monotonic")
 
@@ -105,14 +122,14 @@ def apply_accounting_fill(state: AccountingState, fill: AccountingFill) -> Accou
     cash = state.cash_base + cash_delta
     realized_total = state.realized_pnl_base + realized
     fees_total = state.fees_paid_base + fee_base
-    if not all(math.isfinite(v) for v in (cash, realized_total, fees_total)):
+    if not all(math.isfinite(v) for v in (cash, realized_total, fees_total, new_qty, average_cost)):
         raise ValueError("accounting result overflowed")
     return AccountingState(
         cash_base=cash,
         realized_pnl_base=realized_total,
         fees_paid_base=fees_total,
         positions=tuple(sorted(positions.values(), key=lambda p: p.symbol)),
-        applied_fill_ids=state.applied_fill_ids + (fill.fill_id,),
+        applied_fills=state.applied_fills + (fill,),
         last_timestamp=fill.timestamp,
     )
 
