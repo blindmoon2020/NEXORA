@@ -112,3 +112,13 @@ def test_model_failures_are_reported_without_leaking_exception_text():
     ).review(ModelRequest("analysis", "public"))
     assert result.attempts[0].error_type == "RuntimeError"
     assert result.attempts[0].response is None
+
+
+def test_provider_router_rejects_future_receive_timestamp():
+    future = MarketQuote("EURUSD", "primary", 999, 1001, "USD", last=1.08)
+    router = MarketDataRouter(
+        ProviderRegistry([QuoteProvider("primary", future)]),
+        provider_priority=["primary"],
+    )
+    with pytest.raises(ProviderUnavailableError):
+        router.get_quote("EURUSD", now_ts=1000, max_age_seconds=10)
