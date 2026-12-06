@@ -98,8 +98,10 @@ class AuthenticationBoundary:
             raise AuthenticationError("token verification failed") from exc
         if not isinstance(claims, VerifiedTokenClaims):
             raise AuthenticationError("token verifier returned an invalid claims object")
-        if not claims.subject.strip() or not claims.token_id.strip():
+        if not isinstance(claims.subject, str) or not claims.subject.strip() or not isinstance(claims.token_id, str) or not claims.token_id.strip():
             raise AuthenticationError("required token identity claims are missing")
+        if not isinstance(claims.issuer, str) or not isinstance(claims.audiences, tuple) or any(not isinstance(a, str) for a in claims.audiences):
+            raise AuthenticationError("token issuer or audience claims are invalid")
         if claims.issuer != self._issuer or self._audience not in claims.audiences:
             raise AuthenticationError("token issuer or audience mismatch")
         times = (claims.issued_at, claims.not_before, claims.expires_at)
@@ -124,6 +126,8 @@ class AuthenticationBoundary:
             raise AuthenticationError("tenant membership is not established")
         if not membership.active or membership.subject != claims.subject or membership.tenant_id != requested_tenant_id:
             raise AuthenticationError("tenant membership is inactive or mismatched")
+        if not isinstance(membership.roles, frozenset) or not isinstance(membership.scopes, frozenset):
+            raise AuthenticationError("tenant permissions must be immutable sets")
         if any(not isinstance(role, str) or not role.strip() for role in membership.roles):
             raise AuthenticationError("tenant role data is invalid")
         if any(not isinstance(scope, str) or not scope.strip() for scope in membership.scopes):
