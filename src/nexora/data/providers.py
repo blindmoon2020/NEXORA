@@ -127,6 +127,8 @@ class MarketDataRouter:
                     raise ValueError("provider identity does not match registered adapter")
                 if quote.instrument != instrument:
                     raise ValueError("provider returned a different instrument")
+                if quote.received_ts > now_ts:
+                    raise ValueError("quote receive time is future-dated")
                 if quote.event_ts > now_ts:
                     raise ValueError("quote is future-dated")
                 if now_ts - quote.event_ts > max_age_seconds:
