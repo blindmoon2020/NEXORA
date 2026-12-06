@@ -1,17 +1,17 @@
 # Changelog
 
-## 0.5.8 — 2026-12-06
+## 0.6.0 — 2026-12-06
 
-- Established NEXORA-native control foundations for all eight agreed product stages.
-- Added tenant-aware authorization and classified data egress decisions.
-- Added investor onboarding/suitability primitives.
-- Added data entitlements, macro release/vintage as-of controls, bounded retry and process-local resilience primitives.
-- Added governed evidence/consensus, pre-registration, embargoed walk-forward, execution cost assumptions, technical indicators and point-in-time fundamentals.
-- Added portfolio concentration and scenario loss controls.
-- Added Risk Gate + human approval + paper ledger workflow; live execution remains denied.
-- Added responsive Persian RTL dashboard prototype and API contracts.
-- Re-audited the four source repositories and recorded selective reuse/rejection decisions.
-- Main CI before this documentation/version PR: 135 tests passed. This release's final CI result is pending.
+- Completed capability-focused branch inventory and file-level review of the four source repositories.
+- Added NEXORA-native verified instrument/venue registry; no unverified static instrument catalogue imported.
+- Added pure RSS/Atom parsing and fail-closed calendar/event-risk decision contract; network fetching remains separate.
+- Added equal-risk-contribution allocation with PSD validation and convergence verification.
+- Added five mandate-aware portfolio profiles with visible suitability states; thresholds remain DESIGN-ONLY.
+- Added optional CVXPY constrained minimum-variance optimizer with post-solver constraint verification.
+- Added CSCV/PBO and Deflated Sharpe diagnostics with bounded, strict input validation.
+- Added optional optimizer CI job while preserving a dependency-free base install.
+- Recorded exact source refs, target files, source/target SHAs, branch decisions, rejection findings and remaining product backlog in `docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md`.
 
 ## Limitations
-This is not a production or regulatory certification. External identity/KYC, market-data, AI-model, broker and API services are not connected. The web dashboard is static. No validated investment edge or profitability claim is made.
+
+This release is not production or regulatory certification. External identity/KYC, licensed market data, AI providers, broker services and production API infrastructure are not connected. The dashboard remains a prototype. Portfolio profiles and optimization are research/human-review foundations only; no investment edge or profitability is claimed. Live execution remains disabled.
