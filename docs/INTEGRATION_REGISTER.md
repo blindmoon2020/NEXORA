@@ -118,3 +118,22 @@ Acceptance:
 - No source repository was modified.
 - No application code or tests are claimed as transferred by this register.
 - AURORA-CEO access remains the blocking dependency for education synchronization.
+
+
+## Verified access and education synchronization update (2026-12-06)
+
+- GitHub access to private `blindmoon2020/AURORA-CEO` is verified. Repository metadata reports private visibility and Admin/Pull/Push permissions. Default working branch: `aurora-v2`.
+- The education foundation is on branch `education-foundation`, commit `b0e93a2a5f9536d7d5592eb42719bdd6a4b710c0`.
+- The education branch contains the course index, status policy, recovery register, traceability matrix, chapter template, and chapter summaries. Only CH-STR-01 and CH-STR-02 are registered there.
+- **Important discrepancy:** CH-STR-01 README claims a final DOCX and PDF exist in `education/booklets/`, but the verified Git tree contains only `education/booklets/README.md`; the two binary handouts are absent from that branch snapshot. Therefore CH-STR-01 is not mirrored as a completed handout package yet. Its summary is not promoted to COMPLETE in NEXORA.
+- CH-STR-02 is explicitly DESIGNED / NOT STARTED and is not copied as a completed lesson.
+- Education governance/index/template files have been mirrored as source-attributed metadata. AURORA-CEO remains the education source of truth.
+- NEXORA architecture, decision record and four-repository audit from AURORA-CEO have been mirrored into `docs/`. They are design and static-review evidence, not proof of implementation or runtime validation.
+
+## Current migration facts
+
+- AURORA_PROJECT `aurora-v2` is the primary engineering reference. Its current reviewed tree is broad (2,085 tracked files including legacy material); migration must exclude bytecode, logs, caches, secrets, archived legacy code and unrelated deploy artifacts.
+- The core package has distinct modules for data providers/validation/cache, risk and unified gate, portfolio allocation/brakes/scenarios, execution lifecycle/paper book/reconciliation, governance/model cards and a substantial test suite. Each module still requires file-level review and dependency closure before active integration.
+- AURORA-CAPITAL- review identifies useful ideas already redesigned in AURORA_PROJECT (guard, manual bridge, metrics, API/OpenAPI and database migration concepts). Its fake IBKR bridge, hard-coded zero backtest metrics, unsecured parallel API and per-call Redis connection pattern are rejected.
+- aurora-quant-platform documents 707 green tests on its reviewed revision, but its own reality-check says API server and executable broker bridges are not implemented. Those test counts are not transferable evidence for NEXORA.
+- No source repository has been modified. No live execution capability is enabled.
