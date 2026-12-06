@@ -78,7 +78,7 @@ All target modules are NEXORA-native implementations. Source commit SHAs below i
 | Test file | Coverage |
 |---|---|
 | `tests/test_instruments.py` — `e81f24c612f5dfb5993acc915f1c766e426280f0` | Explicit instrument/venue resolution, duplicate rejection, verification and inactive-instrument gates, invalid metadata |
-| `tests/test_news.py` — `e6d0e5ecfaf586bf2abdf32341158a875b0e23c9` | RSS/Atom parsing, XML size/DTD protections, source-backed calendar, incomplete/stale calendar rejection, high-impact pre/post windows |
+| `tests/test_news.py` — `b3cd76566a0ffd8a30a9cf166b79329e9fa7b387` | RSS/Atom parsing, XML size/DTD protections, source-backed calendar, incomplete/stale calendar rejection, high-impact pre/post windows |
 | `tests/test_risk_allocation.py` — `adbcd3eaa9104c4293a7d28c512c62cb5805a6ad` | ERC balance, zero-variance sleeves, covariance validation and convergence controls |
 | `tests/test_portfolio_profiles.py` — `16524a8ca2cdb73324fa30f7ccdf0b43470c932a` | Five visible profiles, capacity vs tolerance, hard jurisdiction/data gates, unassessed states and non-executable output |
 | `tests/test_portfolio_optimizer.py` — `f72670987127d803b28160c545f8e0cdbf7000c8` | Missing approvals, instrument eligibility, covariance and cap failures, optional solver candidate, human-only output and constraints |
