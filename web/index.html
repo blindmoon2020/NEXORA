@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="NEXORA Institutional Portfolio Intelligence — research-first, risk-centric portfolio workspace">
+  <title>NEXORA | هوشمندی نهادی سبد سرمایه‌گذاری</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">رفتن به محتوای اصلی</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="ناوبری اصلی">
+      <a class="brand" href="#overview" aria-label="NEXORA صفحه اصلی">
+        <span class="brand-mark" aria-hidden="true">N</span>
+        <span><strong>NEXORA</strong><small>Institutional Portfolio Intelligence</small></span>
+      </a>
+      <div class="workspace-label">فضای کاری</div>
+      <nav class="navigation">
+        <a class="nav-link active" href="#overview" aria-current="page"><span aria-hidden="true">◫</span> نمای کلی</a>
+        <a class="nav-link" href="#portfolio"><span aria-hidden="true">▦</span> سبد سرمایه‌گذاری</a>
+        <a class="nav-link" href="#research"><span aria-hidden="true">⌁</span> تحقیق و تحلیل</a>
+        <a class="nav-link" href="#risk"><span aria-hidden="true">◇</span> مدیریت ریسک</a>
+        <a class="nav-link" href="#data"><span aria-hidden="true">◉</span> کیفیت داده</a>
+        <a class="nav-link" href="#audit"><span aria-hidden="true">≡</span> دفتر ثبت تصمیمات</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="security-note"><span class="status-dot"></span><span>حالت ایمن توسعه</span></div>
+        <small>نسخه رابط: Prototype 0.1</small>
+        <small>بدون اتصال به داده زنده یا اجرای سفارش</small>
+      </div>
+    </aside>
+
+    <main id="main" class="main-content">
+      <header class="topbar">
+        <button class="menu-button" id="menu-toggle" type="button" aria-expanded="false" aria-controls="sidebar">منو</button>
+        <div class="breadcrumbs">NEXORA <span>/</span> فضای کاری نهادی</div>
+        <div class="topbar-actions">
+          <span class="environment-pill"><span class="status-dot"></span> محیط آزمایشی</span>
+          <button class="profile-button" type="button" aria-label="پروفایل کاربر">مدیر</button>
+        </div>
+      </header>
+
+      <section id="overview" class="page-section">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">INSTITUTIONAL WORKSPACE</p>
+            <h1>نمای کلی پلتفرم</h1>
+            <p class="subtitle">تبدیل داده‌های قابل‌ردیابی به تحلیل، ارزیابی ریسک و گزارش تصمیم‌گیری</p>
+          </div>
+          <div class="as-of">وضعیت اتصال: <strong>در انتظار پیکربندی</strong></div>
+        </div>
+
+        <div class="notice notice-warning" role="status">
+          <strong>اتصال عملیاتی فعال نیست</strong>
+          <span>هیچ قیمت زنده، اطلاعات مشتری یا عملکرد سرمایه‌گذاری در این صفحه نمایش داده نمی‌شود. اعداد نمونه یا ساختگی استفاده نشده‌اند.</span>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card"><span class="metric-label">دارایی‌های متصل</span><strong>—</strong><small>Provider اتصال ندارد</small></article>
+          <article class="metric-card"><span class="metric-label">سبدهای فعال</span><strong>—</strong><small>داده مشتری بارگذاری نشده</small></article>
+          <article class="metric-card"><span class="metric-label">وضعیت Risk Gate</span><strong class="metric-state">Fail-closed</strong><small>تا زمان دریافت داده معتبر</small></article>
+          <article class="metric-card"><span class="metric-label">سفارش‌های زنده</span><strong>۰</strong><small>Live execution غیرفعال</small></article>
+        </div>
+      </section>
+
+      <section id="portfolio" class="page-section content-card">
+        <div class="section-heading"><div><p class="eyebrow">PORTFOLIO CONSTRUCTION</p><h2>سبد سرمایه‌گذاری</h2></div><span class="tag tag-muted">بدون داده</span></div>
+        <div class="empty-state"><span class="empty-icon" aria-hidden="true">▦</span><strong>هنوز سبدی برای نمایش وجود ندارد</strong><p>پس از تکمیل احراز هویت، ارزیابی تناسب سرمایه‌گذار و ورود داده‌های مجاز، ترکیب دارایی و بودجه ریسک این بخش نمایش داده می‌شود.</p></div>
+      </section>
+
+      <div class="two-column">
+        <section id="research" class="page-section content-card">
+          <div class="section-heading"><div><p class="eyebrow">RESEARCH INTELLIGENCE</p><h2>تحقیق و تحلیل</h2></div><span class="tag tag-muted">آماده اتصال</span></div>
+          <ul class="status-list">
+            <li><span>تحلیل تکنیکال</span><span class="status-pending">در انتظار داده</span></li>
+            <li><span>تحلیل بنیادی</span><span class="status-pending">در انتظار داده</span></li>
+            <li><span>اقتصاد کلان و اخبار</span><span class="status-pending">در انتظار منبع</span></li>
+            <li><span>AI Specialist Agents</span><span class="status-pending">Adapter بدون Provider</span></li>
+          </ul>
+        </section>
+
+        <section id="risk" class="page-section content-card">
+          <div class="section-heading"><div><p class="eyebrow">INDEPENDENT RISK GATE</p><h2>مدیریت ریسک</h2></div><span class="tag tag-safe">Fail-closed</span></div>
+          <ul class="status-list">
+            <li><span>کنترل محدودیت‌ها</span><span class="status-ready">هسته موجود</span></li>
+            <li><span>آزمون سناریو</span><span class="status-ready">هسته موجود</span></li>
+            <li><span>تأیید انسانی</span><span class="status-ready">قرارداد موجود</span></li>
+            <li><span>اتصال به کارگزار</span><span class="status-pending">غیرفعال</span></li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="two-column">
+        <section id="data" class="page-section content-card">
+          <div class="section-heading"><div><p class="eyebrow">DATA GOVERNANCE</p><h2>کیفیت و منشأ داده</h2></div><span class="tag tag-muted">بدون اتصال</span></div>
+          <div class="empty-state compact"><strong>منبع داده‌ای ثبت نشده است</strong><p>مجوز استفاده، زمان انتشار، زمان دریافت، تازگی و کیفیت هر منبع پیش از ورود به تحلیل کنترل خواهد شد.</p></div>
+        </section>
+        <section id="audit" class="page-section content-card">
+          <div class="section-heading"><div><p class="eyebrow">DECISION GOVERNANCE</p><h2>دفتر ثبت تصمیمات</h2></div><span class="tag tag-muted">خالی</span></div>
+          <div class="empty-state compact"><strong>رویدادی برای نمایش وجود ندارد</strong><p>تصمیم‌ها، ردهای Risk Gate، تأییدهای انسانی و شواهد باید با شناسه و زمان قابل‌ردیابی ثبت شوند.</p></div>
+        </section>
+      </div>
+
+      <footer class="footer"><span>NEXORA — Institutional Portfolio Intelligence</span><span>Research-first · Risk-centric · Audit-ready</span></footer>
+    </main>
+  </div>
+</body>
+</html>
