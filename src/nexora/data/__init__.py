@@ -1,14 +1,18 @@
+"""Market-data models, gateway, provider routing and quality controls."""
 from .models import Candle
 from .quality import DataQualityReport, inspect_candles
-from .gateway import DataGateway, GatewayResult, MarketDataProvider as CandleDataProvider
+from .gateway import DataGateway, GatewayResult, MarketDataProvider
+from .sqlite_store import SQLiteCandleStore
 from .providers import (
-    MarketDataProvider, MarketQuote, MarketDataRouter, ProviderRegistry,
+    MarketDataProvider as QuoteDataProvider,
+    MarketQuote, MarketDataRouter, ProviderRegistry,
     ProviderAttempt, ProviderUnavailableError, RoutedQuote,
 )
 
 __all__ = [
     "Candle", "DataQualityReport", "inspect_candles", "DataGateway",
-    "GatewayResult", "CandleDataProvider", "MarketDataProvider",
-    "MarketQuote", "MarketDataRouter", "ProviderRegistry",
-    "ProviderAttempt", "ProviderUnavailableError", "RoutedQuote",
+    "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
+    "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
+    "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
+    "RoutedQuote",
 ]
