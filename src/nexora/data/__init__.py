@@ -8,11 +8,22 @@ from .providers import (
     MarketQuote, MarketDataRouter, ProviderRegistry,
     ProviderAttempt, ProviderUnavailableError, RoutedQuote,
 )
+from .instruments import (
+    Instrument, Venue, InstrumentRegistry, UnknownInstrumentError,
+    UnverifiedInstrumentError,
+)
+from .news import (
+    NewsItem, CalendarEvent, CalendarSnapshot, CalendarCoverage, EventImpact,
+    EventRiskDecision, parse_feed, evaluate_event_risk,
+)
 
 __all__ = [
     "Candle", "DataQualityReport", "inspect_candles", "DataGateway",
     "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
     "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
     "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
-    "RoutedQuote",
+    "RoutedQuote", "Instrument", "Venue", "InstrumentRegistry",
+    "UnknownInstrumentError", "UnverifiedInstrumentError", "NewsItem",
+    "CalendarEvent", "CalendarSnapshot", "CalendarCoverage", "EventImpact",
+    "EventRiskDecision", "parse_feed", "evaluate_event_risk",
 ]

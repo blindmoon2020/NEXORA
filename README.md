@@ -1,11 +1,13 @@
 # NEXORA
 ## Institutional Portfolio Intelligence
 
+**Evidence before opinion. Risk before return. Decisions with accountability.**
+
 **Turn fragmented financial-market evidence into explainable, risk-aware, auditable investment decisions.**
 
-NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence platform being built for institutional investment teams, investment firms and funds. Its purpose is to connect governed market data, specialist research, investor suitability, portfolio construction, independent risk controls and decision-to-accounting audit trails in one coherent workflow.
+NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence platform being built for institutional investment teams, investment firms and funds. It connects governed market data, specialist research, investor suitability, portfolio construction, independent risk controls and decision-to-accounting audit trails in one coherent workflow.
 
-> **Development status:** NEXORA v0.5.8 is an engineering foundation, not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
+> **Development status:** NEXORA v0.6.0 contains additional research, portfolio and data-governance foundations. It is not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
 
 ## Why NEXORA
 
@@ -15,7 +17,8 @@ Investment teams often work across fragmented data providers, research tools, ri
 - **Independent Risk Gate:** risk controls can reject an AI or portfolio recommendation; return targets cannot override suitability or risk limits.
 - **Suitability-led portfolios:** consider risk capacity and tolerance, objectives, horizon, knowledge, experience and liquidity needs.
 - **Governed specialist AI:** route bounded tasks to specialist models with privacy controls, lineage, evaluation, cost/latency budgets and human oversight.
-- **Reproducible quantitative research:** pre-registration, point-in-time data, embargoed walk-forward validation and explicit transaction-cost assumptions.
+- **Reproducible quantitative research:** pre-registration, point-in-time data, embargoed walk-forward validation, CSCV/PBO, Deflated Sharpe diagnostics and explicit transaction-cost assumptions.
+- **Constrained portfolio research:** five visible mandate-aware profile archetypes, equal-risk-contribution allocation and optional minimum-variance optimization for authorized human review.
 - **Decision-to-accounting traceability:** connect approvals, paper orders, fills, accounting, reconciliation and audit evidence.
 - **Global by design:** architecture planned for Persian, English, Arabic, French, Russian, Turkish, Spanish, Italian, Japanese and Chinese.
 
@@ -24,9 +27,9 @@ Investment teams often work across fragmented data providers, research tools, ri
 1. **Protect and authorize** — identity, tenant isolation, access controls and data-egress policy.
 2. **Onboard responsibly** — KYC/KYB and jurisdiction-aware compliance controls where applicable.
 3. **Understand the investor** — suitability, objectives, liquidity and risk profile.
-4. **Govern the evidence** — licensed data ingestion, provenance, freshness and quality.
-5. **Research with controls** — specialist analytics, evidence governance and reproducible research.
-6. **Construct and challenge portfolios** — constraints, scenarios and independent Risk Gate.
+4. **Govern the evidence** — licensed data ingestion, provenance, freshness, instrument metadata and quality.
+5. **Research with controls** — specialist analytics, evidence governance, event-risk controls and reproducible research.
+6. **Construct and challenge portfolios** — constraints, risk budgets, scenarios and independent Risk Gate.
 7. **Approve and reconcile** — human approval, paper execution, accounting and audit.
 8. **Explain and report** — institutional web/API/mobile experience and localization.
 
@@ -39,7 +42,7 @@ Our differentiation hypotheses are:
 - correlation-aware multi-agent analysis rather than naive model voting;
 - suitability as a hard portfolio constraint;
 - an independent, explainable Risk Gate;
-- reproducible research with realistic costs and honest negative results;
+- reproducible research with realistic costs, PBO/DSR controls and honest negative results;
 - end-to-end decision, execution and accounting auditability;
 - regional-first delivery with a ten-language architecture.
 
@@ -49,7 +52,7 @@ These are product objectives to validate with customers and independent testing�
 
 The roadmap prioritizes security and compliance gates, then licensed data and validated suitability, research/AI and portfolio risk, paper operations, and finally controlled institutional pilots. A stage is not marked production-ready merely because code or a passing unit test exists.
 
-See [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md) and [the eight-stage backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md).
+See [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [the eight-stage backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), and [the four-source transfer audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md).
 
 ## Languages
 
@@ -84,16 +87,17 @@ We are looking for institutional design partners willing to participate in a lim
 - Sensitive actions require authenticated human approval.
 - Paper trading is the default; live execution remains disabled until independent approval.
 - No unsupported profitability, performance or regulatory-compliance claims.
-- Original AURORA repositories remain separate and read-only; NEXORA is the product source of truth.
+- Original AURORA repositories remain separate and unchanged; NEXORA is the product source of truth.
 - Material decisions must be auditable and reproducible.
 
 ## Current status
 
-- Product version: **0.5.8** (current baseline for this documentation branch).
-- Four-source strategic re-audit recorded; file-by-file licensing/dependency review remains required for every future transfer.
-- Evidence governance and correlation-aware consensus foundations exist.
-- Data, research, risk, paper-execution and dashboard foundations exist, with external integrations and production hardening still open.
-- Latest recorded main CI before this documentation branch: **135 tests passed**. This is historical evidence for that commit, not a claim about this branch; this branch must pass CI independently.
+- Product version: **0.6.0** (source-transfer branch; not yet merged to main).
+- Four-source capability-file review and selective transfer decisions are documented in the audit register; the final recorded CI run passed (165 base tests passed, 2 optional tests skipped in base; 6 optimizer tests passed in the optional job). PR review/merge remains pending.
+- Instrument registry, RSS/Atom parser, event-risk gate, ERC allocation, five profile assessment, optional constrained optimizer and overfitting diagnostics are implemented in the audit branch.
+- External identity/KYC, licensed data, AI providers, broker and production API services are not connected.
+- The dashboard remains a prototype; live execution is disabled.
+- Test counts are published only against the exact successful GitHub Actions run and commit; no unverified test result is claimed here.
 
 ## Repository map
 
@@ -111,6 +115,13 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
+The optional constrained optimizer can be installed with:
+
+```bash
+python -m pip install -e ".[dev,portfolio]"
+pytest tests/test_portfolio_optimizer.py
+```
+
 ## Customer and contributor engagement
 
 Institutional investment firms and funds interested in a controlled design-partner discussion can open a GitHub Discussion/Issue describing their workflow, asset coverage, data constraints, reporting needs and security requirements. Do not post confidential customer data, credentials, personal information or account identifiers in public issues.
@@ -118,6 +129,3 @@ Institutional investment firms and funds interested in a controlled design-partn
 ## Disclaimer
 
 NEXORA is a software development project and decision-support platform in development. It is not a guarantee of investment performance, a substitute for regulated professional advice, or authorization to execute transactions. Availability, regulatory status, data rights and investment suitability must be assessed for each jurisdiction and use case.
-
----
-**NEXORA — Evidence before opinion. Risk before return. Decisions with accountability.**
