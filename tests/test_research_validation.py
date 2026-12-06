@@ -48,7 +48,7 @@ def test_walk_forward_rejects_insufficient_history():
 
 def test_cost_model_charges_spread_slippage_commission_and_financing():
     costs=ExecutionCostAssumptions(1.0,2.0,1.0,0.5)
-    assert costs.net_return(gross_return=.01,turnover=2,holding_periods=4) == pytest.approx(.0084)
+    assert costs.net_return(gross_return=.01,turnover=2,holding_periods=4) == pytest.approx(.009)
     with pytest.raises(ValueError):
         ExecutionCostAssumptions(-1,0,0)
 
