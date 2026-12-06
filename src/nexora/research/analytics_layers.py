@@ -25,8 +25,8 @@ def ema(values: Sequence[float], *, period: int) -> tuple[float, ...]:
 
 def rsi(closes: Sequence[float], *, period: int = 14) -> tuple[float, ...]:
     data = _finite_series(closes, minimum=period + 1, name="RSI")
-    if period <= 0:
-        raise ValueError("period must be positive")
+    if isinstance(period, bool) or not isinstance(period, int) or period <= 0:
+        raise ValueError("period must be a positive integer")
     changes = [b - a for a, b in zip(data, data[1:])]
     gains = [max(change, 0.0) for change in changes]
     losses = [max(-change, 0.0) for change in changes]
@@ -50,8 +50,8 @@ def atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], 
     high = _finite_series(highs, minimum=period, name="ATR highs")
     low = _finite_series(lows, minimum=period, name="ATR lows")
     close = _finite_series(closes, minimum=period, name="ATR closes")
-    if len(high) != len(low) or len(low) != len(close) or period <= 0:
-        raise ValueError("OHLC lengths must match and period must be positive")
+    if len(high) != len(low) or len(low) != len(close) or isinstance(period, bool) or not isinstance(period, int) or period <= 0:
+        raise ValueError("OHLC lengths must match and period must be a positive integer")
     if any(h < l or l <= 0 for h, l in zip(high, low)) or any(c <= 0 for c in close):
         raise ValueError("invalid OHLC values")
     true_ranges = []
@@ -69,7 +69,7 @@ def atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], 
 def macd(closes: Sequence[float], *, fast_period: int = 12,
          slow_period: int = 26, signal_period: int = 9) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]:
     data = _finite_series(closes, minimum=slow_period, name="MACD")
-    if not (0 < fast_period < slow_period and signal_period > 0):
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (fast_period, slow_period, signal_period)) or not (0 < fast_period < slow_period and signal_period > 0):
         raise ValueError("MACD periods must satisfy 0 < fast < slow and signal > 0")
     fast = ema(data, period=fast_period)
     slow = ema(data, period=slow_period)
@@ -110,13 +110,14 @@ def fundamentals_as_of(observations: Sequence[FundamentalObservation], *,
     if not entity_id.strip() or isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int) or as_of_ts < 0:
         raise ValueError("entity and valid as-of timestamp required")
     latest: dict[tuple[str, int], FundamentalObservation] = {}
-    seen: set[str] = set()
+    seen: set[tuple[str, int, str]] = set()
     for item in observations:
         if item.entity_id != entity_id or item.published_ts > as_of_ts or item.revision_ts > as_of_ts:
             continue
-        if item.filing_id in seen:
-            raise ValueError("duplicate filing id in as-of input")
-        seen.add(item.filing_id)
+        revision_key = (item.metric_id, item.period_end_ts, item.filing_id)
+        if revision_key in seen:
+            raise ValueError("duplicate filing revision for metric and period")
+        seen.add(revision_key)
         key = (item.metric_id, item.period_end_ts)
         old = latest.get(key)
         if old is None or (item.revision_ts, item.published_ts, item.filing_id) > (
