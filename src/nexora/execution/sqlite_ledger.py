@@ -32,6 +32,13 @@ class SQLitePaperLedger:
             "last_event_ts": order.last_event_ts, "fill_ids": order.fill_ids}, allow_nan=False)
 
     def create_order(self, order: Order) -> None:
+        import math
+        if not order.order_id.strip() or not order.symbol.strip() or order.side not in ("buy", "sell"):
+            raise ValueError("paper order identity and side are invalid")
+        if not math.isfinite(order.quantity) or order.quantity <= 0 or order.created_ts < 0:
+            raise ValueError("paper order quantity and timestamp are invalid")
+        if order.status is not OrderStatus.PENDING or order.filled_quantity != 0 or order.fill_ids:
+            raise ValueError("new paper orders must start pending and unfilled")
         with self._connect() as db:
             db.execute("INSERT INTO paper_orders VALUES(?,?)", (order.order_id, self._encode_order(order)))
 
@@ -54,13 +61,18 @@ class SQLitePaperLedger:
             data["status"] = OrderStatus(data["status"])
             data["fill_ids"] = tuple(data["fill_ids"])
             current = Order(**data)
+            payload = json.dumps({"order_id": fill.order_id, "symbol": fill.symbol,
+                "side": fill.side, "quantity": fill.quantity, "price": fill.price,
+                "timestamp": fill.timestamp}, allow_nan=False, sort_keys=True)
+            existing = db.execute("SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)).fetchone()
+            if existing is not None:
+                if existing[0] != payload:
+                    raise ValueError("conflicting duplicate fill identifier")
+                return current
             updated = apply_fill(current, fill)
             if updated != current:
                 db.execute("UPDATE paper_orders SET payload=? WHERE order_id=?",
                            (self._encode_order(updated), fill.order_id))
-                payload = json.dumps({"order_id": fill.order_id, "symbol": fill.symbol,
-                    "side": fill.side, "quantity": fill.quantity, "price": fill.price,
-                    "timestamp": fill.timestamp}, allow_nan=False, sort_keys=True)
                 db.execute("INSERT INTO paper_fills VALUES(?,?,?)", (fill.fill_id, fill.order_id, payload))
             return updated
 
