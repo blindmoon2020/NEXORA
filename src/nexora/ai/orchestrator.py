@@ -1,0 +1,94 @@
+"""Policy-gated orchestration across independently configured AI providers.
+
+Model output is advisory. This layer has no authority over identity, risk limits,
+portfolio permissions, orders, or execution.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+from .contracts import DataClassification, ModelAdapter, ModelRequest, ModelResponse
+
+
+@dataclass(frozen=True, slots=True)
+class ModelPolicy:
+    allowed_provider_ids: tuple[str, ...]
+    maximum_external_classification: DataClassification = DataClassification.PUBLIC
+
+    def __post_init__(self) -> None:
+        if not self.allowed_provider_ids or len(set(self.allowed_provider_ids)) != len(self.allowed_provider_ids):
+            raise ValueError("allowed_provider_ids must be non-empty and unique")
+        if not isinstance(self.maximum_external_classification, DataClassification):
+            raise ValueError("maximum_external_classification is invalid")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelAttempt:
+    provider_id: str
+    response: ModelResponse | None
+    error_type: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MultiModelResult:
+    correlation_id: str
+    attempts: tuple[ModelAttempt, ...]
+
+    @property
+    def successful_responses(self) -> tuple[ModelResponse, ...]:
+        return tuple(item.response for item in self.attempts if item.response is not None)
+
+
+class ModelPolicyError(PermissionError):
+    pass
+
+
+class ModelRegistry:
+    def __init__(self, adapters: Sequence[ModelAdapter]):
+        registry: dict[str, ModelAdapter] = {}
+        for adapter in adapters:
+            provider_id = getattr(adapter, "provider_id", "")
+            if not isinstance(provider_id, str) or not provider_id.strip():
+                raise ValueError("every model adapter must expose provider_id")
+            if provider_id in registry:
+                raise ValueError(f"duplicate model provider: {provider_id}")
+            registry[provider_id] = adapter
+        self._adapters = registry
+
+    def get(self, provider_id: str) -> ModelAdapter:
+        try:
+            return self._adapters[provider_id]
+        except KeyError as exc:
+            raise KeyError(f"model provider is not registered: {provider_id}") from exc
+
+
+class MultiModelOrchestrator:
+    def __init__(self, registry: ModelRegistry, policy: ModelPolicy):
+        for provider_id in policy.allowed_provider_ids:
+            registry.get(provider_id)
+        self.registry = registry
+        self.policy = policy
+
+    def review(self, request: ModelRequest, *, provider_ids: Sequence[str] | None = None) -> MultiModelResult:
+        selected = tuple(provider_ids) if provider_ids is not None else self.policy.allowed_provider_ids
+        if not selected or len(set(selected)) != len(selected):
+            raise ValueError("selected provider_ids must be non-empty and unique")
+        if any(provider_id not in self.policy.allowed_provider_ids for provider_id in selected):
+            raise ModelPolicyError("requested model provider is not approved by policy")
+        if request.classification > self.policy.maximum_external_classification:
+            raise ModelPolicyError("data classification exceeds external model policy")
+        attempts: list[ModelAttempt] = []
+        for provider_id in selected:
+            adapter = self.registry.get(provider_id)
+            try:
+                response = adapter.generate(request)
+                if not isinstance(response, ModelResponse):
+                    raise TypeError("model adapter returned an unsupported response type")
+                if response.provider_id != provider_id:
+                    raise ValueError("model response provider identity mismatch")
+                attempts.append(ModelAttempt(provider_id, response, None))
+            except Exception as exc:
+                # Keep diagnostics safe: exception messages can contain prompts or secrets.
+                attempts.append(ModelAttempt(provider_id, None, type(exc).__name__))
+        return MultiModelResult(request.correlation_id, tuple(attempts))
