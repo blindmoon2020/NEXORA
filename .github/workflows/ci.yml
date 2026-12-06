@@ -2,9 +2,9 @@ name: NEXORA CI
 
 on:
   push:
-    branches: ["main", "feature/**", "integration/**", "bootstrap/**"]
+    branches: ["main", "feature/**", "integration/**", "bootstrap/**", "audit/**"]
   pull_request:
-    branches: ["main", "bootstrap/**", "integration/**"]
+    branches: ["main", "bootstrap/**", "integration/**", "audit/**"]
 
 permissions:
   contents: read
@@ -24,3 +24,18 @@ jobs:
           python -m pip install -e ".[dev]"
       - name: Run test suite
         run: python -m pytest
+
+  portfolio-optimizer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install optional optimizer dependency
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,portfolio]"
+      - name: Run optional optimizer tests
+        run: python -m pytest tests/test_portfolio_optimizer.py
