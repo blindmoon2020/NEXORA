@@ -92,9 +92,9 @@ We are looking for institutional design partners willing to participate in a lim
 
 ## Current status
 
-- Product version: **0.6.0** (source-transfer branch; not yet merged to main).
-- Four-source capability-file review and selective transfer decisions are documented in the audit register; the final recorded CI run passed (165 base tests passed, 2 optional tests skipped in base; 6 optimizer tests passed in the optional job). PR review/merge remains pending.
-- Instrument registry, RSS/Atom parser, event-risk gate, ERC allocation, five profile assessment, optional constrained optimizer and overfitting diagnostics are implemented in the audit branch.
+- Product version: **0.6.0** (merged to main in PR #21).
+- Four-source capability-file review and selective transfer are closed in PR #21. Post-merge CI run #47643836393 passed: 165 base tests passed, 2 optional tests skipped in the base job, and 6 optimizer tests passed in the optional job.
+- Instrument registry, RSS/Atom parser, event-risk gate, ERC allocation, five profile assessment, optional constrained optimizer and overfitting diagnostics are implemented in main.
 - External identity/KYC, licensed data, AI providers, broker and production API services are not connected.
 - The dashboard remains a prototype; live execution is disabled.
 - Test counts are published only against the exact successful GitHub Actions run and commit; no unverified test result is claimed here.
