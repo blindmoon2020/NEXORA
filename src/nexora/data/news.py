@@ -18,6 +18,7 @@ _MAX_FEED_BYTES = 1_000_000
 _MAX_FEED_ITEMS = 2_000
 _FORBIDDEN_XML = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _TAG_NAMESPACE = re.compile(r"\{[^}]*\}")
+_CURRENCY_CODE = re.compile(r"^[A-Z]{3}$")
 
 
 class EventImpact(str, Enum):
@@ -60,7 +61,7 @@ class CalendarEvent:
             raise TypeError("impact must be EventImpact")
         if not isinstance(self.currency, str):
             raise TypeError("currency must be a string")
-        if self.currency and (len(self.currency) != 3 or not self.currency.isalpha() or self.currency.upper() != self.currency):
+        if self.currency and not _CURRENCY_CODE.fullmatch(self.currency):
             raise ValueError("currency must be empty or a three-letter uppercase code")
 
 
@@ -80,11 +81,19 @@ class CalendarSnapshot:
                 raise ValueError(f"{name} must be a non-negative UTC epoch")
         if self.valid_until < self.generated_at:
             raise ValueError("valid_until cannot precede generated_at")
-        if len(set(self.source_ids)) != len(self.source_ids) or any(not x.strip() for x in self.source_ids):
-            raise ValueError("source_ids must be unique non-empty identifiers")
+        if not isinstance(self.source_ids, (tuple, list)) or any(
+            not isinstance(source, str) or not source.strip() for source in self.source_ids
+        ):
+            raise ValueError("source_ids must be a sequence of non-empty identifiers")
+        if len(set(self.source_ids)) != len(self.source_ids):
+            raise ValueError("source_ids must be unique")
+        if not isinstance(self.events, (tuple, list)) or any(not isinstance(event, CalendarEvent) for event in self.events):
+            raise ValueError("events must be a sequence of CalendarEvent values")
         ids = [event.event_id for event in self.events]
         if len(ids) != len(set(ids)):
             raise ValueError("calendar event identifiers must be unique")
+        if any(event.source_id not in self.source_ids for event in self.events):
+            raise ValueError("every calendar event source must be declared in source_ids")
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +183,8 @@ def evaluate_event_risk(
     minimum_impact: EventImpact = EventImpact.HIGH,
 ) -> EventRiskDecision:
     """Allow new risk only when calendar coverage is complete and current."""
+    if not isinstance(snapshot, CalendarSnapshot):
+        raise TypeError("snapshot must be CalendarSnapshot")
     if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
         raise ValueError("now_ts must be a non-negative UTC epoch")
     for name, value in (("block_before_seconds", block_before_seconds),
@@ -182,9 +193,12 @@ def evaluate_event_risk(
             raise ValueError(f"{name} must be a non-negative integer")
     if not isinstance(minimum_impact, EventImpact):
         raise TypeError("minimum_impact must be EventImpact")
-    if any(not isinstance(code, str) or (code and (len(code) != 3 or code.upper() != code))
-           for code in currencies):
+    if not isinstance(currencies, (tuple, list)) or any(
+        not isinstance(code, str) or (code and not _CURRENCY_CODE.fullmatch(code))
+        for code in currencies
+    ):
         raise ValueError("currencies must contain uppercase three-letter codes")
+
     if snapshot.coverage is not CalendarCoverage.COMPLETE:
         return EventRiskDecision(False, "calendar_coverage_not_complete")
     if not snapshot.source_ids:
