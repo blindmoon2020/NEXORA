@@ -54,3 +54,11 @@ def test_safe_ratio_exposes_missing_and_zero_denominator():
     assert safe_ratio(None,10).status=="missing_input"
     assert safe_ratio(10,0).status=="zero_denominator"
     assert safe_ratio(20,10).value==2
+
+
+def test_one_filing_can_supply_multiple_metrics_for_same_period():
+    revenue=fundamental(10,100,20,20,"filing-1")
+    earnings=FundamentalObservation("ACME","earnings",10,20,20,20,15,"filing-source","filing-1")
+    result=fundamentals_as_of((revenue,earnings),entity_id="ACME",as_of_ts=30)
+    assert {item.metric_id for item in result} == {"revenue","earnings"}
+
