@@ -14,6 +14,48 @@ class PortfolioRiskReport:
     covariance: Mapping[str, Mapping[str, float]]
 
 
+def validate_covariance_matrix(covariance: Mapping[str, Mapping[str, float]]) -> None:
+    """Fail closed unless covariance is finite, square, symmetric and PSD."""
+    names = tuple(covariance)
+    if not names or any(not isinstance(name, str) or not name for name in names):
+        raise ValueError("covariance must contain named assets")
+    for name in names:
+        if set(covariance[name]) != set(names):
+            raise ValueError("covariance matrix must be square with matching asset keys")
+    matrix = [[float(covariance[a][b]) for b in names] for a in names]
+    if not all(math.isfinite(value) for row in matrix for value in row):
+        raise ValueError("covariance values must be finite")
+    scale = max(1.0, *(abs(matrix[i][i]) for i in range(len(names))))
+    tolerance = scale * 1e-10
+    size = len(names)
+    for i in range(size):
+        if matrix[i][i] < -tolerance:
+            raise ValueError("covariance diagonal must be non-negative")
+        for j in range(i + 1, size):
+            if abs(matrix[i][j] - matrix[j][i]) > tolerance:
+                raise ValueError("covariance matrix must be symmetric")
+
+    # Semidefinite Schur-complement check. A zero pivot in a PSD matrix
+    # requires all remaining entries in that pivot column to be zero.
+    work = [row[:] for row in matrix]
+    for pivot_index in range(size):
+        pivot = work[pivot_index][pivot_index]
+        if pivot < -tolerance:
+            raise ValueError("covariance matrix must be positive semidefinite")
+        if pivot <= tolerance:
+            if any(abs(work[row][pivot_index]) > tolerance
+                   for row in range(pivot_index + 1, size)):
+                raise ValueError("covariance matrix must be positive semidefinite")
+            continue
+        for row in range(pivot_index + 1, size):
+            for col in range(row, size):
+                updated = work[col][row] - (
+                    work[row][pivot_index] * work[col][pivot_index] / pivot
+                )
+                work[col][row] = updated
+                work[row][col] = updated
+
+
 def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
                           weights: Mapping[str, float]) -> PortfolioRiskReport:
     names = tuple(weights)
@@ -36,6 +78,7 @@ def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
     for a in names:
         for b in names:
             cov[a][b] = sum(x*y for x, y in zip(centered[a], centered[b])) / (n - 1)
+    validate_covariance_matrix(cov)
     cw = {a: sum(cov[a][b] * weights[b] for b in names) for a in names}
     variance = sum(weights[a] * cw[a] for a in names)
     if not math.isfinite(variance) or variance < -1e-12:
@@ -49,26 +92,21 @@ def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
 
 def stress_correlations(covariance: Mapping[str, Mapping[str, float]],
                         crisis_correlation: float = 0.85) -> dict[str, dict[str, float]]:
-    """Blend pairwise correlations toward a crisis level while preserving volatilities."""
+    """Blend pairwise correlations toward a crisis level; reject non-PSD results."""
     if not math.isfinite(crisis_correlation) or not -1 <= crisis_correlation <= 1:
         raise ValueError("crisis_correlation must be finite and in [-1, 1]")
+    validate_covariance_matrix(covariance)
     names = tuple(covariance)
-    vols: dict[str, float] = {}
-    for a in names:
-        diagonal = float(covariance[a][a])
-        if not math.isfinite(diagonal) or diagonal < 0:
-            raise ValueError("covariance diagonal must be finite and non-negative")
-        vols[a] = math.sqrt(diagonal)
+    vols = {a: math.sqrt(float(covariance[a][a])) for a in names}
     out = {a: {} for a in names}
     for a in names:
         for b in names:
             value = float(covariance[a][b])
-            if not math.isfinite(value):
-                raise ValueError("covariance values must be finite")
             if a == b:
                 out[a][b] = value
             else:
                 denom = vols[a] * vols[b]
                 corr = max(-1.0, min(1.0, value / denom)) if denom else 0.0
                 out[a][b] = vols[a] * vols[b] * (0.5 * corr + 0.5 * crisis_correlation)
+    validate_covariance_matrix(out)
     return out
