@@ -7,7 +7,7 @@ name = "nexora"
 version = "0.6.0"
 description = "Risk-first institutional portfolio intelligence foundation"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["defusedxml>=0.7.1,<1.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
