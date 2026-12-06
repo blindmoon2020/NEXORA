@@ -24,8 +24,10 @@ class RiskLimits:
             _finite_positive(name, getattr(self, name))
         if self.risk_per_trade_pct > 5 or self.daily_loss_cap_pct > 20 or self.max_total_drawdown_pct > 50:
             raise ValueError("risk percentage exceeds configured safety ceiling")
-        if self.max_daily_trades < 1 or self.max_open_positions < 1:
-            raise ValueError("position and trade limits must be positive integers")
+        for name in ("max_daily_trades", "max_open_positions"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +40,12 @@ class RiskState:
     daily_trades: int = 0
     open_positions: int = 0
     kill_switch_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("daily_trades", "open_positions"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
 
 
 @dataclass(frozen=True, slots=True)
