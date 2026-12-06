@@ -18,18 +18,12 @@ def equal_risk_weights(
     max_iterations: int = 2_000,
     tolerance: float = 1e-10,
 ) -> dict[str, float]:
-    """Return long-only weights with approximately equal risk contribution.
-
-    Zero-variance sleeves are excluded because their risk cannot be budgeted.
-    A non-convergent or invalid matrix is rejected rather than returning a
-    plausible-looking allocation.
-    """
+    """Return long-only weights with approximately equal risk contribution."""
     validate_covariance_matrix(covariance)
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
         raise ValueError("max_iterations must be a positive integer")
-    if isinstance(tolerance, bool) or not math.isfinite(float(tolerance)) or tolerance <= 0:
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(float(tolerance)) or tolerance <= 0:
         raise ValueError("tolerance must be finite and positive")
-
     names = tuple(name for name in covariance if float(covariance[name][name]) > 0.0)
     if not names:
         return {}
@@ -63,11 +57,8 @@ def equal_risk_weights(
     if not math.isfinite(total) or total <= 0:
         raise ValueError("ERC normalization failed")
     normalized = {name: weight / total for name, weight in weights.items()}
-    # Verify the defining ERC property after normalization.
-    variance = sum(
-        normalized[a] * normalized[b] * float(covariance[a][b])
-        for a in names for b in names
-    )
+    variance = sum(normalized[a] * normalized[b] * float(covariance[a][b])
+                   for a in names for b in names)
     if not math.isfinite(variance) or variance <= 0:
         raise ValueError("ERC portfolio variance must be positive")
     contributions = {
