@@ -123,13 +123,12 @@ class PostgresMarketObservationStore:
 
         query = self._SELECT
         params: list[object] = [
-            None, instrument_id, interval_code, start_at, end_at,
+            tenant_id, instrument_id, interval_code, start_at, end_at,
         ]
         if cursor is not None:
             query += " AND (observed_at, observation_id) < (%s, %s)"
             params.extend((cursor.observed_at, cursor.observation_id))
         query += " ORDER BY observed_at DESC, observation_id DESC LIMIT %s"
-        params[0] = tenant_id
         params.append(page_size + 1)
 
         with self._database.tenant_transaction(
