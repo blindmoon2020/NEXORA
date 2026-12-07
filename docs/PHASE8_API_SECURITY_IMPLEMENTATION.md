@@ -1,6 +1,6 @@
 # Phase 8 — API Security and Reliability
 
-**Implementation status:** Core primitives added; framework integration and distributed backend remain open.  
+**Implementation status:** Core primitives added; GitHub CI and Security workflows passed on head `fc1dd277e787460c89540037b78f2538b116df1a`. Framework integration and distributed backend remain open.  
 **Branch:** `phase8/api-security-reliability-main`  
 **Baseline:** `main` (PR #38 remains separate and unmerged).
 
@@ -30,3 +30,13 @@
 - Add ASGI/HTTP tests for 413, 429, Retry-After, correlation propagation, auth/tenant isolation and streamed body limits.
 - Add browser E2E and accessibility evidence.
 - Run full CI and Security workflows; record exact test counts and workflow URLs.
+
+## GitHub Actions evidence
+
+Verified on head `fc1dd277e787460c89540037b78f2538b116df1a`:
+
+- [NEXORA CI run #426](https://github.com/blindmoon2020/NEXORA/actions/runs/47787316938) — completed successfully; main test job and optional portfolio-optimizer job both passed.
+- [NEXORA Security Checks run #234](https://github.com/blindmoon2020/NEXORA/actions/runs/47787317070) — completed successfully; unit tests, Bandit, pip-audit, secret scan, license inventory and SBOM generation/evidence verification passed.
+- The available workflow/check metadata did not expose pytest's numeric passed/skipped counts; no count is inferred.
+
+These runs validate the current PR head only. They do not close the remaining integration and distributed-deployment acceptance gates above.
