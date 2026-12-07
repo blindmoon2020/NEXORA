@@ -362,3 +362,13 @@ def test_api_rejects_market_data_page_size_above_hard_limit():
         query=market_query().replace("page_size=100", "page_size=101"),
     )
     assert result["status"] == "400 Bad Request"
+
+
+def test_wsgi_streaming_body_reader_enforces_byte_cap():
+    from io import BytesIO
+
+    from nexora.api.app import RequestBodyTooLarge, _BoundedInput
+
+    bounded = _BoundedInput(BytesIO(b"12345"), maximum_bytes=4)
+    with pytest.raises(RequestBodyTooLarge):
+        bounded.read()
