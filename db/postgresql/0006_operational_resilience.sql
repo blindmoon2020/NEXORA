@@ -101,6 +101,7 @@ DECLARE
     v_tenant uuid := NULLIF(current_setting('nexora.tenant_id', true), '')::uuid;
     v_approval nexora.human_approvals%ROWTYPE;
     v_order_id uuid;
+    v_existing nexora.paper_orders%ROWTYPE;
     v_now timestamptz := clock_timestamp();
 BEGIN
     IF v_tenant IS NULL THEN
@@ -115,8 +116,25 @@ BEGIN
       FROM nexora.human_approvals
      WHERE tenant_id = v_tenant AND approval_id = p_approval_id
      FOR UPDATE;
-    IF NOT FOUND OR v_approval.consumed_at IS NOT NULL THEN
-        RAISE EXCEPTION 'approval missing or already consumed';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'approval missing';
+    END IF;
+    SELECT * INTO v_existing
+      FROM nexora.paper_orders
+     WHERE tenant_id = v_tenant AND idempotency_key = p_idempotency_key;
+    IF FOUND THEN
+        IF v_existing.approval_id = p_approval_id
+           AND v_existing.portfolio_id = p_portfolio_id
+           AND v_existing.instrument_id = p_instrument_id
+           AND v_existing.decision_hash = p_decision_hash
+           AND v_existing.side = p_side
+           AND v_existing.quantity = p_quantity THEN
+            RETURN v_existing.order_id;
+        END IF;
+        RAISE EXCEPTION 'idempotency key conflicts with an existing order';
+    END IF;
+    IF v_approval.consumed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'approval already consumed';
     END IF;
     IF v_approval.initiator_subject <> p_initiator_subject
        OR v_approval.decision_hash <> p_decision_hash
