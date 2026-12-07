@@ -125,8 +125,14 @@ def test_approval_is_bound_to_exact_order_decision(tmp_path):
 
 def test_approval_replay_is_rejected(tmp_path):
     wf=workflow(tmp_path)
-    first=submit(wf,order_id="ord-1",approval_evidence="valid")
+    values=dict(order_id="ord-1",symbol="EURUSD",side="long",entry=100,stop=95,
+                equity=100_000,state=state(),now_ts=100,tenant_id="tenant-a",
+                initiator_subject="portfolio-manager")
+    decision=wf.risk_gate.evaluate(symbol="EURUSD",side="long",entry=100,stop=95,
+                                   equity=100_000,state=state())
+    evidence=approval_for({**values,"decision_units":decision.units,
+                           "risk_amount":decision.risk_amount,"risk_reason":decision.reason})
+    first=submit(wf,approval_evidence=evidence)
     assert first.status==SubmissionStatus.ACCEPTED_FOR_PAPER
-    # Reusing the same signed evidence for another order is also scope/hash-bound.
-    second=submit(wf,order_id="ord-2",approval_evidence="valid",approval_evidence_nonce="unused")
-    assert second.status==SubmissionStatus.ACCEPTED_FOR_PAPER
+    with pytest.raises(ApprovalDenied):
+        submit(wf,approval_evidence=evidence)
