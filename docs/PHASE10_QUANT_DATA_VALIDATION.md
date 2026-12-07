@@ -13,8 +13,8 @@
 5. **Reproducible research manifest** — pre-registration, dataset snapshot, code commit, canonical configuration and explicit cost assumptions are bound into a deterministic run hash.
 6. **Execution-cost model** — spread, slippage, commissions, financing, borrow, nonlinear market impact and currency conversion costs are included. Cost inputs are explicit; defaults do not assert that a venue has zero actual costs.
 7. **Portfolio stress** — correlation breakdown is stressed toward +1, concentration is summarized by HHI/effective positions, and liquidation days are estimated under an explicit ADV participation cap.
-8. **PostgreSQL evidence schema** — migration 0007 adds tenant-isolated point-in-time universe, corporate-action revisions, immutable dataset snapshots, pre-registered experiments and walk-forward/OOS/replication evaluation records. Forced RLS and append-only triggers protect evidence. Replication rows require a named reviewer and an explicit independent-reproduction attestation.
-9. **Regression and integration tests** — point-in-time selection, look-ahead rejection, survivorship, corporate-action timing, manifest tampering, cost components, correlation stress, liquidity, tenant RLS, append-only evidence and replication constraints.
+8. **PostgreSQL evidence persistence** — `PostgresResearchStore` persists verified snapshot manifests idempotently, binds experiment registration to the exact snapshot hash, and records evaluation evidence through authenticated tenant transactions and action-specific scopes. Raw licensed observations are not copied into metadata manifests. Migration 0007 adds tenant-isolated point-in-time universe, corporate-action revisions, immutable dataset snapshots, pre-registered experiments and walk-forward/OOS/replication evaluation records. Forced RLS and append-only triggers protect evidence. Replication rows require a named reviewer distinct from the author and an explicit independent-reproduction attestation.
+9. **Regression and integration tests** — point-in-time selection, look-ahead rejection, survivorship, corporate-action timing, manifest tampering, cost components, correlation stress, liquidity, authenticated persistence scopes, tenant RLS, append-only evidence and independent replication constraints.
 
 ## Acceptance evidence
 
@@ -39,3 +39,10 @@ These are not simulated by fixtures or CI. The implementation is a reproducible 
 ## Phase 9 engineering status update
 
 Phase 9's software foundation is assessed at **98% engineering completion** after PR #40 was merged and its CI, security, PostgreSQL and browser checks passed. The remaining 2% engineering acceptance is reserved for staging verification of the actual PostgreSQL kill-switch interlock and non-owner runtime grants. Production KMS/HSM provisioning, encrypted immutable backup service, witnessed restore drills and independent operational sign-off remain separately tracked external deployment blockers and are not represented as completed.
+
+
+## Phase 10 engineering completion estimate
+
+**Engineering foundation: 98% target.** The software scope includes deterministic point-in-time primitives, authenticated persistence contracts, schema enforcement, negative-path unit tests and CI gates. The remaining engineering acceptance depends on all workflows passing on the exact PR head and final review of the database integration evidence.
+
+The remaining external acceptance work is not included in this engineering percentage: licensed point-in-time datasets, independent quant reviewer, vendor corporate-action factor verification, venue-specific cost calibration and crisis/liquidity validation.
