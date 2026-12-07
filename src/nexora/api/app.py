@@ -431,6 +431,17 @@ class NexoraAPI:
                 {"error": "unsupported_transfer_encoding"},
             )
 
+        if content_length is None and environ.get("wsgi.input_terminated"):
+            return _response(
+                secured_start_response, "411 Length Required",
+                {"error": "content_length_required"},
+            )
+        if content_length not in (None, 0):
+            return _response(
+                secured_start_response, "400 Bad Request",
+                {"error": "request_body_not_supported"},
+            )
+
         input_stream = environ.get("wsgi.input")
         if input_stream is not None:
             try:
