@@ -1,12 +1,13 @@
-"""PostgreSQL tenant transaction boundary.
+"""PostgreSQL tenant transaction boundary with bounded runtime controls.
 
 The pool is injected or created lazily; importing NEXORA never requires psycopg.
 Each request authenticates through the configured AuthenticationBoundary and sets
-its verified tenant id with transaction-local set_config before any query runs.
+its verified tenant id plus transaction-local resource limits before any query.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
+import math
 from typing import Iterator, Protocol
 
 from nexora.security.identity import AuthenticationBoundary, AuthenticatedPrincipal
@@ -22,10 +23,24 @@ class PoolProtocol(Protocol):
     def close(self) -> None: ...
 
 
+def _positive_limit(name: str, value: int, *, maximum: int = 300_000) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+        raise ValueError(f"{name} must be an integer between 1 and {maximum}")
+    return value
+
+
 class PostgresTenantDatabase:
     """Authenticate each tenant transaction and enforce PostgreSQL RLS context."""
 
-    def __init__(self, *, pool: PoolProtocol, authentication: AuthenticationBoundary):
+    def __init__(
+        self,
+        *,
+        pool: PoolProtocol,
+        authentication: AuthenticationBoundary,
+        statement_timeout_ms: int = 15_000,
+        lock_timeout_ms: int = 3_000,
+        idle_transaction_timeout_ms: int = 10_000,
+    ):
         if not callable(getattr(pool, "connection", None)):
             raise TypeError("pool must provide connection()")
         if not callable(getattr(pool, "close", None)):
@@ -34,6 +49,11 @@ class PostgresTenantDatabase:
             raise TypeError("a configured AuthenticationBoundary is mandatory")
         self._pool = pool
         self._authentication = authentication
+        self._statement_timeout_ms = _positive_limit("statement_timeout_ms", statement_timeout_ms)
+        self._lock_timeout_ms = _positive_limit("lock_timeout_ms", lock_timeout_ms)
+        self._idle_transaction_timeout_ms = _positive_limit(
+            "idle_transaction_timeout_ms", idle_transaction_timeout_ms
+        )
 
     @classmethod
     def from_dsn(
@@ -44,26 +64,51 @@ class PostgresTenantDatabase:
         min_size: int = 1,
         max_size: int = 10,
         timeout: float = 10.0,
+        application_name: str = "nexora-api",
+        require_tls: bool = True,
+        statement_timeout_ms: int = 15_000,
+        lock_timeout_ms: int = 3_000,
+        idle_transaction_timeout_ms: int = 10_000,
     ) -> "PostgresTenantDatabase":
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("PostgreSQL DSN is required")
         if isinstance(min_size, bool) or not isinstance(min_size, int) or min_size < 1:
             raise ValueError("min_size must be a positive integer")
-        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size < min_size:
-            raise ValueError("max_size must be an integer >= min_size")
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-            raise ValueError("timeout must be positive")
+        if isinstance(max_size, bool) or not isinstance(max_size, int) or not min_size <= max_size <= 100:
+            raise ValueError("max_size must be an integer between min_size and 100")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(float(timeout)) or timeout <= 0:
+            raise ValueError("timeout must be finite and positive")
+        if not isinstance(application_name, str) or not application_name.strip() or len(application_name) > 63:
+            raise ValueError("application_name must contain 1 to 63 characters")
+        if type(require_tls) is not bool:
+            raise TypeError("require_tls must be a strict boolean")
         try:
+            from psycopg.conninfo import conninfo_to_dict
             from psycopg_pool import ConnectionPool
         except ImportError as exc:
             raise RuntimeError(
                 "PostgreSQL support requires the optional 'postgres' dependency"
             ) from exc
+        connection_options = conninfo_to_dict(dsn)
+        sslmode = connection_options.get("sslmode", "prefer")
+        if require_tls and sslmode != "verify-full":
+            raise ValueError("production PostgreSQL connections require sslmode=verify-full")
         pool = ConnectionPool(
-            conninfo=dsn, min_size=min_size, max_size=max_size,
-            timeout=float(timeout), open=True,
+            conninfo=dsn,
+            kwargs={"application_name": application_name},
+            min_size=min_size,
+            max_size=max_size,
+            timeout=float(timeout),
+            max_waiting=100,
+            open=True,
         )
-        return cls(pool=pool, authentication=authentication)
+        return cls(
+            pool=pool,
+            authentication=authentication,
+            statement_timeout_ms=statement_timeout_ms,
+            lock_timeout_ms=lock_timeout_ms,
+            idle_transaction_timeout_ms=idle_transaction_timeout_ms,
+        )
 
     @contextmanager
     def tenant_transaction(
@@ -83,6 +128,18 @@ class PostgresTenantDatabase:
                 connection.execute(
                     "SELECT set_config('nexora.tenant_id', %s, true)",
                     (principal.tenant_id,),
+                )
+                connection.execute(
+                    "SELECT set_config('statement_timeout', %s, true)",
+                    (f"{self._statement_timeout_ms}ms",),
+                )
+                connection.execute(
+                    "SELECT set_config('lock_timeout', %s, true)",
+                    (f"{self._lock_timeout_ms}ms",),
+                )
+                connection.execute(
+                    "SELECT set_config('idle_in_transaction_session_timeout', %s, true)",
+                    (f"{self._idle_transaction_timeout_ms}ms",),
                 )
                 yield connection, principal
 
