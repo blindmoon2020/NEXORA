@@ -1,7 +1,12 @@
 """Real Chromium E2E checks for the local-only NEXORA dashboard."""
 from pathlib import Path
 
+import os
+
 import pytest
+
+if os.environ.get("NEXORA_RUN_BROWSER_E2E") != "1":
+    pytest.skip("browser E2E is run only in the dedicated browser workflow", allow_module_level=True)
 
 playwright_api = pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
