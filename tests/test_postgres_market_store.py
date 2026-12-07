@@ -84,10 +84,18 @@ def make_row(at, observation_id, instrument_id):
     )
 
 
-def make_store(rows):
+def make_store(rows, *, scopes=frozenset({"market_data:read"})):
     connection = Connection(rows)
+    class ScopedMemberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id != "tenant-1":
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}), scopes, True,
+            )
+
     authentication = AuthenticationBoundary(
-        verifier=Verifier(), memberships=Memberships(),
+        verifier=Verifier(), memberships=ScopedMemberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=authentication)
@@ -175,3 +183,15 @@ def test_market_observation_store_rejects_naive_dates_and_out_of_range_cursor():
             start_at=now - timedelta(days=1), end_at=now,
             cursor=MarketObservationCursor(now + timedelta(seconds=1), uuid4()),
         )
+
+
+def test_market_observation_store_requires_market_data_read_scope():
+    now = datetime.now(timezone.utc)
+    store, connection = make_store([], scopes=frozenset({"portfolio:read"}))
+    with pytest.raises(PermissionError, match="market_data:read"):
+        store.list_page(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+            instrument_id=uuid4(), interval_code="1h",
+            start_at=now - timedelta(days=1), end_at=now,
+        )
+    assert not any("FROM nexora.market_observations" in query for query, _ in connection.queries)
