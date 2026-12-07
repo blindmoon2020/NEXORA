@@ -59,6 +59,10 @@ def test_health_is_public_but_never_enables_live_execution():
     assert result["status"] == "200 OK"
     assert result["body"]["live_execution"] is False
     assert result["headers"]["Cache-Control"] == "no-store"
+    assert result["headers"]["X-Frame-Options"] == "DENY"
+    assert result["headers"]["X-Content-Type-Options"] == "nosniff"
+    assert result["headers"]["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    assert result["headers"]["Cross-Origin-Resource-Policy"] == "same-origin"
 
 
 def test_session_uses_server_side_tenant_membership_and_scopes():
