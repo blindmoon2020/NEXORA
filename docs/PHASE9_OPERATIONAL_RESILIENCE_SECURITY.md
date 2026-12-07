@@ -1,7 +1,7 @@
 # Phase 9 — Operational Resilience and Security Controls
 
 **Branch:** `phase9/operational-resilience-security`  
-**Status:** implementation candidate; awaiting CI and independent review.  
+**Status:** engineering implementation and automated CI validation passed; external provider provisioning and independent operational review remain open.  
 **Baseline:** Phase 8 squash merge `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`.
 
 ## Scope delivered in this branch
@@ -33,3 +33,31 @@ No KMS credentials, private keys, provider secrets, broker connectivity or live 
 - Security workflow including dependency audit, static analysis, secret scan and SBOM.
 - Restore drill evidence with measured RPO/RTO and independent tenant-scope verification.
 - Independent review of KMS IAM, database grants, recovery design and execution interlock.
+
+
+## Final automated validation — head `9750e640309a28c017898c2d436c3d3e0a202f52`
+
+All four GitHub Actions workflows completed successfully on the same Phase 9 head:
+
+- [NEXORA CI #500](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019030): **449 passed, 19 skipped**; optional portfolio optimizer **6 passed**.
+- [Security Checks #313](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019039): **449 passed, 19 skipped**; Bandit: **No issues identified**; pip-audit: **No known vulnerabilities found**; secret scan, license inventory and CycloneDX SBOM verification passed.
+- [PostgreSQL Integration #188](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019036): **15 passed**, including migration 0006, forced RLS, atomic approval/order idempotency and rollback checks.
+- [Browser E2E #45](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019053): **2 passed**.
+
+## Phase 9 engineering acceptance status
+
+- [x] Managed signer / KMS-HSM contract; no homegrown production cryptography.
+- [x] Tenant-bound key metadata, rotation and revocation lifecycle validation.
+- [x] Atomic PostgreSQL approval consumption and paper-order creation, with database-clock checks and idempotent retry.
+- [x] Tenant-scoped kill-switch persistence contract with generation-based compare-and-set and fail-closed read behavior.
+- [x] Action-specific authorization scopes and authenticated actor binding for operational persistence.
+- [x] Reconciliation-break persistence and resolution evidence schema.
+- [x] Backup/restore evidence schema and strict recovery evidence validation.
+- [x] RPO/RTO measurement and objective assessment.
+- [x] Unit, PostgreSQL integration, security and browser workflows pass on the same head.
+- [ ] Production KMS/HSM provider and tenant IAM policy independently selected and tested.
+- [ ] Encrypted immutable backup provider provisioned; off-site restore drills independently witnessed.
+- [ ] Kill switch wired into every actual execution entry point and verified with end-to-end negative tests.
+- [ ] Staging migration 0006, runtime grants and non-owner NOBYPASSRLS validation completed.
+
+Passing CI does not close the deployment blockers above and does not authorize live trading.
