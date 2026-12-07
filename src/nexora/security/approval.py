@@ -115,7 +115,9 @@ class SQLiteApprovalReplayStore:
 
     def __init__(self, path: str | Path):
         self.path = str(path)
-        with self._connect() as db:
+        with sqlite3.connect(self.path, timeout=10) as db:
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute("PRAGMA journal_mode=WAL")
             db.execute(
                 """CREATE TABLE IF NOT EXISTS approval_nonces (
                     tenant_id TEXT NOT NULL,
@@ -128,7 +130,7 @@ class SQLiteApprovalReplayStore:
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
-        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA busy_timeout=10000")
         return db
 
     def consume_once(self, *, tenant_id: str, nonce: str, expires_at: int, now_ts: int) -> bool:
