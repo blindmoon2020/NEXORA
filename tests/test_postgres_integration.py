@@ -911,6 +911,7 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
            VALUES (%s,%s,%s,%s,%s,%s,'{"spread_bps":1}'::jsonb)""",
         (tenant_a, experiment_id, "b" * 64, snapshot_id, "c" * 40, "d" * 64),
     )
+    connection.execute("SAVEPOINT invalid_replication")
     with pytest.raises(Exception):
         connection.execute(
             """INSERT INTO nexora.research_experiment_evaluations
@@ -919,6 +920,8 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
                VALUES (%s,%s,'replication',0,1,10,10,20,0,'{}'::jsonb,%s)""",
             (tenant_a, experiment_id, "e" * 64),
         )
+    connection.execute("ROLLBACK TO SAVEPOINT invalid_replication")
+    connection.execute("RELEASE SAVEPOINT invalid_replication")
     connection.execute(
         """INSERT INTO nexora.research_experiment_evaluations
            (tenant_id,experiment_id,evaluation_kind,split_number,train_start_ts,
