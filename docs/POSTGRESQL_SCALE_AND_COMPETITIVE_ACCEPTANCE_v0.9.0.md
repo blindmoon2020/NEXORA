@@ -145,8 +145,10 @@ The ephemeral CI PostgreSQL instance is not a production load test, managed serv
 - Stable descending keyset pagination on `(observed_at, observation_id)`; no unbounded OFFSET pagination.
 - Strict page-size bound of 1–1,000 records and timezone-aware range/cursor validation.
 - Only `quality_status='accepted'` observations are returned; unverified and quarantined rows are excluded.
+- Each returned row must also match an active tenant entitlement for the provider/source and canonical instrument, with valid time window, non-expired retention, storage permission and the requested purpose.
+- Display, redistribution and external-AI purposes additionally require their specific entitlement flags; a generic `market_data:read` scope alone is not sufficient.
 - Database `numeric` values remain Python `Decimal`; no conversion to binary float occurs in the storage adapter.
-- Tenant context is set by the authenticated PostgreSQL transaction boundary; tenant ID is also bound as a parameter for defense in depth.
+- Tenant context is set by the authenticated PostgreSQL transaction boundary; tenant ID is also bound as a parameter for defense in depth. The service additionally requires the tenant's `market_data:read` scope.
 - Migration `0003_market_keyset_indexes.sql` adds a composite index matching the tenant/instrument/interval/time/cursor access pattern.
 
 Unit tests cover bounded pages, stable cursor continuation, accepted-only filtering, Decimal preservation and invalid inputs. PostgreSQL integration tests exercise the adapter under the non-owner runtime role and verify the index is installed. This is a query-path foundation, not a representative-volume benchmark; production EXPLAIN/ANALYZE, load, pool-saturation and partition-maintenance tests remain required.
