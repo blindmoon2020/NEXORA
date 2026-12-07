@@ -199,6 +199,7 @@ def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
         provider_id="licensed-provider",
         instrument="EURUSD",
         purpose=DataUsePurpose.RESEARCH,
+        will_store=True,
         now_ts=100,
     )
     assert result is not None
