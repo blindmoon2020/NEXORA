@@ -84,3 +84,33 @@ def test_paper_ledger_rejects_invalid_new_order(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "paper.db")
     with pytest.raises(ValueError, match="quantity"):
         ledger.create_order(Order("bad", "EURUSD", "buy", float("nan"), 100))
+
+
+@pytest.mark.parametrize("interval", [True, 0, -1, 60.0, "60"])
+def test_gateway_rejects_non_integer_or_invalid_intervals(interval):
+    with pytest.raises(ValueError, match="expected_interval_seconds"):
+        DataGateway(FakeProvider(sample_rows()), source="fixture", max_age_seconds=120).fetch(
+            "EURUSD", "1m", 100, 220, now_ts=230, expected_interval_seconds=interval)
+
+
+@pytest.mark.parametrize("time_values", [
+    {"start_ts": True}, {"end_ts": "220"}, {"now_ts": False},
+])
+def test_gateway_rejects_boolean_or_coercible_timestamps(time_values):
+    values = dict(start_ts=100, end_ts=220, now_ts=230)
+    values.update(time_values)
+    with pytest.raises(ValueError):
+        DataGateway(FakeProvider(sample_rows()), source="fixture", max_age_seconds=120).fetch(
+            "EURUSD", "1m", values["start_ts"], values["end_ts"],
+            now_ts=values["now_ts"], expected_interval_seconds=60)
+
+
+def test_gateway_rejects_provider_rows_with_wrong_types():
+    gateway = DataGateway(FakeProvider((object(), object())), source="fixture", max_age_seconds=120)
+    with pytest.raises(TypeError, match="unsupported observation"):
+        gateway.fetch("EURUSD", "1m", 100, 220, now_ts=230, expected_interval_seconds=60)
+
+
+def test_gateway_rejects_provider_without_fetch_contract():
+    with pytest.raises(TypeError, match="fetch_candles"):
+        DataGateway(object(), source="fixture", max_age_seconds=120)
