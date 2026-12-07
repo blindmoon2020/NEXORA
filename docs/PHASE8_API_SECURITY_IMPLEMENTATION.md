@@ -1,6 +1,6 @@
 # Phase 8 — API Security and Reliability
 
-**Implementation status:** Integrated implementation submitted for CI validation. Phase exit remains evidence-gated until unit, security, and PostgreSQL integration workflows pass on the final head.
+**Implementation status:** Phase 8 engineering implementation complete; all four required GitHub Actions workflows passed on the final PR head. Production deployment remains subject to environment-specific provisioning and independent operational approval.
 **Branch:** `phase8/api-security-reliability-main`
 **PR:** [#39](https://github.com/blindmoon2020/NEXORA/pull/39)
 **Baseline:** `main`; no merge performed.
@@ -65,3 +65,35 @@ Passing CI alone does not authorize production deployment. This phase does not e
 ## Workflow evidence
 
 Final run URLs and exact test totals will be added only after the current head's workflows have completed. Earlier workflow runs on the initial primitives commit are not evidence for the integrated implementation.
+
+## Final validation — commit `157c6b8c790a3c391ad53aaa63a96dcd89113018`
+
+All required workflows completed with `success` on the same final commit:
+
+- [NEXORA CI #475](https://github.com/blindmoon2020/NEXORA/actions/runs/47794211550): **440 passed, 15 skipped**; optional portfolio optimizer: **6 passed**.
+- [NEXORA Security Checks #282](https://github.com/blindmoon2020/NEXORA/actions/runs/47794211350): **440 passed, 15 skipped**; Bandit reported **0** Low/Medium/High issues; pip-audit reported no known vulnerabilities; secret scan, license inventory and CycloneDX SBOM verification completed successfully.
+- [PostgreSQL Integration #160](https://github.com/blindmoon2020/NEXORA/actions/runs/47794211348): **11 integration tests passed**, including migration 0005, forced RLS, tenant isolation and concurrent multi-connection quota enforcement.
+- [Browser E2E #21](https://github.com/blindmoon2020/NEXORA/actions/runs/47794211460): **2 Chromium E2E tests passed**, covering keyboard navigation, mobile menu behavior, accessible landmarks and local-only Risk Gate interaction.
+
+## Phase 8 acceptance result
+
+- [x] Actual WSGI API/authentication boundary enforces tenant quotas.
+- [x] Shared atomic PostgreSQL quota backend implemented and injected through the API constructor.
+- [x] Forced RLS and cross-tenant quota isolation verified against PostgreSQL 16.
+- [x] Multi-connection concurrency test proves quota cannot be exceeded by parallel workers.
+- [x] Request size, unsupported body framing, pagination, correlation propagation, 413 and 429 behavior covered.
+- [x] Fail-closed 503 behavior covered for unavailable quota storage.
+- [x] Browser E2E and keyboard/accessibility regression checks pass.
+- [x] Unit, security, optimizer and PostgreSQL integration workflows pass on the final head.
+
+## Remaining production deployment controls
+
+These are deployment approvals/configuration, not incomplete Phase 8 code:
+
+1. Apply migration 0005 through the controlled migration identity.
+2. Provision the dedicated runtime database role with only schema/table privileges; keep `BYPASSRLS` disabled.
+3. Inject the shared PostgreSQL pool and set `require_shared_rate_limit_store=True` in the deployed API.
+4. Supply TLS-verified DSN through the secret manager; enforce request framing/body limits at the reverse proxy too.
+5. Verify production identity provider, quota policy and alert thresholds in staging before customer traffic.
+
+Passing CI does not authorize production deployment. Portfolio mutation, broker connectivity and live trading remain disabled.
