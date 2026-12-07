@@ -20,7 +20,7 @@ class MarketObservationCursor:
     observation_id: UUID
 
     def __post_init__(self) -> None:
-        if not isinstance(self.observed_at, datetime) or self.observed_at.tzinfo is None:
+        if not isinstance(self.observed_at, datetime) or self.observed_at.tzinfo is None or self.observed_at.utcoffset() is None:
             raise ValueError("cursor observed_at must be timezone-aware")
         if not isinstance(self.observation_id, UUID):
             raise TypeError("cursor observation_id must be UUID")
@@ -44,7 +44,7 @@ class PostgresMarketObservation:
     def __post_init__(self) -> None:
         for name in ("observed_at", "fetched_at"):
             value = getattr(self, name)
-            if not isinstance(value, datetime) or value.tzinfo is None:
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError(f"{name} must be timezone-aware")
         for name in ("observation_id", "instrument_id"):
             if not isinstance(getattr(self, name), UUID):
