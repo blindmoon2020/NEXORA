@@ -26,3 +26,16 @@ for (const link of links) {
     }
   });
 }
+
+
+// Explicitly local-only interaction: no order is created or transmitted.
+const riskDemoButton = document.querySelector("#simulate-risk-denial");
+const riskDemoOutput = document.querySelector("#risk-demo-output");
+
+if (riskDemoButton && riskDemoOutput) {
+  riskDemoButton.addEventListener("click", () => {
+    riskDemoOutput.hidden = false;
+    riskDemoOutput.textContent =
+      "سناریوی محلی: سفارش فرضی به دلیل عبور از سقف تمرکز توسط Risk Gate رد شد. هیچ سفارشی ساخته یا ارسال نشده است.";
+  });
+}
