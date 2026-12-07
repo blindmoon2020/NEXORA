@@ -109,6 +109,9 @@ def evaluate_data_entitlement(
 ) -> DataEntitlementDecision:
     if not isinstance(entitlement, DataEntitlement):
         raise TypeError("entitlement must be DataEntitlement")
+    for name, value in (("tenant_id", tenant_id), ("provider_id", provider_id), ("instrument", instrument)):
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise ValueError(f"{name} must be a non-empty normalized string")
     if not isinstance(purpose, DataUsePurpose):
         raise TypeError("purpose must be DataUsePurpose")
     if type(will_store) is not bool:
@@ -135,7 +138,7 @@ def evaluate_data_entitlement(
         return DataEntitlementDecision(False, "external_ai_right_missing")
     if will_store and not entitlement.allow_storage:
         return DataEntitlementDecision(False, "storage_right_missing")
-    if will_store and entitlement.retention_until_ts is not None and now_ts > entitlement.retention_until_ts:
+    if will_store and entitlement.retention_until_ts is not None and now_ts >= entitlement.retention_until_ts:
         return DataEntitlementDecision(False, "retention_window_expired")
     return DataEntitlementDecision(True, "licensed_use_authorized")
 
