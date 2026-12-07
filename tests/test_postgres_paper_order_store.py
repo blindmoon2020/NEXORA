@@ -216,3 +216,23 @@ def test_paper_order_rejects_naive_mfa_timestamp():
             side="buy", quantity=Decimal("1"),
         )
     assert connection.rolled_back
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"maximum_mfa_age_seconds": 0},
+        {"maximum_mfa_age_seconds": True},
+        {"clock_skew_seconds": -1},
+        {"clock_skew_seconds": False},
+    ],
+)
+def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
+    connection = ScriptedConnection(approved_hash="a" * 64)
+    boundary = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    with pytest.raises(ValueError):
+        PostgresPaperOrderStore(database, **kwargs)
