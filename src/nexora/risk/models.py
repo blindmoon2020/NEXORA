@@ -6,8 +6,13 @@ import math
 
 
 def _finite_positive(name: str, value: float) -> None:
-    if not math.isfinite(value) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or value <= 0:
         raise ValueError(f"{name} must be finite and positive")
+
+
+def _finite_number(name: str, value: float) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,10 +47,22 @@ class RiskState:
     kill_switch_reason: str | None = None
 
     def __post_init__(self) -> None:
+        for name in ("day_start_equity", "peak_equity"):
+            value = getattr(self, name)
+            if value is not None:
+                _finite_number(name, value)
+                if value <= 0:
+                    raise ValueError(f"{name} must be positive when supplied")
+        for name in ("realized_pnl_today", "unrealized_pnl"):
+            _finite_number(name, getattr(self, name))
         for name in ("daily_trades", "open_positions"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer")
+        if self.kill_switch_reason is not None and (
+            not isinstance(self.kill_switch_reason, str) or not self.kill_switch_reason.strip()
+        ):
+            raise ValueError("kill_switch_reason must be a non-empty string when supplied")
 
 
 @dataclass(frozen=True, slots=True)
