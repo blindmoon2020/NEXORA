@@ -32,8 +32,13 @@ class DataQualityReport:
 def inspect_candles(candles: Sequence[Candle], *, expected_interval_seconds: int | None = None,
                     max_return_multiple: float = 50.0) -> DataQualityReport:
     """Inspect input in original order; never sort, deduplicate, or repair it."""
-    if not math.isfinite(max_return_multiple) or max_return_multiple <= 0:
-        raise ValueError("max_return_multiple must be finite and positive")
+    if (isinstance(max_return_multiple, bool)
+            or not isinstance(max_return_multiple, (int, float))
+            or not math.isfinite(float(max_return_multiple))
+            or max_return_multiple <= 0):
+        raise ValueError("max_return_multiple must be a finite positive number")
+    if any(not isinstance(candle, Candle) for candle in candles):
+        raise TypeError("candles must contain only validated Candle observations")
     duplicates = sum(1 for i, c in enumerate(candles) if any(p.timestamp == c.timestamp for p in candles[:i]))
     out_of_order = sum(1 for a, b in zip(candles, candles[1:]) if b.timestamp < a.timestamp)
     zero_range = sum(1 for c in candles if c.high == c.low)
@@ -41,7 +46,9 @@ def inspect_candles(candles: Sequence[Candle], *, expected_interval_seconds: int
     interval = int(median(deltas)) if deltas else 0
     missing = 0
     if expected_interval_seconds is not None:
-        if isinstance(expected_interval_seconds, bool) or expected_interval_seconds <= 0:
+        if (isinstance(expected_interval_seconds, bool)
+                or not isinstance(expected_interval_seconds, int)
+                or expected_interval_seconds <= 0):
             raise ValueError("expected_interval_seconds must be a positive integer")
         for a, b in zip(candles, candles[1:]):
             if b.timestamp > a.timestamp:
