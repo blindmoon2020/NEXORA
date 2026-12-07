@@ -125,7 +125,10 @@ def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_val
     assert page.observations[0].close == Decimal("1.1500000000")
     assert isinstance(page.observations[0].close, Decimal)
     query, params = connection.queries[-1]
-    assert "quality_status='accepted'" in query
+    assert "m.quality_status='accepted'" in query
+    assert "FROM nexora.data_entitlements AS e" in query
+    assert "e.valid_until > to_timestamp(%s)" in query
+    assert "e.allow_storage" in query
     assert "ORDER BY observed_at DESC, observation_id DESC" in query
     assert "LIMIT %s" in query
     assert "OFFSET" not in query.upper()
@@ -193,5 +196,20 @@ def test_market_observation_store_requires_market_data_read_scope():
             bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
             instrument_id=uuid4(), interval_code="1h",
             start_at=now - timedelta(days=1), end_at=now,
+        )
+    assert not any("FROM nexora.market_observations" in query for query, _ in connection.queries)
+
+
+def test_market_observation_store_rejects_invalid_entitlement_purpose():
+    from nexora.data.entitlements import DataUsePurpose
+
+    now = datetime.now(timezone.utc)
+    store, connection = make_store([])
+    with pytest.raises(TypeError):
+        store.list_page(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+            instrument_id=uuid4(), interval_code="1h",
+            start_at=now - timedelta(days=1), end_at=now,
+            purpose="portfolio_analysis",
         )
     assert not any("FROM nexora.market_observations" in query for query, _ in connection.queries)
