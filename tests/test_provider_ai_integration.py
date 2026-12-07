@@ -9,6 +9,40 @@ from nexora.ai import (
     DataClassification, ModelPolicy, ModelPolicyError, ModelRegistry,
     ModelRequest, ModelResponse, MultiModelOrchestrator,
 )
+from nexora.security.data_policy import DataClassification as EgressClassification
+from nexora.security.data_policy import DataEgressContext, ProcessingDestination
+from nexora.security.egress import EgressGateway, EgressDenied
+
+
+class AuditSink:
+    def __init__(self, fail=False):
+        self.records = []
+        self.fail = fail
+
+    def append(self, record):
+        if self.fail:
+            raise RuntimeError("audit unavailable")
+        self.records.append(record)
+
+
+def gateway(sink=None):
+    return EgressGateway(sink or AuditSink())
+
+
+def public_context():
+    return DataEgressContext(
+        classification=EgressClassification.PUBLIC,
+        destination=ProcessingDestination.EXTERNAL_AI,
+        purpose="public market research",
+        licensed_for_use=True,
+    )
+
+
+def call(orchestrator, request, **kwargs):
+    return orchestrator.review(
+        request, egress_context=public_context(), actor_id="test-actor",
+        tenant_id="test-tenant", now_ts=100, **kwargs
+    )
 
 
 class QuoteProvider:
@@ -76,29 +110,32 @@ class Model:
         return ModelResponse(self.provider_id, "test-model", self.content, 100)
 
 
-def test_multi_model_orchestrator_calls_approved_specialists():
+def test_multi_model_orchestrator_calls_approved_specialists_and_audits_each_call():
+    sink = AuditSink()
     registry = ModelRegistry([Model("openai"), Model("anthropic")])
     policy = ModelPolicy(("openai", "anthropic"))
-    orchestrator = MultiModelOrchestrator(registry, policy)
-    result = orchestrator.review(ModelRequest("risk_review", "public test", correlation_id="d-1"))
+    orchestrator = MultiModelOrchestrator(registry, policy, gateway(sink))
+    result = call(orchestrator, ModelRequest("risk_review", "public test", correlation_id="d-1"))
     assert [r.provider_id for r in result.successful_responses] == ["openai", "anthropic"]
+    assert [r.provider_id for r in sink.records] == ["openai", "anthropic"]
+    assert all(record.allowed for record in sink.records)
 
 
 def test_ai_policy_blocks_confidential_data_from_external_models():
     orchestrator = MultiModelOrchestrator(
-        ModelRegistry([Model("openai")]), ModelPolicy(("openai",))
+        ModelRegistry([Model("openai")]), ModelPolicy(("openai",)), gateway()
     )
     request = ModelRequest("analysis", "sensitive", DataClassification.CONFIDENTIAL)
     with pytest.raises(ModelPolicyError):
-        orchestrator.review(request)
+        call(orchestrator, request)
 
 
 def test_ai_policy_blocks_unapproved_provider():
     orchestrator = MultiModelOrchestrator(
-        ModelRegistry([Model("openai"), Model("other")]), ModelPolicy(("openai",))
+        ModelRegistry([Model("openai"), Model("other")]), ModelPolicy(("openai",)), gateway()
     )
     with pytest.raises(ModelPolicyError):
-        orchestrator.review(ModelRequest("analysis", "public"), provider_ids=["other"])
+        call(orchestrator, ModelRequest("analysis", "public"), provider_ids=["other"])
 
 
 def test_model_failures_are_reported_without_leaking_exception_text():
@@ -107,11 +144,46 @@ def test_model_failures_are_reported_without_leaking_exception_text():
         def generate(self, request):
             raise RuntimeError("secret prompt must not be copied")
 
-    result = MultiModelOrchestrator(
-        ModelRegistry([Failing()]), ModelPolicy(("bad",))
-    ).review(ModelRequest("analysis", "public"))
+    result = call(
+        MultiModelOrchestrator(ModelRegistry([Failing()]), ModelPolicy(("bad",)), gateway()),
+        ModelRequest("analysis", "public"),
+    )
     assert result.attempts[0].error_type == "RuntimeError"
     assert result.attempts[0].response is None
+
+
+def test_egress_denial_prevents_adapter_invocation():
+    class MustNotRun(Model):
+        def generate(self, request):
+            raise AssertionError("adapter must not be called")
+
+    blocked = DataEgressContext(
+        classification=EgressClassification.PUBLIC,
+        destination=ProcessingDestination.EXTERNAL_AI,
+        purpose="missing license",
+        licensed_for_use=False,
+    )
+    orchestrator = MultiModelOrchestrator(
+        ModelRegistry([MustNotRun("openai")]), ModelPolicy(("openai",)), gateway()
+    )
+    with pytest.raises(EgressDenied):
+        orchestrator.review(
+            ModelRequest("analysis", "public"), egress_context=blocked,
+            actor_id="actor", tenant_id="tenant", now_ts=100,
+        )
+
+
+def test_egress_audit_failure_fails_closed_before_adapter_invocation():
+    class MustNotRun(Model):
+        def generate(self, request):
+            raise AssertionError("adapter must not be called")
+
+    orchestrator = MultiModelOrchestrator(
+        ModelRegistry([MustNotRun("openai")]), ModelPolicy(("openai",)),
+        gateway(AuditSink(fail=True)),
+    )
+    with pytest.raises(EgressDenied):
+        call(orchestrator, ModelRequest("analysis", "public"))
 
 
 def test_provider_router_rejects_future_receive_timestamp():

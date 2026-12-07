@@ -1,0 +1,140 @@
+"""Provider-neutral OIDC authentication and tenant-membership boundary.
+
+The TokenVerifier adapter MUST perform cryptographic JWT/JWS verification, trusted
+JWKS key selection/rotation, issuer and audience checks, and reject alg=none,
+unknown algorithms, malformed tokens and invalid signatures. This module deliberately
+does not trust caller-constructed Principal objects or caller-supplied roles/scopes.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+
+class AuthenticationError(PermissionError):
+    """Authentication or tenant authorization failed."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedTokenClaims:
+    subject: str
+    issuer: str
+    audiences: tuple[str, ...]
+    issued_at: int
+    not_before: int
+    expires_at: int
+    token_id: str
+    mfa_authenticated_at: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TenantMembership:
+    subject: str
+    tenant_id: str
+    roles: frozenset[str]
+    scopes: frozenset[str]
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AuthenticatedPrincipal:
+    subject: str
+    tenant_id: str
+    roles: frozenset[str]
+    scopes: frozenset[str]
+    authenticated_at: int
+    session_expires_at: int
+    mfa_authenticated_at: int | None
+
+
+class TokenVerifier(Protocol):
+    def verify(self, token: str, *, issuer: str, audience: str, now_ts: int) -> VerifiedTokenClaims:
+        """Return claims only after full cryptographic JWT verification."""
+
+
+class TenantMembershipStore(Protocol):
+    def get_membership(self, *, subject: str, tenant_id: str) -> TenantMembership | None:
+        """Resolve active tenant membership and permissions from trusted storage."""
+
+
+class AuthenticationBoundary:
+    def __init__(
+        self,
+        *,
+        verifier: TokenVerifier,
+        memberships: TenantMembershipStore,
+        issuer: str,
+        audience: str,
+        clock_skew_seconds: int = 60,
+        maximum_token_age_seconds: int = 3600,
+    ) -> None:
+        if not isinstance(issuer, str) or not issuer.strip():
+            raise ValueError("trusted OIDC issuer is required")
+        if not isinstance(audience, str) or not audience.strip():
+            raise ValueError("trusted OIDC audience is required")
+        for name, value in (("clock_skew_seconds", clock_skew_seconds),
+                            ("maximum_token_age_seconds", maximum_token_age_seconds)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        self._verifier = verifier
+        self._memberships = memberships
+        self._issuer = issuer
+        self._audience = audience
+        self._skew = clock_skew_seconds
+        self._max_age = maximum_token_age_seconds
+
+    def authenticate(self, bearer_token: str, *, requested_tenant_id: str, now_ts: int) -> AuthenticatedPrincipal:
+        if not isinstance(bearer_token, str) or not bearer_token.strip():
+            raise AuthenticationError("bearer token is required")
+        if not isinstance(requested_tenant_id, str) or not requested_tenant_id.strip():
+            raise AuthenticationError("tenant context is required")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        try:
+            claims = self._verifier.verify(
+                bearer_token, issuer=self._issuer, audience=self._audience, now_ts=now_ts
+            )
+        except Exception as exc:
+            raise AuthenticationError("token verification failed") from exc
+        if not isinstance(claims, VerifiedTokenClaims):
+            raise AuthenticationError("token verifier returned an invalid claims object")
+        if not isinstance(claims.subject, str) or not claims.subject.strip() or not isinstance(claims.token_id, str) or not claims.token_id.strip():
+            raise AuthenticationError("required token identity claims are missing")
+        if not isinstance(claims.issuer, str) or not isinstance(claims.audiences, tuple) or any(not isinstance(a, str) for a in claims.audiences):
+            raise AuthenticationError("token issuer or audience claims are invalid")
+        if claims.issuer != self._issuer or self._audience not in claims.audiences:
+            raise AuthenticationError("token issuer or audience mismatch")
+        times = (claims.issued_at, claims.not_before, claims.expires_at)
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in times):
+            raise AuthenticationError("token time claims are invalid")
+        if claims.issued_at > now_ts + self._skew or claims.not_before > now_ts + self._skew:
+            raise AuthenticationError("token is not yet valid")
+        if claims.expires_at <= now_ts - self._skew:
+            raise AuthenticationError("token has expired")
+        if claims.expires_at <= claims.issued_at or now_ts - claims.issued_at > self._max_age + self._skew:
+            raise AuthenticationError("token lifetime or age exceeds policy")
+        mfa_ts = claims.mfa_authenticated_at
+        if mfa_ts is not None and (
+            isinstance(mfa_ts, bool) or not isinstance(mfa_ts, int)
+            or mfa_ts < 0 or mfa_ts > now_ts + self._skew
+        ):
+            raise AuthenticationError("MFA authentication timestamp is invalid")
+        membership = self._memberships.get_membership(
+            subject=claims.subject, tenant_id=requested_tenant_id
+        )
+        if not isinstance(membership, TenantMembership):
+            raise AuthenticationError("tenant membership is not established")
+        if not membership.active or membership.subject != claims.subject or membership.tenant_id != requested_tenant_id:
+            raise AuthenticationError("tenant membership is inactive or mismatched")
+        if not isinstance(membership.roles, frozenset) or not isinstance(membership.scopes, frozenset):
+            raise AuthenticationError("tenant permissions must be immutable sets")
+        if any(not isinstance(role, str) or not role.strip() for role in membership.roles):
+            raise AuthenticationError("tenant role data is invalid")
+        if any(not isinstance(scope, str) or not scope.strip() for scope in membership.scopes):
+            raise AuthenticationError("tenant scope data is invalid")
+        return AuthenticatedPrincipal(
+            subject=claims.subject, tenant_id=requested_tenant_id,
+            roles=membership.roles, scopes=membership.scopes,
+            authenticated_at=now_ts, session_expires_at=claims.expires_at,
+            mfa_authenticated_at=mfa_ts,
+        )

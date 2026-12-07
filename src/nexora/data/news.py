@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from enum import Enum
 import re
-from xml.etree import ElementTree
+from defusedxml import ElementTree
 
 
 _MAX_FEED_BYTES = 1_000_000

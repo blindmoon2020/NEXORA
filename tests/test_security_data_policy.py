@@ -46,3 +46,26 @@ def test_audit_event_requires_actor_tenant_purpose_and_timestamp():
     assert event.occurred_at==123
     with pytest.raises(ValueError):
         AccessAuditEvent("e1","","t1","p","review","read","allowed",123)
+
+
+@pytest.mark.parametrize("field", [
+    "licensed_for_use", "need_to_know", "customer_approved",
+    "security_approved", "nda_or_dpa", "deidentified",
+    "no_retention_contract", "deletion_verified",
+])
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_egress_policy_rejects_non_boolean_control_values(field, value):
+    with pytest.raises(TypeError):
+        context(**{field: value})
+
+
+def test_egress_policy_rejects_untyped_classification_and_destination():
+    with pytest.raises(TypeError):
+        context(classification="public")
+    with pytest.raises(TypeError):
+        context(destination="external_ai")
+
+
+def test_evaluate_egress_rejects_arbitrary_context():
+    with pytest.raises(TypeError):
+        evaluate_data_egress(object())
