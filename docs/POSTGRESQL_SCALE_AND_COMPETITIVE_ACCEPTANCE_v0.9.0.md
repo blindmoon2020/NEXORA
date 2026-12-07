@@ -116,3 +116,25 @@ The service does not connect to a broker and does not create live orders. A prod
 
 ## AI model evaluation
 `src/nexora/ai/evaluation.py` adds deterministic promotion gates for sample size, pass rate, p95 latency, average cost, required evaluation categories and shared-evidence overlap. Only hashes, identifiers and metrics are retained; raw prompt/output content is excluded. The code is covered by unit tests. A curated, independently labeled domain evaluation corpus and live provider telemetry remain outstanding.
+
+
+## Runtime transaction guardrails — Phase 4
+`PostgresTenantDatabase` now applies transaction-local PostgreSQL controls immediately after setting the verified tenant context:
+- `statement_timeout` bounds runaway statements.
+- `lock_timeout` bounds lock waits and reduces request pile-ups.
+- `idle_in_transaction_session_timeout` limits abandoned open transactions.
+- Values are strict positive integer milliseconds with an upper bound.
+
+The optional `from_dsn` factory bounds the connection pool (maximum 100), caps waiting clients, sets an application name and requires `sslmode=verify-full` by default. Local test deployments may explicitly opt out of TLS only in isolated environments. Pool sizing must be load-tested against the database connection budget before production.
+
+## Fresh human-approval MFA evidence
+The PostgreSQL paper-order service now rejects missing, naive-timezone, stale or future-dated MFA evidence. Default freshness is five minutes with a 30-second clock-skew allowance; both are configurable and strictly validated. A stale approval cannot create a paper order. This supplements (and does not replace) the upstream identity provider's MFA assurance and cryptographic approval issuance.
+
+## Integration evidence added
+PostgreSQL integration tests exercise the real transaction path using a non-owner, non-BYPASSRLS runtime role:
+- Consume the approval and insert the paper order in one transaction.
+- Retry the same idempotency key and receive the same order identifier.
+- Force an order insert foreign-key failure after approval consumption and verify transaction rollback restores the approval to unconsumed.
+- Verify tenant RLS context and statement/lock/idle transaction timeouts are applied inside the transaction.
+
+The ephemeral CI PostgreSQL instance is not a production load test, managed service deployment, or independent security review.
