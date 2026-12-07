@@ -147,8 +147,8 @@ The market-data display endpoint is now implemented and exercised end-to-end aga
 
 **Equal-weight engineering-foundation average: 78.6%.** This remains a software-foundation estimate, not production readiness, compliance or investment performance. The API endpoint covers licensed market-data display only; no portfolio mutation or trading endpoint is exposed.
 
-### Exact CI evidence on the latest Phase 5 code head (see PR #34)
-- NEXORA CI: **318 passed, 12 skipped**.
+### Exact CI evidence on code head `73ec45eb1c2d17eae098c47e079bb6e42c7c4e2a`
+- NEXORA CI: **329 passed, 13 skipped**.
 - Optional portfolio optimizer: **6 passed**.
 - NEXORA Security Checks: **success**.
 - PostgreSQL 16 integration: **success**, including migrations 0001–0004, tenant RLS, approval/order atomicity, entitlement enforcement, market-data display API and tenant-isolated portfolio API with keyset indexes.
