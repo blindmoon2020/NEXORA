@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.2 — 2026-12-07
+
+- Merged Stage 1 P0 security foundations: strict data-egress validation, AI Orchestrator egress enforcement, provider-neutral identity and tenant-membership contracts, authenticated approval workflow contracts, and protected-storage interfaces.
+- Added security automation: Bandit, pip-audit, secret scanning, dependency license inventory and CycloneDX SBOM generation.
+- CI evidence on the merged PR head: 219 passed, 2 skipped; optional portfolio optimizer: 6 passed; Security Checks workflow succeeded.
+- Production adapters remain pending: real OIDC/JWKS, durable tenant membership and audit stores, cryptographic approval signer and replay store, KMS, encrypted database/backups, and complete outbound-route inventory.
+- Live trading remains disabled; no production-readiness or profitability claim is made.
+
 ## 0.6.0 — 2026-12-06
 
 - Completed capability-focused branch inventory and file-level review of the four source repositories.
