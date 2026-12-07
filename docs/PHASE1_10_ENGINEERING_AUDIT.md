@@ -37,7 +37,7 @@ A green unit-test workflow alone is insufficient. A code foundation score is not
 - The existing PostgreSQL integration fixture creates a non-login, non-superuser, `NOBYPASSRLS` role.
 - Its fixture grants `SELECT, INSERT, UPDATE, DELETE` across all tables, which is broader than an append-only runtime posture.
 - The existing test suite checks several RLS cases, but there was no single dynamic assertion that every tenant-owned relation has both RLS enabled and forced and is not owned by the runtime role.
-- Phase 11 adds a separate runtime-role acceptance suite with no DELETE grant, explicit non-owner / NOBYPASSRLS assertions and dynamic forced-RLS inventory. This suite is pending CI execution.
+- Phase 11 adds a separate runtime-role acceptance suite with no DELETE grant, explicit non-owner / NOBYPASSRLS assertions and dynamic forced-RLS inventory. The PostgreSQL 16 workflow passed on Phase 11 head `7a44cd6de67adff258586faa22d729a9db16ec85`.
 
 ### P1 — Documentation drift
 - Phase 8 documentation still stated that PR #39 had not been merged, although PR #39 is merged at `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`.
@@ -47,7 +47,7 @@ A green unit-test workflow alone is insufficient. A code foundation score is not
 ### P1 — CI evidence boundaries
 - On the Phase 10 merge commit, NEXORA CI and Security Checks both completed successfully.
 - PostgreSQL Integration and Browser E2E passed on the exact reviewed Phase 10 PR code head before merge. Their push triggers are not configured for main, so they were not rerun by the main push event.
-- The OIDC workflow is being repaired to run on main and on pull requests targeting main.
+- The OIDC workflow now runs on main, Phase 8–11 pushes and pull requests targeting main. It passed on Phase 11 head `7a44cd6de67adff258586faa22d729a9db16ec85`.
 
 ## 4. Cross-cutting acceptance gaps
 
@@ -63,7 +63,7 @@ A green unit-test workflow alone is insufficient. A code foundation score is not
 
 ## 5. Scoring decision
 
-No new blanket 98% score is assigned to Phases 1–10 by this audit. Phase 9 and Phase 10 retain their documented **engineering-foundation estimates** only; external deployment and independent acceptance gates remain open. Phases 1–8 require per-phase evidence reconciliation before a defensible revised score can be published.
+No new blanket 98% score is assigned to Phases 1–10 by this audit. Phase 9 and Phase 10 retain their documented **engineering-foundation estimates** only; external deployment and independent acceptance gates remain open. Phases 1–8 require per-phase evidence reconciliation before a defensible revised score can be published. Phase 11's five exact-head workflows passed; this does not retroactively certify Phases 1–10 at 98%.
 
 The next audit pass must inspect each critical module and migration, map tests to safety requirements, identify untested branches and failure modes, and run the complete CI matrix on the exact resulting commit. Any score must cite the exact commit and test run.
 
