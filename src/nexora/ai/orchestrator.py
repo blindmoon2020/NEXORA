@@ -1,7 +1,8 @@
 """Policy-gated orchestration across independently configured AI providers.
 
 Model output is advisory. This layer has no authority over identity, risk limits,
-portfolio permissions, orders, or execution.
+portfolio permissions, orders, or execution. Every outbound model call is gated
+and durably audited before the adapter can transmit request content.
 """
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from .contracts import DataClassification, ModelAdapter, ModelRequest, ModelResponse
+from nexora.security.data_policy import DataEgressContext
+from nexora.security.egress import EgressGateway
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,13 +67,25 @@ class ModelRegistry:
 
 
 class MultiModelOrchestrator:
-    def __init__(self, registry: ModelRegistry, policy: ModelPolicy):
+    def __init__(self, registry: ModelRegistry, policy: ModelPolicy, egress_gateway: EgressGateway):
+        if not isinstance(egress_gateway, EgressGateway):
+            raise TypeError("a configured EgressGateway is mandatory")
         for provider_id in policy.allowed_provider_ids:
             registry.get(provider_id)
         self.registry = registry
         self.policy = policy
+        self.egress_gateway = egress_gateway
 
-    def review(self, request: ModelRequest, *, provider_ids: Sequence[str] | None = None) -> MultiModelResult:
+    def review(
+        self,
+        request: ModelRequest,
+        *,
+        egress_context: DataEgressContext,
+        actor_id: str,
+        tenant_id: str,
+        now_ts: int,
+        provider_ids: Sequence[str] | None = None,
+    ) -> MultiModelResult:
         selected = tuple(provider_ids) if provider_ids is not None else self.policy.allowed_provider_ids
         if not selected or len(set(selected)) != len(selected):
             raise ValueError("selected provider_ids must be non-empty and unique")
@@ -78,9 +93,22 @@ class MultiModelOrchestrator:
             raise ModelPolicyError("requested model provider is not approved by policy")
         if request.classification > self.policy.maximum_external_classification:
             raise ModelPolicyError("data classification exceeds external model policy")
+        if not isinstance(egress_context, DataEgressContext):
+            raise ModelPolicyError("a validated data-egress context is mandatory")
+
         attempts: list[ModelAttempt] = []
         for provider_id in selected:
             adapter = self.registry.get(provider_id)
+            # Authorization and durable audit happen before the adapter sees the request.
+            self.egress_gateway.authorize_model_request(
+                request_id=request.correlation_id or "unattributed-request",
+                actor_id=actor_id,
+                tenant_id=tenant_id,
+                provider_id=provider_id,
+                model_classification=request.classification,
+                context=egress_context,
+                now_ts=now_ts,
+            )
             try:
                 response = adapter.generate(request)
                 if not isinstance(response, ModelResponse):
