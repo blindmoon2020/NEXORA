@@ -1,0 +1,148 @@
+"""Fail-closed operational controls and auditable recovery evidence contracts.
+
+This layer never claims that a backup is encrypted or immutable by itself: those
+properties must be attested by the configured KMS/backup provider.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Protocol
+
+
+class HaltReason(str, Enum):
+    SECURITY_INCIDENT = "security_incident"
+    RISK_BREACH = "risk_breach"
+    RECONCILIATION_BREAK = "reconciliation_break"
+    DATA_INTEGRITY = "data_integrity"
+    OPERATOR_REQUEST = "operator_request"
+
+
+@dataclass(frozen=True, slots=True)
+class ControlState:
+    tenant_id: str
+    halted: bool
+    reason: str | None
+    generation: int
+
+    def __post_init__(self) -> None:
+        if not self.tenant_id.strip() or self.generation < 0:
+            raise ValueError("invalid control state identity or generation")
+        if self.halted != bool(self.reason and self.reason.strip()):
+            raise ValueError("halted state requires a reason; running state must not have one")
+
+
+class ControlStateStore(Protocol):
+    def read(self, *, tenant_id: str) -> ControlState: ...
+    def compare_and_set(self, *, tenant_id: str, expected_generation: int,
+                        halted: bool, reason: str | None, actor: str) -> ControlState: ...
+
+
+class KillSwitch:
+    """Tenant-scoped emergency halt; storage errors deny permission to proceed."""
+
+    def __init__(self, store: ControlStateStore):
+        if store is None:
+            raise TypeError("durable control-state store is mandatory")
+        self.store = store
+
+    def is_halted(self, *, tenant_id: str) -> bool:
+        # Deliberately do not catch store failures: callers must fail closed.
+        return self.store.read(tenant_id=tenant_id).halted
+
+    def halt(self, *, tenant_id: str, reason: HaltReason, actor: str) -> ControlState:
+        if not isinstance(reason, HaltReason) or not actor.strip():
+            raise ValueError("typed halt reason and authenticated actor are required")
+        current = self.store.read(tenant_id=tenant_id)
+        if current.halted:
+            return current
+        return self.store.compare_and_set(
+            tenant_id=tenant_id, expected_generation=current.generation,
+            halted=True, reason=reason.value, actor=actor,
+        )
+
+    def resume(self, *, tenant_id: str, actor: str, independent_clearance: str) -> ControlState:
+        if not actor.strip() or not independent_clearance.strip():
+            raise ValueError("actor and independent clearance evidence are required")
+        current = self.store.read(tenant_id=tenant_id)
+        if not current.halted:
+            return current
+        return self.store.compare_and_set(
+            tenant_id=tenant_id, expected_generation=current.generation,
+            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationBreak:
+    tenant_id: str
+    source_system: str
+    entity_type: str
+    entity_key: str
+    expected_hash: str
+    observed_hash: str
+    severity: str
+
+    def __post_init__(self) -> None:
+        import re
+        for name in ("tenant_id", "source_system", "entity_type", "entity_key"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name} is required")
+        for name in ("expected_hash", "observed_hash"):
+            if not re.fullmatch(r"[0-9a-f]{64}", getattr(self, name)):
+                raise ValueError(f"{name} must be a SHA-256 digest")
+        if self.severity not in {"low", "medium", "high", "critical"}:
+            raise ValueError("invalid reconciliation severity")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryEvidence:
+    tenant_id: str
+    operation: str
+    provider: str
+    immutable_reference: str
+    manifest_sha256: str
+    encryption_key_id: str
+    source_watermark: datetime
+    completed_at: datetime
+    duration_seconds: float
+    integrity_verified: bool
+    tenant_scope_verified: bool
+
+    def __post_init__(self) -> None:
+        import math, re
+        for name in ("tenant_id", "provider", "immutable_reference", "encryption_key_id"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name} is required")
+        if self.operation not in {"backup", "restore", "restore_drill"}:
+            raise ValueError("invalid recovery operation")
+        if not re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256):
+            raise ValueError("manifest_sha256 must be a SHA-256 digest")
+        if self.source_watermark.tzinfo is None or self.completed_at.tzinfo is None:
+            raise ValueError("recovery timestamps must be timezone-aware")
+        if not math.isfinite(self.duration_seconds) or self.duration_seconds < 0:
+            raise ValueError("duration_seconds must be finite and non-negative")
+        if not self.integrity_verified or not self.tenant_scope_verified:
+            raise ValueError("recovery evidence cannot be accepted without integrity and tenant checks")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryObjective:
+    rpo_seconds: int
+    rto_seconds: int
+
+    def __post_init__(self) -> None:
+        for name in ("rpo_seconds", "rto_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+
+
+def assess_recovery(evidence: RecoveryEvidence, objectives: RecoveryObjective) -> tuple[bool, float, float]:
+    """Return (meets_objectives, measured_RPO_seconds, measured_RTO_seconds)."""
+    if not isinstance(evidence, RecoveryEvidence) or not isinstance(objectives, RecoveryObjective):
+        raise TypeError("validated recovery evidence and objectives are required")
+    rpo = max(0.0, (evidence.completed_at - evidence.source_watermark).total_seconds())
+    rto = evidence.duration_seconds if evidence.operation in {"restore", "restore_drill"} else 0.0
+    return rpo <= objectives.rpo_seconds and rto <= objectives.rto_seconds, rpo, rto
