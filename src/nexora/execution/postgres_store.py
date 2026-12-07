@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -19,10 +20,26 @@ class IdempotencyConflict(ValueError):
 class PostgresPaperOrderStore:
     """Consume approval and create a paper order in one tenant-scoped transaction."""
 
-    def __init__(self, database: PostgresTenantDatabase):
+    def __init__(
+        self,
+        database: PostgresTenantDatabase,
+        *,
+        maximum_mfa_age_seconds: int = 300,
+        clock_skew_seconds: int = 30,
+    ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
+        for name, value in (
+            ("maximum_mfa_age_seconds", maximum_mfa_age_seconds),
+            ("clock_skew_seconds", clock_skew_seconds),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if maximum_mfa_age_seconds == 0:
+            raise ValueError("maximum_mfa_age_seconds must be positive")
         self._database = database
+        self._maximum_mfa_age_seconds = maximum_mfa_age_seconds
+        self._clock_skew_seconds = clock_skew_seconds
 
     def create_approved_order(
         self,
@@ -87,6 +104,14 @@ class PostgresPaperOrderStore:
                 raise ApprovalRejected("approval action scope does not authorize paper order creation")
             if authentication_strength not in ("mfa", "hardware_key", "qualified_signature") or mfa_verified_at is None:
                 raise ApprovalRejected("approval lacks acceptable strong-authentication evidence")
+            if not isinstance(mfa_verified_at, datetime) or mfa_verified_at.tzinfo is None:
+                raise ApprovalRejected("approval MFA evidence must be timezone-aware")
+            trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+            mfa_age_seconds = (trusted_now - mfa_verified_at.astimezone(timezone.utc)).total_seconds()
+            if mfa_age_seconds < -self._clock_skew_seconds:
+                raise ApprovalRejected("approval MFA evidence is from the future")
+            if mfa_age_seconds > self._maximum_mfa_age_seconds:
+                raise ApprovalRejected("approval MFA evidence is stale")
 
             existing = connection.execute(
                 """SELECT order_id, approval_id, portfolio_id, instrument_id,
