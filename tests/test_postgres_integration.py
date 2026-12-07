@@ -907,8 +907,8 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
     connection.execute(
         """INSERT INTO nexora.research_experiment_registrations
            (tenant_id,experiment_id,registration_hash,snapshot_id,code_commit_sha,
-            configuration_sha256,cost_assumptions)
-           VALUES (%s,%s,%s,%s,%s,%s,'{"spread_bps":1}'::jsonb)""",
+            configuration_sha256,cost_assumptions,registered_by)
+           VALUES (%s,%s,%s,%s,%s,%s,'{"spread_bps":1}'::jsonb,'author-a')""",
         (tenant_a, experiment_id, "b" * 64, snapshot_id, "c" * 40, "d" * 64),
     )
     connection.execute("SAVEPOINT invalid_replication")
