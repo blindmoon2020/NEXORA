@@ -62,14 +62,23 @@ class ModelEvaluationPolicy:
     def __post_init__(self) -> None:
         if isinstance(self.minimum_cases, bool) or not isinstance(self.minimum_cases, int) or self.minimum_cases < 1:
             raise ValueError("minimum_cases must be a positive integer")
-        if not 0 <= self.minimum_pass_rate <= 1:
-            raise ValueError("minimum_pass_rate must be between zero and one")
+        if (isinstance(self.minimum_pass_rate, bool)
+                or not isinstance(self.minimum_pass_rate, (int, float))
+                or not math.isfinite(float(self.minimum_pass_rate))
+                or not 0 <= self.minimum_pass_rate <= 1):
+            raise ValueError("minimum_pass_rate must be finite and between zero and one")
         if isinstance(self.maximum_p95_latency_ms, bool) or not isinstance(self.maximum_p95_latency_ms, int) or self.maximum_p95_latency_ms < 0:
             raise ValueError("maximum_p95_latency_ms must be a non-negative integer")
-        if not math.isfinite(float(self.maximum_average_cost_usd)) or self.maximum_average_cost_usd < 0:
+        if (isinstance(self.maximum_average_cost_usd, bool)
+                or not isinstance(self.maximum_average_cost_usd, (int, float))
+                or not math.isfinite(float(self.maximum_average_cost_usd))
+                or self.maximum_average_cost_usd < 0):
             raise ValueError("maximum_average_cost_usd must be finite and non-negative")
-        if not 0 <= self.maximum_shared_evidence_ratio <= 1:
-            raise ValueError("maximum_shared_evidence_ratio must be between zero and one")
+        if (isinstance(self.maximum_shared_evidence_ratio, bool)
+                or not isinstance(self.maximum_shared_evidence_ratio, (int, float))
+                or not math.isfinite(float(self.maximum_shared_evidence_ratio))
+                or not 0 <= self.maximum_shared_evidence_ratio <= 1):
+            raise ValueError("maximum_shared_evidence_ratio must be finite and between zero and one")
         if not isinstance(self.required_categories, frozenset) or any(
             not isinstance(item, str) or not item.strip() for item in self.required_categories
         ):
