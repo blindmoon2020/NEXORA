@@ -1173,3 +1173,95 @@ def test_phase12_postgres_accounting_audit_is_append_only_and_detects_tampering(
         "SELECT nexora.verify_paper_accounting_audit(%s)", (portfolio_id,)
     ).fetchone()[0] is False
     connection.execute("ROLLBACK")
+
+
+def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    import threading
+    from psycopg_pool import ConnectionPool
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id, order_id, fill_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"p12-concurrent-{tenant_id}", "Phase12 Concurrent Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Concurrent paper portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"P12C_{instrument_id.hex[:8].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','risk-officer',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (tenant_id, approval_id, "f" * 64, "a" * 64,
+         now - timedelta(seconds=5), now + timedelta(hours=1)),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+            idempotency_key,decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,'pending')""",
+        (tenant_id, order_id, portfolio_id, instrument_id, approval_id,
+         f"p12-concurrent-order-{order_id}", "a" * 64),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_accounting_accounts
+           (tenant_id,portfolio_id,base_currency,cash_base)
+           VALUES (%s,%s,'USD',1000)""",
+        (tenant_id, portfolio_id),
+    )
+
+    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
+    pool = ConnectionPool(conninfo=dsn, min_size=2, max_size=2, open=True)
+    barrier = threading.Barrier(2)
+    args = (
+        fill_id, order_id, Decimal("100"), Decimal("1"), Decimal("1"),
+        "EUR", now + timedelta(seconds=1), Decimal("1"),
+        Decimal("1.2"), Decimal("1.2"),
+    )
+
+    def submit_duplicate():
+        barrier.wait(timeout=10)
+        with pool.connection() as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL ROLE nexora_runtime_test")
+                conn.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+                )
+                return conn.execute(
+                    """SELECT nexora.record_paper_fill_and_accounting(
+                         %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    args,
+                ).fetchone()[0]
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: submit_duplicate(), range(2)))
+    finally:
+        pool.close()
+
+    assert results == [fill_id, fill_id]
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, order_id),
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_accounting_fills WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT cash_base FROM nexora.paper_accounting_accounts WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == Decimal("878.8000000000")
