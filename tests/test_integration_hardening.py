@@ -2,6 +2,7 @@ import pytest
 from nexora.data import Candle, DataGateway, SQLiteCandleStore
 from nexora.risk import RiskState, SQLiteRiskStateStore
 from nexora.execution import Fill, Order, SQLitePaperLedger
+from nexora.execution.accounting import AccountingFill
 
 
 class FakeProvider:
@@ -56,27 +57,35 @@ def test_paper_ledger_persists_and_replays_idempotent_fill(tmp_path):
     order = Order("o-1", "EURUSD", "buy", 5, 100)
     ledger.create_order(order)
     fill = Fill("f-1", "o-1", "EURUSD", "buy", 2, 1.1, 101)
-    assert ledger.apply_fill(fill).filled_quantity == 2
-    assert ledger.apply_fill(fill).filled_quantity == 2
+    accounting = AccountingFill("f-1", "EURUSD", "buy", 2, 1.1, 0, "USD", 1, 1, 101)
+    assert ledger.apply_fill_and_accounting(fill, accounting)[0].filled_quantity == 2
+    assert ledger.apply_fill_and_accounting(fill, accounting)[0].filled_quantity == 2
     restarted = SQLitePaperLedger(path)
     assert restarted.get_order("o-1").filled_quantity == 2
     assert restarted.fill_count("o-1") == 1
+    assert restarted.verify_audit_chain()
 
 
 def test_paper_ledger_rejects_overfill_atomically(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "paper.db")
     ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
+    fill = Fill("f-1", "o-1", "EURUSD", "buy", 6, 1.1, 101)
+    accounting = AccountingFill("f-1", "EURUSD", "buy", 6, 1.1, 0, "USD", 1, 1, 101)
     with pytest.raises(ValueError, match="overfill"):
-        ledger.apply_fill(Fill("f-1", "o-1", "EURUSD", "buy", 6, 1.1, 101))
+        ledger.apply_fill_and_accounting(fill, accounting)
     assert ledger.get_order("o-1").filled_quantity == 0
     assert ledger.fill_count("o-1") == 0
 
 def test_paper_ledger_rejects_conflicting_duplicate_fill(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "paper.db")
     ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
-    ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 2, 1.1, 101))
+    first = Fill("same-id", "o-1", "EURUSD", "buy", 2, 1.1, 101)
+    first_accounting = AccountingFill("same-id", "EURUSD", "buy", 2, 1.1, 0, "USD", 1, 1, 101)
+    ledger.apply_fill_and_accounting(first, first_accounting)
+    conflicting = Fill("same-id", "o-1", "EURUSD", "buy", 3, 1.1, 101)
+    conflicting_accounting = AccountingFill("same-id", "EURUSD", "buy", 3, 1.1, 0, "USD", 1, 1, 101)
     with pytest.raises(ValueError, match="conflicting duplicate"):
-        ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 3, 1.1, 101))
+        ledger.apply_fill_and_accounting(conflicting, conflicting_accounting)
     assert ledger.get_order("o-1").filled_quantity == 2
 
 
