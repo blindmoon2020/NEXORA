@@ -82,12 +82,67 @@ CREATE TABLE IF NOT EXISTS nexora.research_experiment_evaluations (
     embargo_seconds bigint NOT NULL DEFAULT 0 CHECK (embargo_seconds >= 0),
     metrics jsonb NOT NULL,
     result_sha256 char(64) NOT NULL,
+    reviewer_subject text,
+    independently_reproduced boolean NOT NULL DEFAULT false,
     evaluated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, evaluation_id),
     FOREIGN KEY (tenant_id, experiment_id)
         REFERENCES nexora.research_experiment_registrations(tenant_id, experiment_id),
     CHECK (test_start_ts >= train_end_ts + embargo_seconds),
-    CHECK (result_sha256 ~ '^[0-9a-f]{64}$')
+    CHECK (result_sha256 ~ '^[0-9a-f]{64}
+);
+CREATE INDEX IF NOT EXISTS ix_research_evaluations_experiment
+    ON nexora.research_experiment_evaluations(tenant_id, experiment_id, evaluated_at DESC);
+
+CREATE OR REPLACE FUNCTION nexora.reject_immutable_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'immutable research evidence cannot be updated or deleted';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS dataset_snapshots_immutable ON nexora.dataset_snapshots;
+CREATE TRIGGER dataset_snapshots_immutable
+    BEFORE UPDATE OR DELETE ON nexora.dataset_snapshots
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
+DROP TRIGGER IF EXISTS experiment_registrations_immutable ON nexora.research_experiment_registrations;
+CREATE TRIGGER experiment_registrations_immutable
+    BEFORE UPDATE OR DELETE ON nexora.research_experiment_registrations
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
+DROP TRIGGER IF EXISTS experiment_evaluations_immutable ON nexora.research_experiment_evaluations;
+CREATE TRIGGER experiment_evaluations_immutable
+    BEFORE UPDATE OR DELETE ON nexora.research_experiment_evaluations
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
+DROP TRIGGER IF EXISTS corporate_action_revisions_immutable ON nexora.corporate_action_revisions;
+CREATE TRIGGER corporate_action_revisions_immutable
+    BEFORE UPDATE OR DELETE ON nexora.corporate_action_revisions
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
+
+DO $$
+DECLARE
+    table_name text;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY[
+        'dataset_snapshots', 'point_in_time_universe',
+        'corporate_action_revisions', 'research_experiment_registrations',
+        'research_experiment_evaluations'
+    ] LOOP
+        EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', table_name);
+        EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', table_name);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON nexora.%I',
+                       table_name || '_tenant_isolation', table_name);
+        EXECUTE format(
+            'CREATE POLICY %I ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
+            table_name || '_tenant_isolation', table_name
+        );
+    END LOOP;
+END $$;
+
+-- Runtime grants are provisioned separately to a dedicated non-owner NOBYPASSRLS role.
+),
+    CHECK (evaluation_kind <> 'replication' OR
+           (reviewer_subject IS NOT NULL AND length(trim(reviewer_subject)) > 0
+            AND independently_reproduced = true))
 );
 CREATE INDEX IF NOT EXISTS ix_research_evaluations_experiment
     ON nexora.research_experiment_evaluations(tenant_id, experiment_id, evaluated_at DESC);
