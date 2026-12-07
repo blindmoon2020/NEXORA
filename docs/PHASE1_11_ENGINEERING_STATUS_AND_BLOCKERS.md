@@ -57,7 +57,7 @@ Acceptance requires failure injection, duplicate replay, restart recovery and co
 
 ## Phase 12 status
 
-Phase 12 is open on branch `phase12/atomic-paper-accounting`. It targets the P0 accounting integration gap. Its score remains **unassigned until exact-head validation completes**.
+Phase 12 is open as PR #43 on branch `phase12/atomic-paper-accounting`. Its scoped SQLite atomic-accounting foundation is assessed at **98%** after all five exact-head workflows passed (485 unit tests passed, 29 skipped; 25 PostgreSQL integration tests passed; Browser E2E and OIDC/JWKS passed; optional optimizer 6 passed). Independent code review and the documented legacy-fill reconciliation policy remain open. This is not PostgreSQL production parity.
 
 ## Safety status
 
