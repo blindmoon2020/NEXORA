@@ -1,0 +1,31 @@
+# NEXORA — Data Entitlement and Licensing Controls v0.9.0
+
+## Objective
+NEXORA must not treat a technically accessible market-data feed as automatically licensed for storage, analysis, display, redistribution or external AI processing. Access rights are tenant-, provider-, instrument-, purpose-, territory- and time-scoped.
+
+## Implemented foundation
+- `db/postgresql/0001_core.sql` defines tenant-scoped `data_entitlements` with provider, instrument scope, permitted purposes, storage/display/redistribution/external-AI flags, territory, validity window, retention limit, agreement hash and status.
+- The entitlement table is protected by forced tenant Row-Level Security.
+- `src/nexora/data/entitlements.py` defines strict entitlement value objects, fail-closed authorization and `EntitlementAwareDataGateway`.
+- Provider fetch is not invoked when no matching entitlement exists or tenant/provider/instrument/purpose/time/storage rights do not match.
+- External-AI use requires an explicit external-AI entitlement in addition to the independent Data Egress Gateway authorization.
+
+## Purpose model
+- `research`: internal quantitative or qualitative research.
+- `portfolio_analysis`: analysis for an authorized tenant portfolio.
+- `display`: showing licensed observations or derived information to permitted users.
+- `redistribution`: onward transfer to another party; default denied.
+- `external_ai`: sending permitted data to an external AI provider; requires a separate explicit right and Egress Gateway approval.
+
+## Fail-closed rules
+1. No matching entitlement means deny.
+2. Suspended, expired or revoked entitlement means deny.
+3. Wrong tenant, provider or instrument means deny.
+4. Purpose absent from the licence means deny.
+5. Storage without storage permission means deny.
+6. Display, redistribution and external-AI use each require their own explicit permission.
+7. Retention beyond the authorized window means deny storage.
+8. The agreement is referenced by a SHA-256 hash; the actual contract remains in controlled legal storage, not in this source repository.
+
+## Integration status and remaining work
+The Python policy is an enforceable service boundary when callers use `EntitlementAwareDataGateway`; existing raw `DataGateway` remains a low-level adapter for controlled tests and ingestion internals. Production services must use the entitlement-aware wrapper. A production PostgreSQL-backed resolver, contract-document workflow, vendor licence evidence, automated expiry/renewal alerts and jurisdiction-specific redistribution review remain open. No vendor licence is assumed to exist merely because an adapter is configured.
