@@ -41,7 +41,7 @@ def test_every_tenant_owned_table_is_in_forced_rls_policy_list():
     sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
     policy_block = sql.split("foreach table_name in array array[", 1)[1].split("]", 1)[0]
     for table in (
-        "tenant_memberships", "market_observations", "market_observations_default", "portfolios",
+        "tenant_memberships", "market_observations", "market_observations_default", "data_entitlements", "portfolios",
         "portfolio_positions", "audit_events", "research_runs",
         "model_decisions", "risk_snapshots", "human_approvals",
         "paper_orders", "paper_fills",
@@ -62,3 +62,13 @@ def test_approval_and_paper_order_state_are_database_guarded():
     assert "guard_paper_order_transition" in sql
     assert "paper order decision fields are immutable" in sql
     assert "invalid paper order status transition" in sql
+
+
+def test_data_entitlements_are_tenant_scoped_and_explicit():
+    sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
+    assert "create table if not exists nexora.data_entitlements" in sql
+    assert "agreement_hash char(64) not null" in sql
+    assert "cardinality(instrument_scope) > 0" in sql
+    assert "cardinality(purpose_scope) > 0" in sql
+    assert "allow_external_ai" in sql
+    assert "allow_redistribution" in sql
