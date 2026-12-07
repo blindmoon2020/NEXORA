@@ -1,4 +1,4 @@
-"""Atomic SQLite persistence for paper accounting snapshots and fill events."""
+"""Standalone accounting-only SQLite utility; not the paper order execution ledger."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,10 @@ from .accounting import AccountingFill, AccountingState, Position, apply_account
 
 
 class SQLiteAccountingLedger:
-    """Persist fill, accounting state and audit event in one SQLite transaction."""
+    """Persist accounting-only events. Do not use this class to record order execution fills.
+
+The authoritative order-linked paper execution path is SQLitePaperLedger.apply_fill_and_accounting.
+"""
 
     def __init__(self, path: str | Path, *, initial_cash_base: float):
         self.path = str(path)
