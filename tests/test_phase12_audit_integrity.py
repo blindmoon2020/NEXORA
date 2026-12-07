@@ -200,3 +200,78 @@ def test_backup_refuses_invalid_audit_chain(tmp_path):
     with pytest.raises(RuntimeError, match="invalid audit evidence"):
         ledger.backup_to(tmp_path / "must-not-exist.db")
     assert not (tmp_path / "must-not-exist.db").exists()
+
+def make_pre_chain_audit_database(path, *, corrupt_hash=False):
+    import hashlib
+    from nexora.execution.accounting import AccountingState, Position
+
+    fill = AccountingFill("old-fill", "EURUSD", "buy", 1, 100, 1, "USD", 1, 1, 11)
+    state = AccountingState(
+        cash_base=899, realized_pnl_base=0, fees_paid_base=1,
+        positions=(Position("EURUSD", 1, 100),),
+        applied_fills=(fill,), last_timestamp=11,
+    )
+    state_payload = SQLitePaperLedger._encode_accounting_state(state)
+    fill_payload = json.dumps({
+        "fill_id": fill.fill_id, "symbol": fill.symbol, "side": fill.side,
+        "quantity": fill.quantity, "price": fill.price, "fee": fill.fee,
+        "currency": fill.currency, "contract_multiplier": fill.contract_multiplier,
+        "fx_to_base": fill.fx_to_base, "timestamp": fill.timestamp,
+    }, sort_keys=True, allow_nan=False)
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE paper_accounting_state(singleton INTEGER PRIMARY KEY,payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE paper_accounting_fills(fill_id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
+    db.execute("""CREATE TABLE paper_accounting_audit(
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
+        event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
+    db.execute("INSERT INTO paper_accounting_state VALUES(1,?)", (state_payload,))
+    db.execute("INSERT INTO paper_accounting_fills VALUES(?,?)", (fill.fill_id, fill_payload))
+    digest = hashlib.sha256(fill_payload.encode("utf-8")).hexdigest()
+    if corrupt_hash:
+        digest = "0" * 64
+    db.execute(
+        "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload) VALUES(?,?,?)",
+        (fill.fill_id, digest, fill_payload),
+    )
+    db.commit()
+    db.close()
+
+
+def test_legacy_audit_hashes_require_explicit_reviewed_migration(tmp_path):
+    path = tmp_path / "pre-chain.db"
+    make_pre_chain_audit_database(path)
+    ledger = SQLitePaperLedger(path, initial_cash_base=0)
+    assert ledger.verify_audit_chain() is False
+    assert ledger.accounting_audit_count() == 1
+
+    new_head = ledger.migrate_legacy_audit_chain(
+        reviewed_by="independent-reviewer",
+        reason="verified retained legacy payload hash and matching accounting fill",
+    )
+    assert len(new_head) == 64
+    assert ledger.verify_audit_chain() is True
+    with ledger._connect() as db:
+        migration = db.execute(
+            "SELECT reviewed_by,reason,legacy_event_count,new_head_hash "
+            "FROM paper_accounting_audit_migrations"
+        ).fetchone()
+    assert migration == (
+        "independent-reviewer",
+        "verified retained legacy payload hash and matching accounting fill",
+        1,
+        new_head,
+    )
+    assert SQLitePaperLedger(path, initial_cash_base=0).verify_audit_chain() is True
+
+
+def test_legacy_audit_migration_rejects_tampered_unverifiable_hash(tmp_path):
+    path = tmp_path / "tampered-pre-chain.db"
+    make_pre_chain_audit_database(path, corrupt_hash=True)
+    ledger = SQLitePaperLedger(path, initial_cash_base=0)
+    with pytest.raises(ValueError, match="legacy audit payload hash mismatch"):
+        ledger.migrate_legacy_audit_chain(
+            reviewed_by="reviewer", reason="attempted migration"
+        )
+    assert ledger.verify_audit_chain() is False
+    with ledger._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM paper_accounting_audit_migrations").fetchone()[0] == 0
