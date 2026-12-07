@@ -12,7 +12,7 @@ PostgreSQL is the target transactional database for multi-tenant production work
 - Mature replication, point-in-time recovery, monitoring and managed or self-hosted deployment options.
 
 ## Initial relational model
-Migration `db/postgresql/0001_core.sql` defines tenants, memberships, canonical instruments, partitioned market observations, portfolios, positions and append-only audit events. Tenant-owned tables enforce RLS using a transaction-local `nexora.tenant_id` set only by trusted server-side authentication code. Missing tenant context returns no tenant rows / rejects writes. Never trust a client-supplied tenant id.
+Migration `db/postgresql/0001_core.sql` defines tenants, memberships, canonical instruments, partitioned market observations, portfolios, positions and append-only audit events. Migration `db/postgresql/0002_data_entitlements.sql` adds tenant-scoped data licensing rights and forced RLS. Tenant-owned tables enforce RLS using a transaction-local `nexora.tenant_id` set only by trusted server-side authentication code. Missing tenant context returns no tenant rows / rejects writes. Never trust a client-supplied tenant id.
 
 ## Performance and scale rules
 1. Use connection pooling (PgBouncer or managed equivalent) with bounded pool sizes and transaction pooling compatibility tested before deployment.
