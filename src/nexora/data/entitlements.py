@@ -94,7 +94,7 @@ class DataEntitlementError(PermissionError):
 class DataEntitlementResolver(Protocol):
     def resolve(
         self, *, bearer_token: str, tenant_id: str, provider_id: str,
-        instrument: str, purpose: DataUsePurpose, now_ts: int
+        instrument: str, purpose: DataUsePurpose, will_store: bool, now_ts: int
     ) -> DataEntitlement | None:
         """Resolve an entitlement from trusted tenant-scoped storage."""
 
@@ -176,6 +176,7 @@ class EntitlementAwareDataGateway:
             provider_id=self.gateway.source,
             instrument=instrument,
             purpose=purpose,
+            will_store=will_store,
             now_ts=now_ts,
         )
         if entitlement is None:
@@ -217,6 +218,13 @@ class PostgresDataEntitlementResolver:
     ) -> DataEntitlement | None:
         if not isinstance(purpose, DataUsePurpose):
             raise TypeError("purpose must be DataUsePurpose")
+        if type(will_store) is not bool:
+            raise TypeError("will_store must be a strict boolean")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        for name, value in (("provider_id", provider_id), ("instrument", instrument)):
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ValueError(f"{name} must be a non-empty normalized string")
         with self.database.tenant_transaction(
             bearer_token=bearer_token,
             requested_tenant_id=tenant_id,
@@ -227,9 +235,9 @@ class PostgresDataEntitlementResolver:
             row = connection.execute(
                 """SELECT provider_id, instrument_scope, purpose_scope,
                           allow_storage, allow_display, allow_redistribution,
-                          allow_external_ai, EXTRACT(EPOCH FROM valid_from)::bigint,
-                          EXTRACT(EPOCH FROM valid_until)::bigint,
-                          EXTRACT(EPOCH FROM retention_until)::bigint,
+                          allow_external_ai, floor(EXTRACT(EPOCH FROM valid_from))::bigint,
+                          floor(EXTRACT(EPOCH FROM valid_until))::bigint,
+                          floor(EXTRACT(EPOCH FROM retention_until))::bigint,
                           agreement_hash, status
                    FROM nexora.data_entitlements
                    WHERE tenant_id=%s AND provider_id=%s
@@ -238,11 +246,17 @@ class PostgresDataEntitlementResolver:
                      AND status='active'
                      AND valid_from <= to_timestamp(%s)
                      AND valid_until > to_timestamp(%s)
+                     AND (NOT %s OR allow_storage)
+                     AND (purpose <> 'display' OR allow_display)
+                     AND (purpose <> 'redistribution' OR allow_redistribution)
+                     AND (purpose <> 'external_ai' OR allow_external_ai)
+                     AND (NOT %s OR retention_until IS NULL OR retention_until > to_timestamp(%s))
                    ORDER BY valid_until DESC
                    LIMIT 1""",
                 (
                     principal.tenant_id, provider_id, instrument, purpose.value,
-                    now_ts, now_ts,
+                    now_ts, now_ts, will_store, purpose.value,
+                    will_store, now_ts,
                 ),
             ).fetchone()
             if row is None:
