@@ -2,7 +2,7 @@ name: NEXORA PostgreSQL Integration
 
 on:
   push:
-    branches: ["phase3b/**"]
+    branches: ["phase3b/**", "phase4/**", "phase5/**"]
 
 permissions:
   contents: read

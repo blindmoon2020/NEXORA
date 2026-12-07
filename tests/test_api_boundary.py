@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
 
 from nexora.api import NexoraAPI
 from nexora.security.identity import (
@@ -29,16 +35,22 @@ class Memberships:
         )
 
 
-def api():
+def api(market_store=None, portfolio_store=None):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    return NexoraAPI(boundary, clock=lambda: 1000)
+    return NexoraAPI(
+        boundary, clock=lambda: 1000,
+        market_observation_store=market_store,
+        portfolio_store=portfolio_store,
+    )
 
 
-def request(app, path, *, method="GET", token=None, tenant=None):
+def request(app, path, *, method="GET", token=None, tenant=None, query=None):
     environ = {"REQUEST_METHOD": method, "PATH_INFO": path}
+    if query is not None:
+        environ["QUERY_STRING"] = query
     if token is not None:
         environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
     if tenant is not None:
@@ -86,3 +98,176 @@ def test_session_rejects_invalid_token_and_does_not_disclose_auth_details():
 def test_sensitive_routes_are_not_exposed_and_methods_are_restricted():
     assert request(api(), "/v1/portfolio")["status"] == "404 Not Found"
     assert request(api(), "/v1/session", method="POST", token="valid-token", tenant="tenant-a")["status"] == "405 Method Not Allowed"
+
+
+class FakeMarketStore:
+    def __init__(self, *, error=None):
+        self.error = error
+        self.calls = []
+
+    def list_page(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        observation = SimpleNamespace(
+            observed_at=now,
+            observation_id=uuid4(),
+            instrument_id=kwargs["instrument_id"],
+            interval_code=kwargs["interval_code"],
+            source_id="licensed-provider",
+            fetched_at=now,
+            open=Decimal("1.1000000000"),
+            high=Decimal("1.2000000000"),
+            low=Decimal("1.0000000000"),
+            close=Decimal("1.1500000000"),
+            volume=Decimal("100.0000000000"),
+            quality_status="accepted",
+        )
+        return SimpleNamespace(
+            observations=(observation,),
+            next_cursor=None,
+            has_more=False,
+        )
+
+
+def market_query():
+    return (
+        "instrument_id=12345678-1234-5678-1234-567812345678"
+        "&interval_code=1h&start_at=2026-12-01T00%3A00%3A00Z"
+        "&end_at=2026-12-08T00%3A00%3A00Z&page_size=100"
+    )
+
+
+def test_market_data_endpoint_returns_decimal_strings_and_display_purpose():
+    store = FakeMarketStore()
+    result = request(
+        api(store), "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a", query=market_query(),
+    )
+    assert result["status"] == "200 OK"
+    row = result["body"]["observations"][0]
+    assert row["close"] == "1.1500000000"
+    assert row["volume"] == "100.0000000000"
+    assert result["body"]["purpose"] == "display"
+    assert result["body"]["has_more"] is False
+    assert result["headers"]["Cache-Control"] == "no-store"
+    assert store.calls[0]["tenant_id"] == "tenant-a"
+    assert store.calls[0]["bearer_token"] == "valid-token"
+    assert store.calls[0]["purpose"].value == "display"
+    assert store.calls[0]["page_size"] == 100
+
+
+def test_market_data_endpoint_requires_authentication_and_configured_store():
+    assert request(
+        api(FakeMarketStore()), "/v1/market-data/observations",
+        tenant="tenant-a", query=market_query(),
+    )["status"] == "401 Unauthorized"
+    assert request(
+        api(), "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a", query=market_query(),
+    )["status"] == "404 Not Found"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "instrument_id=bad&interval_code=1h&start_at=2026-12-01T00:00:00Z&end_at=2026-12-08T00:00:00Z",
+        "instrument_id=12345678-1234-5678-1234-567812345678&interval_code=1h&start_at=2026-12-01T00:00:00&end_at=2026-12-08T00:00:00Z",
+        market_query() + "&page_size=10",
+        market_query() + "&unknown=value",
+        market_query() + "&cursor_observed_at=2026-12-03T00:00:00Z",
+        market_query() + "&" + "&".join(f"extra{i}=1" for i in range(20)),
+    ],
+)
+def test_market_data_endpoint_rejects_malformed_or_ambiguous_queries(query):
+    result = request(
+        api(FakeMarketStore()), "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a", query=query,
+    )
+    assert result["status"] == "400 Bad Request"
+    assert result["body"] == {"error": "invalid_request"}
+
+
+def test_market_data_endpoint_maps_authorization_and_backend_errors_safely():
+    denied = request(
+        api(FakeMarketStore(error=PermissionError("private detail"))),
+        "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a", query=market_query(),
+    )
+    assert denied["status"] == "403 Forbidden"
+    assert denied["body"] == {"error": "access_denied"}
+
+    unavailable = request(
+        api(FakeMarketStore(error=RuntimeError("database secret"))),
+        "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a", query=market_query(),
+    )
+    assert unavailable["status"] == "503 Service Unavailable"
+    assert unavailable["body"] == {"error": "market_data_unavailable"}
+
+
+class FakePortfolioStore:
+    def __init__(self, *, error=None):
+        self.error = error
+        self.calls = []
+
+    def list_page(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        portfolio = SimpleNamespace(
+            portfolio_id=uuid4(),
+            name="Institutional EUR Portfolio",
+            base_currency="EUR",
+            version=3,
+            created_at=now - timedelta(days=30),
+            updated_at=now,
+        )
+        return SimpleNamespace(
+            portfolios=(portfolio,),
+            next_cursor=None,
+            has_more=False,
+        )
+
+
+def test_portfolio_endpoint_returns_tenant_scoped_read_only_page():
+    store = FakePortfolioStore()
+    result = request(
+        api(portfolio_store=store), "/v1/portfolios",
+        token="valid-token", tenant="tenant-a", query="page_size=25",
+    )
+    assert result["status"] == "200 OK"
+    portfolio = result["body"]["portfolios"][0]
+    assert portfolio["name"] == "Institutional EUR Portfolio"
+    assert portfolio["base_currency"] == "EUR"
+    assert portfolio["version"] == 3
+    assert result["body"]["has_more"] is False
+    assert store.calls[0]["tenant_id"] == "tenant-a"
+    assert store.calls[0]["bearer_token"] == "valid-token"
+    assert store.calls[0]["page_size"] == 25
+    assert result["headers"]["Cache-Control"] == "no-store"
+
+
+def test_portfolio_endpoint_rejects_bad_cursor_and_handles_permissions():
+    malformed = request(
+        api(portfolio_store=FakePortfolioStore()), "/v1/portfolios",
+        token="valid-token", tenant="tenant-a",
+        query="cursor_updated_at=2026-12-01T00%3A00%3A00Z",
+    )
+    assert malformed["status"] == "400 Bad Request"
+
+    denied = request(
+        api(portfolio_store=FakePortfolioStore(error=PermissionError("private"))),
+        "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert denied["status"] == "403 Forbidden"
+    assert denied["body"] == {"error": "access_denied"}
+
+
+def test_portfolio_endpoint_is_absent_without_store_configuration():
+    result = request(
+        api(), "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert result["status"] == "404 Not Found"

@@ -92,6 +92,11 @@ def test_postgres_tenant_transaction_sets_verified_rls_context_first():
         assert connection.events[1] == (
             "SELECT set_config('nexora.tenant_id', %s, true)", ("tenant-1",)
         )
+        assert connection.events[2:] == [
+            ("SELECT set_config('statement_timeout', %s, true)", ("15000ms",)),
+            ("SELECT set_config('lock_timeout', %s, true)", ("3000ms",)),
+            ("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", ("10000ms",)),
+        ]
 
     assert pool.connection_obj.events[-1] == ("commit", None)
     assert not pool.connection_obj.in_transaction
@@ -115,3 +120,19 @@ def test_postgres_pool_close_is_forwarded():
     database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
     database.close()
     assert pool.closed
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"statement_timeout_ms": 0},
+        {"lock_timeout_ms": -1},
+        {"idle_transaction_timeout_ms": True},
+        {"statement_timeout_ms": 300001},
+    ],
+)
+def test_postgres_tenant_database_rejects_unsafe_transaction_limits(kwargs):
+    with pytest.raises(ValueError):
+        PostgresTenantDatabase(
+            pool=FakePool(), authentication=make_auth(), **kwargs
+        )
