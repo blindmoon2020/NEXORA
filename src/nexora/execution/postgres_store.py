@@ -104,14 +104,6 @@ class PostgresPaperOrderStore:
                 raise ApprovalRejected("approval action scope does not authorize paper order creation")
             if authentication_strength not in ("mfa", "hardware_key", "qualified_signature") or mfa_verified_at is None:
                 raise ApprovalRejected("approval lacks acceptable strong-authentication evidence")
-            if not isinstance(mfa_verified_at, datetime) or mfa_verified_at.tzinfo is None:
-                raise ApprovalRejected("approval MFA evidence must be timezone-aware")
-            trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
-            mfa_age_seconds = (trusted_now - mfa_verified_at.astimezone(timezone.utc)).total_seconds()
-            if mfa_age_seconds < -self._clock_skew_seconds:
-                raise ApprovalRejected("approval MFA evidence is from the future")
-            if mfa_age_seconds > self._maximum_mfa_age_seconds:
-                raise ApprovalRejected("approval MFA evidence is stale")
 
             existing = connection.execute(
                 """SELECT order_id, approval_id, portfolio_id, instrument_id,
@@ -135,6 +127,14 @@ class PostgresPaperOrderStore:
 
             if consumed_at is not None or expires_at is None:
                 raise ApprovalRejected("approval has already been consumed or is invalid")
+            if not isinstance(mfa_verified_at, datetime) or mfa_verified_at.tzinfo is None:
+                raise ApprovalRejected("approval MFA evidence must be timezone-aware")
+            trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+            mfa_age_seconds = (trusted_now - mfa_verified_at.astimezone(timezone.utc)).total_seconds()
+            if mfa_age_seconds < -self._clock_skew_seconds:
+                raise ApprovalRejected("approval MFA evidence is from the future")
+            if mfa_age_seconds > self._maximum_mfa_age_seconds:
+                raise ApprovalRejected("approval MFA evidence is stale")
             consumed = connection.execute(
                 """UPDATE nexora.human_approvals
                    SET consumed_at=clock_timestamp()
