@@ -16,8 +16,10 @@ def postgres():
         pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
     psycopg = pytest.importorskip("psycopg")
     connection = psycopg.connect(dsn, autocommit=True)
-    migration = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8")
-    connection.execute(migration)
+    migration_files = sorted(Path("db/postgresql").glob("*.sql"))
+    assert migration_files
+    for migration_file in migration_files:
+        connection.execute(migration_file.read_text(encoding="utf-8"))
     connection.execute("""
         DO $$
         BEGIN
