@@ -6,6 +6,7 @@
 - Bounded PostgreSQL pool size and waiting clients; added application-name and TLS verify-full defaults to the DSN factory.
 - Enforced fresh, timezone-aware MFA evidence on PostgreSQL paper-order creation, rejecting stale and future timestamps.
 - Added real PostgreSQL integration coverage for approval/order atomicity, idempotent retry and rollback after a forced insert failure.
+- Added accepted-only market-observation reads with bounded keyset pagination, Decimal precision preservation and a matching PostgreSQL composite index.
 - Live trading remains disabled; no production readiness claim is made.
 
 ## Unreleased — Phase 2 engineering
