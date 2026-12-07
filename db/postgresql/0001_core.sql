@@ -328,6 +328,7 @@ BEGIN
     FOREACH table_name IN ARRAY ARRAY[
         'tenant_memberships',
         'market_observations',
+        'market_observations_default',
         'portfolios',
         'portfolio_positions',
         'audit_events',
