@@ -150,3 +150,20 @@ def test_audit_chain_detects_deleted_accounting_evidence(tmp_path):
         db.execute("DROP TRIGGER nexora_paper_accounting_fills_delete_guard")
         db.execute("DELETE FROM paper_accounting_fills WHERE fill_id='f1'")
     assert ledger.verify_audit_chain() is False
+
+def test_corrupt_audit_chain_blocks_subsequent_fill(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.db", initial_cash_base=1_000)
+    ledger.create_order(Order("o1", "EURUSD", "buy", 2, 10))
+    first = Fill("f1", "o1", "EURUSD", "buy", 1, 100, 11)
+    first_accounting = AccountingFill("f1", "EURUSD", "buy", 1, 100, 0, "USD", 1, 1, 11)
+    ledger.apply_fill_and_accounting(first, first_accounting)
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER nexora_paper_accounting_audit_update_guard")
+        db.execute("UPDATE paper_accounting_audit SET payload='{}' WHERE fill_id='f1'")
+
+    second = Fill("f2", "o1", "EURUSD", "buy", 1, 101, 12)
+    second_accounting = AccountingFill("f2", "EURUSD", "buy", 1, 101, 0, "USD", 1, 1, 12)
+    with pytest.raises(RuntimeError, match="audit chain is invalid"):
+        ledger.apply_fill_and_accounting(second, second_accounting)
+    assert ledger.get_order("o1").filled_quantity == 1
+    assert ledger.fill_count("o1") == 1
