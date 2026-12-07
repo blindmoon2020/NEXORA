@@ -144,68 +144,9 @@ CREATE TABLE IF NOT EXISTS nexora.research_runs (
     completed_at timestamptz,
     metrics jsonb NOT NULL DEFAULT '{}'::jsonb,
     PRIMARY KEY (tenant_id, research_run_id),
-    CHECK (experiment_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events','research_runs',
-                           'model_decisions','risk_snapshots','human_approvals',
-                           'paper_orders','paper_fills']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
-    CHECK (dataset_snapshot_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
-    CHECK (configuration_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
+    CHECK (experiment_hash ~ '^[0-9a-f]{64}$'),
+    CHECK (dataset_snapshot_hash ~ '^[0-9a-f]{64}$'),
+    CHECK (configuration_hash ~ '^[0-9a-f]{64}$'),
     CHECK (completed_at IS NULL OR completed_at >= started_at)
 );
 CREATE INDEX IF NOT EXISTS ix_research_runs_tenant_time
@@ -226,140 +167,9 @@ CREATE TABLE IF NOT EXISTS nexora.model_decisions (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, decision_id),
     CHECK (length(trim(correlation_id)) > 0),
-    CHECK (input_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
-    CHECK (output_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-)
-);
-CREATE INDEX IF NOT EXISTS ix_model_decisions_correlation
-    ON nexora.model_decisions(tenant_id, correlation_id);
-CREATE INDEX IF NOT EXISTS ix_model_decisions_time
-    ON nexora.model_decisions(tenant_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS nexora.risk_snapshots (
-    tenant_id uuid NOT NULL REFERENCES nexora.tenants(tenant_id),
-    account_key text NOT NULL,
-    version bigint NOT NULL CHECK (version > 0),
-    state_hash char(64) NOT NULL,
-    state jsonb NOT NULL,
-    recorded_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, account_key, version),
-    CHECK (state_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-)
-);
-CREATE INDEX IF NOT EXISTS ix_risk_snapshots_latest
-    ON nexora.risk_snapshots(tenant_id, account_key, version DESC);
-
-CREATE TABLE IF NOT EXISTS nexora.human_approvals (
-    tenant_id uuid NOT NULL REFERENCES nexora.tenants(tenant_id),
-    approval_id uuid NOT NULL DEFAULT gen_random_uuid(),
-    nonce_hash char(64) NOT NULL,
-    initiator_subject text NOT NULL,
-    approver_subject text NOT NULL,
-    decision_hash char(64) NOT NULL,
-    action_scope text NOT NULL,
-    authentication_strength text NOT NULL
-      CHECK (authentication_strength IN ('mfa','hardware_key','qualified_signature')),
-    mfa_verified_at timestamptz NOT NULL,
-    expires_at timestamptz NOT NULL,
-    consumed_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, approval_id),
-    UNIQUE (tenant_id, nonce_hash),
-    CHECK (nonce_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
-    CHECK (decision_hash ~ '^[0-9a-f]{64}
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
-  LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $$;
-
--- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
--- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
-),
+    CHECK (input_hash ~ '^[0-9a-f]{64}$'),
+    CHECK (output_hash ~ '^[0-9a-f]{64}$'),
+    CHECK (decision_hash ~ '^[0-9a-f]{64}$'),
     CHECK (length(trim(initiator_subject)) > 0),
     CHECK (length(trim(approver_subject)) > 0),
     CHECK (length(trim(action_scope)) > 0),
@@ -395,7 +205,9 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
+                           'portfolio_positions','audit_events','research_runs',
+                           'model_decisions','risk_snapshots','human_approvals',
+                           'paper_orders','paper_fills']
   LOOP
     EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
@@ -492,7 +304,7 @@ CREATE TRIGGER trg_paper_fills_immutable
     BEFORE UPDATE OR DELETE ON nexora.paper_fills
     FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_event_mutation();
 
-\n-- RLS is forced so table owners are also subject to tenant policies.
+-- RLS is forced so table owners are also subject to tenant policies.
 DO $$
 DECLARE t text;
 BEGIN
