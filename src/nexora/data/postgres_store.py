@@ -136,6 +136,8 @@ class PostgresMarketObservationStore:
             requested_tenant_id=tenant_id,
             now_ts=now_ts,
         ) as (connection, principal):
+            if "market_data:read" not in principal.scopes:
+                raise PermissionError("market_data:read scope is required")
             params[0] = principal.tenant_id
             rows = connection.execute(query, tuple(params)).fetchall()
 
