@@ -1159,6 +1159,9 @@ def test_phase12_postgres_accounting_audit_is_append_only_and_detects_tampering(
 
     # Privileged tampering outside the runtime role must be detected on the next verification.
     connection.execute(
+        "DROP TRIGGER paper_accounting_audit_immutable ON nexora.paper_accounting_audit"
+    )
+    connection.execute(
         "UPDATE nexora.paper_accounting_audit SET payload='{}'::jsonb WHERE tenant_id=%s AND fill_id=%s",
         (tenant_id, fill_id),
     )
