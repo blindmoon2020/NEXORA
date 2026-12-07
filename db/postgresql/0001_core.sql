@@ -2,7 +2,7 @@
 -- Target: PostgreSQL 15+. Apply only in an isolated migration environment first.
 -- Tenant context MUST be set by trusted server code with SET LOCAL after authentication.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- gen_random_uuid() is built into PostgreSQL 13+; no extension privilege is required.
 CREATE SCHEMA IF NOT EXISTS nexora;
 
 CREATE TABLE IF NOT EXISTS nexora.tenants (
