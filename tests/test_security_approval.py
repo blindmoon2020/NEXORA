@@ -102,3 +102,21 @@ def test_sqlite_replay_store_rejects_expired_or_malformed_values(tmp_path):
         store.consume_once(tenant_id="tenant-a", nonce="n", expires_at=True, now_ts=1)
     with pytest.raises(ValueError):
         store.consume_once(tenant_id="", nonce="n", expires_at=100, now_ts=1)
+
+
+
+def test_sqlite_replay_store_consumes_same_nonce_once_under_concurrency(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from nexora.security.approval import SQLiteApprovalReplayStore
+
+    path = tmp_path / "concurrent-approval-replay.db"
+
+    def consume():
+        store = SQLiteApprovalReplayStore(path)
+        return store.consume_once(
+            tenant_id="tenant-a", nonce="single-use", expires_at=500, now_ts=100
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: consume(), range(2)))
+    assert sorted(results) == [False, True]
