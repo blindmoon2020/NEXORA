@@ -51,3 +51,46 @@ Each workstream is benchmarked against relevant institutional portfolio, data, r
 
 ## Completion measurement
 A 98% score is not assigned by subjective estimate. Each workstream requires a weighted evidence checklist, reproducible tests, independent review and closure of critical blockers. Any unresolved critical security, legal, data-rights or live-execution gate prevents a 98% or production-ready designation.
+
+
+## Extended OLTP schema coverage
+The initial migration also includes:
+- Research run hashes and immutable model decision evidence, including model disagreement metadata.
+- Versioned risk snapshots.
+- Tenant-scoped human approval records with hashed one-time nonce, initiator/approver separation, MFA evidence timestamps and expiry.
+- Paper orders with approval linkage and tenant-scoped idempotency keys.
+- Paper fills with tenant-scoped uniqueness and immutable fill evidence.
+- RLS policies for every tenant-owned table.
+
+The database constraints provide structural defense, not a complete authorization protocol. The service must verify identity and membership before setting tenant context; consume approval and create the corresponding paper order in one database transaction; compare the exact decision hash; reject expired/replayed approvals; and never expose live broker execution. Runtime roles must not own tables, bypass RLS or accept client-controlled tenant context.
+
+The `fetched_at` timestamp must not precede the market observation timestamp. Historical data may be ingested long after observation; no arbitrary 365-day ingestion window is imposed at the schema layer. Freshness acceptance remains a Data Gateway policy, distinct from storage validity.
+
+## Competitor capability assumptions — provisional design inputs
+The following are working hypotheses based on visible product positioning and common enterprise platform patterns. They are **not verified findings about every named competitor**. They will guide feature design until customer interviews, product documentation and independent testing validate or reject them.
+
+| Competitor archetype | Assumed strengths to adopt | Assumed weaknesses / friction to design against | NEXORA implementation response |
+|---|---|---|---|
+| Institutional portfolio platforms | Whole-portfolio visibility, holdings aggregation, risk and scenario workflows | High implementation complexity, specialist training burden, opaque configuration | Modular onboarding, explainable risk decomposition, guided workflows and evidence-linked reports |
+| Large asset managers' technology stacks | Mature governance, investment process discipline, operational controls | Internal tooling may be difficult for smaller institutions to access or tailor | Configurable controls and smaller deployment footprint without weakening governance |
+| Market-data terminals and analytics suites | Broad data coverage, fast search, deep analytics and ecosystem integrations | High total cost, licensing restrictions, dense UX, source entitlement complexity | Multi-provider gateway, explicit entitlement/provenance, transparent data quality and tiered UX |
+| Quant research platforms | Flexible research, backtesting and model experimentation | Leakage/overfit risk, hidden cost assumptions, weak production handoff | Registered experiments, point-in-time datasets, embargoed walk-forward, costs and reproducible promotion gates |
+| Risk analytics vendors | Factor models, stress testing and scenario analysis | Model dependence, explainability gaps, customer suitability not always integrated | Independent Risk Gate, suitability constraints, model limitations and scenario lineage |
+| Wealth/advisor platforms | Client reporting, onboarding and advisor workflow | Fragmented cross-asset risk, localization and evidence lineage gaps | Investor profile linked to portfolio limits, multilingual evidence reports and audit trail |
+| Execution/OMS platforms | Order lifecycle, controls, reconciliation and integrations | Integration complexity, operational lock-in and limited transparency across upstream research | Broker-neutral paper workflow, decision-to-order lineage and portable APIs |
+
+### Initial feature-priority order
+1. Adopt institutional strengths first: consolidated portfolio view, dependable data integrations, risk/scenario analytics, reliable order/accounting lifecycle and clear reporting.
+2. Differentiate through controls: tenant isolation, independent Risk Gate, suitability, evidence lineage, transparent uncertainty and approval integrity.
+3. Reduce friction: Persian/Arabic/English-first workflows, accessible UX, modular rollout, explainable configuration and predictable operating cost.
+4. Avoid premature breadth: no feature is promoted to production until licensing, security, independent tests and customer value are evidenced.
+
+## Evidence-based 85% workstream target
+The 85% target is a **software-foundation target**, not a production-readiness score. A workstream may be reported at or above 85% only when:
+- Its defined code and documentation deliverables are implemented.
+- Unit, integration and negative-path regression tests pass on the exact commit.
+- Security-critical controls have independent or separately authored verification.
+- No unresolved critical defect remains in the measured software scope.
+- External blockers (legal review, data licences, managed services, customer pilot) are reported separately and never hidden in the percentage.
+
+The following evidence gates remain mandatory before production: real OIDC/JWKS and MFA; production KMS/signatures; encrypted storage and tested restore; licensed market data; independent quant validation; provider DPAs and model evaluation; real PostgreSQL integration and load tests; deployed API hardening; legal and customer pilot approvals.
