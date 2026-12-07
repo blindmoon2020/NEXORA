@@ -53,3 +53,12 @@ def test_market_observation_ingestion_time_is_not_limited_by_arbitrary_lookback(
     sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
     assert "check (fetched_at >= observed_at)" in sql
     assert "interval '365 days'" not in sql
+
+
+def test_approval_and_paper_order_state_are_database_guarded():
+    sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
+    assert "guard_approval_consumption" in sql
+    assert "approval evidence is immutable except for one-time consumption" in sql
+    assert "guard_paper_order_transition" in sql
+    assert "paper order decision fields are immutable" in sql
+    assert "invalid paper order status transition" in sql
