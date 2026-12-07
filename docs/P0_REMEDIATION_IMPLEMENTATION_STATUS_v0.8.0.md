@@ -12,7 +12,8 @@
 
 ### P0-A — Identity / Tenant Isolation
 - آماده: قراردادهای Provider-neutral برای Verified Token Claims، Token Verifier، Tenant Membership Store و Authentication Boundary.
-- ناقص: IdP/JWKS واقعی، API authentication middleware، ذخیره عضویت Tenant، و اعمال tenant scope در تمام repository/queryها.
+- اضافه‌شده در شاخه Phase 2 (هنوز Merge نشده): WSGI API boundary حداقلی با Bearer authentication، استفاده از AuthenticationBoundary سمت سرور و تست رد دسترسی Cross-Tenant.
+- ناقص: IdP/JWKS واقعی، ذخیره عضویت Tenant، اعمال tenant scope در تمام repository/queryها و deployment سخت‌شده.
 - ارزیابی: پایه معماری و تست قراردادها موجود؛ احراز هویت عملیاتی و جداسازی tenant هنوز تکمیل نیست.
 
 ### P0-B — Enforced Data Egress
@@ -25,7 +26,8 @@
 - انجام شد: پارامتر caller-controlled با نام `human_approved` از PaperExecutionWorkflow حذف شد.
 - انجام شد: ایجاد سفارش Paper به ApprovalEvidence، تأییدکننده جدا از Initiator، tenant match، decision hash، action scope، MFA تازه، امضای معتبر و nonce یک‌بارمصرف نیاز دارد.
 - انجام شد: Hash تصمیم، ورودی سفارش، خروجی Risk Gate و snapshot وضعیت ریسک را به تأیید متصل می‌کند.
-- ناقص: Signature Verifier مبتنی بر کلید مدیریت‌شده و Replay Store پایدار/اتمیک باید به Provider واقعی متصل و مستقل ارزیابی شوند. تست‌ها از Fake adapters استفاده می‌کنند و اثبات رمزنگاری Production نیستند.
+- اضافه‌شده در شاخه Phase 2 (هنوز Merge نشده): `SQLiteApprovalReplayStore` با قید یکتایی nonce در هر Tenant و تراکنش `BEGIN IMMEDIATE`؛ آزمون دوام پس از restart و جداسازی tenant.
+- ناقص: Signature Verifier مبتنی بر کلید مدیریت‌شده، KMS، Replay Store عملیاتی چندنمونه‌ای و تراکنش اتمیک مشترک با ثبت سفارش باید مستقل ارزیابی شوند. تست امضا همچنان Fake adapter است و اثبات رمزنگاری Production نیست.
 
 ### P0-D — KMS / Encryption / Tenant DB / Backup
 - آماده: قراردادهای KMS Provider، Data Key، Encrypted Record، Tenant Encrypted Store و Protected Backup.
