@@ -2,7 +2,7 @@ name: NEXORA PostgreSQL Integration
 
 on:
   push:
-    branches: ["phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**"]
+    branches: ["phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**", "phase11/**"]
   pull_request:
     branches: ["main"]
 
@@ -48,4 +48,4 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres]"
       - name: Apply migration and verify RLS / audit controls
-        run: python -m pytest -q tests/test_postgres_integration.py
+        run: python -m pytest -q tests/test_postgres_integration.py tests/test_phase11_runtime_role.py

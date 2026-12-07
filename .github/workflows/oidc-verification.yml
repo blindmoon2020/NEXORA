@@ -2,7 +2,9 @@ name: NEXORA OIDC JWT Verification
 
 on:
   push:
-    branches: ["phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**"]
+    branches: ["main", "phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**", "phase11/**"]
+  pull_request:
+    branches: ["main"]
 
 permissions:
   contents: read

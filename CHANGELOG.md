@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Phase 11 runtime database security
+
+- Added a PostgreSQL runtime-role acceptance suite for forced RLS, non-owner/NOBYPASSRLS identity, append-only DELETE restrictions and tenant-context isolation.
+- Expanded OIDC/JWKS workflow triggers to main, Phase 8–11 branches and pull requests targeting main.
+- Added the evidence-based Phase 1–10 engineering audit and corrected stale Phase 8/10 merge records.
+- Phase 11 software foundation assessed at 98% after CI, Security, PostgreSQL 16, Browser E2E and OIDC/JWKS passed on the reviewed implementation head. Staging runtime-role review remains open.
+
 ## Unreleased — Phase 10 quantitative and data validation
 
 - Added point-in-time dataset snapshots with deterministic content hashes, revision selection and future-data exclusion.

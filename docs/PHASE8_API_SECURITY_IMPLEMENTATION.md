@@ -1,9 +1,9 @@
 # Phase 8 — API Security and Reliability
 
-**Implementation status:** Phase 8 engineering implementation complete; all four required GitHub Actions workflows passed on the final PR head. Production deployment remains subject to environment-specific provisioning and independent operational approval.
+**Implementation status:** Phase 8 engineering implementation complete; PR #39 was merged into `main` on 2026-12-07 (merge commit `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`). All four required GitHub Actions workflows passed on the reviewed PR head. Production deployment remains subject to environment-specific provisioning and independent operational approval.
 **Branch:** `phase8/api-security-reliability-main`
 **PR:** [#39](https://github.com/blindmoon2020/NEXORA/pull/39)
-**Baseline:** `main`; no merge performed.
+**Baseline:** `main`; PR #39 merged.
 
 ## Implemented
 
