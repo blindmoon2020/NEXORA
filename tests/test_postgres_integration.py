@@ -609,7 +609,6 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
         (tenant_a, f"portfolio-a-{tenant_a}", "Portfolio Tenant A",
          tenant_b, f"portfolio-b-{tenant_b}", "Portfolio Tenant B"),
     )
-    tenant_a_rows = []
     for index in range(3):
         portfolio_id = uuid4()
         updated_at = now - timedelta(minutes=index)
@@ -622,7 +621,6 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
                 index + 1, now - timedelta(days=10), updated_at,
             ),
         )
-        tenant_a_rows.append((portfolio_id, updated_at))
     connection.execute(
         """INSERT INTO nexora.portfolios
            (tenant_id,portfolio_id,name,base_currency)
@@ -715,3 +713,10 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     assert response["status"] == "200 OK"
     assert len(payload["portfolios"]) == 2
     assert all(item["name"].startswith("Tenant A") for item in payload["portfolios"])
+    index_rows = connection.execute(
+        """SELECT indexdef FROM pg_indexes
+           WHERE schemaname='nexora' AND indexname='ix_portfolios_keyset'"""
+    ).fetchall()
+    assert len(index_rows) == 1
+    assert "updated_at DESC" in index_rows[0][0]
+    assert "portfolio_id DESC" in index_rows[0][0]
