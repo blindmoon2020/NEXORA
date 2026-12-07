@@ -95,3 +95,90 @@ def test_model_evaluation_observation_rejects_invalid_cost_and_hash():
         ModelEvaluationObservation(
             "case", "provider", "risk", True, 10, 0.01, "not-a-hash", ("source",)
         )
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"case_id": ""}, {"provider_id": " model "}, {"category": None},
+    {"passed": 1}, {"latency_ms": True}, {"latency_ms": -1},
+    {"cost_usd": True}, {"cost_usd": float("inf")}, {"cost_usd": -0.01},
+    {"output_hash": "A" * 64}, {"output_hash": "x" * 64},
+    {"evidence_ids": ["source"]}, {"evidence_ids": ("source", "source")},
+])
+def test_model_observation_rejects_malformed_metadata(kwargs):
+    values = dict(
+        case_id="case", provider_id="provider", category="risk", passed=True,
+        latency_ms=10, cost_usd=0.01, output_hash="a" * 64, evidence_ids=("source",),
+    )
+    values.update(kwargs)
+    with pytest.raises((ValueError, TypeError)):
+        ModelEvaluationObservation(**values)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"minimum_cases": True}, {"minimum_cases": 0},
+    {"minimum_pass_rate": True}, {"minimum_pass_rate": 1.1},
+    {"maximum_p95_latency_ms": True}, {"maximum_p95_latency_ms": -1},
+    {"maximum_average_cost_usd": True}, {"maximum_average_cost_usd": -0.01},
+    {"maximum_shared_evidence_ratio": 1.1},
+    {"required_categories": {"risk"}}, {"require_evidence": 1},
+])
+def test_model_evaluation_policy_rejects_malformed_thresholds(kwargs):
+    with pytest.raises((ValueError, TypeError)):
+        ModelEvaluationPolicy(**kwargs)
+
+
+def test_model_evaluation_rejects_empty_mixed_provider_and_invalid_rows():
+    policy = ModelEvaluationPolicy()
+    with pytest.raises(ValueError):
+        evaluate_model_observations((), policy)
+    with pytest.raises(ValueError):
+        evaluate_model_observations((object(),), policy)
+    rows = list(observations(count=2))
+    rows[1] = ModelEvaluationObservation(
+        case_id="case-1", provider_id="model-b", category="risk", passed=True,
+        latency_ms=10, cost_usd=0.01, output_hash="b" * 64, evidence_ids=("source-b",),
+    )
+    with pytest.raises(ValueError):
+        evaluate_model_observations(rows, policy)
+
+
+def test_model_evaluation_uses_inclusive_threshold_boundaries():
+    rows = observations(count=20, latency=500, cost=0.02)
+    policy = ModelEvaluationPolicy(
+        minimum_cases=20, minimum_pass_rate=1.0, maximum_p95_latency_ms=500,
+        maximum_average_cost_usd=0.02, maximum_shared_evidence_ratio=0.0,
+        required_categories=frozenset({"risk", "data_quality"}),
+    )
+    report = evaluate_model_observations(rows, policy)
+    assert report.passed_gate
+    assert report.p95_latency_ms == 500
+    assert report.average_cost_usd == pytest.approx(0.02)
+
+
+def test_model_evaluation_can_explicitly_disable_evidence_requirement():
+    rows = tuple(
+        ModelEvaluationObservation(
+            case_id=row.case_id, provider_id=row.provider_id, category=row.category,
+            passed=row.passed, latency_ms=row.latency_ms, cost_usd=row.cost_usd,
+            output_hash=row.output_hash, evidence_ids=(),
+        )
+        for row in observations(count=20)
+    )
+    report = evaluate_model_observations(
+        rows, ModelEvaluationPolicy(minimum_cases=20, require_evidence=False)
+    )
+    assert report.passed_gate
+    assert report.shared_evidence_ratio == 0.0
+
+
+def test_model_evaluation_shared_evidence_ratio_is_deterministic():
+    rows = observations(count=20, duplicate_evidence=True)
+    strict = evaluate_model_observations(
+        rows, ModelEvaluationPolicy(minimum_cases=20, maximum_shared_evidence_ratio=0.0)
+    )
+    permissive = evaluate_model_observations(
+        rows, ModelEvaluationPolicy(minimum_cases=20, maximum_shared_evidence_ratio=0.95)
+    )
+    assert strict.shared_evidence_ratio == pytest.approx(0.95)
+    assert not strict.passed_gate
+    assert permissive.passed_gate
