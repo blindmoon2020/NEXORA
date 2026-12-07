@@ -27,8 +27,12 @@ class ControlState:
     generation: int
 
     def __post_init__(self) -> None:
-        if not self.tenant_id.strip() or self.generation < 0:
-            raise ValueError("invalid control state identity or generation")
+        if not isinstance(self.tenant_id, str) or not self.tenant_id.strip():
+            raise ValueError("tenant_id is required")
+        if type(self.halted) is not bool:
+            raise TypeError("halted must be a strict boolean")
+        if isinstance(self.generation, bool) or not isinstance(self.generation, int) or self.generation < 0:
+            raise ValueError("generation must be a non-negative integer")
         if self.halted != bool(self.reason and self.reason.strip()):
             raise ValueError("halted state requires a reason; running state must not have one")
 
@@ -69,8 +73,11 @@ class KillSwitch:
 
     def resume(self, *, tenant_id: str, actor: str, independent_clearance: str,
                bearer_token: str, now_ts: int) -> ControlState:
-        if not actor.strip() or not independent_clearance.strip():
-            raise ValueError("actor and independent clearance evidence are required")
+        import re
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("actor is required")
+        if not isinstance(independent_clearance, str) or not re.fullmatch(r"[0-9a-f]{64}", independent_clearance):
+            raise ValueError("independent clearance must be a SHA-256 evidence digest")
         current = self.store.read(tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts)
         if not current.halted:
             return current
@@ -127,10 +134,19 @@ class RecoveryEvidence:
             raise ValueError("invalid recovery operation")
         if not re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256):
             raise ValueError("manifest_sha256 must be a SHA-256 digest")
-        if self.source_watermark.tzinfo is None or self.completed_at.tzinfo is None:
+        if (not isinstance(self.source_watermark, datetime)
+                or not isinstance(self.completed_at, datetime)
+                or self.source_watermark.tzinfo is None or self.completed_at.tzinfo is None
+                or self.source_watermark.utcoffset() is None or self.completed_at.utcoffset() is None):
             raise ValueError("recovery timestamps must be timezone-aware")
-        if not math.isfinite(self.duration_seconds) or self.duration_seconds < 0:
+        if self.completed_at < self.source_watermark:
+            raise ValueError("recovery completion cannot precede the source watermark")
+        if (isinstance(self.duration_seconds, bool)
+                or not isinstance(self.duration_seconds, (int, float))
+                or not math.isfinite(float(self.duration_seconds)) or self.duration_seconds < 0):
             raise ValueError("duration_seconds must be finite and non-negative")
+        if type(self.integrity_verified) is not bool or type(self.tenant_scope_verified) is not bool:
+            raise TypeError("recovery verification flags must be strict booleans")
         if not self.integrity_verified or not self.tenant_scope_verified:
             raise ValueError("recovery evidence cannot be accepted without integrity and tenant checks")
 
