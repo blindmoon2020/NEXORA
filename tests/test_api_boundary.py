@@ -329,10 +329,13 @@ def test_api_enforces_request_size_and_content_length_syntax():
     app = api(maximum_request_bytes=64)
     oversized = request(app, "/health", content_length="65")
     malformed = request(app, "/health", content_length="1x")
+    excessive_digits = request(app, "/health", content_length="9" * 5000)
     assert oversized["status"] == "413 Payload Too Large"
     assert oversized["body"] == {"error": "request_too_large"}
     assert malformed["status"] == "400 Bad Request"
     assert malformed["body"] == {"error": "invalid_content_length"}
+    assert excessive_digits["status"] == "413 Payload Too Large"
+    assert excessive_digits["body"] == {"error": "request_too_large"}
 
 
 def test_api_propagates_valid_correlation_id_and_replaces_invalid_value():
