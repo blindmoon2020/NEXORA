@@ -93,8 +93,7 @@ CREATE OR REPLACE FUNCTION nexora.create_approved_paper_order(
     p_portfolio_id uuid,
     p_instrument_id uuid,
     p_side text,
-    p_quantity numeric,
-    p_now timestamptz DEFAULT clock_timestamp()
+    p_quantity numeric
 ) RETURNS uuid
 LANGUAGE plpgsql
 AS $$
@@ -102,6 +101,7 @@ DECLARE
     v_tenant uuid := NULLIF(current_setting('nexora.tenant_id', true), '')::uuid;
     v_approval nexora.human_approvals%ROWTYPE;
     v_order_id uuid;
+    v_now timestamptz := clock_timestamp();
 BEGIN
     IF v_tenant IS NULL THEN
         RAISE EXCEPTION 'tenant context is required';
@@ -121,14 +121,14 @@ BEGIN
     IF v_approval.initiator_subject <> p_initiator_subject
        OR v_approval.decision_hash <> p_decision_hash
        OR v_approval.action_scope <> p_action_scope
-       OR v_approval.expires_at <= p_now
-       OR v_approval.mfa_verified_at > p_now
-       OR p_now - v_approval.mfa_verified_at > interval '5 minutes'
+       OR v_approval.expires_at <= v_now
+       OR v_approval.mfa_verified_at > v_now
+       OR v_now - v_approval.mfa_verified_at > interval '5 minutes'
        OR v_approval.approver_subject = p_initiator_subject THEN
         RAISE EXCEPTION 'approval scope, identity, expiry or MFA check failed';
     END IF;
     UPDATE nexora.human_approvals
-       SET consumed_at = p_now
+       SET consumed_at = v_now
      WHERE tenant_id = v_tenant AND approval_id = p_approval_id;
     INSERT INTO nexora.paper_orders (
         tenant_id, portfolio_id, instrument_id, approval_id, idempotency_key,
