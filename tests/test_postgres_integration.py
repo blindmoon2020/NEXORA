@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -53,12 +54,35 @@ def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
         "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) VALUES (%s,%s,%s,%s),(%s,%s,%s,%s)",
         (tenant_a, portfolio_a, "A portfolio", "EUR", tenant_b, portfolio_b, "B portfolio", "EUR"),
     )
+    instrument_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency) VALUES (%s,%s,%s,%s)",
+        (instrument_id, f"TEST_{instrument_id.hex[:8].upper()}", "other", "EUR"),
+    )
+    observed_at = datetime.now(timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.market_observations
+           (tenant_id,observed_at,instrument_id,interval_code,source_id,fetched_at,
+            open,high,low,close,volume)
+           VALUES (%s,%s,%s,'1d','test-source',%s,10,11,9,10.5,100),
+                  (%s,%s,%s,'1d','test-source',%s,20,21,19,20.5,200)""",
+        (tenant_a, observed_at, instrument_id, observed_at,
+         tenant_b, observed_at, instrument_id, observed_at),
+    )
 
     _tenant_transaction(connection, tenant_a)
     rows = connection.execute(
         "SELECT name FROM nexora.portfolios ORDER BY name"
     ).fetchall()
     assert rows == [("A portfolio",)]
+    parent_rows = connection.execute(
+        "SELECT tenant_id FROM nexora.market_observations"
+    ).fetchall()
+    child_rows = connection.execute(
+        "SELECT tenant_id FROM nexora.market_observations_default"
+    ).fetchall()
+    assert parent_rows == [(tenant_a,)]
+    assert child_rows == [(tenant_a,)]
     connection.execute("ROLLBACK")
 
     _tenant_transaction(connection, tenant_a)
