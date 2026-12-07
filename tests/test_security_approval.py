@@ -77,3 +77,28 @@ def test_approval_rejects_stale_mfa_invalid_signature_and_replay():
 def test_approval_requires_sha256_decision_hash():
     with pytest.raises(ApprovalDenied):
         authorize(decision_sha256="not-a-hash")
+
+
+
+def test_sqlite_replay_store_is_durable_and_tenant_scoped(tmp_path):
+    from nexora.security.approval import SQLiteApprovalReplayStore
+
+    path = tmp_path / "approval-replay.db"
+    first = SQLiteApprovalReplayStore(path)
+    assert first.consume_once(tenant_id="tenant-a", nonce="nonce-1", expires_at=200, now_ts=100)
+    assert not SQLiteApprovalReplayStore(path).consume_once(
+        tenant_id="tenant-a", nonce="nonce-1", expires_at=200, now_ts=101
+    )
+    # The replay namespace is tenant-scoped; the same nonce in another tenant is independent.
+    assert first.consume_once(tenant_id="tenant-b", nonce="nonce-1", expires_at=200, now_ts=101)
+
+
+def test_sqlite_replay_store_rejects_expired_or_malformed_values(tmp_path):
+    from nexora.security.approval import SQLiteApprovalReplayStore
+
+    store = SQLiteApprovalReplayStore(tmp_path / "approval-replay.db")
+    assert not store.consume_once(tenant_id="tenant-a", nonce="expired", expires_at=100, now_ts=100)
+    with pytest.raises(ValueError):
+        store.consume_once(tenant_id="tenant-a", nonce="n", expires_at=True, now_ts=1)
+    with pytest.raises(ValueError):
+        store.consume_once(tenant_id="", nonce="n", expires_at=100, now_ts=1)
