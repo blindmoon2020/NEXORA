@@ -360,6 +360,9 @@ END $$;
 -- Runtime role grants are intentionally provisioned by deployment/IaC, not this migration.
 -- Never grant BYPASSRLS. Set tenant context with SET LOCAL inside each DB transaction.
 ),
+    CHECK (length(trim(initiator_subject)) > 0),
+    CHECK (length(trim(approver_subject)) > 0),
+    CHECK (length(trim(action_scope)) > 0),
     CHECK (initiator_subject <> approver_subject),
     CHECK (expires_at > created_at),
     CHECK (mfa_verified_at <= created_at)
@@ -430,6 +433,49 @@ CREATE TABLE IF NOT EXISTS nexora.paper_fills (
 );
 CREATE INDEX IF NOT EXISTS ix_paper_fills_order_time
     ON nexora.paper_fills(tenant_id, order_id, executed_at);
+
+
+CREATE OR REPLACE FUNCTION nexora.guard_approval_consumption()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF OLD.consumed_at IS NOT NULL OR NEW.consumed_at IS NULL
+       OR (to_jsonb(OLD) - 'consumed_at') <> (to_jsonb(NEW) - 'consumed_at') THEN
+        RAISE EXCEPTION 'approval evidence is immutable except for one-time consumption';
+    END IF;
+    RETURN NEW;
+END;
+$;
+DROP TRIGGER IF EXISTS trg_approval_consumption_only ON nexora.human_approvals;
+CREATE TRIGGER trg_approval_consumption_only
+    BEFORE UPDATE ON nexora.human_approvals
+    FOR EACH ROW EXECUTE FUNCTION nexora.guard_approval_consumption();
+
+CREATE OR REPLACE FUNCTION nexora.guard_paper_order_transition()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF (to_jsonb(OLD) - ARRAY['order_status','updated_at'])
+       <> (to_jsonb(NEW) - ARRAY['order_status','updated_at']) THEN
+        RAISE EXCEPTION 'paper order decision fields are immutable';
+    END IF;
+    IF NEW.order_status <> OLD.order_status AND NOT (
+        (OLD.order_status = 'pending' AND NEW.order_status IN
+          ('accepted','partially_filled','filled','cancelled','rejected'))
+        OR (OLD.order_status = 'accepted' AND NEW.order_status IN
+          ('partially_filled','filled','cancelled','rejected'))
+        OR (OLD.order_status = 'partially_filled' AND NEW.order_status IN
+          ('partially_filled','filled','cancelled'))
+    ) THEN
+        RAISE EXCEPTION 'invalid paper order status transition: % -> %',
+          OLD.order_status, NEW.order_status;
+    END IF;
+    NEW.updated_at = clock_timestamp();
+    RETURN NEW;
+END;
+$;
+DROP TRIGGER IF EXISTS trg_paper_order_transition ON nexora.paper_orders;
+CREATE TRIGGER trg_paper_order_transition
+    BEFORE UPDATE ON nexora.paper_orders
+    FOR EACH ROW EXECUTE FUNCTION nexora.guard_paper_order_transition();
 
 CREATE OR REPLACE FUNCTION nexora.reject_immutable_event_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $
