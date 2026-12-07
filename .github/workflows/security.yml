@@ -2,9 +2,9 @@ name: NEXORA Security Checks
 
 on:
   push:
-    branches: ["main", "security/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**"]
+    branches: ["main", "security/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**"]
   pull_request:
-    branches: ["main", "phase3/**", "phase3b/**", "phase4/**", "phase5/**"]
+    branches: ["main", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**"]
   schedule:
     - cron: "23 4 * * 1"
 
