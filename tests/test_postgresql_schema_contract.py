@@ -39,7 +39,7 @@ def test_postgresql_schema_covers_research_risk_approval_and_paper_ledger():
 
 def test_every_tenant_owned_table_is_in_forced_rls_policy_list():
     sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
-    policy_block = sql.split("foreach t in array array[", 1)[1].split("]", 1)[0]
+    policy_block = sql.split("foreach table_name in array array[", 1)[1].split("]", 1)[0]
     for table in (
         "tenant_memberships", "market_observations", "portfolios",
         "portfolio_positions", "audit_events", "research_runs",
