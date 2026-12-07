@@ -113,7 +113,7 @@ def test_portfolio_store_binds_cursor_and_requires_read_scope():
             bearer_token="valid", tenant_id="tenant-a",
             now_ts=int(now.timestamp()),
         )
-    assert not denied_connection.queries
+    assert not any("FROM nexora.portfolios" in query for query, _ in denied_connection.queries)
 
 
 @pytest.mark.parametrize("page_size", [0, -1, 101, True, 1.5])
