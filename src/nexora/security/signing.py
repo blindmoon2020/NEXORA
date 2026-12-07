@@ -102,8 +102,10 @@ class KeyLifecycleService:
         self._validate_context(tenant_id, key_id, reason, bearer_token, now_ts)
         previous = self._find_key(tenant_id, key_id, bearer_token=bearer_token, now_ts=now_ts)
         current = self.signer.revoke(tenant_id=tenant_id, key_id=key_id, reason=reason)
-        if current.tenant_id != tenant_id or current.status is not KeyStatus.REVOKED:
-            raise RuntimeError("KMS did not confirm key revocation")
+        if (current.tenant_id != tenant_id or current.key_id != previous.key_id
+                or current.version != previous.version
+                or current.status is not KeyStatus.REVOKED):
+            raise RuntimeError("KMS did not confirm revocation of the requested key version")
         self.store.record_transition(previous=previous, current=current, reason=reason,
                                      bearer_token=bearer_token, now_ts=now_ts)
         return current
