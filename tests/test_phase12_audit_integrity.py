@@ -167,3 +167,36 @@ def test_corrupt_audit_chain_blocks_subsequent_fill(tmp_path):
         ledger.apply_fill_and_accounting(second, second_accounting)
     assert ledger.get_order("o1").filled_quantity == 1
     assert ledger.fill_count("o1") == 1
+
+def test_backup_restore_preserves_order_accounting_and_audit_chain(tmp_path):
+    live_path = tmp_path / "live.db"
+    backup_path = tmp_path / "backup.db"
+    ledger = SQLitePaperLedger(live_path, initial_cash_base=1_000)
+    ledger.create_order(Order("o1", "EURUSD", "buy", 2, 10))
+    fill = Fill("f1", "o1", "EURUSD", "buy", 1, 100, 11)
+    accounting = AccountingFill("f1", "EURUSD", "buy", 1, 100, 2, "USD", 1, 1, 11)
+    ledger.apply_fill_and_accounting(fill, accounting)
+
+    assert ledger.backup_to(backup_path) == str(backup_path)
+    restored = SQLitePaperLedger(backup_path, initial_cash_base=0)
+    assert restored.get_order("o1").filled_quantity == 1
+    assert restored.accounting_state().cash_base == pytest.approx(898)
+    assert restored.accounting_fill_count() == 1
+    assert restored.accounting_audit_count() == 1
+    assert restored.verify_audit_chain() is True
+    with pytest.raises(FileExistsError):
+        ledger.backup_to(backup_path)
+
+
+def test_backup_refuses_invalid_audit_chain(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "live.db", initial_cash_base=1_000)
+    ledger.create_order(Order("o1", "EURUSD", "buy", 1, 10))
+    fill = Fill("f1", "o1", "EURUSD", "buy", 1, 100, 11)
+    accounting = AccountingFill("f1", "EURUSD", "buy", 1, 100, 0, "USD", 1, 1, 11)
+    ledger.apply_fill_and_accounting(fill, accounting)
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER nexora_paper_accounting_audit_update_guard")
+        db.execute("UPDATE paper_accounting_audit SET payload='{}' WHERE fill_id='f1'")
+    with pytest.raises(RuntimeError, match="invalid audit evidence"):
+        ledger.backup_to(tmp_path / "must-not-exist.db")
+    assert not (tmp_path / "must-not-exist.db").exists()
