@@ -16,33 +16,33 @@
 ## Mandatory production blockers
 
 - Select and independently approve a KMS/HSM provider, configure tenant IAM/key policies, non-exportable signing keys, rotation schedule, revocation propagation, audit export and disaster recovery.
-- Implement and validate production PostgreSQL adapters for key metadata, kill-switch state and reconciliation evidence.
+- Validate the implemented PostgreSQL adapters for key metadata, kill-switch state and reconciliation evidence in isolated staging.
 - Apply migration 0006 in isolated staging and test RLS with a non-owner runtime role that does not have BYPASSRLS.
 - Add a production encrypted backup provider, immutable/off-site retention, independent restore drills and measured RPO/RTO evidence.
-- Wire kill-switch checks into every execution boundary and ensure broker adapters remain disabled. The current service is a control contract, not yet proof of end-to-end execution interlock.
+- Validate the mandatory durable kill-switch check in `PaperExecutionWorkflow` against the production PostgreSQL store in staging; any future execution adapter must adopt the same interlock. Broker adapters remain disabled.
 - Review SQL function grants, role ownership, transaction isolation, approval expiry and idempotency behavior before deployment.
 
 ## Safety posture
 
 No KMS credentials, private keys, provider secrets, broker connectivity or live trading are introduced. Paper execution remains the only supported mode. No live order path is authorized.
 
-## Acceptance evidence required
+## Independent acceptance still required
 
-- Unit tests for key lifecycle transitions, kill-switch concurrency and fail-closed behavior.
-- PostgreSQL integration tests for migration, RLS tenant isolation, concurrent approval consumption, duplicate idempotency keys and atomic rollback.
-- Security workflow including dependency audit, static analysis, secret scan and SBOM.
-- Restore drill evidence with measured RPO/RTO and independent tenant-scope verification.
-- Independent review of KMS IAM, database grants, recovery design and execution interlock.
+- Independently approve KMS IAM, key policy, rotation, revocation and disaster recovery.
+- Apply migration 0006 in staging with a non-owner `NOBYPASSRLS` runtime identity and least-privilege grants.
+- Provision encrypted immutable off-site backups and conduct independently witnessed restore drills with measured RPO/RTO.
+- Verify the production PostgreSQL kill-switch interlock and action scopes in staging.
+- Complete independent security, operational and quantitative review before any production deployment.
 
 
-## Final automated validation — head `9750e640309a28c017898c2d436c3d3e0a202f52`
+## Final automated validation — code head `3394f42d60359732cbb4fa4c07ac113032aa9e8b`
 
 All four GitHub Actions workflows completed successfully on the same Phase 9 head:
 
-- [NEXORA CI #500](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019030): **449 passed, 19 skipped**; optional portfolio optimizer **6 passed**.
-- [Security Checks #313](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019039): **449 passed, 19 skipped**; Bandit: **No issues identified**; pip-audit: **No known vulnerabilities found**; secret scan, license inventory and CycloneDX SBOM verification passed.
-- [PostgreSQL Integration #188](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019036): **15 passed**, including migration 0006, forced RLS, atomic approval/order idempotency and rollback checks.
-- [Browser E2E #45](https://github.com/blindmoon2020/NEXORA/actions/runs/47797019053): **2 passed**.
+- [NEXORA CI #501](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491860): **451 passed, 19 skipped**; optional portfolio optimizer **6 passed**.
+- [Security Checks #314](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491772): **451 passed, 19 skipped**; Bandit: **No issues identified**; pip-audit: **No known vulnerabilities found**; secret scan, license inventory and CycloneDX SBOM verification passed.
+- [PostgreSQL Integration #190](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491893): **15 passed**, including migration 0006, forced RLS, atomic approval/order idempotency and rollback checks.
+- [Browser E2E #47](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491655): **2 passed**.
 
 ## Phase 9 engineering acceptance status
 
@@ -57,7 +57,8 @@ All four GitHub Actions workflows completed successfully on the same Phase 9 hea
 - [x] Unit, PostgreSQL integration, security and browser workflows pass on the same head.
 - [ ] Production KMS/HSM provider and tenant IAM policy independently selected and tested.
 - [ ] Encrypted immutable backup provider provisioned; off-site restore drills independently witnessed.
-- [x] Durable kill-switch interlock wired into `PaperExecutionWorkflow`; negative tests cover active halt and unavailable-state storage.\n- [ ] Staging verification with the production PostgreSQL store and coverage of any future execution entry points.
+- [x] Durable kill-switch interlock wired into `PaperExecutionWorkflow`; negative tests cover active halt and unavailable-state storage.
+- [ ] Staging verification with the production PostgreSQL store and coverage of any future execution entry points.
 - [ ] Staging migration 0006, runtime grants and non-owner NOBYPASSRLS validation completed.
 
 Passing CI does not close the deployment blockers above and does not authorize live trading.
