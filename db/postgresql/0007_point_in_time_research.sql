@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS nexora.research_experiment_registrations (
     code_commit_sha char(40) NOT NULL,
     configuration_sha256 char(64) NOT NULL,
     cost_assumptions jsonb NOT NULL,
+    registered_by text NOT NULL CHECK (length(trim(registered_by)) > 0),
     registered_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, experiment_id),
     UNIQUE (tenant_id, registration_hash),
