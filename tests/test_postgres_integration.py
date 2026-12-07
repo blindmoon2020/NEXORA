@@ -413,11 +413,12 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
         "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
         (tenant_id, f"market-page-{tenant_id}", "Market Page Tenant"),
     )
+    canonical_symbol = f"PAGE_{instrument_id.hex[:10].upper()}"
     connection.execute(
         """INSERT INTO nexora.instruments
            (instrument_id,canonical_symbol,asset_class,quote_currency)
            VALUES (%s,%s,'fx','EUR')""",
-        (instrument_id, f"PAGE_{instrument_id.hex[:10].upper()}"),
+        (instrument_id, canonical_symbol),
     )
     timestamps = [now - timedelta(hours=offset) for offset in (1, 2, 3)]
     for index, observed_at in enumerate(timestamps):
@@ -434,6 +435,24 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
             open,high,low,close,volume,quality_status)
            VALUES (%s,%s,%s,'1h','unverified-feed',%s,1.1,1.2,1.0,1.15,100,'unverified')""",
         (tenant_id, now - timedelta(minutes=30), instrument_id, now),
+    )
+    connection.execute(
+        """INSERT INTO nexora.market_observations
+           (tenant_id,observed_at,instrument_id,interval_code,source_id,fetched_at,
+            open,high,low,close,volume,quality_status)
+           VALUES (%s,%s,%s,'1h','unlicensed-feed',%s,1.1,1.2,1.0,1.15,100,'accepted')""",
+        (tenant_id, now - timedelta(minutes=20), instrument_id, now),
+    )
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,agreement_hash)
+           VALUES (%s,'licensed-feed',ARRAY[%s],ARRAY['portfolio_analysis'],true,
+                   'DE',%s,%s,%s)""",
+        (
+            tenant_id, canonical_symbol, now - timedelta(hours=1),
+            now + timedelta(days=1), "e" * 64,
+        ),
     )
 
     class Verifier:
@@ -505,6 +524,15 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     assert len(page_two.observations) == 1
     assert page_two.has_more is False
     assert page_one.observations[-1].observed_at > page_two.observations[0].observed_at
+    from nexora.data.entitlements import DataUsePurpose
+    display_page = store.list_page(
+        bearer_token="market-page-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), instrument_id=instrument_id,
+        interval_code="1h", start_at=now - timedelta(days=1),
+        end_at=now + timedelta(seconds=1), page_size=10,
+        purpose=DataUsePurpose.DISPLAY,
+    )
+    assert display_page.observations == ()
 
 
 def test_postgres_market_keyset_index_is_installed(postgres):
