@@ -25,7 +25,7 @@ class Resolver:
     def __init__(self, entitlement):
         self.entitlement = entitlement
 
-    def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, now_ts):
+    def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, will_store, now_ts):
         return self.entitlement
 
 
