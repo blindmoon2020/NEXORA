@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — Phase 10 quantitative and data validation
+
+- Added point-in-time dataset snapshots with deterministic content hashes, revision selection and future-data exclusion.
+- Added historical universe membership and corporate-action revision controls to prevent survivorship and look-ahead bias.
+- Added strict feature/label temporal alignment and pre-registration-before-sample enforcement.
+- Added reproducible research run manifests bound to preregistration, dataset snapshot, code revision, configuration and execution costs.
+- Extended execution costs to include borrow, nonlinear market impact and currency conversion.
+- Added correlation-breakdown, HHI concentration and ADV-participation liquidation stress metrics.
+- Added authenticated PostgreSQL research persistence with tenant scopes, snapshot idempotency and separate independent-reviewer authorization.
+- Added migration 0007 with forced tenant RLS, append-only evidence and replication reviewer constraints.
+- Licensed point-in-time vendor data, independent quant replication, venue cost calibration and crisis validation remain external gates.
+
+## Unreleased — Phase 9 operational resilience
+
+- Added managed KMS/HSM signer contracts, key lifecycle metadata, atomic approval-to-paper-order transaction, tenant kill switch, reconciliation evidence and recovery metrics.
+- Merged PR #40; automated CI, security, PostgreSQL and browser workflows passed on the reviewed PR head.
+- Engineering foundation assessed at 98%; production KMS, immutable encrypted backup, witnessed restore drills and staging runtime validation remain outstanding.
+
+
 ## Unreleased — Phase 5 entitlement-aware market data API
 
 - Added a configurable GET market-data observations endpoint with tenant authentication, market-data scope enforcement and display-purpose licensing.
