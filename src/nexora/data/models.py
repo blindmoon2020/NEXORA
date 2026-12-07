@@ -8,6 +8,11 @@ from dataclasses import dataclass
 import math
 
 
+def _finite_number(name: str, value: float) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number")
+
+
 @dataclass(frozen=True, slots=True)
 class Candle:
     timestamp: int
@@ -20,9 +25,8 @@ class Candle:
     def __post_init__(self) -> None:
         if isinstance(self.timestamp, bool) or not isinstance(self.timestamp, int) or self.timestamp < 0:
             raise ValueError("timestamp must be a non-negative integer")
-        values = (self.open, self.high, self.low, self.close, self.volume)
-        if not all(math.isfinite(float(value)) for value in values):
-            raise ValueError("OHLCV values must be finite")
+        for name in ("open", "high", "low", "close", "volume"):
+            _finite_number(name, getattr(self, name))
         if min(self.open, self.high, self.low, self.close) <= 0:
             raise ValueError("OHLC prices must be positive")
         if self.volume < 0:
