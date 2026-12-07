@@ -35,7 +35,7 @@ class Memberships:
         )
 
 
-def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_request_bytes=1_048_576):
+def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
@@ -46,6 +46,7 @@ def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_r
         portfolio_store=portfolio_store,
         rate_limiter=rate_limiter,
         maximum_request_bytes=maximum_request_bytes,
+        require_shared_rate_limit_store=require_shared_rate_limit_store,
     )
 
 
