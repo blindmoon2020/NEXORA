@@ -59,8 +59,9 @@ class PostgresOperationsStore:
             self._require_scope(principal, "risk:control:write")
             if actor != principal.subject:
                 raise PermissionError("control actor must match authenticated subject")
-            if not halted and (not isinstance(clearance_evidence, str) or not clearance_evidence.strip()):
-                raise PermissionError("independent clearance evidence is required to resume")
+            if not halted and (not isinstance(clearance_evidence, str)
+                               or not _HASH.fullmatch(clearance_evidence)):
+                raise PermissionError("independent clearance must be a SHA-256 evidence digest")
             audit_actor = actor if halted else actor + "|clearance:" + clearance_evidence
             row = db.execute(
                 """INSERT INTO nexora.tenant_control_state
