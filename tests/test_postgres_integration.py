@@ -1150,12 +1150,15 @@ def test_phase12_postgres_accounting_audit_is_append_only_and_detects_tampering(
     assert connection.execute(
         "SELECT nexora.verify_paper_accounting_audit(%s)", (portfolio_id,)
     ).fetchone()[0] is True
+    connection.execute("SAVEPOINT phase12_audit_delete")
     with pytest.raises(psycopg.errors.RaiseException):
         connection.execute(
             "DELETE FROM nexora.paper_accounting_audit WHERE tenant_id=%s AND fill_id=%s",
             (tenant_id, fill_id),
         )
-    connection.execute("ROLLBACK")
+    connection.execute("ROLLBACK TO SAVEPOINT phase12_audit_delete")
+    connection.execute("RELEASE SAVEPOINT phase12_audit_delete")
+    connection.execute("COMMIT")
 
     # Privileged tampering outside the runtime role must be detected on the next verification.
     connection.execute(
