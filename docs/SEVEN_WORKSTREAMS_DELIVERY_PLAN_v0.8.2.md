@@ -78,7 +78,7 @@ This update includes the engineering changes proposed in open PR #31 and open PR
 
 | # | Workstream | Updated foundation estimate | Evidence included in the estimate | Critical items still open |
 |---|---|---:|---|---|
-| 1 | Security P0 | 75% | Identity/tenant boundary contracts, egress enforcement, approval verification contracts, PostgreSQL forced RLS, audit immutability and passing security workflow | Real OIDC/JWKS and MFA, production KMS/signatures, encrypted storage/backups, independent penetration test |
+| 1 | Security P0 | 82% | Identity/tenant boundary contracts, egress enforcement, approval verification contracts, PostgreSQL forced RLS, audit immutability and passing security workflow | Real OIDC/JWKS and MFA, production KMS/signatures, encrypted storage/backups, independent penetration test |
 | 2 | Data Gateway | 85% | Strict provider/candle validation, freshness/provenance controls, partitioned PostgreSQL market observations, default-partition RLS and PostgreSQL integration test | Licensed providers, entitlement enforcement, reference data/corporate actions, provider failover and production operations |
 | 3 | Quant Research + Portfolio | 78% | Registered research lineage, walk-forward/embargo, cost assumptions, PBO/DSR foundations, optimizer, scenarios, strict input validation and research-run persistence schema | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
 | 4 | AI Intelligence | 80% | Specialist orchestration, mandatory egress authorization, correlation IDs, model input/output hashes and disagreement metadata | Real provider adapters, vendor DPA/retention evidence, model evaluation, prompt-injection testing and production fallback/budget controls |
@@ -86,10 +86,10 @@ This update includes the engineering changes proposed in open PR #31 and open PR
 | 6 | Web + API | 65% | Responsive web shell, authenticated WSGI boundary, restrictive CSP/frame/cross-origin response headers, safe health/session endpoints, tenant authorization tests and local-only Risk Gate interaction | Production API deployment, business endpoints, real OIDC/JWKS, rate limits, CORS/CSRF/CSP policy, accessibility and browser E2E |
 | 7 | Controlled Pilot Readiness | 58% | Pilot entry gates, stop conditions, test matrix, paper-only policy, competitor hypotheses and evidence-based acceptance framework | Named design partner, jurisdictional legal review, data licences, DPA, isolated staging and independent customer/security/quant signoff |
 
-**Equal-weight average: 74.7% (reported as 75%).**
+**Equal-weight average: 75.7% (reported as 76%).**
 
 ### Verified CI evidence on the PR #32 branch head
-- Main test job: **287 passed, 7 skipped**.
+- Main test job: **287 passed, 8 skipped**.
 - Optional portfolio optimizer: **6 passed**.
 - Security Checks: **success**.
 - PostgreSQL 16 integration: **success**, including ordered migrations 0001/0002, tenant RLS isolation, missing-context fail-closed behavior, market-data parent/default-partition isolation, tenant-scoped data entitlements, authenticated PostgreSQL entitlement resolver and append-only audit behavior.
