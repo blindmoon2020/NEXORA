@@ -114,7 +114,7 @@ The following estimates include the Phase 4 runtime guardrails and entitlement-a
 | 6 | Web + API | 65% | Authenticated API boundary and restrictive response headers remain implemented | Production deployment, service endpoints, rate limits, CSRF/CORS, accessibility and browser E2E |
 | 7 | Controlled Pilot Readiness | 58% | Pilot gates, stop conditions, legal/data requirements and paper-only policy documented | Named design partner, jurisdictional legal signoff, licensed data, DPA, staging and independent customer/security/quant acceptance |
 
-**Equal-weight engineering-foundation average: 79.6%.** This score is not a production-readiness or regulatory-compliance score. Workstreams 6 and 7 remain below 85% because required product endpoints and external pilot evidence are not yet present.
+**Equal-weight engineering-foundation average: 76.7%.** This score is not a production-readiness or regulatory-compliance score. Workstreams 6 and 7 remain below 85% because required product endpoints and external pilot evidence are not yet present.
 
 ### Exact CI evidence on code head `383acf57fd5cf389d07994d5271cfc641b8f688f`
 - NEXORA CI: **309 passed, 12 skipped**.
