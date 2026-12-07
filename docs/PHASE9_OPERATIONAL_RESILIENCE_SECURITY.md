@@ -1,7 +1,7 @@
 # Phase 9 — Operational Resilience and Security Controls
 
 **Branch:** `phase9/operational-resilience-security`  
-**Status:** engineering implementation and automated CI validation passed; external provider provisioning and independent operational review remain open.  
+**Status:** 98% engineering foundation completion after PR #40 merge; staging verification and external provider/independent operational gates remain open.  
 **Baseline:** Phase 8 squash merge `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`.
 
 ## Scope delivered in this branch
@@ -44,7 +44,7 @@ All four GitHub Actions workflows completed successfully on the same Phase 9 hea
 - [PostgreSQL Integration #190](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491893): **15 passed**, including migration 0006, forced RLS, atomic approval/order idempotency and rollback checks.
 - [Browser E2E #47](https://github.com/blindmoon2020/NEXORA/actions/runs/47797491655): **2 passed**.
 
-## Phase 9 engineering acceptance status
+## Phase 9 engineering acceptance status — 98%
 
 - [x] Managed signer / KMS-HSM contract; no homegrown production cryptography.
 - [x] Tenant-bound key metadata, rotation and revocation lifecycle validation.
@@ -61,4 +61,4 @@ All four GitHub Actions workflows completed successfully on the same Phase 9 hea
 - [ ] Staging verification with the production PostgreSQL store and coverage of any future execution entry points.
 - [ ] Staging migration 0006, runtime grants and non-owner NOBYPASSRLS validation completed.
 
-Passing CI does not close the deployment blockers above and does not authorize live trading.
+**Engineering foundation estimate: 98%.** The remaining engineering acceptance is staging verification of the production PostgreSQL kill-switch interlock and non-owner runtime grants. Production KMS/HSM provisioning, encrypted immutable backups, witnessed restore drills and independent operational review remain external deployment blockers. Passing CI does not authorize live trading.
