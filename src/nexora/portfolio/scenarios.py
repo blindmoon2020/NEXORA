@@ -85,7 +85,9 @@ def validate_group_exposure(weights: Mapping[str, float], groups: Mapping[str, s
     exposure: dict[str, float] = {}
     for asset, weight in weights.items():
         group = groups[asset]
-        if not isinstance(group, str) or not group.strip() or not math.isfinite(float(weight)) or weight < 0:
+        if (not isinstance(group, str) or not group.strip()
+                or isinstance(weight, bool) or not isinstance(weight, (int, float))
+                or not math.isfinite(float(weight)) or weight < 0):
             raise ValueError("invalid group or asset weight")
         exposure[group] = exposure.get(group, 0.0) + weight
     if any(value > max_group_weight + 1e-12 for value in exposure.values()):
