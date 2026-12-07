@@ -52,3 +52,9 @@ def test_scenario_rejects_boolean_loss_limits(kwargs):
 def test_group_exposure_rejects_boolean_limit():
     with pytest.raises(ValueError):
         validate_group_exposure({"A": 1.0}, {"A": "rates"}, max_group_weight=True)
+
+
+
+def test_group_exposure_rejects_boolean_asset_weight():
+    with pytest.raises(ValueError):
+        validate_group_exposure({"A": True}, {"A": "rates"}, max_group_weight=1.0)
