@@ -184,41 +184,13 @@ class PostgresPaperOrderStore:
         ) as (connection, principal):
             if "paper_account:initialize" not in principal.scopes:
                 raise PermissionError("paper_account:initialize scope is required")
-            import hashlib
-            import json
-            created = connection.execute(
-                """INSERT INTO nexora.paper_accounting_accounts
-                   (tenant_id,portfolio_id,base_currency,cash_base)
-                   VALUES (%s,%s,%s,%s)
-                   ON CONFLICT (tenant_id,portfolio_id) DO NOTHING
-                   RETURNING portfolio_id""",
-                (principal.tenant_id, portfolio_id, base_currency, initial_cash_base),
+            initialized = connection.execute(
+                """SELECT nexora.initialize_paper_account(%s,%s,%s,%s)""",
+                (portfolio_id, base_currency, initial_cash_base, principal.subject),
             ).fetchone()
-            if created is not None:
-                payload = {
-                    "portfolio_id": str(portfolio_id),
-                    "base_currency": base_currency,
-                    "initial_cash_base": format(initial_cash_base, "f"),
-                }
-                canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-                connection.execute(
-                    """INSERT INTO nexora.audit_events
-                       (tenant_id,actor_subject,correlation_id,event_type,payload_hash,payload)
-                       VALUES (%s,%s,%s,'paper_account.initialized',%s,%s::jsonb)""",
-                    (
-                        principal.tenant_id, principal.subject,
-                        f"paper-account-init:{portfolio_id}", payload_hash, canonical,
-                    ),
-                )
-            existing = connection.execute(
-                """SELECT base_currency,cash_base
-                   FROM nexora.paper_accounting_accounts
-                   WHERE tenant_id=%s AND portfolio_id=%s""",
-                (principal.tenant_id, portfolio_id),
-            ).fetchone()
-            if existing is None or existing[0].strip() != base_currency or existing[1] != initial_cash_base:
-                raise IdempotencyConflict("paper account already exists with different opening terms")
+            if initialized is None:
+                raise RuntimeError("PostgreSQL paper account initialization returned no result")
+
 
     def record_paper_fill_and_accounting(
         self, *, bearer_token: str, tenant_id: str, now_ts: int,
