@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS nexora.managed_keys (
     algorithm text NOT NULL,
     key_version integer NOT NULL CHECK (key_version > 0),
     status text NOT NULL CHECK (status IN ('active', 'rotating', 'retired', 'revoked')),
+    transition_reason text NOT NULL DEFAULT 'initial',
     created_at timestamptz NOT NULL DEFAULT now(),
     rotated_at timestamptz,
     revoked_at timestamptz,
