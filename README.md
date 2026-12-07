@@ -52,7 +52,7 @@ These are product objectives to validate with customers and independent testingâ
 
 The roadmap prioritizes security and compliance gates, then licensed data and validated suitability, research/AI and portfolio risk, paper operations, and finally controlled institutional pilots. A stage is not marked production-ready merely because code or a passing unit test exists.
 
-See [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [the eight-stage backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), and [the four-source transfer audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md).
+See [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [the eight-stage backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [the four-source transfer audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [the seven-workstream delivery plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
 
 ## Languages
 
