@@ -239,3 +239,307 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     assert entitlement.tenant_id == str(tenant_id)
     assert entitlement.provider_id == "provider-a"
     assert entitlement.allow_storage is True
+
+
+def _seed_paper_order_case(connection):
+    from datetime import datetime, timedelta, timezone
+
+    tenant_id, portfolio_id, instrument_id, approval_id = (uuid4() for _ in range(4))
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"paper-{tenant_id}", "Paper Order Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Paper portfolio','EUR')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"FX_{instrument_id.hex[:10].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'user-1','independent-approver',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (
+            tenant_id, approval_id, uuid4().hex + "0" * 32,
+            "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5),
+        ),
+    )
+    return tenant_id, portfolio_id, instrument_id, approval_id, now
+
+
+def _make_real_postgres_order_store(connection, tenant_id):
+    from contextlib import contextmanager
+
+    from nexora.execution.postgres_store import PostgresPaperOrderStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "integration-token"
+            return VerifiedTokenClaims(
+                subject="user-1", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="integration-paper-token",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id != str(tenant_id_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"portfolio_manager"}),
+                frozenset({"paper_order:create"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    tenant_id_expected = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    return PostgresPaperOrderStore(database)
+
+
+def test_postgres_paper_order_consumption_is_atomic_and_idempotent(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="integration-paper-order-1", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1.250000000000"),
+    )
+    stored = connection.execute(
+        "SELECT order_id, order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, order_id),
+    ).fetchone()
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert stored == (order_id, "pending")
+    assert consumed is not None and consumed[0] is not None
+
+    retry_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="integration-paper-order-1", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1.250000000000"),
+    )
+    assert retry_id == order_id
+
+
+def test_postgres_paper_order_insert_failure_rolls_back_approval_consumption(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, _instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    with pytest.raises(Exception):
+        store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), approval_id=approval_id,
+            portfolio_id=portfolio_id, instrument_id=uuid4(),
+            idempotency_key="integration-paper-order-fail", decision_hash="d" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed == (None,)
+    orders = connection.execute(
+        "SELECT order_id FROM nexora.paper_orders WHERE tenant_id=%s AND idempotency_key=%s",
+        (tenant_id, "integration-paper-order-fail"),
+    ).fetchall()
+    assert orders == []
+
+
+def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
+    from contextlib import contextmanager
+
+    from nexora.data.postgres_store import PostgresMarketObservationStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_id, instrument_id = uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"market-page-{tenant_id}", "Market Page Tenant"),
+    )
+    canonical_symbol = f"PAGE_{instrument_id.hex[:10].upper()}"
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, canonical_symbol),
+    )
+    timestamps = [now - timedelta(hours=offset) for offset in (1, 2, 3)]
+    for index, observed_at in enumerate(timestamps):
+        connection.execute(
+            """INSERT INTO nexora.market_observations
+               (tenant_id,observed_at,instrument_id,interval_code,source_id,fetched_at,
+                open,high,low,close,volume,quality_status)
+               VALUES (%s,%s,%s,'1h','licensed-feed',%s,1.1,1.2,1.0,1.15,100,'accepted')""",
+            (tenant_id, observed_at, instrument_id, observed_at + timedelta(seconds=index + 1)),
+        )
+    connection.execute(
+        """INSERT INTO nexora.market_observations
+           (tenant_id,observed_at,instrument_id,interval_code,source_id,fetched_at,
+            open,high,low,close,volume,quality_status)
+           VALUES (%s,%s,%s,'1h','unverified-feed',%s,1.1,1.2,1.0,1.15,100,'unverified')""",
+        (tenant_id, now - timedelta(minutes=30), instrument_id, now),
+    )
+    connection.execute(
+        """INSERT INTO nexora.market_observations
+           (tenant_id,observed_at,instrument_id,interval_code,source_id,fetched_at,
+            open,high,low,close,volume,quality_status)
+           VALUES (%s,%s,%s,'1h','unlicensed-feed',%s,1.1,1.2,1.0,1.15,100,'accepted')""",
+        (tenant_id, now - timedelta(minutes=20), instrument_id, now),
+    )
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,agreement_hash)
+           VALUES (%s,'licensed-feed',ARRAY[%s],ARRAY['portfolio_analysis'],true,
+                   'DE',%s,%s,%s)""",
+        (
+            tenant_id, canonical_symbol, now - timedelta(hours=1),
+            now + timedelta(days=1), "e" * 64,
+        ),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "market-page-token"
+            return VerifiedTokenClaims(
+                subject="market-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="market-page-integration",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "market-user" or tenant_id != str(tenant_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"market_data:read"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    tenant_expected = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    store = PostgresMarketObservationStore(database)
+    page_one = store.list_page(
+        bearer_token="market-page-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), instrument_id=instrument_id,
+        interval_code="1h", start_at=now - timedelta(days=1),
+        end_at=now + timedelta(seconds=1), page_size=2,
+    )
+    assert len(page_one.observations) == 2
+    assert page_one.has_more is True
+    assert all(item.quality_status == "accepted" for item in page_one.observations)
+    page_two = store.list_page(
+        bearer_token="market-page-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), instrument_id=instrument_id,
+        interval_code="1h", start_at=now - timedelta(days=1),
+        end_at=now + timedelta(seconds=1), page_size=2,
+        cursor=page_one.next_cursor,
+    )
+    assert len(page_two.observations) == 1
+    assert page_two.has_more is False
+    assert page_one.observations[-1].observed_at > page_two.observations[0].observed_at
+    from nexora.data.entitlements import DataUsePurpose
+    display_page = store.list_page(
+        bearer_token="market-page-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), instrument_id=instrument_id,
+        interval_code="1h", start_at=now - timedelta(days=1),
+        end_at=now + timedelta(seconds=1), page_size=10,
+        purpose=DataUsePurpose.DISPLAY,
+    )
+    assert display_page.observations == ()
+
+
+def test_postgres_market_keyset_index_is_installed(postgres):
+    rows = postgres.execute(
+        """SELECT indexdef FROM pg_indexes
+           WHERE schemaname='nexora' AND indexname='ix_market_observations_keyset'"""
+    ).fetchall()
+    assert len(rows) == 1
+    assert "observed_at DESC" in rows[0][0]
+    assert "observation_id DESC" in rows[0][0]

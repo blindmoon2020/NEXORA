@@ -31,8 +31,12 @@ class Memberships:
 
 
 class ScriptedConnection:
-    def __init__(self, *, approved_hash, existing_order=None, consumed=None, action_scope="paper_order:create"):
+    def __init__(
+        self, *, approved_hash, existing_order=None, consumed=None,
+        action_scope="paper_order:create", mfa_verified_at=None,
+    ):
         self.approved_hash = approved_hash
+        self.mfa_verified_at = mfa_verified_at
         self.existing_order = existing_order
         self.consumed = consumed
         self.action_scope = action_scope
@@ -64,7 +68,7 @@ class ScriptedConnection:
             self.pending = (
                 "initiator-1", self.approved_hash, self.consumed,
                 datetime.now(timezone.utc) + timedelta(minutes=5),
-                self.action_scope, "mfa", datetime.now(timezone.utc),
+                self.action_scope, "mfa", self.mfa_verified_at or datetime.now(timezone.utc),
             )
         elif "SELECT order_id, approval_id" in query:
             self.pending = self.existing_order
@@ -106,7 +110,7 @@ def test_paper_order_consumes_approval_and_inserts_inside_same_transaction():
     connection = ScriptedConnection(approved_hash=digest)
     store = make_store(connection)
     order_id = store.create_approved_order(
-        bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+        bearer_token="valid", tenant_id="tenant-1", now_ts=int(datetime.now(timezone.utc).timestamp()),
         approval_id=uuid4(), portfolio_id=uuid4(), instrument_id=uuid4(),
         idempotency_key="idempotency-0001", decision_hash=digest,
         side="buy", quantity=Decimal("1.250000000000"),
@@ -157,3 +161,104 @@ def test_paper_order_rejects_quantity_beyond_database_precision():
             idempotency_key="idempotency-0004", decision_hash="a" * 64,
             side="buy", quantity=Decimal("0.0000000000001"),
         )
+
+
+def test_paper_order_rejects_stale_mfa_evidence():
+    now = datetime.now(timezone.utc)
+    connection = ScriptedConnection(
+        approved_hash="a" * 64,
+        mfa_verified_at=now - timedelta(minutes=10),
+    )
+    store = make_store(connection)
+    with pytest.raises(ApprovalRejected, match="stale"):
+        store.create_approved_order(
+            bearer_token="valid", tenant_id="tenant-1",
+            now_ts=int(now.timestamp()),
+            approval_id=uuid4(), portfolio_id=uuid4(), instrument_id=uuid4(),
+            idempotency_key="idempotency-stale-mfa", decision_hash="a" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    assert connection.rolled_back
+    assert not any("INSERT INTO nexora.paper_orders" in q for q, _ in connection.queries)
+
+
+def test_paper_order_rejects_future_mfa_evidence():
+    now = datetime.now(timezone.utc)
+    connection = ScriptedConnection(
+        approved_hash="a" * 64,
+        mfa_verified_at=now + timedelta(minutes=2),
+    )
+    store = make_store(connection)
+    with pytest.raises(ApprovalRejected, match="future"):
+        store.create_approved_order(
+            bearer_token="valid", tenant_id="tenant-1",
+            now_ts=int(now.timestamp()),
+            approval_id=uuid4(), portfolio_id=uuid4(), instrument_id=uuid4(),
+            idempotency_key="idempotency-future-mfa", decision_hash="a" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    assert connection.rolled_back
+
+
+def test_paper_order_rejects_naive_mfa_timestamp():
+    now = datetime.now(timezone.utc)
+    connection = ScriptedConnection(
+        approved_hash="a" * 64,
+        mfa_verified_at=now.replace(tzinfo=None),
+    )
+    store = make_store(connection)
+    with pytest.raises(ApprovalRejected, match="timezone-aware"):
+        store.create_approved_order(
+            bearer_token="valid", tenant_id="tenant-1",
+            now_ts=int(now.timestamp()),
+            approval_id=uuid4(), portfolio_id=uuid4(), instrument_id=uuid4(),
+            idempotency_key="idempotency-naive-mfa", decision_hash="a" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    assert connection.rolled_back
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"maximum_mfa_age_seconds": 0},
+        {"maximum_mfa_age_seconds": True},
+        {"clock_skew_seconds": -1},
+        {"clock_skew_seconds": False},
+    ],
+)
+def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
+    connection = ScriptedConnection(approved_hash="a" * 64)
+    boundary = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    with pytest.raises(ValueError):
+        PostgresPaperOrderStore(database, **kwargs)
+
+
+def test_idempotent_retry_returns_existing_order_even_after_mfa_freshness_window():
+    now = datetime.now(timezone.utc)
+    digest = "a" * 64
+    approval_id, portfolio_id, instrument_id, order_id = (uuid4() for _ in range(4))
+    existing = (
+        order_id, approval_id, portfolio_id, instrument_id,
+        digest, "buy", Decimal("1.000000000000"),
+    )
+    connection = ScriptedConnection(
+        approved_hash=digest,
+        existing_order=existing,
+        consumed=now,
+        mfa_verified_at=now - timedelta(minutes=10),
+    )
+    store = make_store(connection)
+    result = store.create_approved_order(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+        approval_id=approval_id, portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="idempotency-old-mfa", decision_hash=digest,
+        side="buy", quantity=Decimal("1.000000000000"),
+    )
+    assert result == order_id
+    assert not any("UPDATE nexora.human_approvals" in q for q, _ in connection.queries)
+    assert not any("INSERT INTO nexora.paper_orders" in q for q, _ in connection.queries)

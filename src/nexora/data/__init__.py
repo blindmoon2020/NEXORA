@@ -1,5 +1,9 @@
 """Market-data models, gateway, provider routing and quality controls."""
 from .models import Candle
+from .postgres_store import (
+    MarketObservationCursor, MarketObservationPage,
+    PostgresMarketObservation, PostgresMarketObservationStore,
+)
 from .quality import DataQualityReport, inspect_candles
 from .gateway import DataGateway, GatewayResult, MarketDataProvider
 from .sqlite_store import SQLiteCandleStore
@@ -23,7 +27,8 @@ from .news import (
 )
 
 __all__ = [
-    "Candle", "DataQualityReport", "inspect_candles", "DataGateway",
+    "Candle", "MarketObservationCursor", "MarketObservationPage",
+    "PostgresMarketObservation", "PostgresMarketObservationStore", "DataQualityReport", "inspect_candles", "DataGateway",
     "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
     "DataEntitlement", "DataEntitlementDecision", "DataEntitlementError",
     "DataUsePurpose", "EntitlementStatus", "EntitlementAwareDataGateway",

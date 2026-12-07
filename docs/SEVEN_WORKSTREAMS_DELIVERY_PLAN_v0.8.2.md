@@ -99,3 +99,34 @@ This update includes the engineering changes proposed in open PR #31 and open PR
 
 ### 85% target rule
 The 85% target remains the next engineering milestone. A workstream reaches it only after its code deliverables and negative-path tests are complete on the exact commit. Critical external dependencies are tracked separately and cannot be hidden to inflate the score. No workstream is labelled production-ready until its independent, legal, data-rights and operational gates are satisfied.
+
+
+## Phase 4 engineering evidence — 2026-12-07
+The following estimates include the Phase 4 runtime guardrails and entitlement-aware PostgreSQL market-data read path. They remain estimates of software foundation only.
+
+| # | Workstream | Updated foundation estimate | New evidence included | Remaining critical gates |
+|---|---|---:|---|---|
+| 1 | Security P0 | 84% | Transaction-local statement/lock/idle timeouts; bounded PostgreSQL pool; TLS verify-full default; MFA freshness enforcement; security workflow passed | Production IdP/tenant directory, KMS and signed approvals, encrypted backups, independent penetration test |
+| 2 | Data Gateway | 87% | Tenant-scoped PostgreSQL keyset reads; active provider/instrument/purpose entitlement and retention checks; accepted-only data; Decimal preservation; matching composite index; real PostgreSQL RLS integration | Licensed provider contracts, territory/redistribution legal evidence, reference data/corporate actions, representative load tests and partition automation |
+| 3 | Quant Research + Portfolio | 78% | Existing research lineage, walk-forward/embargo, cost assumptions, optimizer and stress foundations | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
+| 4 | AI Intelligence | 80% | Specialist orchestration, egress controls, model evaluation and OIDC-backed service foundations | Live provider DPA/retention evidence, independently labeled evaluation corpus, prompt-injection red-team and drift/fallback operations |
+| 5 | Paper Execution + Reconciliation | 85% | Atomic approval/order transaction tested on PostgreSQL; idempotent retry; rollback after forced insert failure; stale/future/naive MFA evidence rejection | Production approval signer/KMS, multi-instance production database, full reconciliation and restore drills |
+| 6 | Web + API | 65% | Authenticated API boundary and restrictive response headers remain implemented | Production deployment, service endpoints, rate limits, CSRF/CORS, accessibility and browser E2E |
+| 7 | Controlled Pilot Readiness | 58% | Pilot gates, stop conditions, legal/data requirements and paper-only policy documented | Named design partner, jurisdictional legal signoff, licensed data, DPA, staging and independent customer/security/quant acceptance |
+
+**Equal-weight engineering-foundation average: 76.7%.** This score is not a production-readiness or regulatory-compliance score. Workstreams 6 and 7 remain below 85% because required product endpoints and external pilot evidence are not yet present.
+
+### Exact CI evidence on code head `383acf57fd5cf389d07994d5271cfc641b8f688f`
+- NEXORA CI: **309 passed, 12 skipped**.
+- Optional portfolio optimizer: **6 passed**.
+- NEXORA Security Checks: **success**.
+- PostgreSQL 16 integration: **success**, including migrations 0001–0003, tenant RLS, real paper-order approval consumption/idempotency/rollback, accepted-only market reads, entitlement-purpose enforcement and keyset pagination index.
+- OIDC/JWKS verification: **success**.
+- This is an isolated ephemeral CI database and test suite, not a representative production load test or independent third-party audit.
+
+### Phase 4 code scope
+- PostgreSQL transaction-local resource budgets and secure pool defaults.
+- Fresh MFA evidence enforcement for new paper-order actions, while exact idempotent retries remain safe.
+- Tenant-authorized, entitlement-aware keyset pagination for accepted market observations.
+- Decimal-preserving financial data records and migration 0003 composite index.
+- Unit and real PostgreSQL integration tests for the above controls.
