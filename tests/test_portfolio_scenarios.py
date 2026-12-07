@@ -34,3 +34,21 @@ def test_group_exposure_enforces_sector_or_currency_concentration():
     assert exposure["technology"] == pytest.approx(.7)
     with pytest.raises(ValueError):
         validate_group_exposure({"A":.5,"B":.5},{"A":"USD","B":"USD"},max_group_weight=.8)
+
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"max_stress_loss_pct": True},
+    {"customer_loss_ceiling_pct": False},
+])
+def test_scenario_rejects_boolean_loss_limits(kwargs):
+    values = dict(weights={"A": 1.0}, scenarios=(StressScenario("s", "test", {"A": -0.1}),),
+                  max_stress_loss_pct=20)
+    values.update(kwargs)
+    with pytest.raises(ValueError):
+        assess_scenarios(**values)
+
+
+def test_group_exposure_rejects_boolean_limit():
+    with pytest.raises(ValueError):
+        validate_group_exposure({"A": 1.0}, {"A": "rates"}, max_group_weight=True)
