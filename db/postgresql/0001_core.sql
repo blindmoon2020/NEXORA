@@ -201,13 +201,93 @@ CREATE TABLE IF NOT EXISTS nexora.paper_orders (
       REFERENCES nexora.human_approvals(tenant_id, approval_id),
     CHECK (length(trim(idempotency_key)) BETWEEN 8 AND 200),
     CHECK (decision_hash ~ '^[0-9a-f]{64}
+CREATE INDEX IF NOT EXISTS ix_paper_orders_portfolio_time
+    ON nexora.paper_orders(tenant_id, portfolio_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_paper_orders_status_time
+    ON nexora.paper_orders(tenant_id, order_status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS nexora.paper_fills (
+    tenant_id uuid NOT NULL,
+    fill_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    order_id uuid NOT NULL,
+    execution_price numeric(28,10) NOT NULL CHECK (execution_price > 0),
+    executed_quantity numeric(32,12) NOT NULL CHECK (executed_quantity > 0),
+    fee_amount numeric(28,10) NOT NULL DEFAULT 0 CHECK (fee_amount >= 0),
+    fee_currency char(3) NOT NULL,
+    executed_at timestamptz NOT NULL,
+    provider_execution_ref text,
+    PRIMARY KEY (tenant_id, fill_id),
+    FOREIGN KEY (tenant_id, order_id)
+      REFERENCES nexora.paper_orders(tenant_id, order_id),
+    UNIQUE (tenant_id, provider_execution_ref)
+);
+CREATE INDEX IF NOT EXISTS ix_paper_fills_order_time
+    ON nexora.paper_fills(tenant_id, order_id, executed_at);
+
+
+CREATE OR REPLACE FUNCTION nexora.guard_approval_consumption()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF OLD.consumed_at IS NOT NULL OR NEW.consumed_at IS NULL
+       OR (to_jsonb(OLD) - 'consumed_at') <> (to_jsonb(NEW) - 'consumed_at') THEN
+        RAISE EXCEPTION 'approval evidence is immutable except for one-time consumption';
+    END IF;
+    RETURN NEW;
+END;
+$;
+DROP TRIGGER IF EXISTS trg_approval_consumption_only ON nexora.human_approvals;
+CREATE TRIGGER trg_approval_consumption_only
+    BEFORE UPDATE ON nexora.human_approvals
+    FOR EACH ROW EXECUTE FUNCTION nexora.guard_approval_consumption();
+
+CREATE OR REPLACE FUNCTION nexora.guard_paper_order_transition()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF (to_jsonb(OLD) - ARRAY['order_status','updated_at'])
+       <> (to_jsonb(NEW) - ARRAY['order_status','updated_at']) THEN
+        RAISE EXCEPTION 'paper order decision fields are immutable';
+    END IF;
+    IF NEW.order_status <> OLD.order_status AND NOT (
+        (OLD.order_status = 'pending' AND NEW.order_status IN
+          ('accepted','partially_filled','filled','cancelled','rejected'))
+        OR (OLD.order_status = 'accepted' AND NEW.order_status IN
+          ('partially_filled','filled','cancelled','rejected'))
+        OR (OLD.order_status = 'partially_filled' AND NEW.order_status IN
+          ('partially_filled','filled','cancelled'))
+    ) THEN
+        RAISE EXCEPTION 'invalid paper order status transition: % -> %',
+          OLD.order_status, NEW.order_status;
+    END IF;
+    NEW.updated_at = clock_timestamp();
+    RETURN NEW;
+END;
+$;
+DROP TRIGGER IF EXISTS trg_paper_order_transition ON nexora.paper_orders;
+CREATE TRIGGER trg_paper_order_transition
+    BEFORE UPDATE ON nexora.paper_orders
+    FOR EACH ROW EXECUTE FUNCTION nexora.guard_paper_order_transition();
+
+CREATE OR REPLACE FUNCTION nexora.reject_immutable_event_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    RAISE EXCEPTION 'NEXORA immutable evidence rows cannot be changed';
+END;
+$;
+DROP TRIGGER IF EXISTS trg_model_decisions_immutable ON nexora.model_decisions;
+CREATE TRIGGER trg_model_decisions_immutable
+    BEFORE UPDATE OR DELETE ON nexora.model_decisions
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_event_mutation();
+DROP TRIGGER IF EXISTS trg_paper_fills_immutable ON nexora.paper_fills;
+CREATE TRIGGER trg_paper_fills_immutable
+    BEFORE UPDATE OR DELETE ON nexora.paper_fills
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_event_mutation();
+
+-- RLS is forced so table owners are also subject to tenant policies.
 DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events','research_runs',
-                           'model_decisions','risk_snapshots','human_approvals',
-                           'paper_orders','paper_fills']
+                           'portfolio_positions','audit_events']
   LOOP
     EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
@@ -309,7 +389,9 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
+                           'portfolio_positions','audit_events','research_runs',
+                           'model_decisions','risk_snapshots','human_approvals',
+                           'paper_orders','paper_fills']
   LOOP
     EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
