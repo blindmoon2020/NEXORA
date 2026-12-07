@@ -14,7 +14,7 @@ class Store:
         if tenant_id != self.state.tenant_id:
             raise PermissionError("tenant mismatch")
         return self.state
-    def compare_and_set(self, *, tenant_id, expected_generation, halted, reason, actor, bearer_token, now_ts):
+    def compare_and_set(self, *, tenant_id, expected_generation, halted, reason, actor, bearer_token, now_ts, clearance_evidence=None):
         if self.state.generation != expected_generation:
             raise RuntimeError("concurrent state change")
         self.state = ControlState(tenant_id, halted, reason, expected_generation + 1)
