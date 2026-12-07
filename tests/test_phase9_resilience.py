@@ -10,11 +10,11 @@ from nexora.operations.resilience import (
 class Store:
     def __init__(self):
         self.state = ControlState("tenant-a", False, None, 0)
-    def read(self, *, tenant_id):
+    def read(self, *, tenant_id, bearer_token, now_ts):
         if tenant_id != self.state.tenant_id:
             raise PermissionError("tenant mismatch")
         return self.state
-    def compare_and_set(self, *, tenant_id, expected_generation, halted, reason, actor):
+    def compare_and_set(self, *, tenant_id, expected_generation, halted, reason, actor, bearer_token, now_ts):
         if self.state.generation != expected_generation:
             raise RuntimeError("concurrent state change")
         self.state = ControlState(tenant_id, halted, reason, expected_generation + 1)
@@ -23,11 +23,11 @@ class Store:
 
 def test_kill_switch_halts_and_requires_independent_clearance():
     switch = KillSwitch(Store())
-    assert switch.is_halted(tenant_id="tenant-a") is False
-    halted = switch.halt(tenant_id="tenant-a", reason=HaltReason.RISK_BREACH, actor="risk-officer")
+    assert switch.is_halted(tenant_id="tenant-a", bearer_token="session", now_ts=100) is False
+    halted = switch.halt(tenant_id="tenant-a", reason=HaltReason.RISK_BREACH, actor="risk-officer", bearer_token="session", now_ts=100)
     assert halted.halted and halted.generation == 1
     with pytest.raises(ValueError):
-        switch.resume(tenant_id="tenant-a", actor="operator", independent_clearance="")
+        switch.resume(tenant_id="tenant-a", actor="operator", independent_clearance="", bearer_token="session", now_ts=101)
     resumed = switch.resume(
         tenant_id="tenant-a", actor="operator", independent_clearance="review-123"
     )
@@ -39,7 +39,7 @@ def test_kill_switch_fails_closed_when_store_is_unavailable():
         def read(self, *, tenant_id):
             raise OSError("database unavailable")
     with pytest.raises(OSError):
-        KillSwitch(Broken()).is_halted(tenant_id="tenant-a")
+        KillSwitch(Broken()).is_halted(tenant_id="tenant-a", bearer_token="session", now_ts=100)
 
 
 def test_recovery_objectives_use_measured_rpo_and_rto():
