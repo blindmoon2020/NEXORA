@@ -114,3 +114,30 @@ def test_jwks_verifier_rejects_alg_none(rsa_key):
         verifier(rsa_key).verify(
             token, issuer="https://issuer.example", audience="nexora-api", now_ts=1000
         )
+
+
+def test_jwks_factory_requires_https_and_uses_bounded_cache(monkeypatch):
+    with pytest.raises(ValueError):
+        PyJWTJWKSVerifier.from_jwks_url("http://issuer.example/jwks.json")
+
+    captured = {}
+
+    class FakePyJWKClient:
+        def __init__(self, url, **kwargs):
+            captured["url"] = url
+            captured["kwargs"] = kwargs
+
+        def get_signing_key_from_jwt(self, token):
+            raise AssertionError("not used in factory test")
+
+    monkeypatch.setattr(jwt, "PyJWKClient", FakePyJWKClient)
+    instance = PyJWTJWKSVerifier.from_jwks_url(
+        "https://issuer.example/.well-known/jwks.json",
+        timeout_seconds=4,
+        cache_lifespan_seconds=120,
+    )
+    assert isinstance(instance, PyJWTJWKSVerifier)
+    assert captured["url"] == "https://issuer.example/.well-known/jwks.json"
+    assert captured["kwargs"]["timeout"] == 4
+    assert captured["kwargs"]["lifespan"] == 120
+    assert captured["kwargs"]["cache_jwk_set"] is True
