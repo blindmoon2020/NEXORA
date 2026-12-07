@@ -18,4 +18,4 @@ CREATE POLICY tenant_rate_limits_isolation
     USING (tenant_id = current_setting('nexora.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('nexora.tenant_id', true));
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON nexora.tenant_rate_limits TO nexora_runtime_test;
+-- Grant table privileges to the deployment's dedicated runtime role during provisioning.
