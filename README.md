@@ -7,7 +7,7 @@
 
 NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence platform being built for institutional investment teams, investment firms and funds. It connects governed market data, specialist research, investor suitability, portfolio construction, independent risk controls and decision-to-accounting audit trails in one coherent workflow.
 
-> **Development status:** NEXORA v0.6.0 contains additional research, portfolio and data-governance foundations. It is not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
+> **Development status:** NEXORA v0.8.2 contains research, portfolio, data-governance and Stage 1 security foundations, portfolio and data-governance foundations. It is not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
 
 ## Why NEXORA
 
@@ -92,7 +92,7 @@ We are looking for institutional design partners willing to participate in a lim
 
 ## Current status
 
-- Product version: **0.6.0** (merged to main in PR #21).
+- Product version: **0.8.2** (PR #23 merged; see changelog for scope and limitations).
 - Four-source capability-file review and selective transfer are closed in PR #21. Post-merge CI run #47643836393 passed: 165 base tests passed, 2 optional tests skipped in the base job, and 6 optimizer tests passed in the optional job.
 - Instrument registry, RSS/Atom parser, event-risk gate, ERC allocation, five profile assessment, optional constrained optimizer and overfitting diagnostics are implemented in main.
 - External identity/KYC, licensed data, AI providers, broker and production API services are not connected.
