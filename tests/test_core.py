@@ -178,3 +178,18 @@ def test_risk_gate_fails_closed_on_boolean_or_coercible_numbers(kwargs):
     values.update(kwargs)
     result = RiskGate(RiskLimits()).evaluate(**values)
     assert not result.approved
+
+
+
+def test_quality_rejects_boolean_or_float_interval_and_invalid_rows():
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], expected_interval_seconds=True)
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], expected_interval_seconds=1.0)
+    with pytest.raises(TypeError):
+        inspect_candles([object(), object()])
+
+
+def test_quality_rejects_boolean_return_threshold():
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], max_return_multiple=True)
