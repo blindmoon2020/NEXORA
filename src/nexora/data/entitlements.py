@@ -7,6 +7,7 @@ import re
 from typing import Protocol
 
 from .gateway import DataGateway, GatewayResult
+from nexora.storage.postgres import PostgresTenantDatabase
 
 
 class DataUsePurpose(str, Enum):
@@ -92,7 +93,8 @@ class DataEntitlementError(PermissionError):
 
 class DataEntitlementResolver(Protocol):
     def resolve(
-        self, *, tenant_id: str, provider_id: str, instrument: str, now_ts: int
+        self, *, bearer_token: str, tenant_id: str, provider_id: str,
+        instrument: str, purpose: DataUsePurpose, now_ts: int
     ) -> DataEntitlement | None:
         """Resolve an entitlement from trusted tenant-scoped storage."""
 
@@ -161,6 +163,7 @@ class EntitlementAwareDataGateway:
         start_ts: int,
         end_ts: int,
         *,
+        bearer_token: str,
         tenant_id: str,
         purpose: DataUsePurpose,
         will_store: bool,
@@ -168,9 +171,11 @@ class EntitlementAwareDataGateway:
         expected_interval_seconds: int,
     ) -> GatewayResult:
         entitlement = self.resolver.resolve(
+            bearer_token=bearer_token,
             tenant_id=tenant_id,
             provider_id=self.gateway.source,
             instrument=instrument,
+            purpose=purpose,
             now_ts=now_ts,
         )
         if entitlement is None:
@@ -190,3 +195,75 @@ class EntitlementAwareDataGateway:
             instrument, timeframe, start_ts, end_ts,
             now_ts=now_ts, expected_interval_seconds=expected_interval_seconds,
         )
+
+
+class PostgresDataEntitlementResolver:
+    """Resolve licence evidence through an authenticated, tenant-scoped PostgreSQL session."""
+
+    def __init__(self, database: PostgresTenantDatabase):
+        if not isinstance(database, PostgresTenantDatabase):
+            raise TypeError("PostgresTenantDatabase is required")
+        self.database = database
+
+    def resolve(
+        self,
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        provider_id: str,
+        instrument: str,
+        purpose: DataUsePurpose,
+        now_ts: int,
+    ) -> DataEntitlement | None:
+        if not isinstance(purpose, DataUsePurpose):
+            raise TypeError("purpose must be DataUsePurpose")
+        with self.database.tenant_transaction(
+            bearer_token=bearer_token,
+            requested_tenant_id=tenant_id,
+            now_ts=now_ts,
+        ) as (connection, principal):
+            if "market_data:read" not in principal.scopes:
+                raise PermissionError("market_data:read scope is required")
+            row = connection.execute(
+                """SELECT provider_id, instrument_scope, purpose_scope,
+                          allow_storage, allow_display, allow_redistribution,
+                          allow_external_ai, EXTRACT(EPOCH FROM valid_from)::bigint,
+                          EXTRACT(EPOCH FROM valid_until)::bigint,
+                          EXTRACT(EPOCH FROM retention_until)::bigint,
+                          agreement_hash, status
+                   FROM nexora.data_entitlements
+                   WHERE tenant_id=%s AND provider_id=%s
+                     AND instrument_scope @> ARRAY[%s]::text[]
+                     AND purpose_scope @> ARRAY[%s]::text[]
+                     AND status='active'
+                     AND valid_from <= to_timestamp(%s)
+                     AND valid_until > to_timestamp(%s)
+                   ORDER BY valid_until DESC
+                   LIMIT 1""",
+                (
+                    principal.tenant_id, provider_id, instrument, purpose.value,
+                    now_ts, now_ts,
+                ),
+            ).fetchone()
+            if row is None:
+                return None
+            (
+                resolved_provider, instruments, purposes, allow_storage,
+                allow_display, allow_redistribution, allow_external_ai,
+                valid_from, valid_until, retention_until, agreement_hash, status,
+            ) = row
+            return DataEntitlement(
+                tenant_id=principal.tenant_id,
+                provider_id=resolved_provider,
+                instrument_scope=frozenset(instruments),
+                purpose_scope=frozenset(DataUsePurpose(item) for item in purposes),
+                valid_from_ts=int(valid_from),
+                valid_until_ts=int(valid_until),
+                retention_until_ts=None if retention_until is None else int(retention_until),
+                agreement_hash=str(agreement_hash).strip(),
+                status=EntitlementStatus(status),
+                allow_storage=allow_storage,
+                allow_display=allow_display,
+                allow_redistribution=allow_redistribution,
+                allow_external_ai=allow_external_ai,
+            )
