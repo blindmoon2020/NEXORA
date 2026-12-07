@@ -884,6 +884,11 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
         "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
         (tenant_a, f"p10-{tenant_a}", "Phase10 A", tenant_b, f"p10-{tenant_b}", "Phase10 B"),
     )
+    instrument_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency) VALUES (%s,%s,'equity','EUR')",
+        (instrument_id, f"PIT_{instrument_id.hex[:8].upper()}"),
+    )
     snapshot_id = uuid4()
     connection.execute(
         """INSERT INTO nexora.dataset_snapshots
@@ -891,6 +896,39 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
            VALUES (%s,%s,'pit-test',100,%s,'{"sources":["vendor-a"]}'::jsonb)""",
         (tenant_a, snapshot_id, "a" * 64),
     )
+    experiment_id = uuid4()
+    _tenant_transaction(connection, tenant_a)
+    connection.execute(
+        """INSERT INTO nexora.point_in_time_universe
+           (tenant_id,instrument_id,valid_from_ts,valid_to_ts,known_at_ts,source_id)
+           VALUES (%s,%s,200,NULL,100,'index-vendor')""",
+        (tenant_a, instrument_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.research_experiment_registrations
+           (tenant_id,experiment_id,registration_hash,snapshot_id,code_commit_sha,
+            configuration_sha256,cost_assumptions)
+           VALUES (%s,%s,%s,%s,%s,%s,'{"spread_bps":1}'::jsonb)""",
+        (tenant_a, experiment_id, "b" * 64, snapshot_id, "c" * 40, "d" * 64),
+    )
+    with pytest.raises(Exception):
+        connection.execute(
+            """INSERT INTO nexora.research_experiment_evaluations
+               (tenant_id,experiment_id,evaluation_kind,split_number,train_start_ts,
+                train_end_ts,test_start_ts,test_end_ts,embargo_seconds,metrics,result_sha256)
+               VALUES (%s,%s,'replication',0,1,10,10,20,0,'{}'::jsonb,%s)""",
+            (tenant_a, experiment_id, "e" * 64),
+        )
+    connection.execute(
+        """INSERT INTO nexora.research_experiment_evaluations
+           (tenant_id,experiment_id,evaluation_kind,split_number,train_start_ts,
+            train_end_ts,test_start_ts,test_end_ts,embargo_seconds,metrics,result_sha256,
+            reviewer_subject,independently_reproduced)
+           VALUES (%s,%s,'replication',0,1,10,10,20,0,'{}'::jsonb,%s,'independent-reviewer',true)""",
+        (tenant_a, experiment_id, "e" * 64),
+    )
+    connection.execute("COMMIT")
+
     _tenant_transaction(connection, tenant_b)
     visible = connection.execute(
         "SELECT count(*) FROM nexora.dataset_snapshots WHERE snapshot_id=%s", (snapshot_id,)
