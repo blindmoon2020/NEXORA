@@ -65,14 +65,6 @@ class ResearchRunManifest:
                    code_commit_sha, config_hash, costs_tuple, digest)
 
     def verify(self) -> bool:
-        rebuilt = self.build(
-            experiment_id=self.experiment_id,
-            registration_sha256=self.registration_sha256,
-            dataset_snapshot_sha256=self.dataset_snapshot_sha256,
-            code_commit_sha=self.code_commit_sha,
-            configuration={"configuration_sha256": self.configuration_sha256},
-            cost_assumptions=dict(self.cost_assumptions),
-        )
         # The stored configuration hash is itself bound in the canonical manifest.
         payload = {
             "experiment_id": self.experiment_id,
