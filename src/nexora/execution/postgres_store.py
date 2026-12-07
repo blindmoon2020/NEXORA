@@ -127,7 +127,7 @@ class PostgresPaperOrderStore:
 
             if consumed_at is not None or expires_at is None:
                 raise ApprovalRejected("approval has already been consumed or is invalid")
-            if not isinstance(mfa_verified_at, datetime) or mfa_verified_at.tzinfo is None:
+            if not isinstance(mfa_verified_at, datetime) or mfa_verified_at.tzinfo is None or mfa_verified_at.utcoffset() is None:
                 raise ApprovalRejected("approval MFA evidence must be timezone-aware")
             trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
             mfa_age_seconds = (trusted_now - mfa_verified_at.astimezone(timezone.utc)).total_seconds()
