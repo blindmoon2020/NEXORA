@@ -1,8 +1,7 @@
 """PostgreSQL-backed atomic tenant quotas for multi-worker API deployments."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import math
 from typing import Protocol
 
@@ -49,26 +48,26 @@ class PostgresAtomicWindowStore:
                     db_now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
                     row = connection.execute(
                         """
-                        INSERT INTO nexora.tenant_rate_limits AS current
+                        INSERT INTO nexora.tenant_rate_limits AS existing
                             (tenant_id, window_started_at, request_count, last_seen_at)
                         VALUES (%s, %s, 1, %s)
                         ON CONFLICT (tenant_id) DO UPDATE SET
                             window_started_at = CASE
-                                WHEN current.window_started_at <=
+                                WHEN existing.window_started_at <=
                                      EXCLUDED.window_started_at - (%s * INTERVAL '1 second')
                                 THEN EXCLUDED.window_started_at
-                                ELSE current.window_started_at
+                                ELSE existing.window_started_at
                             END,
                             request_count = CASE
-                                WHEN current.window_started_at <=
+                                WHEN existing.window_started_at <=
                                      EXCLUDED.window_started_at - (%s * INTERVAL '1 second')
                                 THEN 1
-                                ELSE current.request_count + 1
+                                ELSE existing.request_count + 1
                             END,
                             last_seen_at = EXCLUDED.last_seen_at
-                        WHERE current.window_started_at <=
+                        WHERE existing.window_started_at <=
                                   EXCLUDED.window_started_at - (%s * INTERVAL '1 second')
-                           OR current.request_count < %s
+                           OR existing.request_count < %s
                         RETURNING window_started_at, request_count
                         """,
                         (
