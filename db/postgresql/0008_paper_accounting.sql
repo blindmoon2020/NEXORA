@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS nexora.paper_accounting_accounts (
 );
 
 CREATE OR REPLACE FUNCTION nexora.guard_paper_account_currency()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE
     v_currency char(3);
 BEGIN
@@ -35,7 +35,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$guard$;
 DROP TRIGGER IF EXISTS paper_account_currency_guard ON nexora.paper_accounting_accounts;
 CREATE TRIGGER paper_account_currency_guard
     BEFORE INSERT OR UPDATE OF tenant_id,portfolio_id,base_currency
