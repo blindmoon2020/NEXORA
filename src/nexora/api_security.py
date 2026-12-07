@@ -121,6 +121,10 @@ class TenantRateLimiter:
         self._store = store
         self._policy = policy
 
+    @property
+    def is_shared(self) -> bool:
+        return bool(self._store.is_shared)
+
     def check(self, tenant_id: str, *, now: float) -> RateLimitDecision:
         tenant = validate_tenant_id(tenant_id)
         try:
