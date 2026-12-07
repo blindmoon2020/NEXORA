@@ -146,23 +146,36 @@ class PostgresOperationsStore:
                           reason: str) -> None:
         if previous.tenant_id != tenant_id or current.tenant_id != tenant_id or not reason.strip():
             raise ValueError("key transition tenant and reason are required")
+        if current.status not in (KeyStatus.ACTIVE, KeyStatus.REVOKED):
+            raise ValueError("KMS transition must produce an active rotated key or confirmed revocation")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            if current.status is KeyStatus.REVOKED:
+                changed = db.execute(
+                    """UPDATE nexora.managed_keys
+                       SET status='revoked', revoked_at=clock_timestamp(),
+                           rotated_at=clock_timestamp(), transition_reason=%s
+                       WHERE tenant_id=%s AND key_id=%s AND status='active'
+                       RETURNING key_id""",
+                    (reason, principal.tenant_id, previous.key_id),
+                ).fetchone()
+                if changed is None:
+                    raise RuntimeError("previous key is no longer active")
+                return
             changed = db.execute(
-                """UPDATE nexora.managed_keys SET status=%s, rotated_at=clock_timestamp()
+                """UPDATE nexora.managed_keys
+                   SET status='retired', rotated_at=clock_timestamp(),
+                       transition_reason=%s
                    WHERE tenant_id=%s AND key_id=%s AND status='active'
                    RETURNING key_id""",
-                ("revoked" if current.status is KeyStatus.REVOKED else "retired",
-                 principal.tenant_id, previous.key_id),
+                (reason, principal.tenant_id, previous.key_id),
             ).fetchone()
             if changed is None:
                 raise RuntimeError("previous key is no longer active")
             db.execute(
                 """INSERT INTO nexora.managed_keys
-                   (tenant_id,key_id,purpose,provider,algorithm,key_version,status,revoked_at)
-                   VALUES (%s,%s,'signing',%s,%s,%s,%s,
-                           CASE WHEN %s='revoked' THEN clock_timestamp() ELSE NULL END)""",
+                   (tenant_id,key_id,purpose,provider,algorithm,key_version,status,transition_reason)
+                   VALUES (%s,%s,'signing',%s,%s,%s,'active',%s)""",
                 (principal.tenant_id, current.key_id, current.provider,
-                 current.algorithm, current.version, current.status.value,
-                 current.status.value),
+                 current.algorithm, current.version, reason),
             )
