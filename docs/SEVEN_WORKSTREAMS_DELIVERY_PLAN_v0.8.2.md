@@ -83,10 +83,10 @@ This update includes the engineering changes proposed in open PR #31 and open PR
 | 3 | Quant Research + Portfolio | 78% | Registered research lineage, walk-forward/embargo, cost assumptions, PBO/DSR foundations, optimizer, scenarios, strict input validation and research-run persistence schema | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
 | 4 | AI Intelligence | 72% | Specialist orchestration, mandatory egress authorization, correlation IDs, model input/output hashes and disagreement metadata | Real provider adapters, vendor DPA/retention evidence, model evaluation, prompt-injection testing and production fallback/budget controls |
 | 5 | Paper Execution + Reconciliation | 82% | Risk-gated paper workflow, approval/replay controls, durable SQLite foundations, PostgreSQL approval/order/fill schema, atomic approval-to-order service and DB state guards | Production signer/KMS, production multi-instance persistence, complete reconciliation/restore drills and independent operational review |
-| 6 | Web + API | 62% | Responsive web shell, minimal authenticated WSGI boundary, safe health/session endpoints, tenant authorization tests and local-only Risk Gate interaction | Production API deployment, business endpoints, real OIDC/JWKS, rate limits, CORS/CSRF/CSP policy, accessibility and browser E2E |
+| 6 | Web + API | 65% | Responsive web shell, authenticated WSGI boundary, restrictive CSP/frame/cross-origin response headers, safe health/session endpoints, tenant authorization tests and local-only Risk Gate interaction | Production API deployment, business endpoints, real OIDC/JWKS, rate limits, CORS/CSRF/CSP policy, accessibility and browser E2E |
 | 7 | Controlled Pilot Readiness | 58% | Pilot entry gates, stop conditions, test matrix, paper-only policy, competitor hypotheses and evidence-based acceptance framework | Named design partner, jurisdictional legal review, data licences, DPA, isolated staging and independent customer/security/quant signoff |
 
-**Equal-weight average: 72.4% (reported as 72%).**
+**Equal-weight average: 72.9% (reported as 73%).**
 
 ### Verified CI evidence on the PR #32 branch head
 - Main test job: **275 passed, 5 skipped**.
@@ -94,6 +94,7 @@ This update includes the engineering changes proposed in open PR #31 and open PR
 - Security Checks: **success**.
 - PostgreSQL 16 integration: **success**, including migration execution, tenant RLS isolation, missing-context fail-closed behavior, market-data parent/default-partition isolation and append-only audit behavior.
 - PR #31 CI and Security Checks: **success**.
+- Latest PR #32 head: main CI, optimizer, Security Checks and PostgreSQL 16 integration all **success**.
 - PR #30 is merged. PR #31 and PR #32 remain open and must not be represented as merged into main.
 
 ### 85% target rule
