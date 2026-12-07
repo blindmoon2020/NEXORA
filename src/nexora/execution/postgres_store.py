@@ -176,7 +176,7 @@ class PostgresPaperOrderStore:
             raise ValueError("base_currency must be a three-letter uppercase code")
         if not isinstance(initial_cash_base, Decimal) or not initial_cash_base.is_finite() or initial_cash_base < 0:
             raise ValueError("initial_cash_base must be a finite non-negative Decimal")
-        if initial_cash_base.adjusted() >= 19 or initial_cash_base.normalize().as_tuple().exponent < -10:
+        if initial_cash_base != 0 and initial_cash_base.adjusted() >= 18 or initial_cash_base.normalize().as_tuple().exponent < -10:
             raise ValueError("initial_cash_base exceeds PostgreSQL numeric(28, 10) precision")
 
         with self._database.tenant_transaction(
@@ -259,7 +259,7 @@ class PostgresPaperOrderStore:
             ("fee_fx_to_base", fee_fx_to_base, False),
         ):
             integer_digits, scale = precision[name]
-            if value != value.quantize(Decimal(1).scaleb(-scale)) or (value != 0 and value.adjusted() >= integer_digits):
+            if value.normalize().as_tuple().exponent < -scale or (value != 0 and value.adjusted() >= integer_digits):
                 raise ValueError(f"{name} exceeds PostgreSQL numeric precision")
         if not isinstance(fee_currency, str) or not re.fullmatch(r"[A-Z]{3}", fee_currency):
             raise ValueError("fee_currency must be a three-letter uppercase code")
