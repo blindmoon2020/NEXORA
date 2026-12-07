@@ -9,8 +9,8 @@ def test_postgresql_schema_has_tenant_isolation_and_scale_primitives():
     assert "partition by range (observed_at)" in sql
     assert "using gin(provenance)" in sql
     assert "on nexora.market_observations(tenant_id, instrument_id, interval_code, observed_at desc)" in sql
-    assert "numeric(28,10)" in sql
-    assert "reject_audit_mutation" in sql
+    assert "numeric(28, 10)" in sql
+    assert "reject_immutable_event_mutation" in sql
     assert "before update or delete on nexora.audit_events" in sql
 
 
@@ -41,7 +41,7 @@ def test_every_tenant_owned_table_is_in_forced_rls_policy_list():
     sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
     policy_block = sql.split("foreach table_name in array array[", 1)[1].split("]", 1)[0]
     for table in (
-        "tenant_memberships", "market_observations", "portfolios",
+        "tenant_memberships", "market_observations", "market_observations_default", "portfolios",
         "portfolio_positions", "audit_events", "research_runs",
         "model_decisions", "risk_snapshots", "human_approvals",
         "paper_orders", "paper_fills",
