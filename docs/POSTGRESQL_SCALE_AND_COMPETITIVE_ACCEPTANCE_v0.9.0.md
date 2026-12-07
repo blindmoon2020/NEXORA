@@ -138,3 +138,15 @@ PostgreSQL integration tests exercise the real transaction path using a non-owne
 - Verify tenant RLS context and statement/lock/idle transaction timeouts are applied inside the transaction.
 
 The ephemeral CI PostgreSQL instance is not a production load test, managed service deployment, or independent security review.
+
+
+## High-volume market-data read path — Phase 4
+`src/nexora/data/postgres_store.py` adds a tenant-authenticated, RLS-scoped read adapter for market observations:
+- Stable descending keyset pagination on `(observed_at, observation_id)`; no unbounded OFFSET pagination.
+- Strict page-size bound of 1–1,000 records and timezone-aware range/cursor validation.
+- Only `quality_status='accepted'` observations are returned; unverified and quarantined rows are excluded.
+- Database `numeric` values remain Python `Decimal`; no conversion to binary float occurs in the storage adapter.
+- Tenant context is set by the authenticated PostgreSQL transaction boundary; tenant ID is also bound as a parameter for defense in depth.
+- Migration `0003_market_keyset_indexes.sql` adds a composite index matching the tenant/instrument/interval/time/cursor access pattern.
+
+Unit tests cover bounded pages, stable cursor continuation, accepted-only filtering, Decimal preservation and invalid inputs. PostgreSQL integration tests exercise the adapter under the non-owner runtime role and verify the index is installed. This is a query-path foundation, not a representative-volume benchmark; production EXPLAIN/ANALYZE, load, pool-saturation and partition-maintenance tests remain required.
