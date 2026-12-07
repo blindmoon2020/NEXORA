@@ -111,8 +111,9 @@ def test_sqlite_replay_store_consumes_same_nonce_once_under_concurrency(tmp_path
 
     path = tmp_path / "concurrent-approval-replay.db"
 
+    store = SQLiteApprovalReplayStore(path)
+
     def consume():
-        store = SQLiteApprovalReplayStore(path)
         return store.consume_once(
             tenant_id="tenant-a", nonce="single-use", expires_at=500, now_ts=100
         )
