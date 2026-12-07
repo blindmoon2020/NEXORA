@@ -70,3 +70,32 @@ The seven workstreams may progress in parallel on isolated branches, but shared 
 - External AI processing of non-public data remains disabled.
 - Live trading and broker connectivity remain disabled.
 - Phase 2 changes are not merged and are not production evidence until CI, review and independent validation complete.
+
+
+## Progress evidence update — 2026-12-07
+
+This update includes the engineering changes proposed in open PR #31 and open PR #32. These changes are **not yet merged into main**. Percentages are estimates of the software-foundation scope only; they do not represent production readiness, compliance, live customer deployment or investment performance.
+
+| # | Workstream | Updated foundation estimate | Evidence included in the estimate | Critical items still open |
+|---|---|---:|---|---|
+| 1 | Security P0 | 82% | Identity/tenant boundary contracts, egress enforcement, approval verification contracts, PostgreSQL forced RLS, audit immutability and passing security workflow | Real OIDC/JWKS and MFA, production KMS/signatures, encrypted storage/backups, independent penetration test |
+| 2 | Data Gateway | 85% | Strict provider/candle validation, freshness/provenance controls, partitioned PostgreSQL market observations, default-partition RLS and PostgreSQL integration test | Licensed providers, entitlement enforcement, reference data/corporate actions, provider failover and production operations |
+| 3 | Quant Research + Portfolio | 78% | Registered research lineage, walk-forward/embargo, cost assumptions, PBO/DSR foundations, optimizer, scenarios, strict input validation and research-run persistence schema | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
+| 4 | AI Intelligence | 80% | Specialist orchestration, mandatory egress authorization, correlation IDs, model input/output hashes and disagreement metadata | Real provider adapters, vendor DPA/retention evidence, model evaluation, prompt-injection testing and production fallback/budget controls |
+| 5 | Paper Execution + Reconciliation | 82% | Risk-gated paper workflow, approval/replay controls, durable SQLite foundations, PostgreSQL approval/order/fill schema, atomic approval-to-order service and DB state guards | Production signer/KMS, production multi-instance persistence, complete reconciliation/restore drills and independent operational review |
+| 6 | Web + API | 65% | Responsive web shell, authenticated WSGI boundary, restrictive CSP/frame/cross-origin response headers, safe health/session endpoints, tenant authorization tests and local-only Risk Gate interaction | Production API deployment, business endpoints, real OIDC/JWKS, rate limits, CORS/CSRF/CSP policy, accessibility and browser E2E |
+| 7 | Controlled Pilot Readiness | 58% | Pilot entry gates, stop conditions, test matrix, paper-only policy, competitor hypotheses and evidence-based acceptance framework | Named design partner, jurisdictional legal review, data licences, DPA, isolated staging and independent customer/security/quant signoff |
+
+**Equal-weight average: 75.7% (reported as 76%).**
+
+### Verified CI evidence on the PR #32 branch head
+- Main test job: **287 passed, 8 skipped**.
+- Optional portfolio optimizer: **6 passed**.
+- Security Checks: **success**.
+- PostgreSQL 16 integration: **success**, including ordered migrations 0001/0002, tenant RLS isolation, missing-context fail-closed behavior, market-data parent/default-partition isolation, tenant-scoped data entitlements, authenticated PostgreSQL entitlement resolver and append-only audit behavior.
+- PR #31 CI and Security Checks: **success**.
+- Latest PR #32 head: main CI, optimizer, Security Checks and PostgreSQL 16 integration all **success**.
+- PR #30 is merged. PR #31 and PR #32 remain open and must not be represented as merged into main.
+
+### 85% target rule
+The 85% target remains the next engineering milestone. A workstream reaches it only after its code deliverables and negative-path tests are complete on the exact commit. Critical external dependencies are tracked separately and cannot be hidden to inflate the score. No workstream is labelled production-ready until its independent, legal, data-rights and operational gates are satisfied.

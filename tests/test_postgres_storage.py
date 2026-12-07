@@ -1,0 +1,117 @@
+from contextlib import contextmanager
+
+import pytest
+
+from nexora.security.identity import (
+    AuthenticationBoundary,
+    AuthenticationError,
+    TenantMembership,
+    VerifiedTokenClaims,
+)
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+class FakeVerifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        assert token == "valid-token"
+        return VerifiedTokenClaims(
+            subject="user-1", issuer=issuer, audiences=(audience,),
+            issued_at=now_ts - 10, not_before=now_ts - 10,
+            expires_at=now_ts + 300, token_id="token-1",
+        )
+
+
+class FakeMemberships:
+    def get_membership(self, *, subject, tenant_id):
+        if subject != "user-1" or tenant_id != "tenant-1":
+            return None
+        return TenantMembership(
+            subject=subject, tenant_id=tenant_id,
+            roles=frozenset({"analyst"}), scopes=frozenset({"portfolio:read"}),
+            active=True,
+        )
+
+
+class FakeConnection:
+    def __init__(self):
+        self.events = []
+        self.in_transaction = False
+
+    @contextmanager
+    def transaction(self):
+        self.in_transaction = True
+        self.events.append(("begin", None))
+        try:
+            yield self
+        except Exception:
+            self.events.append(("rollback", None))
+            raise
+        else:
+            self.events.append(("commit", None))
+        finally:
+            self.in_transaction = False
+
+    def execute(self, query, params=()):
+        assert self.in_transaction
+        self.events.append((query, params))
+        return self
+
+
+class FakePool:
+    def __init__(self):
+        self.connection_obj = FakeConnection()
+        self.closed = False
+        self.calls = 0
+
+    @contextmanager
+    def connection(self):
+        self.calls += 1
+        yield self.connection_obj
+
+    def close(self):
+        self.closed = True
+
+
+def make_auth():
+    return AuthenticationBoundary(
+        verifier=FakeVerifier(), memberships=FakeMemberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+
+
+def test_postgres_tenant_transaction_sets_verified_rls_context_first():
+    pool = FakePool()
+    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+
+    with database.tenant_transaction(
+        bearer_token="valid-token", requested_tenant_id="tenant-1", now_ts=1000
+    ) as (connection, principal):
+        assert principal.subject == "user-1"
+        assert principal.tenant_id == "tenant-1"
+        assert connection.in_transaction
+        assert connection.events[1] == (
+            "SELECT set_config('nexora.tenant_id', %s, true)", ("tenant-1",)
+        )
+
+    assert pool.connection_obj.events[-1] == ("commit", None)
+    assert not pool.connection_obj.in_transaction
+
+
+def test_postgres_tenant_transaction_rejects_unverified_membership_before_checkout():
+    pool = FakePool()
+    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+
+    with pytest.raises(AuthenticationError):
+        with database.tenant_transaction(
+            bearer_token="valid-token", requested_tenant_id="tenant-2", now_ts=1000
+        ):
+            pass
+
+    assert pool.calls == 0
+
+
+def test_postgres_pool_close_is_forwarded():
+    pool = FakePool()
+    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+    database.close()
+    assert pool.closed

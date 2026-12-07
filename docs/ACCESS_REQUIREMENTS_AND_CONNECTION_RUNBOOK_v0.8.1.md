@@ -111,3 +111,9 @@
 
 ## اصل امنیتی
 تا قبل از عبور از تمام Gateها: NEXORA صرفاً محیط توسعه/آزمایش است؛ داده واقعی مشتری و KYC ممنوع، اتصال مدل بیرونی به داده غیرعمومی ممنوع و Live Trading غیرفعال می‌ماند.
+
+
+## Implemented OIDC/JWKS adapter update
+The optional `oidc` dependency provides PyJWT cryptographic verification. `PyJWTJWKSVerifier` supports explicitly allowed RS256/ES256, HTTPS JWKS URL configuration, cached key-set retrieval, bounded network timeout, required issuer/audience/subject/token-id/time claims, clock-skew and token-age checks, and MFA mapping from `amr`/`auth_time`. The dedicated OIDC workflow passes six cryptographic and rejection-path tests using ephemeral RSA keys.
+
+A production IdP is not selected or configured. The product owner must provide the trusted issuer, audience and approved HTTPS JWKS endpoint before production integration. The verifier adapter does not by itself establish tenant membership; the server-side membership store remains a separate required control.
