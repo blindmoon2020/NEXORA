@@ -28,9 +28,15 @@ class PostgresOperationsStore:
             bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
         )
 
+    @staticmethod
+    def _require_scope(principal, scope: str) -> None:
+        if scope not in principal.scopes:
+            raise PermissionError(f"{scope} scope is required")
+
     def read(self, *, bearer_token: str, tenant_id: str, now_ts: int) -> ControlState:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "risk:control:read")
             row = db.execute(
                 """SELECT halted, halt_reason, generation
                    FROM nexora.tenant_control_state WHERE tenant_id=%s""",
@@ -42,14 +48,20 @@ class PostgresOperationsStore:
 
     def compare_and_set(self, *, bearer_token: str, tenant_id: str,
                         now_ts: int, expected_generation: int,
-                                halted: bool, reason: str | None,
-                                actor: str) -> ControlState:
+                                halted: bool, reason: str | None, actor: str,
+                        clearance_evidence: str | None = None) -> ControlState:
         if type(halted) is not bool or not actor.strip():
             raise ValueError("strict halted flag and authenticated actor are required")
         if halted != bool(reason and reason.strip()):
             raise ValueError("halted state requires a reason; resume must clear it")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "risk:control:write")
+            if actor != principal.subject:
+                raise PermissionError("control actor must match authenticated subject")
+            if not halted and (not isinstance(clearance_evidence, str) or not clearance_evidence.strip()):
+                raise PermissionError("independent clearance evidence is required to resume")
+            audit_actor = actor if halted else actor + "|clearance:" + clearance_evidence
             row = db.execute(
                 """INSERT INTO nexora.tenant_control_state
                    (tenant_id, halted, halt_reason, generation, changed_by)
@@ -60,7 +72,7 @@ class PostgresOperationsStore:
                      changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
                    WHERE nexora.tenant_control_state.generation=%s
                    RETURNING halted, halt_reason, generation""",
-                (principal.tenant_id, halted, reason, actor, expected_generation, expected_generation),
+                (principal.tenant_id, halted, reason, audit_actor, expected_generation, expected_generation),
             ).fetchone()
             if row is None:
                 raise RuntimeError("kill-switch generation conflict; re-read state")
@@ -72,6 +84,7 @@ class PostgresOperationsStore:
             raise ValueError("validated reconciliation break for the authenticated tenant is required")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "reconciliation:write")
             row = db.execute(
                 """INSERT INTO nexora.reconciliation_breaks
                    (tenant_id,source_system,entity_type,entity_key,expected_hash,
@@ -93,6 +106,7 @@ class PostgresOperationsStore:
         status = "accepted_risk" if accepted_risk else "resolved"
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "reconciliation:resolve")
             row = db.execute(
                 """UPDATE nexora.reconciliation_breaks
                    SET status=%s, resolved_at=clock_timestamp(),
@@ -111,6 +125,7 @@ class PostgresOperationsStore:
             raise ValueError("verified recovery evidence for the authenticated tenant is required")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "backup:evidence:write")
             row = db.execute(
                 """INSERT INTO nexora.backup_restore_evidence
                    (tenant_id,operation,provider,immutable_reference,manifest_sha256,
@@ -131,6 +146,7 @@ class PostgresOperationsStore:
             raise ValueError("purpose is required")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "security:key:read")
             row = db.execute(
                 """SELECT tenant_id::text,key_id,provider,algorithm,key_version,status
                    FROM nexora.managed_keys
@@ -150,6 +166,7 @@ class PostgresOperationsStore:
             raise ValueError("KMS transition must produce an active rotated key or confirmed revocation")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "security:key:manage")
             if current.status is KeyStatus.REVOKED:
                 changed = db.execute(
                     """UPDATE nexora.managed_keys
