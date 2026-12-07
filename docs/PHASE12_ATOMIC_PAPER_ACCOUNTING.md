@@ -1,8 +1,8 @@
 # Phase 12 — Atomic Paper Execution and Accounting
 
-**Branch:** `phase12/atomic-paper-accounting`  
+**Branch:** `phase12/engineering-100-audit-integrity`  
 **Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** implementation complete; all five GitHub Actions workflows passed on the exact reviewed head  
+**Status:** hardening implementation in progress; final acceptance is pending exact-head CI and independent review  
 **Execution safety:** paper-only; no broker connectivity or live trading.
 
 ## Objective
@@ -16,7 +16,10 @@ Close the P0 cross-phase gap recorded in the Phase 1–10 audit: the paper order
 - In one `BEGIN IMMEDIATE` transaction, update the order, persist the order fill, persist the accounting fill, update cash/positions/realized P&L/fees and append a SHA-256-linked audit event.
 - Reject conflicting duplicate fill IDs and inconsistent partial legacy records.
 - Add `PaperExecutionWorkflow.record_fill` as the workflow-facing atomic entry point.
-- Preserve the existing standalone accounting primitive for deterministic calculations and compatibility.
+- Disable the legacy order-only `SQLitePaperLedger.apply_fill` write path; it now fails closed and directs callers to the atomic API.
+- Add an explicit, reviewer-attributed legacy-fill reconciliation method. New fills are blocked while any historical order fill lacks accounting evidence.
+- Add a SHA-256 chained audit sequence, append-only SQL triggers for fill/audit evidence, chain verification, and fail-closed execution when the chain or evidence coverage is invalid.
+- Keep `apply_accounting_fill` as an in-memory deterministic calculation primitive; it is not a persistence API.
 
 ## Safety and failure behavior
 
@@ -24,7 +27,8 @@ Close the P0 cross-phase gap recorded in the Phase 1–10 audit: the paper order
 - A failure at any point in the write path rolls back order, fill, accounting state and audit changes together.
 - Duplicate identical fills are idempotent; reuse of a fill ID with different economics is rejected.
 - SQLite write serialization and busy timeout are used for local paper-mode concurrency.
-- Existing legacy fills without matching accounting evidence are not silently backfilled; they are rejected by the combined path and require a separately reviewed migration/reconciliation.
+- Existing legacy fills without matching accounting evidence are not silently backfilled. They block new execution until each fill is matched and reconciled with an explicit reviewer identity and reason.
+- SQL triggers prevent ordinary UPDATE/DELETE operations on fill and audit evidence. The hash chain detects accidental or out-of-band payload changes. This is tamper-evident application-level evidence, not WORM storage or protection against a database administrator who can replace the database and recompute the entire chain.
 
 ## Automated acceptance tests
 
@@ -47,11 +51,19 @@ This phase closes the atomicity gap for the local SQLite paper ledger. It does *
 - [x] Failure injection proves rollback of order, fill, accounting and audit.
 - [x] Restart and concurrent duplicate tests pass.
 - [x] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
-- [ ] Independent code review confirms transaction boundaries and idempotency semantics.
+- [x] Legacy order-only persistence path fails closed.
+- [x] Unreconciled historical fills block new fill processing.
+- [x] Explicit legacy reconciliation requires matching economics, reviewer identity and reason.
+- [x] Audit chain verifies event sequence, payload hashes and accounting-fill coverage.
+- [x] SQL UPDATE/DELETE attempts against evidence tables are rejected.
+- [x] Audit tampering is detected and subsequent fill processing fails closed.
+- [ ] Exact-head CI (unit, security, PostgreSQL, browser and OIDC) passes after these changes.
+- [ ] Independent code review confirms transaction boundaries, legacy migration policy and audit threat model.
+- [ ] Operational acceptance confirms backup/restore preserves the audit chain and reconciliation evidence.
 
-**Engineering foundation estimate: 98% for the scoped SQLite paper-accounting change.** The final 2% is reserved for independent code review and acceptance of the documented legacy-fill migration policy. This is not PostgreSQL production parity or production readiness.
+**Engineering completion: NOT YET 100%.** No final percentage is assigned until the exact branch head passes all required workflows, the full execution call graph is audited for bypasses, migration/recovery tests pass, and independent review is recorded. This scope remains local SQLite paper accounting, not PostgreSQL production parity or production readiness.
 
-Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code unchanged after the earlier test run; documentation-only commits were revalidated):
+Historical baseline validation before the current hardening work (not evidence for the current branch head):
 
 - [NEXORA CI #47813649390](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381716) — success; 485 passed, 29 skipped.
 - [Security #47813649461](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381713) — success.
@@ -61,3 +73,19 @@ Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code 
 - Optional portfolio optimizer — 6 passed.
 
 Passing CI does not authorize production deployment. Live execution remains disabled.
+
+
+## Phase 12 hardening acceptance — current branch
+
+The current branch adds controls that were missing from the initial implementation. The tests must prove behavior, not merely importability or row counts:
+
+1. Direct order-only fill persistence is rejected and leaves order state unchanged.
+2. An existing unmatched legacy fill blocks new execution.
+3. A legacy fill can be reconciled only when the reviewed order event and accounting event match exactly, with a non-empty reviewer and reason.
+4. The reconciled state can accept later atomic fills and remains consistent across reopen.
+5. SQL UPDATE/DELETE against evidence tables is rejected.
+6. Out-of-band audit tampering is detected by chain verification.
+7. Once tampering is detected, subsequent fills are rejected without changing the order.
+8. Audit evidence must cover every persisted accounting fill exactly once.
+
+The branch remains open for review. No live broker integration is enabled.
