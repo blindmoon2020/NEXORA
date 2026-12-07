@@ -40,10 +40,14 @@ def assess_scenarios(weights: Mapping[str, float], scenarios: Sequence[StressSce
                      max_stress_loss_pct: float, customer_loss_ceiling_pct: float | None = None) -> ScenarioAssessment:
     if not weights or not scenarios:
         raise ValueError("portfolio weights and at least one scenario are required")
-    if not math.isfinite(max_stress_loss_pct) or max_stress_loss_pct < 0:
-        raise ValueError("max_stress_loss_pct must be finite and non-negative")
+    if (isinstance(max_stress_loss_pct, bool)
+            or not isinstance(max_stress_loss_pct, (int, float))
+            or not math.isfinite(float(max_stress_loss_pct)) or max_stress_loss_pct < 0):
+        raise ValueError("max_stress_loss_pct must be a finite non-negative number")
     if customer_loss_ceiling_pct is not None and (
-        not math.isfinite(customer_loss_ceiling_pct) or customer_loss_ceiling_pct < 0
+        isinstance(customer_loss_ceiling_pct, bool)
+        or not isinstance(customer_loss_ceiling_pct, (int, float))
+        or not math.isfinite(float(customer_loss_ceiling_pct)) or customer_loss_ceiling_pct < 0
     ):
         raise ValueError("customer loss ceiling must be finite and non-negative")
     if any(isinstance(v, bool) or not math.isfinite(float(v)) or v < 0 for v in weights.values()):
@@ -71,8 +75,11 @@ def assess_scenarios(weights: Mapping[str, float], scenarios: Sequence[StressSce
 
 def validate_group_exposure(weights: Mapping[str, float], groups: Mapping[str, str], *,
                             max_group_weight: float) -> Mapping[str, float]:
-    if not math.isfinite(max_group_weight) or not 0 < max_group_weight <= 1:
-        raise ValueError("max_group_weight must be in (0, 1]")
+    if (isinstance(max_group_weight, bool)
+            or not isinstance(max_group_weight, (int, float))
+            or not math.isfinite(float(max_group_weight))
+            or not 0 < max_group_weight <= 1):
+        raise ValueError("max_group_weight must be a number in (0, 1]")
     if set(weights) != set(groups) or not weights:
         raise ValueError("every asset must have exactly one group")
     exposure: dict[str, float] = {}
