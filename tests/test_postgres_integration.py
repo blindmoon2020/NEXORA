@@ -533,6 +533,50 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
         purpose=DataUsePurpose.DISPLAY,
     )
     assert display_page.observations == ()
+    # Grant display rights only after proving the portfolio-analysis entitlement
+    # does not implicitly authorize customer-facing display.
+    connection.execute(
+        """UPDATE nexora.data_entitlements
+           SET purpose_scope=ARRAY['portfolio_analysis','display'], allow_display=true
+           WHERE tenant_id=%s AND provider_id='licensed-feed'""",
+        (tenant_id,),
+    )
+    import json
+    from urllib.parse import urlencode
+
+    from nexora.api import NexoraAPI
+
+    api = NexoraAPI(
+        authentication,
+        clock=lambda: int(now.timestamp()),
+        market_observation_store=store,
+    )
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/v1/market-data/observations",
+        "QUERY_STRING": urlencode({
+            "instrument_id": str(instrument_id),
+            "interval_code": "1h",
+            "start_at": (now - timedelta(days=1)).isoformat(),
+            "end_at": (now + timedelta(seconds=1)).isoformat(),
+            "page_size": "10",
+        }),
+        "HTTP_AUTHORIZATION": "Bearer market-page-token",
+        "HTTP_X_TENANT_ID": str(tenant_id),
+    }
+    response = {}
+
+    def start_response(status, headers):
+        response["status"] = status
+        response["headers"] = dict(headers)
+
+    payload = json.loads(b"".join(api(environ, start_response)))
+    assert response["status"] == "200 OK"
+    assert payload["purpose"] == "display"
+    assert len(payload["observations"]) == 3
+    assert payload["observations"][0]["close"] == "1.1500000000"
+    assert payload["observations"][0]["quality_status"] == "accepted"
+    assert response["headers"]["Cache-Control"] == "no-store"
 
 
 def test_postgres_market_keyset_index_is_installed(postgres):
