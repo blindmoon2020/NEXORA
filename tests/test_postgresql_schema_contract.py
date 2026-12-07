@@ -8,7 +8,7 @@ def test_postgresql_schema_has_tenant_isolation_and_scale_primitives():
     assert "current_setting(''nexora.tenant_id''" in sql
     assert "partition by range (observed_at)" in sql
     assert "using gin(provenance)" in sql
-    assert "using (tenant_id, instrument_id, interval_code, observed_at desc)" in sql
+    assert "on nexora.market_observations(tenant_id, instrument_id, interval_code, observed_at desc)" in sql
     assert "numeric(28,10)" in sql
     assert "reject_audit_mutation" in sql
     assert "before update or delete on nexora.audit_events" in sql
