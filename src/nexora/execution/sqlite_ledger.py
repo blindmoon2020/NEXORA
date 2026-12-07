@@ -5,17 +5,33 @@ import json
 import sqlite3
 from pathlib import Path
 from .orders import Fill, Order, OrderStatus, apply_fill
+from .accounting import AccountingFill, AccountingState, apply_accounting_fill
 
 
 class SQLitePaperLedger:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, initial_cash_base: float = 0.0):
         self.path = str(path)
+        import math
+        if isinstance(initial_cash_base, bool) or not isinstance(initial_cash_base, (int, float)) or not math.isfinite(float(initial_cash_base)):
+            raise ValueError("initial_cash_base must be finite")
+        self.initial_cash_base = float(initial_cash_base)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
                 order_id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS paper_fills (
                 fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, payload TEXT NOT NULL,
                 FOREIGN KEY(order_id) REFERENCES paper_orders(order_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_fills (
+                fill_id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_audit (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
+                event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
+            db.execute(
+                "INSERT OR IGNORE INTO paper_accounting_state(singleton,payload) VALUES(1,?)",
+                (self._encode_accounting_state(AccountingState(cash_base=self.initial_cash_base)),),
+            )
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
@@ -75,6 +91,149 @@ class SQLitePaperLedger:
                            (self._encode_order(updated), fill.order_id))
                 db.execute("INSERT INTO paper_fills VALUES(?,?,?)", (fill.fill_id, fill.order_id, payload))
             return updated
+
+
+    @staticmethod
+    def _encode_accounting_state(state: AccountingState) -> str:
+        return json.dumps({
+            "cash_base": state.cash_base,
+            "realized_pnl_base": state.realized_pnl_base,
+            "fees_paid_base": state.fees_paid_base,
+            "positions": [{"symbol": p.symbol, "quantity": p.quantity,
+                           "average_cost_base": p.average_cost_base} for p in state.positions],
+            "applied_fills": [{
+                "fill_id": f.fill_id, "symbol": f.symbol, "side": f.side,
+                "quantity": f.quantity, "price": f.price, "fee": f.fee,
+                "currency": f.currency, "contract_multiplier": f.contract_multiplier,
+                "fx_to_base": f.fx_to_base, "timestamp": f.timestamp,
+            } for f in state.applied_fills],
+            "last_timestamp": state.last_timestamp,
+        }, sort_keys=True, allow_nan=False)
+
+    @staticmethod
+    def _decode_accounting_state(payload: str) -> AccountingState:
+        from .accounting import Position
+        data = json.loads(payload)
+        data["positions"] = tuple(Position(**item) for item in data["positions"])
+        data["applied_fills"] = tuple(AccountingFill(**item) for item in data["applied_fills"])
+        return AccountingState(**data)
+
+    def accounting_state(self) -> AccountingState:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT payload FROM paper_accounting_state WHERE singleton=1"
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("paper accounting state is missing")
+        return self._decode_accounting_state(row[0])
+
+    def apply_fill_and_accounting(
+        self, fill: Fill, accounting_fill: AccountingFill
+    ) -> tuple[Order, AccountingState]:
+        """Atomically persist order fill, cash/position accounting and audit evidence."""
+        if (
+            fill.fill_id != accounting_fill.fill_id
+            or fill.symbol != accounting_fill.symbol
+            or fill.side != accounting_fill.side
+            or fill.quantity != accounting_fill.quantity
+            or fill.price != accounting_fill.price
+            or fill.timestamp != accounting_fill.timestamp
+        ):
+            raise ValueError("order fill and accounting fill do not describe the same event")
+
+        order_payload = json.dumps({
+            "order_id": fill.order_id, "symbol": fill.symbol, "side": fill.side,
+            "quantity": fill.quantity, "price": fill.price, "timestamp": fill.timestamp,
+        }, allow_nan=False, sort_keys=True)
+        accounting_payload = json.dumps({
+            "fill_id": accounting_fill.fill_id, "symbol": accounting_fill.symbol,
+            "side": accounting_fill.side, "quantity": accounting_fill.quantity,
+            "price": accounting_fill.price, "fee": accounting_fill.fee,
+            "currency": accounting_fill.currency,
+            "contract_multiplier": accounting_fill.contract_multiplier,
+            "fx_to_base": accounting_fill.fx_to_base, "timestamp": accounting_fill.timestamp,
+        }, allow_nan=False, sort_keys=True)
+
+        import hashlib
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT payload FROM paper_orders WHERE order_id=?", (fill.order_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("unknown paper order")
+            data = json.loads(row[0])
+            data["status"] = OrderStatus(data["status"])
+            data["fill_ids"] = tuple(data["fill_ids"])
+            current = Order(**data)
+
+            existing_order_fill = db.execute(
+                "SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
+            ).fetchone()
+            existing_accounting_fill = db.execute(
+                "SELECT payload FROM paper_accounting_fills WHERE fill_id=?", (fill.fill_id,)
+            ).fetchone()
+            if existing_order_fill is not None or existing_accounting_fill is not None:
+                if (
+                    existing_order_fill is None or existing_accounting_fill is None
+                    or existing_order_fill[0] != order_payload
+                    or existing_accounting_fill[0] != accounting_payload
+                ):
+                    raise ValueError("inconsistent or conflicting duplicate paper fill")
+                state_row = db.execute(
+                    "SELECT payload FROM paper_accounting_state WHERE singleton=1"
+                ).fetchone()
+                db.execute("COMMIT")
+                return current, self._decode_accounting_state(state_row[0])
+
+            updated_order = apply_fill(current, fill)
+            state_row = db.execute(
+                "SELECT payload FROM paper_accounting_state WHERE singleton=1"
+            ).fetchone()
+            if state_row is None:
+                raise RuntimeError("paper accounting state is missing")
+            updated_state = apply_accounting_fill(
+                self._decode_accounting_state(state_row[0]), accounting_fill
+            )
+            state_encoded = self._encode_accounting_state(updated_state)
+            db.execute(
+                "UPDATE paper_orders SET payload=? WHERE order_id=?",
+                (self._encode_order(updated_order), fill.order_id),
+            )
+            db.execute(
+                "INSERT INTO paper_fills(fill_id,order_id,payload) VALUES(?,?,?)",
+                (fill.fill_id, fill.order_id, order_payload),
+            )
+            db.execute(
+                "INSERT INTO paper_accounting_fills(fill_id,payload) VALUES(?,?)",
+                (fill.fill_id, accounting_payload),
+            )
+            db.execute(
+                "UPDATE paper_accounting_state SET payload=? WHERE singleton=1",
+                (state_encoded,),
+            )
+            digest = hashlib.sha256(accounting_payload.encode("utf-8")).hexdigest()
+            db.execute(
+                "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload) VALUES(?,?,?)",
+                (fill.fill_id, digest, accounting_payload),
+            )
+            db.execute("COMMIT")
+            return updated_order, updated_state
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+
+    def accounting_fill_count(self) -> int:
+        with self._connect() as db:
+            return db.execute("SELECT COUNT(*) FROM paper_accounting_fills").fetchone()[0]
+
+    def accounting_audit_count(self) -> int:
+        with self._connect() as db:
+            return db.execute("SELECT COUNT(*) FROM paper_accounting_audit").fetchone()[0]
 
     def fill_count(self, order_id: str) -> int:
         with self._connect() as db:

@@ -13,7 +13,8 @@ from nexora.security.approval import (
     ApprovalEvidence, ApprovalReplayStore, ApprovalSignatureVerifier,
     authorize_sensitive_action,
 )
-from .orders import Order
+from .orders import Fill, Order
+from .accounting import AccountingFill, AccountingState
 from .sqlite_ledger import SQLitePaperLedger
 from .policy import ExecutionMode, validate_execution_mode
 
@@ -137,3 +138,9 @@ class PaperExecutionWorkflow:
         )
         self.ledger.create_order(order)
         return PaperSubmission(order_id, SubmissionStatus.ACCEPTED_FOR_PAPER, decision.reason, order)
+
+    def record_fill(
+        self, fill: Fill, accounting_fill: AccountingFill
+    ) -> tuple[Order, AccountingState]:
+        """Record an observed paper fill and its accounting effects atomically."""
+        return self.ledger.apply_fill_and_accounting(fill, accounting_fill)
