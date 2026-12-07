@@ -164,8 +164,10 @@ def test_risk_limits_reject_boolean_and_coercible_numeric_values(kwargs):
     {"day_start_equity": True}, {"kill_switch_reason": ""},
 ])
 def test_risk_state_rejects_boolean_coercible_and_empty_control_values(kwargs):
+    values = {"day_start_equity": 10_000, "peak_equity": 10_000}
+    values.update(kwargs)
     with pytest.raises(ValueError):
-        RiskState(10_000, 10_000, **kwargs)
+        RiskState(**values)
 
 
 @pytest.mark.parametrize("kwargs", [
