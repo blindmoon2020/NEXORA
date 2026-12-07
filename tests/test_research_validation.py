@@ -85,8 +85,10 @@ def test_cost_assumptions_reject_boolean_string_nonfinite_and_negative(values):
     {"turnover": -1}, {"holding_periods": -1},
 ])
 def test_cost_model_rejects_coercible_or_invalid_return_inputs(kwargs):
+    inputs = {"gross_return": 0.01, "turnover": 1.0, "holding_periods": 1.0}
+    inputs.update(kwargs)
     with pytest.raises(ValueError):
-        ExecutionCostAssumptions(1, 1, 1).net_return(gross_return=0.01, **kwargs)
+        ExecutionCostAssumptions(1, 1, 1).net_return(**inputs)
 
 
 def test_return_metrics_report_drawdown_and_profit_factor_without_claiming_edge():
