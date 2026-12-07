@@ -6,7 +6,7 @@ from .sqlite_store import SQLiteCandleStore
 from .entitlements import (
     DataEntitlement, DataEntitlementDecision, DataEntitlementError,
     DataUsePurpose, EntitlementStatus, EntitlementAwareDataGateway,
-    evaluate_data_entitlement,
+    evaluate_data_entitlement, PostgresDataEntitlementResolver,
 )
 from .providers import (
     MarketDataProvider as QuoteDataProvider,
@@ -27,7 +27,7 @@ __all__ = [
     "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
     "DataEntitlement", "DataEntitlementDecision", "DataEntitlementError",
     "DataUsePurpose", "EntitlementStatus", "EntitlementAwareDataGateway",
-    "evaluate_data_entitlement",
+    "evaluate_data_entitlement", "PostgresDataEntitlementResolver",
     "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
     "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
     "RoutedQuote", "Instrument", "Venue", "InstrumentRegistry",
