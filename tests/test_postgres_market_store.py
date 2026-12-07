@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from nexora.data.entitlements import DataUsePurpose
 from nexora.data.postgres_store import (
     MarketObservationCursor,
     PostgresMarketObservationStore,
@@ -117,6 +118,7 @@ def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_val
         instrument_id=instrument_id, interval_code="1h",
         start_at=now - timedelta(days=1), end_at=now,
         page_size=2,
+        purpose=DataUsePurpose.DISPLAY,
     )
 
     assert len(page.observations) == 2
@@ -133,6 +135,7 @@ def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_val
     assert "LIMIT %s" in query
     assert "OFFSET" not in query.upper()
     assert params[0] == "tenant-1"
+    assert params[5:9] == ("display", "display", "display", "display")
     assert params[-1] == 3
 
 
@@ -201,8 +204,6 @@ def test_market_observation_store_requires_market_data_read_scope():
 
 
 def test_market_observation_store_rejects_invalid_entitlement_purpose():
-    from nexora.data.entitlements import DataUsePurpose
-
     now = datetime.now(timezone.utc)
     store, connection = make_store([])
     with pytest.raises(TypeError):
