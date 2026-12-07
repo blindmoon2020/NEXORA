@@ -1,0 +1,102 @@
+"""Real PostgreSQL integration checks; skipped unless NEXORA_TEST_POSTGRES_DSN is set."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+
+@pytest.fixture(scope="module")
+def postgres():
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    connection = psycopg.connect(dsn, autocommit=True)
+    migration = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8")
+    connection.execute(migration)
+    connection.execute("""
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_runtime_test') THEN
+            CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          END IF;
+        END $$;
+    """)
+    connection.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime_test")
+    connection.execute(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
+    )
+    yield connection
+    connection.close()
+
+
+def _tenant_transaction(connection, tenant_id):
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+    )
+
+
+def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        (tenant_a, f"test-{tenant_a}", "Tenant A", tenant_b, f"test-{tenant_b}", "Tenant B"),
+    )
+    portfolio_a, portfolio_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) VALUES (%s,%s,%s,%s),(%s,%s,%s,%s)",
+        (tenant_a, portfolio_a, "A portfolio", "EUR", tenant_b, portfolio_b, "B portfolio", "EUR"),
+    )
+
+    _tenant_transaction(connection, tenant_a)
+    rows = connection.execute(
+        "SELECT name FROM nexora.portfolios ORDER BY name"
+    ).fetchall()
+    assert rows == [("A portfolio",)]
+    connection.execute("ROLLBACK")
+
+    _tenant_transaction(connection, tenant_a)
+    with pytest.raises(Exception):
+        connection.execute(
+            "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) VALUES (%s,%s,%s,%s)",
+            (tenant_b, uuid4(), "cross-tenant write", "EUR"),
+        )
+    connection.execute("ROLLBACK")
+
+
+def test_missing_tenant_context_fails_closed(postgres):
+    connection = postgres
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    rows = connection.execute("SELECT tenant_id FROM nexora.portfolios").fetchall()
+    assert rows == []
+    connection.execute("ROLLBACK")
+
+
+def test_audit_events_are_append_only(postgres):
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"audit-{tenant_id}", "Audit Tenant"),
+    )
+    _tenant_transaction(connection, tenant_id)
+    event_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.audit_events
+           (event_id,tenant_id,actor_subject,correlation_id,event_type,payload_hash)
+           VALUES (%s,%s,%s,%s,%s,%s)""",
+        (event_id, tenant_id, "subject-1", "corr-1", "test.event", "a" * 64),
+    )
+    with pytest.raises(Exception):
+        connection.execute(
+            "UPDATE nexora.audit_events SET event_type='tampered' WHERE event_id=%s",
+            (event_id,),
+        )
+    connection.execute("ROLLBACK")
