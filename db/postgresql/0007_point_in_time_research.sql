@@ -25,7 +25,6 @@ CREATE TABLE IF NOT EXISTS nexora.point_in_time_universe (
     source_id text NOT NULL,
     PRIMARY KEY (tenant_id, membership_id),
     CHECK (valid_to_ts IS NULL OR valid_to_ts > valid_from_ts),
-    CHECK (known_at_ts >= valid_from_ts),
     CHECK (length(trim(source_id)) > 0)
 );
 CREATE INDEX IF NOT EXISTS ix_pit_universe_asof
@@ -112,6 +111,10 @@ CREATE TRIGGER experiment_registrations_immutable
 DROP TRIGGER IF EXISTS experiment_evaluations_immutable ON nexora.research_experiment_evaluations;
 CREATE TRIGGER experiment_evaluations_immutable
     BEFORE UPDATE OR DELETE ON nexora.research_experiment_evaluations
+    FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
+DROP TRIGGER IF EXISTS point_in_time_universe_immutable ON nexora.point_in_time_universe;
+CREATE TRIGGER point_in_time_universe_immutable
+    BEFORE UPDATE OR DELETE ON nexora.point_in_time_universe
     FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_mutation();
 DROP TRIGGER IF EXISTS corporate_action_revisions_immutable ON nexora.corporate_action_revisions;
 CREATE TRIGGER corporate_action_revisions_immutable
