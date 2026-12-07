@@ -86,7 +86,12 @@ class NexoraAPI:
             raw_query = environ.get("QUERY_STRING", "")
             if not isinstance(raw_query, str):
                 raise ValueError("invalid query string")
-            query = parse_qs(raw_query, keep_blank_values=True, strict_parsing=False)
+            if len(raw_query) > 4096:
+                raise ValueError("query string is too large")
+            query = parse_qs(
+                raw_query, keep_blank_values=True,
+                strict_parsing=False, max_num_fields=20,
+            )
             allowed = {
                 "instrument_id", "interval_code", "start_at", "end_at", "page_size",
                 "cursor_observed_at", "cursor_observation_id",
