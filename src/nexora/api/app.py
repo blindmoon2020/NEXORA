@@ -14,6 +14,7 @@ from uuid import UUID
 
 from nexora.data.entitlements import DataUsePurpose
 from nexora.data.postgres_store import MarketObservationCursor
+from nexora.portfolio.postgres_store import PortfolioCursor
 from nexora.security.identity import AuthenticationBoundary, AuthenticationError
 
 
@@ -56,6 +57,7 @@ class NexoraAPI:
         *,
         clock: Callable[[], int],
         market_observation_store: object | None = None,
+        portfolio_store: object | None = None,
     ):
         if not isinstance(authentication, AuthenticationBoundary):
             raise TypeError("a configured AuthenticationBoundary is mandatory")
@@ -65,9 +67,12 @@ class NexoraAPI:
             getattr(market_observation_store, "list_page", None)
         ):
             raise TypeError("market_observation_store must provide list_page()")
+        if portfolio_store is not None and not callable(getattr(portfolio_store, "list_page", None)):
+            raise TypeError("portfolio_store must provide list_page()")
         self.authentication = authentication
         self.clock = clock
         self.market_observation_store = market_observation_store
+        self.portfolio_store = portfolio_store
 
     def _market_data(self, environ: dict[str, object], start_response: StartResponse):
         store = self.market_observation_store
@@ -173,6 +178,82 @@ class NexoraAPI:
             "purpose": DataUsePurpose.DISPLAY.value,
         })
 
+    def _portfolios(self, environ: dict[str, object], start_response: StartResponse):
+        store = self.portfolio_store
+        if store is None:
+            return _response(start_response, "404 Not Found", {"error": "not_found"})
+
+        authorization = environ.get("HTTP_AUTHORIZATION", "")
+        tenant_id = environ.get("HTTP_X_TENANT_ID", "")
+        if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+        token = authorization[7:].strip()
+        if not token or not isinstance(tenant_id, str) or not tenant_id.strip():
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+
+        try:
+            raw_query = environ.get("QUERY_STRING", "")
+            if not isinstance(raw_query, str) or len(raw_query) > 1024:
+                raise ValueError("invalid query string")
+            query = parse_qs(
+                raw_query, keep_blank_values=True,
+                strict_parsing=False, max_num_fields=5,
+            )
+            allowed = {"page_size", "cursor_updated_at", "cursor_portfolio_id"}
+            if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                raise ValueError("unknown or repeated query parameter")
+            page_size = 50
+            if "page_size" in query:
+                raw_page_size = query["page_size"][0]
+                if not raw_page_size.isascii() or not raw_page_size.isdigit():
+                    raise ValueError("page_size must be an integer")
+                page_size = int(raw_page_size)
+            cursor_at = query.get("cursor_updated_at")
+            cursor_id = query.get("cursor_portfolio_id")
+            if (cursor_at is None) != (cursor_id is None):
+                raise ValueError("both cursor fields must be supplied together")
+            cursor = None
+            if cursor_at is not None:
+                cursor = PortfolioCursor(
+                    _aware_datetime(cursor_at[0], "cursor_updated_at"),
+                    UUID(cursor_id[0]),
+                )
+            page = store.list_page(
+                bearer_token=token,
+                tenant_id=tenant_id,
+                now_ts=self.clock(),
+                page_size=page_size,
+                cursor=cursor,
+            )
+        except AuthenticationError:
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_failed"})
+        except PermissionError:
+            return _response(start_response, "403 Forbidden", {"error": "access_denied"})
+        except (ValueError, TypeError, OverflowError):
+            return _response(start_response, "400 Bad Request", {"error": "invalid_request"})
+        except Exception:
+            return _response(start_response, "503 Service Unavailable", {"error": "portfolio_unavailable"})
+
+        portfolios = [{
+            "portfolio_id": str(item.portfolio_id),
+            "name": item.name,
+            "base_currency": item.base_currency,
+            "version": item.version,
+            "created_at": item.created_at.isoformat(),
+            "updated_at": item.updated_at.isoformat(),
+        } for item in page.portfolios]
+        next_cursor = None
+        if page.next_cursor is not None:
+            next_cursor = {
+                "updated_at": page.next_cursor.updated_at.isoformat(),
+                "portfolio_id": str(page.next_cursor.portfolio_id),
+            }
+        return _response(start_response, "200 OK", {
+            "portfolios": portfolios,
+            "next_cursor": next_cursor,
+            "has_more": page.has_more,
+        })
+
     def __call__(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
@@ -184,6 +265,8 @@ class NexoraAPI:
             return _response(start_response, "405 Method Not Allowed", {"error": "method_not_allowed"})
         if path == "/v1/market-data/observations":
             return self._market_data(environ, start_response)
+        if path == "/v1/portfolios":
+            return self._portfolios(environ, start_response)
         if path != "/v1/session":
             return _response(start_response, "404 Not Found", {"error": "not_found"})
 
