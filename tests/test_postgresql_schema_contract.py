@@ -19,3 +19,31 @@ def test_postgresql_schema_does_not_grant_runtime_bypass_rls():
     assert "bypassrls" not in sql or "never grant bypassrls" in sql
     assert "grant all" not in sql
     assert "create role" not in sql
+
+
+def test_postgresql_schema_covers_research_risk_approval_and_paper_ledger():
+    sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
+    for table in (
+        "research_runs", "model_decisions", "risk_snapshots",
+        "human_approvals", "paper_orders", "paper_fills",
+    ):
+        assert f"create table if not exists nexora.{table}" in sql
+    assert "unique (tenant_id, nonce_hash)" in sql
+    assert "unique (tenant_id, idempotency_key)" in sql
+    assert "unique (tenant_id, provider_execution_ref)" in sql
+    assert "foreign key (tenant_id, approval_id)" in sql
+    assert "foreign key (tenant_id, order_id)" in sql
+    assert "trg_model_decisions_immutable" in sql
+    assert "trg_paper_fills_immutable" in sql
+
+
+def test_every_tenant_owned_table_is_in_forced_rls_policy_list():
+    sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
+    policy_block = sql.split("foreach t in array array[", 1)[1].split("]", 1)[0]
+    for table in (
+        "tenant_memberships", "market_observations", "portfolios",
+        "portfolio_positions", "audit_events", "research_runs",
+        "model_decisions", "risk_snapshots", "human_approvals",
+        "paper_orders", "paper_fills",
+    ):
+        assert f"'{table}'" in policy_block
