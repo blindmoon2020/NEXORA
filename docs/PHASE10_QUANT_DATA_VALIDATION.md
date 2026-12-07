@@ -46,3 +46,15 @@ Phase 9's software foundation is assessed at **98% engineering completion** afte
 **Engineering foundation: 98% target.** The software scope includes deterministic point-in-time primitives, authenticated persistence contracts, schema enforcement, negative-path unit tests and CI gates. The remaining engineering acceptance depends on all workflows passing on the exact PR head and final review of the database integration evidence.
 
 The remaining external acceptance work is not included in this engineering percentage: licensed point-in-time datasets, independent quant reviewer, vendor corporate-action factor verification, venue-specific cost calibration and crisis/liquidity validation.
+
+
+## CI evidence — exact validation head `d6084e2d33dcd81dda859f82a90d1e900c91fea4`
+
+All four required GitHub Actions workflows succeeded on this exact code/documentation head:
+
+- [NEXORA CI #](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443464): **478 passed, 20 skipped**; optional portfolio optimizer **6 passed**.
+- [NEXORA Security Checks](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443342): **478 passed, 20 skipped**; Bandit reported no issues, pip-audit found no known vulnerabilities, secret scan, license inventory and CycloneDX SBOM generation passed.
+- [PostgreSQL Integration](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443433): **16 integration tests passed** on PostgreSQL 16, including migration 0007, tenant isolation, forced RLS, append-only evidence and replication constraints.
+- [Browser E2E](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443379): **2 Chromium tests passed**.
+
+**Phase 10 engineering foundation estimate: 98%.** The remaining engineering percentage is reserved for final independent review of the supported quantitative and persistence paths. External data rights, independent quantitative replication, vendor-specific adjustment verification, empirical cost calibration and crisis-period validation remain explicit blockers. The PR is open and unmerged.
