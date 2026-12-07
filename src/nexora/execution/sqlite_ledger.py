@@ -30,17 +30,15 @@ class SQLitePaperLedger:
                 event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
             columns = {row[1] for row in db.execute("PRAGMA table_info(paper_accounting_audit)")}
             if "previous_hash" not in columns:
+                # Historical SHA-256 rows are not silently re-signed. A reviewer must
+                # explicitly validate and migrate them using migrate_legacy_audit_chain().
                 db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN previous_hash TEXT")
-                previous_hash = ""
-                for sequence, fill_id, payload in db.execute(
-                    "SELECT sequence, fill_id, payload FROM paper_accounting_audit ORDER BY sequence"
-                ).fetchall():
-                    event_hash = self._audit_digest(previous_hash, fill_id, payload)
-                    db.execute(
-                        "UPDATE paper_accounting_audit SET previous_hash=?, event_hash=? WHERE sequence=?",
-                        (previous_hash, event_hash, sequence),
-                    )
-                    previous_hash = event_hash
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_audit_migrations (
+                migration_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reviewed_by TEXT NOT NULL, reason TEXT NOT NULL,
+                legacy_event_count INTEGER NOT NULL CHECK(legacy_event_count > 0),
+                legacy_head_hash TEXT NOT NULL, new_head_hash TEXT NOT NULL,
+                migrated_at INTEGER NOT NULL)""")
             db.execute(
                 "INSERT OR IGNORE INTO paper_accounting_state(singleton,payload) VALUES(1,?)",
                 (self._encode_accounting_state(AccountingState(cash_base=self.initial_cash_base)),),
@@ -49,6 +47,8 @@ class SQLitePaperLedger:
                 ("paper_accounting_audit", "UPDATE"), ("paper_accounting_audit", "DELETE"),
                 ("paper_accounting_fills", "UPDATE"), ("paper_accounting_fills", "DELETE"),
                 ("paper_fills", "UPDATE"), ("paper_fills", "DELETE"),
+                ("paper_accounting_audit_migrations", "UPDATE"),
+                ("paper_accounting_audit_migrations", "DELETE"),
             ):
                 trigger = f"nexora_{table}_{action.lower()}_guard"
                 db.execute(
@@ -151,6 +151,74 @@ class SQLitePaperLedger:
             "VALUES(?,?,?,?)",
             (fill_id, event_hash, payload, previous_hash),
         )
+
+    def migrate_legacy_audit_chain(self, *, reviewed_by: str, reason: str) -> str:
+        """Validate legacy payload hashes, then explicitly migrate them to a hash chain."""
+        import hashlib
+        if not isinstance(reviewed_by, str) or not reviewed_by.strip():
+            raise ValueError("reviewed_by is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("a migration reason is required")
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT sequence,fill_id,event_hash,payload,previous_hash "
+                "FROM paper_accounting_audit ORDER BY sequence"
+            ).fetchall()
+            if not rows:
+                db.execute("COMMIT")
+                return ""
+            if all(row[4] is not None for row in rows):
+                if not self._audit_chain_valid(db):
+                    raise RuntimeError("existing paper accounting audit chain is invalid")
+                head = rows[-1][2]
+                db.execute("COMMIT")
+                return head
+            if any(row[4] is not None for row in rows):
+                raise RuntimeError("partially migrated legacy audit chain requires manual recovery")
+
+            accounting = {
+                row[0]: row[1] for row in db.execute(
+                    "SELECT fill_id,payload FROM paper_accounting_fills"
+                ).fetchall()
+            }
+            previous_hash = ""
+            for sequence, fill_id, legacy_hash, payload, _previous in rows:
+                if hashlib.sha256(payload.encode("utf-8")).hexdigest() != legacy_hash:
+                    raise ValueError(f"legacy audit payload hash mismatch for fill {fill_id}")
+                event = json.loads(payload)
+                fill_payload = event.get("accounting_fill") if event.get("event_type") == "legacy_fill_reconciliation" else event
+                if accounting.get(fill_id) != json.dumps(fill_payload, sort_keys=True, allow_nan=False):
+                    raise ValueError(f"legacy audit/accounting evidence mismatch for fill {fill_id}")
+                chained_hash = self._audit_digest(previous_hash, fill_id, payload)
+                db.execute("DROP TRIGGER IF EXISTS nexora_paper_accounting_audit_update_guard")
+                db.execute(
+                    "UPDATE paper_accounting_audit SET previous_hash=?,event_hash=? WHERE sequence=?",
+                    (previous_hash, chained_hash, sequence),
+                )
+                db.execute(
+                    "CREATE TRIGGER IF NOT EXISTS nexora_paper_accounting_audit_update_guard "
+                    "BEFORE UPDATE ON paper_accounting_audit "
+                    "BEGIN SELECT RAISE(ABORT, 'append-only ledger evidence'); END"
+                )
+                previous_hash = chained_hash
+            db.execute(
+                """INSERT INTO paper_accounting_audit_migrations
+                   (reviewed_by,reason,legacy_event_count,legacy_head_hash,new_head_hash,migrated_at)
+                   VALUES(?,?,?,?,?,strftime('%s','now'))""",
+                (reviewed_by.strip(), reason.strip(), len(rows), rows[-1][2], previous_hash),
+            )
+            if not self._audit_chain_valid(db):
+                raise RuntimeError("migrated paper accounting audit chain failed verification")
+            db.execute("COMMIT")
+            return previous_hash
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
 
     def legacy_unaccounted_fill_count(self) -> int:
         with self._connect() as db:
