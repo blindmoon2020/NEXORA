@@ -1,42 +1,66 @@
 # Phase 8 — API Security and Reliability
 
-**Implementation status:** Core primitives added; GitHub CI and Security workflows passed on head `fc1dd277e787460c89540037b78f2538b116df1a`. Framework integration and distributed backend remain open.  
-**Branch:** `phase8/api-security-reliability-main`  
-**Baseline:** `main` (PR #38 remains separate and unmerged).
+**Implementation status:** Integrated implementation submitted for CI validation. Phase exit remains evidence-gated until unit, security, and PostgreSQL integration workflows pass on the final head.
+**Branch:** `phase8/api-security-reliability-main`
+**PR:** [#39](https://github.com/blindmoon2020/NEXORA/pull/39)
+**Baseline:** `main`; no merge performed.
 
-## Implemented in this change
+## Implemented
 
-- A thread-safe, bounded, deterministic sliding-window quota store keyed by authenticated tenant ID.
-- Per-tenant isolation, request limit decisions, remaining/reset values and safe `Retry-After` / `X-RateLimit-*` headers.
-- Fail-closed behavior on capacity/backend errors.
-- Explicit rejection of the process-local store in multi-instance mode.
-- Request body `Content-Length` and pagination upper-bound validation.
-- Strict caller-supplied correlation-ID validation and opaque UUID generation when absent.
-- Unit tests for tenant isolation, window expiry, invalid input, capacity exhaustion, headers and multi-instance safety.
+### Tenant-aware request throttling
+- The real WSGI `NexoraAPI` boundary authenticates the bearer token and resolves active tenant membership before consuming quota.
+- Tenant ID is taken from the authenticated principal, not trusted as a standalone quota key.
+- HTTP 429 responses include `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and reset metadata.
+- Backend failures fail closed with HTTP 503; no request is granted when quota state cannot be checked.
+- Local in-memory sliding-window backend is for single-process development/testing only.
+- Multi-worker mode rejects non-shared stores at construction.
 
-## Important limits — not production-ready
+### Shared PostgreSQL quota backend
+- Migration `0005_tenant_rate_limits.sql` creates the quota table with forced Row-Level Security (RLS).
+- `PostgresAtomicWindowStore` uses an atomic PostgreSQL UPSERT and database clock, so concurrent workers share one tenant counter and do not depend on host clock synchronization.
+- The production backend uses a fixed window; the local in-memory development backend uses a sliding window. Production policy and monitoring must account for fixed-window boundary bursts.
+- Quota cleanup is scoped to one authenticated tenant and is not an unrestricted cross-tenant delete.
+- A real multi-connection concurrency integration test verifies that parallel requests cannot exceed the quota.
 
-1. The included store is process-local. A shared, atomic PostgreSQL/Redis adapter is still required for multi-worker or multi-instance deployment.
-2. The repository currently documents the dashboard/API as a prototype; this change adds framework-neutral security primitives, not an integrated HTTP middleware or endpoint layer.
-3. `Content-Length` validation alone does not bound chunked/streamed bodies. The eventual HTTP adapter must enforce streaming byte counts while reading.
-4. Correlation IDs must be attached to audit records and response middleware by the eventual API integration. This module only validates/generates them.
-5. The authenticated identity layer must supply the tenant ID; never trust a tenant ID directly from an untrusted request header or body.
-6. Browser E2E and accessibility testing remain separate acceptance items.
+### Request boundary
+- `Content-Length` is parsed strictly and oversized requests are rejected with HTTP 413.
+- WSGI input is wrapped with a bounded reader so unknown-length streams cannot be read beyond the configured byte cap.
+- Transfer-Encoding is rejected at this WSGI boundary; deploy behind a standards-compliant reverse proxy that normalizes request framing and independently enforces the same or a smaller body limit.
+- Current exposed endpoints are read-only GET endpoints. Unsupported write methods remain HTTP 405.
+- Market-data page size is capped at 100; portfolio page size is capped at 50.
 
-## Required follow-up before Phase 8 exit
+### Correlation and evidence
+- Every response carries `X-Correlation-ID`.
+- Valid caller IDs are propagated; malformed IDs are replaced with a fresh opaque UUID and are never echoed.
+- The ID is also placed in `environ["nexora.correlation_id"]` for downstream request/audit integration.
+- Unit tests cover HTTP 429, Retry-After, backend failure, 413, malformed content length, transfer encoding, correlation propagation, page-size limits and bounded stream reads.
 
-- Integrate the guards into the actual API/authentication boundary once the HTTP application entry point is established.
-- Implement and integration-test a shared atomic store; demonstrate concurrency and multi-worker behavior.
-- Add ASGI/HTTP tests for 413, 429, Retry-After, correlation propagation, auth/tenant isolation and streamed body limits.
-- Add browser E2E and accessibility evidence.
-- Run full CI and Security workflows; record exact test counts and workflow URLs.
+## Production provisioning
 
-## GitHub Actions evidence
+Apply migrations `0001` through `0005` using the controlled database migration identity. Then grant the dedicated runtime role only the required table privileges (replace the role name with the actual deployment role):
 
-Verified on head `fc1dd277e787460c89540037b78f2538b116df1a`:
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON nexora.tenant_rate_limits
+TO nexora_runtime;
+```
 
-- [NEXORA CI run #426](https://github.com/blindmoon2020/NEXORA/actions/runs/47787316938) — completed successfully; main test job and optional portfolio-optimizer job both passed.
-- [NEXORA Security Checks run #234](https://github.com/blindmoon2020/NEXORA/actions/runs/47787317070) — completed successfully; unit tests, Bandit, pip-audit, secret scan, license inventory and SBOM generation/evidence verification passed.
-- The available workflow/check metadata did not expose pytest's numeric passed/skipped counts; no count is inferred.
+The runtime role must not have `BYPASSRLS`; RLS must remain enabled and forced. The application must inject a shared `psycopg_pool.ConnectionPool` into `PostgresAtomicWindowStore`, wrap it in `TenantRateLimiter`, and construct `NexoraAPI(..., rate_limiter=limiter, require_shared_rate_limit_store=True)`. Do not deploy the default in-memory backend across multiple workers.
 
-These runs validate the current PR head only. They do not close the remaining integration and distributed-deployment acceptance gates above.
+No database password, token, or provider credential belongs in this repository. Supply DSNs through the deployment secret manager and require TLS with certificate verification as enforced by the existing PostgreSQL connection factory.
+
+## Validation gates
+
+- [ ] CI full unit suite passes on final PR head.
+- [ ] Security workflow (Bandit, pip-audit, secret scan, license inventory and SBOM) passes on final PR head.
+- [ ] PostgreSQL migration, RLS and concurrent multi-connection integration test pass.
+- [ ] No Critical/High findings remain in the changed code.
+- [ ] HTTP-level 401/403/413/429/503 and tenant-isolation regression tests pass.
+- [ ] Browser E2E and accessibility checks are recorded for any UI touched by this phase.
+- [ ] Independent review confirms runtime-role grants, RLS, proxy request framing and shared-pool configuration.
+
+Passing CI alone does not authorize production deployment. This phase does not enable portfolio mutation, broker connectivity or live trading.
+
+## Workflow evidence
+
+Final run URLs and exact test totals will be added only after the current head's workflows have completed. Earlier workflow runs on the initial primitives commit are not evidence for the integrated implementation.
