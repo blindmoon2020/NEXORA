@@ -37,7 +37,8 @@ class ControlStateStore(Protocol):
     def read(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> ControlState: ...
     def compare_and_set(self, *, tenant_id: str, expected_generation: int,
                         halted: bool, reason: str | None, actor: str,
-                        bearer_token: str, now_ts: int) -> ControlState: ...
+                        bearer_token: str, now_ts: int,
+                        clearance_evidence: str | None = None) -> ControlState: ...
 
 
 class KillSwitch:
@@ -75,8 +76,9 @@ class KillSwitch:
             return current
         return self.store.compare_and_set(
             tenant_id=tenant_id, expected_generation=current.generation,
-            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,
+            halted=False, reason=None, actor=actor,
             bearer_token=bearer_token, now_ts=now_ts,
+            clearance_evidence=independent_clearance,
         )
 
 
