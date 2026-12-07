@@ -8,6 +8,8 @@ from .models import RiskDecision, RiskLimits, RiskState
 
 class RiskGate:
     def __init__(self, limits: RiskLimits):
+        if not isinstance(limits, RiskLimits):
+            raise TypeError("limits must be a validated RiskLimits instance")
         self.limits = limits
 
     @staticmethod
@@ -20,7 +22,11 @@ class RiskGate:
             return self._reject("invalid symbol")
         if side not in ("long", "short"):
             return self._reject("side must be long or short")
-        numeric = (entry, stop, equity, volatility_scalar, state.realized_pnl_today, state.unrealized_pnl)
+        if not isinstance(state, RiskState):
+            return self._reject("risk state must be a validated RiskState snapshot")
+        numeric = (entry, stop, equity, volatility_scalar)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in numeric):
+            return self._reject("numeric inputs must be numbers, not booleans or coercible strings")
         if not all(math.isfinite(float(v)) for v in numeric):
             return self._reject("non-finite numeric input")
         if entry <= 0 or stop <= 0 or equity <= 0:
@@ -29,10 +35,6 @@ class RiskGate:
             return self._reject("volatility_scalar must be in (0, 1]; risk may only be reduced")
         if state.day_start_equity is None or state.peak_equity is None:
             return self._reject("missing risk baseline; fail closed")
-        if not math.isfinite(state.day_start_equity) or not math.isfinite(state.peak_equity):
-            return self._reject("non-finite risk baseline")
-        if state.day_start_equity <= 0 or state.peak_equity <= 0:
-            return self._reject("risk baselines must be positive")
         if state.kill_switch_reason:
             return self._reject(f"kill switch active: {state.kill_switch_reason}")
         if (side == "long" and stop >= entry) or (side == "short" and stop <= entry):
