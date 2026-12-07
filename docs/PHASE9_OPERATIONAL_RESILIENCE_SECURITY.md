@@ -57,7 +57,7 @@ All four GitHub Actions workflows completed successfully on the same Phase 9 hea
 - [x] Unit, PostgreSQL integration, security and browser workflows pass on the same head.
 - [ ] Production KMS/HSM provider and tenant IAM policy independently selected and tested.
 - [ ] Encrypted immutable backup provider provisioned; off-site restore drills independently witnessed.
-- [ ] Kill switch wired into every actual execution entry point and verified with end-to-end negative tests.
+- [x] Durable kill-switch interlock wired into `PaperExecutionWorkflow`; negative tests cover active halt and unavailable-state storage.\n- [ ] Staging verification with the production PostgreSQL store and coverage of any future execution entry points.
 - [ ] Staging migration 0006, runtime grants and non-owner NOBYPASSRLS validation completed.
 
 Passing CI does not close the deployment blockers above and does not authorize live trading.
