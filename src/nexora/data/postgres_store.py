@@ -11,6 +11,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from nexora.storage.postgres import PostgresTenantDatabase
+from .entitlements import DataUsePurpose
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,13 +79,29 @@ class MarketObservationPage:
 class PostgresMarketObservationStore:
     """Read accepted market observations using tenant RLS and bounded keyset pages."""
 
-    _SELECT = """SELECT observed_at, observation_id, instrument_id, interval_code,
-                        source_id, fetched_at, open, high, low, close, volume,
-                        quality_status
-                 FROM nexora.market_observations
-                 WHERE tenant_id=%s AND instrument_id=%s AND interval_code=%s
-                   AND quality_status='accepted'
-                   AND observed_at >= %s AND observed_at < %s"""
+    _SELECT = """SELECT m.observed_at, m.observation_id, m.instrument_id, m.interval_code,
+                        m.source_id, m.fetched_at, m.open, m.high, m.low, m.close,
+                        m.volume, m.quality_status
+                 FROM nexora.market_observations AS m
+                 JOIN nexora.instruments AS i ON i.instrument_id = m.instrument_id
+                 WHERE m.tenant_id=%s AND m.instrument_id=%s AND m.interval_code=%s
+                   AND m.quality_status='accepted'
+                   AND m.observed_at >= %s AND m.observed_at < %s
+                   AND EXISTS (
+                       SELECT 1 FROM nexora.data_entitlements AS e
+                       WHERE e.tenant_id = m.tenant_id
+                         AND e.provider_id = m.source_id
+                         AND i.canonical_symbol = ANY(e.instrument_scope)
+                         AND %s = ANY(e.purpose_scope)
+                         AND e.allow_storage
+                         AND (%s <> 'display' OR e.allow_display)
+                         AND (%s <> 'redistribution' OR e.allow_redistribution)
+                         AND (%s <> 'external_ai' OR e.allow_external_ai)
+                         AND e.status = 'active'
+                         AND e.valid_from <= to_timestamp(%s)
+                         AND e.valid_until > to_timestamp(%s)
+                         AND (e.retention_until IS NULL OR e.retention_until > to_timestamp(%s))
+                   )"""
 
     def __init__(self, database: PostgresTenantDatabase):
         if not isinstance(database, PostgresTenantDatabase):
@@ -103,9 +120,12 @@ class PostgresMarketObservationStore:
         end_at: datetime,
         page_size: int = 500,
         cursor: MarketObservationCursor | None = None,
+        purpose: DataUsePurpose = DataUsePurpose.PORTFOLIO_ANALYSIS,
     ) -> MarketObservationPage:
         if not isinstance(instrument_id, UUID):
             raise TypeError("instrument_id must be UUID")
+        if not isinstance(purpose, DataUsePurpose):
+            raise TypeError("purpose must be DataUsePurpose")
         if not isinstance(interval_code, str) or not interval_code.strip() or interval_code != interval_code.strip():
             raise ValueError("interval_code must be a normalized non-empty string")
         for name, value in (("start_at", start_at), ("end_at", end_at)):
@@ -124,6 +144,8 @@ class PostgresMarketObservationStore:
         query = self._SELECT
         params: list[object] = [
             tenant_id, instrument_id, interval_code, start_at, end_at,
+            purpose.value, purpose.value, purpose.value, purpose.value,
+            now_ts, now_ts, now_ts,
         ]
         if cursor is not None:
             query += " AND (observed_at, observation_id) < (%s, %s)"
