@@ -232,6 +232,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
         provider_id="provider-a",
         instrument="EURUSD",
         purpose=DataUsePurpose.RESEARCH,
+        will_store=True,
         now_ts=int(now.timestamp()),
     )
     assert entitlement is not None
