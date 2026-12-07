@@ -1,0 +1,177 @@
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from nexora.data.postgres_store import (
+    MarketObservationCursor,
+    PostgresMarketObservationStore,
+)
+from nexora.security.identity import (
+    AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+)
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+class Verifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        assert token == "valid"
+        return VerifiedTokenClaims(
+            subject="user-1", issuer=issuer, audiences=(audience,),
+            issued_at=now_ts - 1, not_before=now_ts - 1,
+            expires_at=now_ts + 300, token_id="market-page-token",
+        )
+
+
+class Memberships:
+    def get_membership(self, *, subject, tenant_id):
+        if subject != "user-1" or tenant_id != "tenant-1":
+            return None
+        return TenantMembership(
+            subject, tenant_id, frozenset({"analyst"}),
+            frozenset({"market_data:read"}), True,
+        )
+
+
+class CursorResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+class Connection:
+    def __init__(self, rows):
+        self.rows = rows
+        self.queries = []
+        self.in_transaction = False
+
+    @contextmanager
+    def transaction(self):
+        self.in_transaction = True
+        try:
+            yield self
+        finally:
+            self.in_transaction = False
+
+    def execute(self, query, params=()):
+        assert self.in_transaction
+        self.queries.append((query, params))
+        return CursorResult(self.rows)
+
+
+class Pool:
+    def __init__(self, connection):
+        self.connection_obj = connection
+
+    @contextmanager
+    def connection(self):
+        yield self.connection_obj
+
+    def close(self):
+        pass
+
+
+def make_row(at, observation_id, instrument_id):
+    return (
+        at, observation_id, instrument_id, "1h", "licensed-feed", at,
+        Decimal("1.1000000000"), Decimal("1.2000000000"),
+        Decimal("1.0000000000"), Decimal("1.1500000000"),
+        Decimal("100.0000000000"), "accepted",
+    )
+
+
+def make_store(rows):
+    connection = Connection(rows)
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(pool=Pool(connection), authentication=authentication)
+    return PostgresMarketObservationStore(database), connection
+
+
+def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_values():
+    instrument_id = uuid4()
+    now = datetime.now(timezone.utc)
+    rows = [
+        make_row(now - timedelta(hours=1), uuid4(), instrument_id),
+        make_row(now - timedelta(hours=2), uuid4(), instrument_id),
+        make_row(now - timedelta(hours=3), uuid4(), instrument_id),
+    ]
+    store, connection = make_store(rows)
+
+    page = store.list_page(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+        instrument_id=instrument_id, interval_code="1h",
+        start_at=now - timedelta(days=1), end_at=now,
+        page_size=2,
+    )
+
+    assert len(page.observations) == 2
+    assert page.has_more is True
+    assert page.next_cursor == MarketObservationCursor(rows[1][0], rows[1][1])
+    assert page.observations[0].close == Decimal("1.1500000000")
+    assert isinstance(page.observations[0].close, Decimal)
+    query, params = connection.queries[-1]
+    assert "quality_status='accepted'" in query
+    assert "ORDER BY observed_at DESC, observation_id DESC" in query
+    assert "LIMIT %s" in query
+    assert "OFFSET" not in query.upper()
+    assert params[0] == "tenant-1"
+    assert params[-1] == 3
+
+
+def test_market_observation_store_applies_stable_cursor_and_tenant_context():
+    instrument_id = uuid4()
+    now = datetime.now(timezone.utc)
+    rows = [make_row(now - timedelta(hours=3), uuid4(), instrument_id)]
+    store, connection = make_store(rows)
+    cursor = MarketObservationCursor(now - timedelta(hours=2), uuid4())
+
+    page = store.list_page(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+        instrument_id=instrument_id, interval_code="1h",
+        start_at=now - timedelta(days=1), end_at=now,
+        page_size=10, cursor=cursor,
+    )
+
+    query, params = connection.queries[-1]
+    assert "(observed_at, observation_id) < (%s, %s)" in query
+    assert params[-3:-1] == (cursor.observed_at, cursor.observation_id)
+    assert page.has_more is False
+    assert page.next_cursor is None
+
+
+@pytest.mark.parametrize("page_size", [0, -1, 1001, True, 1.5])
+def test_market_observation_store_rejects_unbounded_or_invalid_page_sizes(page_size):
+    now = datetime.now(timezone.utc)
+    store, _ = make_store([])
+    with pytest.raises(ValueError):
+        store.list_page(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+            instrument_id=uuid4(), interval_code="1h",
+            start_at=now - timedelta(days=1), end_at=now,
+            page_size=page_size,
+        )
+
+
+def test_market_observation_store_rejects_naive_dates_and_out_of_range_cursor():
+    now = datetime.now(timezone.utc)
+    store, _ = make_store([])
+    with pytest.raises(ValueError):
+        store.list_page(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+            instrument_id=uuid4(), interval_code="1h",
+            start_at=now.replace(tzinfo=None), end_at=now,
+        )
+    with pytest.raises(ValueError):
+        store.list_page(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+            instrument_id=uuid4(), interval_code="1h",
+            start_at=now - timedelta(days=1), end_at=now,
+            cursor=MarketObservationCursor(now + timedelta(seconds=1), uuid4()),
+        )
