@@ -184,13 +184,33 @@ class PostgresPaperOrderStore:
         ) as (connection, principal):
             if "paper_account:initialize" not in principal.scopes:
                 raise PermissionError("paper_account:initialize scope is required")
-            connection.execute(
+            import hashlib
+            import json
+            created = connection.execute(
                 """INSERT INTO nexora.paper_accounting_accounts
                    (tenant_id,portfolio_id,base_currency,cash_base)
                    VALUES (%s,%s,%s,%s)
-                   ON CONFLICT (tenant_id,portfolio_id) DO NOTHING""",
+                   ON CONFLICT (tenant_id,portfolio_id) DO NOTHING
+                   RETURNING portfolio_id""",
                 (principal.tenant_id, portfolio_id, base_currency, initial_cash_base),
-            )
+            ).fetchone()
+            if created is not None:
+                payload = {
+                    "portfolio_id": str(portfolio_id),
+                    "base_currency": base_currency,
+                    "initial_cash_base": format(initial_cash_base, "f"),
+                }
+                canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                connection.execute(
+                    """INSERT INTO nexora.audit_events
+                       (tenant_id,actor_subject,correlation_id,event_type,payload_hash,payload)
+                       VALUES (%s,%s,%s,'paper_account.initialized',%s,%s::jsonb)""",
+                    (
+                        principal.tenant_id, principal.subject,
+                        f"paper-account-init:{portfolio_id}", payload_hash, canonical,
+                    ),
+                )
             existing = connection.execute(
                 """SELECT base_currency,cash_base
                    FROM nexora.paper_accounting_accounts
