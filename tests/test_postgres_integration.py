@@ -587,3 +587,131 @@ def test_postgres_market_keyset_index_is_installed(postgres):
     assert len(rows) == 1
     assert "observed_at DESC" in rows[0][0]
     assert "observation_id DESC" in rows[0][0]
+
+
+def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
+    from contextlib import contextmanager
+    import json
+    from urllib.parse import urlencode
+
+    from nexora.api import NexoraAPI
+    from nexora.portfolio.postgres_store import PostgresPortfolioStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        (tenant_a, f"portfolio-a-{tenant_a}", "Portfolio Tenant A",
+         tenant_b, f"portfolio-b-{tenant_b}", "Portfolio Tenant B"),
+    )
+    tenant_a_rows = []
+    for index in range(3):
+        portfolio_id = uuid4()
+        updated_at = now - timedelta(minutes=index)
+        connection.execute(
+            """INSERT INTO nexora.portfolios
+               (tenant_id,portfolio_id,name,base_currency,version,created_at,updated_at)
+               VALUES (%s,%s,%s,'EUR',%s,%s,%s)""",
+            (
+                tenant_a, portfolio_id, f"Tenant A Portfolio {index + 1}",
+                index + 1, now - timedelta(days=10), updated_at,
+            ),
+        )
+        tenant_a_rows.append((portfolio_id, updated_at))
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Tenant B Private Portfolio','USD')""",
+        (tenant_b, uuid4()),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "portfolio-api-token"
+            return VerifiedTokenClaims(
+                subject="portfolio-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="portfolio-api-integration",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "portfolio-user" or tenant_id != str(tenant_a):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"portfolio:read"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    store = PostgresPortfolioStore(database)
+    first = store.list_page(
+        bearer_token="portfolio-api-token", tenant_id=str(tenant_a),
+        now_ts=int(now.timestamp()), page_size=2,
+    )
+    assert len(first.portfolios) == 2
+    assert first.has_more is True
+    second = store.list_page(
+        bearer_token="portfolio-api-token", tenant_id=str(tenant_a),
+        now_ts=int(now.timestamp()), page_size=2, cursor=first.next_cursor,
+    )
+    assert len(second.portfolios) == 1
+    assert second.has_more is False
+    assert {item.name for item in first.portfolios + second.portfolios} == {
+        "Tenant A Portfolio 1", "Tenant A Portfolio 2", "Tenant A Portfolio 3",
+    }
+
+    api = NexoraAPI(
+        authentication, clock=lambda: int(now.timestamp()),
+        portfolio_store=store,
+    )
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/v1/portfolios",
+        "QUERY_STRING": urlencode({"page_size": "2"}),
+        "HTTP_AUTHORIZATION": "Bearer portfolio-api-token",
+        "HTTP_X_TENANT_ID": str(tenant_a),
+    }
+    response = {}
+
+    def start_response(status, headers):
+        response["status"] = status
+
+    payload = json.loads(b"".join(api(environ, start_response)))
+    assert response["status"] == "200 OK"
+    assert len(payload["portfolios"]) == 2
+    assert all(item["name"].startswith("Tenant A") for item in payload["portfolios"])
