@@ -1,0 +1,169 @@
+"""Authenticated tenant-scoped PostgreSQL persistence for Phase 9 controls."""
+from __future__ import annotations
+
+from datetime import datetime
+import re
+from uuid import UUID
+
+from nexora.operations.resilience import (
+    ControlState, ReconciliationBreak, RecoveryEvidence,
+)
+from nexora.security.signing import KeyStatus, SigningKeyMetadata
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+_HASH = re.compile(r"^[0-9a-f]{64}$")
+
+
+class PostgresOperationsStore:
+    """All operations use the existing authenticated transaction/RLS boundary."""
+
+    def __init__(self, database: PostgresTenantDatabase):
+        if not isinstance(database, PostgresTenantDatabase):
+            raise TypeError("PostgresTenantDatabase is required")
+        self._database = database
+
+    def _transaction(self, *, bearer_token: str, tenant_id: str, now_ts: int):
+        return self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        )
+
+    def read_control_state(self, *, bearer_token: str, tenant_id: str,
+                           now_ts: int) -> ControlState:
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """SELECT halted, halt_reason, generation
+                   FROM nexora.tenant_control_state WHERE tenant_id=%s""",
+                (principal.tenant_id,),
+            ).fetchone()
+            if row is None:
+                return ControlState(principal.tenant_id, False, None, 0)
+            return ControlState(principal.tenant_id, row[0], row[1], row[2])
+
+    def compare_and_set_control(self, *, bearer_token: str, tenant_id: str,
+                                now_ts: int, expected_generation: int,
+                                halted: bool, reason: str | None,
+                                actor: str) -> ControlState:
+        if type(halted) is not bool or not actor.strip():
+            raise ValueError("strict halted flag and authenticated actor are required")
+        if halted != bool(reason and reason.strip()):
+            raise ValueError("halted state requires a reason; resume must clear it")
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """INSERT INTO nexora.tenant_control_state
+                   (tenant_id, halted, halt_reason, generation, changed_by)
+                   VALUES (%s,%s,%s,1,%s)
+                   ON CONFLICT (tenant_id) DO UPDATE SET
+                     halted=EXCLUDED.halted, halt_reason=EXCLUDED.halt_reason,
+                     generation=nexora.tenant_control_state.generation + 1,
+                     changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
+                   WHERE nexora.tenant_control_state.generation=%s
+                   RETURNING halted, halt_reason, generation""",
+                (principal.tenant_id, halted, reason, actor, expected_generation),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("kill-switch generation conflict; re-read state")
+            return ControlState(principal.tenant_id, row[0], row[1], row[2])
+
+    def record_reconciliation_break(self, *, bearer_token: str, tenant_id: str,
+                                    now_ts: int, item: ReconciliationBreak) -> UUID:
+        if not isinstance(item, ReconciliationBreak) or item.tenant_id != tenant_id:
+            raise ValueError("validated reconciliation break for the authenticated tenant is required")
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """INSERT INTO nexora.reconciliation_breaks
+                   (tenant_id,source_system,entity_type,entity_key,expected_hash,
+                    observed_hash,severity)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING break_id""",
+                (principal.tenant_id, item.source_system, item.entity_type,
+                 item.entity_key, item.expected_hash, item.observed_hash, item.severity),
+            ).fetchone()
+            return row[0]
+
+    def resolve_reconciliation_break(self, *, bearer_token: str, tenant_id: str,
+                                    now_ts: int, break_id: UUID,
+                                    resolution_evidence_hash: str,
+                                    accepted_risk: bool = False) -> None:
+        if not isinstance(break_id, UUID) or not _HASH.fullmatch(resolution_evidence_hash):
+            raise ValueError("break UUID and resolution evidence SHA-256 are required")
+        if type(accepted_risk) is not bool:
+            raise TypeError("accepted_risk must be a strict boolean")
+        status = "accepted_risk" if accepted_risk else "resolved"
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """UPDATE nexora.reconciliation_breaks
+                   SET status=%s, resolved_at=clock_timestamp(),
+                       resolution_evidence_hash=%s
+                   WHERE tenant_id=%s AND break_id=%s
+                     AND status IN ('open','investigating')
+                   RETURNING break_id""",
+                (status, resolution_evidence_hash, principal.tenant_id, break_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("open reconciliation break not found")
+
+    def record_recovery_evidence(self, *, bearer_token: str, tenant_id: str,
+                                 now_ts: int, evidence: RecoveryEvidence) -> UUID:
+        if not isinstance(evidence, RecoveryEvidence) or evidence.tenant_id != tenant_id:
+            raise ValueError("verified recovery evidence for the authenticated tenant is required")
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """INSERT INTO nexora.backup_restore_evidence
+                   (tenant_id,operation,provider,immutable_reference,manifest_sha256,
+                    encryption_key_id,source_watermark,completed_at,duration_seconds,
+                    integrity_verified,tenant_scope_verified,outcome)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,true,true,'success')
+                   RETURNING evidence_id""",
+                (principal.tenant_id, evidence.operation, evidence.provider,
+                 evidence.immutable_reference, evidence.manifest_sha256,
+                 evidence.encryption_key_id, evidence.source_watermark,
+                 evidence.completed_at, evidence.duration_seconds),
+            ).fetchone()
+            return row[0]
+
+    def get_active(self, *, bearer_token: str, tenant_id: str, now_ts: int,
+                   purpose: str) -> SigningKeyMetadata | None:
+        if not purpose.strip():
+            raise ValueError("purpose is required")
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            row = db.execute(
+                """SELECT tenant_id::text,key_id,provider,algorithm,key_version,status
+                   FROM nexora.managed_keys
+                   WHERE tenant_id=%s AND purpose=%s AND status='active'""",
+                (principal.tenant_id, purpose),
+            ).fetchone()
+            if row is None:
+                return None
+            return SigningKeyMetadata(row[0], row[1], row[2], row[3], row[4], KeyStatus(row[5]))
+
+    def record_transition(self, *, bearer_token: str, tenant_id: str, now_ts: int,
+                          previous: SigningKeyMetadata, current: SigningKeyMetadata,
+                          reason: str) -> None:
+        if previous.tenant_id != tenant_id or current.tenant_id != tenant_id or not reason.strip():
+            raise ValueError("key transition tenant and reason are required")
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            changed = db.execute(
+                """UPDATE nexora.managed_keys SET status=%s, rotated_at=clock_timestamp()
+                   WHERE tenant_id=%s AND key_id=%s AND status='active'
+                   RETURNING key_id""",
+                ("revoked" if current.status is KeyStatus.REVOKED else "retired",
+                 principal.tenant_id, previous.key_id),
+            ).fetchone()
+            if changed is None:
+                raise RuntimeError("previous key is no longer active")
+            db.execute(
+                """INSERT INTO nexora.managed_keys
+                   (tenant_id,key_id,purpose,provider,algorithm,key_version,status,revoked_at)
+                   VALUES (%s,%s,'signing',%s,%s,%s,%s,
+                           CASE WHEN %s='revoked' THEN clock_timestamp() ELSE NULL END)""",
+                (principal.tenant_id, current.key_id, current.provider,
+                 current.algorithm, current.version, current.status.value,
+                 current.status.value),
+            )
