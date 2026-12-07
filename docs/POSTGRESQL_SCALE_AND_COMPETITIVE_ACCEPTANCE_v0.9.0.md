@@ -100,3 +100,15 @@ The following evidence gates remain mandatory before production: real OIDC/JWKS 
 `src/nexora/storage/postgres.py` adds an optional psycopg 3 connection-pool adapter. It authenticates the bearer token and resolves tenant membership through the configured `AuthenticationBoundary` before checking out a connection. Within a single database transaction it sets `nexora.tenant_id` using parameterized `set_config(..., true)`, so the setting is transaction-local and is cleared on commit/rollback. The pool is bounded by configurable min/max sizes and PostgreSQL support is an optional dependency; SQLite-only users do not need to install it.
 
 Unit tests use fake verifier, membership store and connection pool to verify that tenant context is set before queries and unauthorized tenants are rejected before pool checkout. These tests do not replace integration tests against PostgreSQL using the actual non-owner runtime role. The API does not yet route business endpoints through this adapter; service integration remains a subsequent step.
+
+
+## Atomic paper approval-to-order service
+`src/nexora/execution/postgres_store.py` adds a PostgreSQL paper-order service that:
+- Authenticates the request through the configured tenant boundary and requires the `paper_order:create` scope.
+- Locks the approval row within the tenant transaction.
+- Binds the authenticated initiator and exact SHA-256 decision hash to the approval.
+- Returns an identical pre-existing order for a matching idempotency key; rejects conflicting reuse.
+- Consumes an unused, unexpired approval and inserts the paper order in the same transaction. An insert failure rolls back approval consumption.
+- Relies on database triggers to prevent approval evidence mutation and invalid paper-order state transitions.
+
+The service does not connect to a broker and does not create live orders. A production cryptographic approval issuance/verification adapter, real identity provider, runtime DB role and PostgreSQL integration evidence are still required.
