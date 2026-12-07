@@ -25,7 +25,7 @@ class Resolver:
     def __init__(self, entitlement):
         self.entitlement = entitlement
 
-    def resolve(self, *, tenant_id, provider_id, instrument, now_ts):
+    def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, now_ts):
         return self.entitlement
 
 
@@ -54,6 +54,7 @@ def fetch(gateway, **overrides):
     args = dict(
         instrument="EURUSD",
         timeframe="5s",
+        bearer_token="valid-token",
         start_ts=80,
         end_ts=100,
         tenant_id="tenant-1",
