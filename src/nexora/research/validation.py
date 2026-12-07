@@ -50,6 +50,8 @@ class ResearchRegistration:
         _timestamp("created_at", self.created_at)
         if self.sample_end <= self.sample_start:
             raise ValueError("sample_end must be after sample_start")
+        if self.created_at > self.sample_start:
+            raise ValueError("research must be registered before the sample begins")
         if not isinstance(self.universe, (tuple, list)) or not self.universe:
             raise ValueError("universe must contain unique non-empty instruments")
         for instrument in self.universe:
