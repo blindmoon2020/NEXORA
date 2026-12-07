@@ -787,3 +787,91 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
                 assert visible == [(tenant_a,)]
     finally:
         raw_pool.close()
+
+
+def test_phase9_migration_enables_forced_rls_on_resilience_tables(postgres):
+    rows = postgres.execute(
+        """SELECT relname, relrowsecurity, relforcerowsecurity
+           FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname='nexora'
+             AND relname IN ('managed_keys','tenant_control_state',
+                             'reconciliation_breaks','backup_restore_evidence')
+           ORDER BY relname"""
+    ).fetchall()
+    assert len(rows) == 4
+    assert all(enabled and forced for _, enabled, forced in rows)
+
+
+def test_phase9_atomic_approval_order_function_is_idempotent(postgres):
+    from decimal import Decimal
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+    )
+    args = (
+        approval_id, "user-1", "d" * 64, "paper_order:create",
+        "phase9-atomic-order-01", portfolio_id, instrument_id, "buy", Decimal("1.5"),
+    )
+    order_id = connection.execute(
+        """SELECT nexora.create_approved_paper_order(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        args,
+    ).fetchone()[0]
+    retry_id = connection.execute(
+        """SELECT nexora.create_approved_paper_order(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        args,
+    ).fetchone()[0]
+    assert retry_id == order_id
+    connection.execute("COMMIT")
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed is not None and consumed[0] is not None
+
+
+def test_phase9_atomic_approval_rolls_back_consumption_on_order_failure(postgres):
+    from decimal import Decimal
+    connection = postgres
+    tenant_id, portfolio_id, _instrument_id, approval_id, _now = _seed_paper_order_case(connection)
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+    )
+    with pytest.raises(Exception):
+        connection.execute(
+            """SELECT nexora.create_approved_paper_order(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                approval_id, "user-1", "d" * 64, "paper_order:create",
+                "phase9-atomic-order-fail", portfolio_id, uuid4(), "buy", Decimal("1"),
+            ),
+        )
+    connection.execute("ROLLBACK")
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed == (None,)
+
+
+def test_phase9_kill_switch_state_is_tenant_isolated(postgres):
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        (tenant_a, f"halt-a-{tenant_a}", "Halt Tenant A",
+         tenant_b, f"halt-b-{tenant_b}", "Halt Tenant B"),
+    )
+    connection.execute(
+        "INSERT INTO nexora.tenant_control_state(tenant_id,halted,halt_reason,generation,changed_by) VALUES (%s,true,'incident',1,'risk'),(%s,false,NULL,1,'risk')",
+        (tenant_a, tenant_b),
+    )
+    _tenant_transaction(connection, tenant_a)
+    visible = connection.execute(
+        "SELECT tenant_id,halted FROM nexora.tenant_control_state"
+    ).fetchall()
+    assert visible == [(tenant_a, True)]
+    connection.execute("ROLLBACK")
