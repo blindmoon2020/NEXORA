@@ -9,7 +9,22 @@ from dataclasses import dataclass
 import hashlib
 import json
 import math
+from numbers import Real
 from typing import Sequence
+
+
+def _finite_real(name: str, value: object) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _required_text(name: str, value: object) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _timestamp(name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,19 +42,35 @@ class ResearchRegistration:
     version: str = "1"
 
     def __post_init__(self) -> None:
-        if not all(x.strip() for x in (self.registration_id, self.hypothesis, self.timeframe,
-                                       self.primary_metric, self.acceptance_rule, self.version)):
-            raise ValueError("registration identity, hypothesis and evaluation rules are required")
-        if not self.universe or len(set(self.universe)) != len(self.universe) or any(not x.strip() for x in self.universe):
+        for name in ("registration_id", "hypothesis", "timeframe", "primary_metric",
+                     "acceptance_rule", "version"):
+            _required_text(name, getattr(self, name))
+        _timestamp("sample_start", self.sample_start)
+        _timestamp("sample_end", self.sample_end)
+        _timestamp("created_at", self.created_at)
+        if self.sample_end <= self.sample_start:
+            raise ValueError("sample_end must be after sample_start")
+        if not isinstance(self.universe, (tuple, list)) or not self.universe:
             raise ValueError("universe must contain unique non-empty instruments")
-        if self.sample_start < 0 or self.sample_end <= self.sample_start or self.created_at < 0:
-            raise ValueError("invalid registration timestamps")
-        names = [name for name, _ in self.parameter_grid]
-        if len(names) != len(set(names)) or any(not name.strip() for name in names):
-            raise ValueError("parameter names must be unique and non-empty")
-        for _, values in self.parameter_grid:
-            if not values or any(not math.isfinite(float(v)) for v in values):
-                raise ValueError("parameter grid values must be finite and non-empty")
+        for instrument in self.universe:
+            _required_text("universe instrument", instrument)
+        if len(set(self.universe)) != len(self.universe):
+            raise ValueError("universe must contain unique non-empty instruments")
+        if not isinstance(self.parameter_grid, (tuple, list)):
+            raise ValueError("parameter_grid must be a sequence of named numeric values")
+        names: list[str] = []
+        for entry in self.parameter_grid:
+            if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                raise ValueError("each parameter_grid entry must be a (name, values) pair")
+            name, values = entry
+            _required_text("parameter name", name)
+            names.append(name)
+            if not isinstance(values, (tuple, list)) or not values:
+                raise ValueError("parameter grid values must be a non-empty sequence")
+            if any(not _finite_real("parameter value", value) for value in values):
+                raise ValueError("parameter grid values must be finite real numbers")
+        if len(names) != len(set(names)):
+            raise ValueError("parameter names must be unique")
 
     def canonical_payload(self) -> str:
         payload = {
@@ -101,18 +132,20 @@ class ExecutionCostAssumptions:
         for name, value in (("spread_bps", self.spread_bps), ("slippage_bps", self.slippage_bps),
                             ("commission_bps", self.commission_bps),
                             ("financing_bps_per_period", self.financing_bps_per_period)):
-            if isinstance(value, bool) or not math.isfinite(float(value)) or value < 0:
-                raise ValueError(f"{name} must be finite and non-negative")
+            if not _finite_real(name, value) or value < 0:
+                raise ValueError(f"{name} must be a finite non-negative real number")
 
     def net_return(self, *, gross_return: float, turnover: float = 1.0,
                    holding_periods: float = 1.0) -> float:
-        if not math.isfinite(gross_return) or not math.isfinite(turnover) or not math.isfinite(holding_periods):
-            raise ValueError("return and cost multipliers must be finite")
+        for name, value in (("gross_return", gross_return), ("turnover", turnover),
+                            ("holding_periods", holding_periods)):
+            if not _finite_real(name, value):
+                raise ValueError(f"{name} must be a finite real number")
         if turnover < 0 or holding_periods < 0:
             raise ValueError("turnover and holding periods must be non-negative")
         round_trip_bps = self.spread_bps + self.slippage_bps + self.commission_bps
         cost = (round_trip_bps * turnover + self.financing_bps_per_period * holding_periods) / 10_000
-        return gross_return - cost
+        return float(gross_return) - cost
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,21 +160,24 @@ class ReturnMetrics:
 
 
 def summarize_returns(returns: Sequence[float]) -> ReturnMetrics:
-    if not returns:
-        raise ValueError("at least one out-of-sample return is required")
-    if any(isinstance(x, bool) or not math.isfinite(float(x)) or x <= -1 for x in returns):
-        raise ValueError("returns must be finite and greater than -100%")
+    if isinstance(returns, (str, bytes)) or not isinstance(returns, Sequence) or not returns:
+        raise ValueError("at least one out-of-sample numeric return is required")
+    if any(not _finite_real("return", value) or value <= -1 for value in returns):
+        raise ValueError("returns must be finite real numbers greater than -100%")
+    numeric_returns = tuple(float(value) for value in returns)
     equity = peak = 1.0
     max_drawdown = 0.0
     gains = losses = 0.0
-    for value in returns:
+    for value in numeric_returns:
         equity *= 1.0 + value
         peak = max(peak, equity)
         max_drawdown = max(max_drawdown, (peak - equity) / peak)
-        if value > 0: gains += value
-        elif value < 0: losses += abs(value)
-    mean = sum(returns) / len(returns)
-    variance = sum((x - mean) ** 2 for x in returns) / len(returns)
-    return ReturnMetrics(len(returns), equity - 1.0, mean, math.sqrt(variance),
-                         max_drawdown, sum(x > 0 for x in returns) / len(returns),
+        if value > 0:
+            gains += value
+        elif value < 0:
+            losses += abs(value)
+    mean = sum(numeric_returns) / len(numeric_returns)
+    variance = sum((value - mean) ** 2 for value in numeric_returns) / len(numeric_returns)
+    return ReturnMetrics(len(numeric_returns), equity - 1.0, mean, math.sqrt(variance),
+                         max_drawdown, sum(value > 0 for value in numeric_returns) / len(numeric_returns),
                          gains / losses if losses else (math.inf if gains else None))
