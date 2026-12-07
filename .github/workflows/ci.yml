@@ -2,9 +2,9 @@ name: NEXORA CI
 
 on:
   push:
-    branches: ["main", "feature/**", "integration/**", "bootstrap/**", "audit/**", "security/**", "phase3/**", "phase3b/**"]
+    branches: ["main", "feature/**", "integration/**", "bootstrap/**", "audit/**", "security/**", "phase3/**", "phase3b/**", "phase4/**"]
   pull_request:
-    branches: ["main", "bootstrap/**", "integration/**", "audit/**", "phase3/**", "phase3b/**"]
+    branches: ["main", "bootstrap/**", "integration/**", "audit/**", "phase3/**", "phase3b/**", "phase4/**"]
 
 permissions:
   contents: read
