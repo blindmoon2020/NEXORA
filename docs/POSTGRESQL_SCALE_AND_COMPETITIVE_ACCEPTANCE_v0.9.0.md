@@ -152,3 +152,7 @@ The ephemeral CI PostgreSQL instance is not a production load test, managed serv
 - Migration `0003_market_keyset_indexes.sql` adds a composite index matching the tenant/instrument/interval/time/cursor access pattern.
 
 Unit tests cover bounded pages, stable cursor continuation, accepted-only filtering, Decimal preservation and invalid inputs. PostgreSQL integration tests exercise the adapter under the non-owner runtime role and verify the index is installed. This is a query-path foundation, not a representative-volume benchmark; production EXPLAIN/ANALYZE, load, pool-saturation and partition-maintenance tests remain required.
+
+
+## Tenant portfolio read path — Phase 5
+Migration `0004_portfolio_keyset_index.sql` adds a composite index on `(tenant_id, updated_at DESC, portfolio_id DESC)`. The read-only `PostgresPortfolioStore` enforces tenant RLS and `portfolio:read`, caps pages at 100 and uses stable keyset pagination. The API exposes only summary fields; portfolio mandates, positions and write operations are not exposed by this route.

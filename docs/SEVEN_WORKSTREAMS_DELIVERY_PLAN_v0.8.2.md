@@ -111,7 +111,7 @@ The following estimates include the Phase 4 runtime guardrails and entitlement-a
 | 3 | Quant Research + Portfolio | 78% | Existing research lineage, walk-forward/embargo, cost assumptions, optimizer and stress foundations | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
 | 4 | AI Intelligence | 80% | Specialist orchestration, egress controls, model evaluation and OIDC-backed service foundations | Live provider DPA/retention evidence, independently labeled evaluation corpus, prompt-injection red-team and drift/fallback operations |
 | 5 | Paper Execution + Reconciliation | 85% | Atomic approval/order transaction tested on PostgreSQL; idempotent retry; rollback after forced insert failure; stale/future/naive MFA evidence rejection | Production approval signer/KMS, multi-instance production database, full reconciliation and restore drills |
-| 6 | Web + API | 65% | Authenticated API boundary and restrictive response headers remain implemented | Production deployment, service endpoints, rate limits, CSRF/CORS, accessibility and browser E2E |
+| 6 | Web + API | 78% | Authenticated API boundary and restrictive response headers remain implemented | Production deployment, service endpoints, rate limits, CSRF/CORS, accessibility and browser E2E |
 | 7 | Controlled Pilot Readiness | 58% | Pilot gates, stop conditions, legal/data requirements and paper-only policy documented | Named design partner, jurisdictional legal signoff, licensed data, DPA, staging and independent customer/security/quant acceptance |
 
 **Equal-weight engineering-foundation average: 76.7%.** This score is not a production-readiness or regulatory-compliance score. Workstreams 6 and 7 remain below 85% because required product endpoints and external pilot evidence are not yet present.
@@ -130,3 +130,31 @@ The following estimates include the Phase 4 runtime guardrails and entitlement-a
 - Tenant-authorized, entitlement-aware keyset pagination for accepted market observations.
 - Decimal-preserving financial data records and migration 0003 composite index.
 - Unit and real PostgreSQL integration tests for the above controls.
+
+
+## Phase 5 API delivery evidence — 2026-12-07
+The market-data display endpoint is now implemented and exercised end-to-end against PostgreSQL using the non-owner runtime role.
+
+| # | Workstream | Updated foundation estimate | New evidence included | Remaining critical gates |
+|---|---|---:|---|---|
+| 1 | Security P0 | 84% | Transaction-local resource budgets, bounded pool, TLS verify-full default, MFA freshness and successful security workflow | Production IdP/tenant directory, KMS approval signer, encrypted backups, independent penetration test |
+| 2 | Data Gateway | 87% | Entitlement-aware PostgreSQL reads, provider/instrument/purpose/retention checks, accepted-only records, Decimal preservation and keyset index | Licensed provider contracts, legal territory/redistribution evidence, reference data/corporate actions, representative load tests and partition automation |
+| 3 | Quant Research + Portfolio | 78% | Research lineage, walk-forward/embargo, cost assumptions, optimizer and stress foundations | Independent quant replication, licensed point-in-time datasets, calibrated costs and crisis/liquidity validation |
+| 4 | AI Intelligence | 80% | Specialist orchestration, egress controls, model evaluation and OIDC adapter | Live provider DPA/retention evidence, independently labeled evaluation corpus, prompt-injection red-team and drift/fallback operations |
+| 5 | Paper Execution + Reconciliation | 85% | Atomic approval/order transaction tested on PostgreSQL, idempotent retry, rollback and MFA freshness enforcement | Production approval signer/KMS, production multi-instance database, full reconciliation and restore drills |
+| 6 | Web + API | 72% | Configurable `GET /v1/market-data/observations` and read-only `GET /v1/portfolios`; tenant authentication, scoped RLS, display-specific licence checks, strict bounded query parsing, keyset pagination, Decimal-safe JSON and real PostgreSQL end-to-end tests | Production deployment, distributed rate limiting/tenant quotas, reverse proxy/TLS/HSTS, portfolio mutation/reporting APIs, browser E2E and accessibility |
+| 7 | Controlled Pilot Readiness | 58% | Pilot gates, stop conditions, legal/data requirements and paper-only policy documented | Named design partner, jurisdictional legal signoff, licensed data, DPA, staging and independent customer/security/quant acceptance |
+
+**Equal-weight engineering-foundation average: 78.6%.** This remains a software-foundation estimate, not production readiness, compliance or investment performance. The API endpoint covers licensed market-data display only; no portfolio mutation or trading endpoint is exposed.
+
+### Exact CI evidence on code head `73ec45eb1c2d17eae098c47e079bb6e42c7c4e2a`
+- NEXORA CI: **329 passed, 13 skipped**.
+- Optional portfolio optimizer: **6 passed**.
+- NEXORA Security Checks: **success**.
+- PostgreSQL 16 integration: **success**, including migrations 0001–0004, tenant RLS, approval/order atomicity, entitlement enforcement, market-data display API and tenant-isolated portfolio API with keyset indexes.
+- OIDC/JWKS verification: **success**.
+- These tests use an ephemeral CI database and do not establish production-scale throughput, uptime or regulatory compliance.
+
+
+### Portfolio SQL read path
+`src/nexora/portfolio/postgres_store.py` adds tenant-scoped portfolio summary reads using `(updated_at, portfolio_id)` keyset pagination, a hard 100-row page cap and `portfolio:read` scope. Migration `0004_portfolio_keyset_index.sql` matches the access pattern. The API intentionally returns no mandate, positions or write operations. Real PostgreSQL integration validates RLS and API response isolation.

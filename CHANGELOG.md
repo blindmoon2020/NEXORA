@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Phase 5 entitlement-aware market data API
+
+- Added a configurable GET market-data observations endpoint with tenant authentication, market-data scope enforcement and display-purpose licensing.
+- Added a read-only tenant portfolio summary endpoint with `portfolio:read`, PostgreSQL RLS and keyset pagination.
+- Added strict query validation, bounded pagination, opaque error responses and Decimal-safe JSON serialization.
+- Added API contract tests and enabled CI, PostgreSQL and OIDC workflows for Phase 5 branches.
+- Portfolio writes, order APIs and live execution remain unavailable.
+
 ## Unreleased — Phase 4 PostgreSQL runtime guardrails
 
 - Applied transaction-local statement, lock and idle-in-transaction timeouts after verified tenant RLS context.
