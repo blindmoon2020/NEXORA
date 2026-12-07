@@ -88,7 +88,11 @@ CREATE TABLE IF NOT EXISTS nexora.research_experiment_evaluations (
     FOREIGN KEY (tenant_id, experiment_id)
         REFERENCES nexora.research_experiment_registrations(tenant_id, experiment_id),
     CHECK (test_start_ts >= train_end_ts + embargo_seconds),
-    CHECK (result_sha256 ~ '^[0-9a-f]{64}
+    CHECK (result_sha256 ~ '^[0-9a-f]{64}$'),
+    CHECK (evaluation_kind <> 'replication' OR
+           (reviewer_subject IS NOT NULL AND length(trim(reviewer_subject)) > 0
+            AND independently_reproduced = true))
+);
 CREATE INDEX IF NOT EXISTS ix_research_evaluations_experiment
     ON nexora.research_experiment_evaluations(tenant_id, experiment_id, evaluated_at DESC);
 
