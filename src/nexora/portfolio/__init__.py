@@ -9,6 +9,9 @@ from .optimizer import (
     ConstructionStatus, PortfolioConstructionRequest, PortfolioConstructionResult,
     construct_minimum_variance_portfolio,
 )
+from .postgres_store import (
+    PortfolioCursor, PortfolioPage, PortfolioRecord, PostgresPortfolioStore,
+)
 
 __all__ = [
     "PortfolioRiskReport", "assess_portfolio_risk", "stress_correlations",
@@ -16,5 +19,6 @@ __all__ = [
     "ProfileAssessment", "ProfileSuitabilityStatus", "PROFILES",
     "assess_profiles", "build_profile_comparison_payload", "ConstructionStatus",
     "PortfolioConstructionRequest", "PortfolioConstructionResult",
-    "construct_minimum_variance_portfolio",
+    "construct_minimum_variance_portfolio", "PortfolioCursor", "PortfolioPage",
+    "PortfolioRecord", "PostgresPortfolioStore",
 ]
