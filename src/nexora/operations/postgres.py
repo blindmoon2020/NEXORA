@@ -28,8 +28,7 @@ class PostgresOperationsStore:
             bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
         )
 
-    def read_control_state(self, *, bearer_token: str, tenant_id: str,
-                           now_ts: int) -> ControlState:
+    def read(self, *, bearer_token: str, tenant_id: str, now_ts: int) -> ControlState:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
             row = db.execute(
@@ -41,8 +40,8 @@ class PostgresOperationsStore:
                 return ControlState(principal.tenant_id, False, None, 0)
             return ControlState(principal.tenant_id, row[0], row[1], row[2])
 
-    def compare_and_set_control(self, *, bearer_token: str, tenant_id: str,
-                                now_ts: int, expected_generation: int,
+    def compare_and_set(self, *, bearer_token: str, tenant_id: str,
+                        now_ts: int, expected_generation: int,
                                 halted: bool, reason: str | None,
                                 actor: str) -> ControlState:
         if type(halted) is not bool or not actor.strip():
@@ -54,14 +53,14 @@ class PostgresOperationsStore:
             row = db.execute(
                 """INSERT INTO nexora.tenant_control_state
                    (tenant_id, halted, halt_reason, generation, changed_by)
-                   VALUES (%s,%s,%s,1,%s)
+                   SELECT %s,%s,%s,1,%s WHERE %s=0
                    ON CONFLICT (tenant_id) DO UPDATE SET
                      halted=EXCLUDED.halted, halt_reason=EXCLUDED.halt_reason,
                      generation=nexora.tenant_control_state.generation + 1,
                      changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
                    WHERE nexora.tenant_control_state.generation=%s
                    RETURNING halted, halt_reason, generation""",
-                (principal.tenant_id, halted, reason, actor, expected_generation),
+                (principal.tenant_id, halted, reason, actor, expected_generation, expected_generation),
             ).fetchone()
             if row is None:
                 raise RuntimeError("kill-switch generation conflict; re-read state")
