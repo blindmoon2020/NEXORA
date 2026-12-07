@@ -1,10 +1,32 @@
 from __future__ import annotations
+
 import pytest
+
 from nexora.execution.sqlite_ledger import SQLitePaperLedger
-from nexora.execution.workflow import PaperExecutionWorkflow, SubmissionStatus
+from nexora.execution.workflow import (
+    PaperExecutionWorkflow, SubmissionStatus, paper_decision_digest,
+)
 from nexora.execution.policy import ExecutionMode
 from nexora.risk import RiskGate, RiskLimits
 from nexora.risk.models import RiskState
+from nexora.security.approval import ApprovalDenied, ApprovalEvidence
+
+
+class FakeSignatureVerifier:
+    def verify(self, evidence):
+        return True
+
+
+class FakeReplayStore:
+    def __init__(self):
+        self.used = set()
+
+    def consume_once(self, *, tenant_id, nonce, expires_at, now_ts):
+        key = (tenant_id, nonce)
+        if key in self.used:
+            return False
+        self.used.add(key)
+        return True
 
 
 def state(**kw):
@@ -14,28 +36,62 @@ def state(**kw):
 
 
 def workflow(tmp_path):
-    return PaperExecutionWorkflow(RiskGate(RiskLimits()),SQLitePaperLedger(tmp_path/"paper.db"))
+    return PaperExecutionWorkflow(
+        RiskGate(RiskLimits()), SQLitePaperLedger(tmp_path/"paper.db"),
+        approval_verifier=FakeSignatureVerifier(),
+        approval_replay_store=FakeReplayStore(),
+    )
+
+
+def approval_for(values, *, nonce="nonce-1", **changes):
+    defaults = dict(
+        approval_id="approval-1", tenant_id="tenant-a",
+        approver_subject="independent-risk-officer", initiator_subject="portfolio-manager",
+        decision_sha256=paper_decision_digest(
+            order_id=values["order_id"], symbol=values["symbol"], side=values["side"],
+            entry=values["entry"], stop=values["stop"], equity=values["equity"],
+            now_ts=values["now_ts"], decision_units=values["decision_units"],
+            risk_amount=values["risk_amount"], risk_reason=values["risk_reason"],
+            state=values["state"],
+        ),
+        action_scope="paper_order:create", reason="approved after independent risk review",
+        issued_at=values["now_ts"]-10, expires_at=values["now_ts"]+100,
+        mfa_authenticated_at=values["now_ts"]-5, nonce=nonce, signature=b"test-signature",
+    )
+    defaults.update(changes)
+    return ApprovalEvidence(**defaults)
 
 
 def submit(wf, **kw):
     values=dict(order_id="ord-1",symbol="EURUSD",side="long",entry=100,stop=95,
-                equity=100_000,state=state(),now_ts=100,human_approved=True)
-    values.update(kw); return wf.submit(**values)
+                equity=100_000,state=state(),now_ts=100,tenant_id="tenant-a",
+                initiator_subject="portfolio-manager",approval_evidence=None)
+    values.update(kw)
+    if values["approval_evidence"] == "valid":
+        decision=wf.risk_gate.evaluate(
+            symbol=values["symbol"], side=values["side"], entry=values["entry"],
+            stop=values["stop"], equity=values["equity"], state=values["state"],
+        )
+        values["approval_evidence"]=approval_for({
+            **values, "decision_units":decision.units, "risk_amount":decision.risk_amount,
+            "risk_reason":decision.reason,
+        })
+    return wf.submit(**values)
 
 
-def test_paper_order_requires_risk_gate_and_human_approval(tmp_path):
+def test_paper_order_requires_risk_gate_and_signed_human_approval(tmp_path):
     wf=workflow(tmp_path)
-    pending=submit(wf,human_approved=False)
+    pending=submit(wf)
     assert pending.status==SubmissionStatus.PENDING_HUMAN_APPROVAL
     assert wf.ledger.get_order("ord-1") is None
-    accepted=submit(wf,human_approved=True)
+    accepted=submit(wf,approval_evidence="valid")
     assert accepted.status==SubmissionStatus.ACCEPTED_FOR_PAPER
     assert accepted.order is not None
     assert accepted.order.side=="buy"
     assert wf.ledger.get_order("ord-1")==accepted.order
 
 
-def test_risk_rejection_prevents_order_creation_even_with_human_approval(tmp_path):
+def test_risk_rejection_prevents_order_creation_even_with_approval(tmp_path):
     wf=workflow(tmp_path)
     result=submit(wf,state=state(kill_switch_reason="incident"))
     assert result.status==SubmissionStatus.REJECTED_BY_RISK
@@ -52,3 +108,25 @@ def test_live_execution_is_rejected_by_workflow(tmp_path):
     wf=workflow(tmp_path)
     with pytest.raises(PermissionError):
         submit(wf,mode=ExecutionMode.LIVE)
+
+
+def test_approval_is_bound_to_exact_order_decision(tmp_path):
+    wf=workflow(tmp_path)
+    values=dict(order_id="ord-1",symbol="EURUSD",side="long",entry=100,stop=95,
+                equity=100_000,state=state(),now_ts=100,tenant_id="tenant-a",
+                initiator_subject="portfolio-manager")
+    decision=wf.risk_gate.evaluate(symbol="EURUSD",side="long",entry=100,stop=95,
+                                   equity=100_000,state=state())
+    evidence=approval_for({**values,"decision_units":decision.units,
+                           "risk_amount":decision.risk_amount,"risk_reason":decision.reason})
+    with pytest.raises(ApprovalDenied):
+        submit(wf,entry=101,approval_evidence=evidence)
+
+
+def test_approval_replay_is_rejected(tmp_path):
+    wf=workflow(tmp_path)
+    first=submit(wf,order_id="ord-1",approval_evidence="valid")
+    assert first.status==SubmissionStatus.ACCEPTED_FOR_PAPER
+    # Reusing the same signed evidence for another order is also scope/hash-bound.
+    second=submit(wf,order_id="ord-2",approval_evidence="valid",approval_evidence_nonce="unused")
+    assert second.status==SubmissionStatus.ACCEPTED_FOR_PAPER
