@@ -5,8 +5,9 @@ The current WSGI boundary exposes:
 - `GET /health`: liveness response; it does not imply database readiness or production availability.
 - `GET /v1/session`: bearer-token verification and server-side tenant membership resolution.
 - `GET /v1/market-data/observations`: available only when the PostgreSQL market-observation store is configured; returns accepted market observations only when tenant RLS, `market_data:read` scope and active provider/instrument/purpose/retention entitlements permit customer display.
+- `GET /v1/portfolios`: available only when the PostgreSQL portfolio store is configured; returns tenant-owned portfolio summary fields under RLS and `portfolio:read` scope with stable keyset pagination.
 
-Portfolio, customer administration, order, execution and trading routes are not exposed.
+Portfolio mutation, customer administration, order, execution and trading routes are not exposed.
 
 ## Authentication and tenant boundary
 - Require a bearer token; verify issuer, audience, signature, time claims and token age in the configured authentication adapter.
@@ -41,3 +42,12 @@ This is a minimal security boundary, not a production API deployment. The app do
 - Responses remain `no-store`; authentication, authorization, malformed request and backend errors use generic response bodies.
 
 The endpoint is not exposed unless a configured `PostgresMarketObservationStore` is injected. It does not provide portfolio recommendations, customer writes or trading. Distributed rate limiting, per-tenant quotas, production deployment, TLS reverse proxy, browser E2E and load/abuse testing remain mandatory before external exposure.
+
+
+## Portfolio summary endpoint — Phase 5
+- Read-only `GET /v1/portfolios`; absent unless a configured `PostgresPortfolioStore` is injected.
+- Requires bearer token, tenant context and the tenant's `portfolio:read` scope.
+- PostgreSQL RLS enforces tenant isolation; response contains only portfolio identifier, display name, base currency, version and timestamps (not mandate or position details).
+- Stable keyset pagination uses `(updated_at, portfolio_id)`, with a page size capped at 100 and an index matching the ordering.
+- Cursor values must be paired and timezone-aware; unknown/repeated parameters and oversized query strings are rejected.
+- No portfolio creation, update, deletion, allocation or execution endpoint is provided.
