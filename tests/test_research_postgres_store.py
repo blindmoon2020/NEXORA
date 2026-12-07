@@ -101,7 +101,7 @@ def test_postgres_research_store_rejects_non_author_independent_replication():
             split=EvaluationSplit(0, 1, 10, 10, 20),
             metrics={"net_return": .01}, result_sha256="d" * 64,
             bearer_token="trusted-token", tenant_id="tenant-a", now_ts=200,
-            reviewer_subject="reviewer", independently_reproduced=True,
+            reviewer_subject="author", independently_reproduced=True,
         )
 
 
