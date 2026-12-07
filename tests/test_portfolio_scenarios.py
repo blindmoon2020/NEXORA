@@ -58,3 +58,12 @@ def test_group_exposure_rejects_boolean_limit():
 def test_group_exposure_rejects_boolean_asset_weight():
     with pytest.raises(ValueError):
         validate_group_exposure({"A": True}, {"A": "rates"}, max_group_weight=1.0)
+
+
+
+def test_scenario_rejects_string_shocks_and_weights():
+    with pytest.raises(ValueError):
+        StressScenario("s", "invalid", {"A": "-0.1"})
+    with pytest.raises(ValueError):
+        assess_scenarios({"A": "1.0"}, (StressScenario("s", "ok", {"A": -0.1}),),
+                          max_stress_loss_pct=20)
