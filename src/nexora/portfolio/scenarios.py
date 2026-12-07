@@ -16,8 +16,9 @@ class StressScenario:
             raise ValueError("scenario identity, description and shocks are required")
         if any(not isinstance(k, str) or not k.strip() for k in self.asset_shocks):
             raise ValueError("scenario asset identifiers must be non-empty")
-        if any(isinstance(v, bool) or not math.isfinite(float(v)) or v <= -1 for v in self.asset_shocks.values()):
-            raise ValueError("scenario shocks must be finite and greater than -100%")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
+               or not math.isfinite(float(v)) or v <= -1 for v in self.asset_shocks.values()):
+            raise ValueError("scenario shocks must be numeric, finite and greater than -100%")
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,14 +41,19 @@ def assess_scenarios(weights: Mapping[str, float], scenarios: Sequence[StressSce
                      max_stress_loss_pct: float, customer_loss_ceiling_pct: float | None = None) -> ScenarioAssessment:
     if not weights or not scenarios:
         raise ValueError("portfolio weights and at least one scenario are required")
-    if not math.isfinite(max_stress_loss_pct) or max_stress_loss_pct < 0:
-        raise ValueError("max_stress_loss_pct must be finite and non-negative")
+    if (isinstance(max_stress_loss_pct, bool)
+            or not isinstance(max_stress_loss_pct, (int, float))
+            or not math.isfinite(float(max_stress_loss_pct)) or max_stress_loss_pct < 0):
+        raise ValueError("max_stress_loss_pct must be a finite non-negative number")
     if customer_loss_ceiling_pct is not None and (
-        not math.isfinite(customer_loss_ceiling_pct) or customer_loss_ceiling_pct < 0
+        isinstance(customer_loss_ceiling_pct, bool)
+        or not isinstance(customer_loss_ceiling_pct, (int, float))
+        or not math.isfinite(float(customer_loss_ceiling_pct)) or customer_loss_ceiling_pct < 0
     ):
         raise ValueError("customer loss ceiling must be finite and non-negative")
-    if any(isinstance(v, bool) or not math.isfinite(float(v)) or v < 0 for v in weights.values()):
-        raise ValueError("weights must be finite and non-negative")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(float(v)) or v < 0 for v in weights.values()):
+        raise ValueError("weights must be numeric, finite and non-negative")
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=1e-9, abs_tol=1e-9):
         raise ValueError("weights must sum to one")
     if len({s.scenario_id for s in scenarios}) != len(scenarios):
@@ -71,14 +77,19 @@ def assess_scenarios(weights: Mapping[str, float], scenarios: Sequence[StressSce
 
 def validate_group_exposure(weights: Mapping[str, float], groups: Mapping[str, str], *,
                             max_group_weight: float) -> Mapping[str, float]:
-    if not math.isfinite(max_group_weight) or not 0 < max_group_weight <= 1:
-        raise ValueError("max_group_weight must be in (0, 1]")
+    if (isinstance(max_group_weight, bool)
+            or not isinstance(max_group_weight, (int, float))
+            or not math.isfinite(float(max_group_weight))
+            or not 0 < max_group_weight <= 1):
+        raise ValueError("max_group_weight must be a number in (0, 1]")
     if set(weights) != set(groups) or not weights:
         raise ValueError("every asset must have exactly one group")
     exposure: dict[str, float] = {}
     for asset, weight in weights.items():
         group = groups[asset]
-        if not isinstance(group, str) or not group.strip() or not math.isfinite(float(weight)) or weight < 0:
+        if (not isinstance(group, str) or not group.strip()
+                or isinstance(weight, bool) or not isinstance(weight, (int, float))
+                or not math.isfinite(float(weight)) or weight < 0):
             raise ValueError("invalid group or asset weight")
         exposure[group] = exposure.get(group, 0.0) + weight
     if any(value > max_group_weight + 1e-12 for value in exposure.values()):

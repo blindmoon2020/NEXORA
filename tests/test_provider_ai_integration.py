@@ -39,6 +39,11 @@ def public_context():
 
 
 def call(orchestrator, request, **kwargs):
+    if not request.correlation_id:
+        request = ModelRequest(
+            request.task, request.content, request.classification,
+            correlation_id="test-" + request.task,
+        )
     return orchestrator.review(
         request, egress_context=public_context(), actor_id="test-actor",
         tenant_id="test-tenant", now_ts=100, **kwargs
@@ -168,7 +173,7 @@ def test_egress_denial_prevents_adapter_invocation():
     )
     with pytest.raises(EgressDenied):
         orchestrator.review(
-            ModelRequest("analysis", "public"), egress_context=blocked,
+            ModelRequest("analysis", "public", correlation_id="blocked-request"), egress_context=blocked,
             actor_id="actor", tenant_id="tenant", now_ts=100,
         )
 
@@ -194,3 +199,17 @@ def test_provider_router_rejects_future_receive_timestamp():
     )
     with pytest.raises(ProviderUnavailableError):
         router.get_quote("EURUSD", now_ts=1000, max_age_seconds=10)
+
+
+
+def test_ai_orchestrator_rejects_unattributed_external_request_before_audit():
+    sink = AuditSink()
+    orchestrator = MultiModelOrchestrator(
+        ModelRegistry([Model("openai")]), ModelPolicy(("openai",)), gateway(sink)
+    )
+    with pytest.raises(ModelPolicyError, match="correlation_id"):
+        orchestrator.review(
+            ModelRequest("analysis", "public"), egress_context=public_context(),
+            actor_id="actor", tenant_id="tenant", now_ts=100,
+        )
+    assert sink.records == []

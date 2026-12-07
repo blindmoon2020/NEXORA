@@ -1,0 +1,72 @@
+# NEXORA — Seven Parallel Workstreams Delivery Plan
+Version: 0.8.2 baseline / Phase 2 engineering branch
+Date: 2026-12-07
+
+## Reporting rule
+The percentages below measure completion of the **software foundation / engineering package** for each workstream. They do not measure production readiness, regulatory compliance, customer deployment, or investment performance. A workstream is not production-ready until its external dependencies, independent tests and operational evidence are complete.
+
+## Workstream status
+
+| # | Workstream | Foundation progress estimate | Evidence already present | Phase 2 evidence added | Remaining critical gates |
+|---|---|---:|---|---|---|
+| 1 | Security P0 | 65% | OIDC/tenant contracts, approval contracts, egress gateway, storage contracts, CI/SAST/SBOM | Durable tenant-scoped SQLite approval nonce store; WSGI authentication boundary; API cross-tenant tests | Real IdP/JWKS, production signer/KMS, managed tenant store, encrypted DB/backups, append-only audit, independent penetration test |
+| 2 | Data Gateway | 70% | Provider registry/router, candle gateway, freshness and provenance, quality inspection, SQLite candle store, macro/news ingestion | Strict type validation for provider, timestamps, intervals and observation types; regression tests | Licensed providers, entitlement enforcement, corporate actions/reference data, durable production store, vendor failover and operational monitoring |
+| 3 | Quant Research + Portfolio | 70% | Research registration/hash, walk-forward/embargo, cost assumptions, PBO/DSR, risk allocation, profiles, optimizer and stress scenarios | Strict validation for stress thresholds and data quality; expanded negative-input tests | Point-in-time licensed datasets, independent quant replication, transaction-cost calibration, liquidity/correlation regimes, crisis validation and model governance |
+| 4 | AI Intelligence | 60% | Specialist provider contracts, model registry, multi-model orchestration, classification policy, egress authorization and safe error diagnostics | Mandatory correlation ID before external model call; audit attribution regression test | Real provider adapters, vendor DPA/retention verification, model evaluation, correlated-evidence analysis, prompt-injection testing, cost/latency budgets and fallback controls |
+| 5 | Paper Execution + Reconciliation | 65% | Risk-gated workflow, paper ledger, fills, accounting ledger, reconciliation, approval contracts and live-mode rejection | Durable replay store for approval nonces; persistence/replay tests | Atomic approval/order transaction, production signature service, multi-currency accounting, corporate actions, reconciliation breaks workflow, disaster recovery and broker-free operational drills |
+| 6 | Web + API | 60% | Persian RTL responsive static workspace, six functional navigation sections, accessible shell and local assets | Minimal WSGI API boundary with bearer auth, tenant membership resolution, safe health endpoint, cross-tenant rejection tests and local Risk Gate simulation | Production ASGI/WSGI deployment, real OIDC/JWKS, CSRF/CORS/rate limits, CSP/TLS, role-based screens, API contracts for product services, accessibility and browser E2E tests |
+| 7 | Controlled Pilot Readiness | 55% | Product charter, eight-stage roadmap, security runbook, data governance and paper-first policy | Acceptance and stop-condition matrix below | Named design partner, jurisdiction-specific legal review, licensed data, approved DPA, staging environment, independent security/quant review, customer consent and actual pilot evidence |
+
+## Workstream 7 — controlled pilot acceptance gates
+
+A limited pilot must remain paper-only and use synthetic or explicitly authorized data until all applicable approvals are documented.
+
+### Entry criteria
+- A named institutional design partner and signed pilot scope.
+- Jurisdiction and service classification reviewed by qualified counsel for the launch market.
+- Data-provider licences and redistribution/display permissions documented.
+- DPA, retention, deletion, subprocessor and processing-location terms approved.
+- OIDC, MFA, tenant isolation, least privilege and incident contacts verified.
+- Staging environment isolated from production; no live broker credentials.
+- Security and quantitative reviewers assigned independently of the implementation author.
+- Customer suitability and loss-cap methodology approved before any portfolio output is presented as actionable.
+
+### Required pilot test groups
+1. Data: stale, missing, duplicated, reordered, conflicting, unlicensed and future-dated observations.
+2. Identity: invalid/expired token, wrong issuer/audience, disabled membership, cross-tenant read/write.
+3. AI egress: classification mismatch, missing consent/contract, audit outage, provider failure and prompt-injection payload.
+4. Quant: walk-forward leakage, embargo boundary, survivorship bias, overfit parameters, fees, spread, slippage and financing.
+5. Portfolio: concentration, currency/sector exposure, covariance instability, liquidity stress and customer loss ceiling.
+6. Risk Gate: daily loss, drawdown, leverage, position/trade caps, missing baseline, kill switch and corrupted state.
+7. Execution: approval missing/expired/replayed, decision mutation, duplicate order/fill, overfill, ledger restart and reconciliation break.
+8. Operations: backup restore, key rotation/revocation, alerting, incident response, audit integrity and kill switch.
+
+### Stop conditions
+- Any cross-tenant data access or unauthorized egress.
+- Any invalid/stale/unlicensed input silently entering a decision.
+- Any Risk Gate bypass or live execution path reachable.
+- Any approval replay, signature failure accepted, or decision hash mismatch accepted.
+- Any unreconciled ledger/cash/position break without a controlled halt.
+- Any material model disagreement hidden from the report.
+- Any breach of customer suitability, loss ceiling, liquidity or mandate limits.
+- Any missing audit evidence for a material decision.
+
+### Success evidence
+- All critical negative tests pass on the release candidate.
+- Independent security review has no unresolved Critical/High findings.
+- Independent quant review reproduces methodology and confirms no data leakage.
+- Restore drill succeeds within the approved recovery objectives.
+- Data lineage and decision-to-ledger trace can be reconstructed for every sample decision.
+- Pilot sponsor signs off on limitations, operational controls and measured quality.
+- No return/profitability claim is made from a limited paper pilot.
+
+## Delivery sequence and parallelism
+
+The seven workstreams may progress in parallel on isolated branches, but shared interfaces are merged only through reviewed pull requests. Security and Data Gateway are upstream gates for AI, Portfolio and Execution. Web/API consumes only approved service contracts. Pilot readiness is documentation and controlled-test preparation until external legal, data and customer prerequisites exist.
+
+## Current release constraints
+- Repository remains private and GitHub Free is the operating assumption.
+- Do not store secrets, customer/KYC data or restricted data in GitHub or this development environment.
+- External AI processing of non-public data remains disabled.
+- Live trading and broker connectivity remain disabled.
+- Phase 2 changes are not merged and are not production evidence until CI, review and independent validation complete.

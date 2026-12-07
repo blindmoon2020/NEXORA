@@ -95,13 +95,15 @@ class MultiModelOrchestrator:
             raise ModelPolicyError("data classification exceeds external model policy")
         if not isinstance(egress_context, DataEgressContext):
             raise ModelPolicyError("a validated data-egress context is mandatory")
+        if not isinstance(request.correlation_id, str) or not request.correlation_id.strip():
+            raise ModelPolicyError("a unique, non-empty correlation_id is mandatory for audited outbound calls")
 
         attempts: list[ModelAttempt] = []
         for provider_id in selected:
             adapter = self.registry.get(provider_id)
             # Authorization and durable audit happen before the adapter sees the request.
             self.egress_gateway.authorize_model_request(
-                request_id=request.correlation_id or "unattributed-request",
+                request_id=request.correlation_id,
                 actor_id=actor_id,
                 tenant_id=tenant_id,
                 provider_id=provider_id,

@@ -138,3 +138,60 @@ def test_state_rejects_invalid_counters():
         RiskState(10_000, 10_000, daily_trades=-1)
     with pytest.raises(ValueError):
         RiskState(10_000, 10_000, open_positions=1.5)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"open": True}, {"high": False}, {"low": "99"}, {"volume": True},
+])
+def test_candle_rejects_boolean_and_coercible_ohlcv_values(kwargs):
+    values = dict(timestamp=1, open=100, high=102, low=99, close=101, volume=10)
+    values.update(kwargs)
+    with pytest.raises(ValueError):
+        Candle(**values)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"risk_per_trade_pct": True}, {"daily_loss_cap_pct": False},
+    {"max_leverage": "3.0"},
+])
+def test_risk_limits_reject_boolean_and_coercible_numeric_values(kwargs):
+    with pytest.raises(ValueError):
+        RiskLimits(**kwargs)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"realized_pnl_today": True}, {"unrealized_pnl": "0"},
+    {"day_start_equity": True}, {"kill_switch_reason": ""},
+])
+def test_risk_state_rejects_boolean_coercible_and_empty_control_values(kwargs):
+    values = {"day_start_equity": 10_000, "peak_equity": 10_000}
+    values.update(kwargs)
+    with pytest.raises(ValueError):
+        RiskState(**values)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"entry": True}, {"stop": "99"}, {"equity": False},
+    {"volatility_scalar": "1.0"},
+])
+def test_risk_gate_fails_closed_on_boolean_or_coercible_numbers(kwargs):
+    values = dict(symbol="EURUSD", side="long", entry=100, stop=99,
+                  equity=10_000, state=state())
+    values.update(kwargs)
+    result = RiskGate(RiskLimits()).evaluate(**values)
+    assert not result.approved
+
+
+
+def test_quality_rejects_boolean_or_float_interval_and_invalid_rows():
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], expected_interval_seconds=True)
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], expected_interval_seconds=1.0)
+    with pytest.raises(TypeError):
+        inspect_candles([object(), object()])
+
+
+def test_quality_rejects_boolean_return_threshold():
+    with pytest.raises(ValueError):
+        inspect_candles([candle(1), candle(2)], max_return_multiple=True)
