@@ -7,6 +7,8 @@ consume its nonce in durable, tenant-scoped storage before any sensitive action.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+import sqlite3
 from typing import Protocol
 import re
 
@@ -101,3 +103,50 @@ def authorize_sensitive_action(
         expires_at=evidence.expires_at, now_ts=now_ts
     ) is not True:
         raise ApprovalDenied("approval nonce has already been consumed")
+
+
+
+class SQLiteApprovalReplayStore:
+    """Durable, tenant-scoped nonce consumption for controlled deployments.
+
+    The SQLite file must be placed on protected storage. Production deployments
+    should use a managed transactional database with encryption and backup controls.
+    """
+
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        with self._connect() as db:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS approval_nonces (
+                    tenant_id TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    consumed_at INTEGER NOT NULL,
+                    PRIMARY KEY (tenant_id, nonce)
+                )"""
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
+        db.execute("PRAGMA journal_mode=WAL")
+        return db
+
+    def consume_once(self, *, tenant_id: str, nonce: str, expires_at: int, now_ts: int) -> bool:
+        for name, value in (("tenant_id", tenant_id), ("nonce", nonce)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required")
+        for name, value in (("expires_at", expires_at), ("now_ts", now_ts)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if expires_at <= now_ts:
+            return False
+        with self._connect() as db:
+            db.execute("DELETE FROM approval_nonces WHERE expires_at <= ?", (now_ts,))
+            try:
+                db.execute(
+                    "INSERT INTO approval_nonces(tenant_id, nonce, expires_at, consumed_at) VALUES(?,?,?,?)",
+                    (tenant_id, nonce, expires_at, now_ts),
+                )
+            except sqlite3.IntegrityError:
+                return False
+        return True
