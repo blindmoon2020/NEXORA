@@ -32,7 +32,7 @@ def test_preregistration_hash_is_deterministic_and_sensitive_to_inputs():
 @pytest.mark.parametrize("overrides", [
     {"registration_id": None}, {"hypothesis": 1}, {"timeframe": ""},
     {"primary_metric": None}, {"acceptance_rule": " "}, {"version": False},
-    {"sample_start": True}, {"sample_end": 100}, {"created_at": -1},
+    {"sample_start": True}, {"sample_end": 100}, {"created_at": -1}, {"created_at": 101},
     {"universe": ("EURUSD", "EURUSD")}, {"universe": ("EURUSD", 7)},
     {"parameter_grid": (("p", (True,)),)},
     {"parameter_grid": (("p", ("1.0",)),)},
