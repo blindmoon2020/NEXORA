@@ -29,7 +29,7 @@ def test_kill_switch_halts_and_requires_independent_clearance():
     with pytest.raises(ValueError):
         switch.resume(tenant_id="tenant-a", actor="operator", independent_clearance="", bearer_token="session", now_ts=101)
     resumed = switch.resume(
-        tenant_id="tenant-a", actor="operator", independent_clearance="review-123",
+        tenant_id="tenant-a", actor="operator", independent_clearance="e" * 64,
         bearer_token="session", now_ts=102,
     )
     assert not resumed.halted and resumed.generation == 2
@@ -135,4 +135,29 @@ def test_key_rotation_rejects_non_advancing_provider_response():
         KeyLifecycleService(signer=Signer(), store=Store()).rotate(
             tenant_id="tenant-a", key_id="key-v1", reason="rotation",
             bearer_token="token", now_ts=1,
+        )
+
+
+def test_kill_switch_resume_rejects_unverifiable_clearance_reference():
+    switch = KillSwitch(Store())
+    switch.halt(
+        tenant_id="tenant-a", reason=HaltReason.SECURITY_INCIDENT,
+        actor="risk-officer", bearer_token="session", now_ts=100,
+    )
+    with pytest.raises(ValueError):
+        switch.resume(
+            tenant_id="tenant-a", actor="operator", independent_clearance="unverified",
+            bearer_token="session", now_ts=101,
+        )
+
+
+def test_recovery_rejects_completion_before_source_watermark():
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError):
+        RecoveryEvidence(
+            tenant_id="tenant-a", operation="restore", provider="provider",
+            immutable_reference="ref", manifest_sha256="f" * 64,
+            encryption_key_id="key-v1", source_watermark=now,
+            completed_at=now - timedelta(seconds=1), duration_seconds=1,
+            integrity_verified=True, tenant_scope_verified=True,
         )
