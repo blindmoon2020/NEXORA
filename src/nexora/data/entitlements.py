@@ -214,6 +214,7 @@ class PostgresDataEntitlementResolver:
         provider_id: str,
         instrument: str,
         purpose: DataUsePurpose,
+        will_store: bool,
         now_ts: int,
     ) -> DataEntitlement | None:
         if not isinstance(purpose, DataUsePurpose):
@@ -247,16 +248,16 @@ class PostgresDataEntitlementResolver:
                      AND valid_from <= to_timestamp(%s)
                      AND valid_until > to_timestamp(%s)
                      AND (NOT %s OR allow_storage)
-                     AND (purpose <> 'display' OR allow_display)
-                     AND (purpose <> 'redistribution' OR allow_redistribution)
-                     AND (purpose <> 'external_ai' OR allow_external_ai)
+                     AND (%s <> 'display' OR allow_display)
+                     AND (%s <> 'redistribution' OR allow_redistribution)
+                     AND (%s <> 'external_ai' OR allow_external_ai)
                      AND (NOT %s OR retention_until IS NULL OR retention_until > to_timestamp(%s))
                    ORDER BY valid_until DESC
                    LIMIT 1""",
                 (
                     principal.tenant_id, provider_id, instrument, purpose.value,
                     now_ts, now_ts, will_store, purpose.value,
-                    will_store, now_ts,
+                    purpose.value, purpose.value, will_store, now_ts,
                 ),
             ).fetchone()
             if row is None:
