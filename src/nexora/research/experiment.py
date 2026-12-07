@@ -23,6 +23,26 @@ class ResearchRunManifest:
     cost_assumptions: tuple[tuple[str, float], ...]
     manifest_sha256: str
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.experiment_id, str) or not self.experiment_id.strip():
+            raise ValueError("experiment_id is required")
+        _digest("registration_sha256", self.registration_sha256, 64)
+        _digest("dataset_snapshot_sha256", self.dataset_snapshot_sha256, 64)
+        _digest("code_commit_sha", self.code_commit_sha, 40)
+        _digest("configuration_sha256", self.configuration_sha256, 64)
+        _digest("manifest_sha256", self.manifest_sha256, 64)
+        if not isinstance(self.cost_assumptions, tuple) or not self.cost_assumptions:
+            raise ValueError("cost assumptions must be a non-empty immutable tuple")
+        names = []
+        for name, value in self.cost_assumptions:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("cost assumption names are required")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or value < 0:
+                raise ValueError("cost assumptions must be finite and non-negative")
+            names.append(name)
+        if names != sorted(set(names)):
+            raise ValueError("cost assumption names must be unique and sorted")
+
     @classmethod
     def build(cls, *, experiment_id: str, registration_sha256: str,
               dataset_snapshot_sha256: str, code_commit_sha: str,
