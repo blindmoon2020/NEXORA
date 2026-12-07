@@ -40,6 +40,7 @@
 Apply migrations `0001` through `0005` using the controlled database migration identity. Then grant the dedicated runtime role only the required table privileges (replace the role name with the actual deployment role):
 
 ```sql
+GRANT USAGE ON SCHEMA nexora TO nexora_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON nexora.tenant_rate_limits
 TO nexora_runtime;
