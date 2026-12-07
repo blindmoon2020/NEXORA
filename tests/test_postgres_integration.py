@@ -239,3 +239,162 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     assert entitlement.tenant_id == str(tenant_id)
     assert entitlement.provider_id == "provider-a"
     assert entitlement.allow_storage is True
+
+
+def _seed_paper_order_case(connection):
+    from datetime import datetime, timedelta, timezone
+
+    tenant_id, portfolio_id, instrument_id, approval_id = (uuid4() for _ in range(4))
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"paper-{tenant_id}", "Paper Order Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Paper portfolio','EUR')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"FX_{instrument_id.hex[:10].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'user-1','independent-approver',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (
+            tenant_id, approval_id, uuid4().hex + "0" * 32,
+            "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5),
+        ),
+    )
+    return tenant_id, portfolio_id, instrument_id, approval_id, now
+
+
+def _make_real_postgres_order_store(connection, tenant_id):
+    from contextlib import contextmanager
+
+    from nexora.execution.postgres_store import PostgresPaperOrderStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "integration-token"
+            return VerifiedTokenClaims(
+                subject="user-1", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="integration-paper-token",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id_requested):
+            raise AssertionError("unexpected keyword alias")
+
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id != str(tenant_id_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"portfolio_manager"}),
+                frozenset({"paper_order:create"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    tenant_id_expected = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    return PostgresPaperOrderStore(database)
+
+
+def test_postgres_paper_order_consumption_is_atomic_and_idempotent(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="integration-paper-order-1", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1.250000000000"),
+    )
+    stored = connection.execute(
+        "SELECT order_id, order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, order_id),
+    ).fetchone()
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert stored == (order_id, "pending")
+    assert consumed is not None and consumed[0] is not None
+
+    retry_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="integration-paper-order-1", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1.250000000000"),
+    )
+    assert retry_id == order_id
+
+
+def test_postgres_paper_order_insert_failure_rolls_back_approval_consumption(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, _instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    with pytest.raises(Exception):
+        store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), approval_id=approval_id,
+            portfolio_id=portfolio_id, instrument_id=uuid4(),
+            idempotency_key="integration-paper-order-fail", decision_hash="d" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed == (None,)
+    orders = connection.execute(
+        "SELECT order_id FROM nexora.paper_orders WHERE tenant_id=%s AND idempotency_key=%s",
+        (tenant_id, "integration-paper-order-fail"),
+    ).fetchall()
+    assert orders == []
