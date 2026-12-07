@@ -773,5 +773,17 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
         assert sum(outcomes) == 5
         assert limiter.check(tenant_b, now=0.0).allowed is True
         assert limiter.check(tenant_a, now=0.0).allowed is False
+
+        # Forced RLS must prevent a runtime tenant from reading another tenant's quota.
+        with raw_pool.connection() as raw:
+            with raw.transaction():
+                raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                raw.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
+                )
+                visible = raw.execute(
+                    "SELECT tenant_id FROM nexora.tenant_rate_limits ORDER BY tenant_id"
+                ).fetchall()
+                assert visible == [(tenant_a,)]
     finally:
         raw_pool.close()
