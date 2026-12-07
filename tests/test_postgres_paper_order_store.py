@@ -236,3 +236,29 @@ def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
     with pytest.raises(ValueError):
         PostgresPaperOrderStore(database, **kwargs)
+
+
+def test_idempotent_retry_returns_existing_order_even_after_mfa_freshness_window():
+    now = datetime.now(timezone.utc)
+    digest = "a" * 64
+    approval_id, portfolio_id, instrument_id, order_id = (uuid4() for _ in range(4))
+    existing = (
+        order_id, approval_id, portfolio_id, instrument_id,
+        digest, "buy", Decimal("1.000000000000"),
+    )
+    connection = ScriptedConnection(
+        approved_hash=digest,
+        existing_order=existing,
+        consumed=now,
+        mfa_verified_at=now - timedelta(minutes=10),
+    )
+    store = make_store(connection)
+    result = store.create_approved_order(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=int(now.timestamp()),
+        approval_id=approval_id, portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="idempotency-old-mfa", decision_hash=digest,
+        side="buy", quantity=Decimal("1.000000000000"),
+    )
+    assert result == order_id
+    assert not any("UPDATE nexora.human_approvals" in q for q, _ in connection.queries)
+    assert not any("INSERT INTO nexora.paper_orders" in q for q, _ in connection.queries)
