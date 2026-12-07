@@ -29,14 +29,15 @@ def test_kill_switch_halts_and_requires_independent_clearance():
     with pytest.raises(ValueError):
         switch.resume(tenant_id="tenant-a", actor="operator", independent_clearance="", bearer_token="session", now_ts=101)
     resumed = switch.resume(
-        tenant_id="tenant-a", actor="operator", independent_clearance="review-123"
+        tenant_id="tenant-a", actor="operator", independent_clearance="review-123",
+        bearer_token="session", now_ts=102,
     )
     assert not resumed.halted and resumed.generation == 2
 
 
 def test_kill_switch_fails_closed_when_store_is_unavailable():
     class Broken:
-        def read(self, *, tenant_id):
+        def read(self, *, tenant_id, bearer_token, now_ts):
             raise OSError("database unavailable")
     with pytest.raises(OSError):
         KillSwitch(Broken()).is_halted(tenant_id="tenant-a", bearer_token="session", now_ts=100)
