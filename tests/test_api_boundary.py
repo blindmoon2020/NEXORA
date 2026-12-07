@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -35,7 +35,7 @@ class Memberships:
         )
 
 
-def api(market_store=None):
+def api(market_store=None, portfolio_store=None):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
@@ -43,6 +43,7 @@ def api(market_store=None):
     return NexoraAPI(
         boundary, clock=lambda: 1000,
         market_observation_store=market_store,
+        portfolio_store=portfolio_store,
     )
 
 
@@ -204,3 +205,69 @@ def test_market_data_endpoint_maps_authorization_and_backend_errors_safely():
     )
     assert unavailable["status"] == "503 Service Unavailable"
     assert unavailable["body"] == {"error": "market_data_unavailable"}
+
+
+class FakePortfolioStore:
+    def __init__(self, *, error=None):
+        self.error = error
+        self.calls = []
+
+    def list_page(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        portfolio = SimpleNamespace(
+            portfolio_id=uuid4(),
+            name="Institutional EUR Portfolio",
+            base_currency="EUR",
+            version=3,
+            created_at=now - timedelta(days=30),
+            updated_at=now,
+        )
+        return SimpleNamespace(
+            portfolios=(portfolio,),
+            next_cursor=None,
+            has_more=False,
+        )
+
+
+def test_portfolio_endpoint_returns_tenant_scoped_read_only_page():
+    store = FakePortfolioStore()
+    result = request(
+        api(portfolio_store=store), "/v1/portfolios",
+        token="valid-token", tenant="tenant-a", query="page_size=25",
+    )
+    assert result["status"] == "200 OK"
+    portfolio = result["body"]["portfolios"][0]
+    assert portfolio["name"] == "Institutional EUR Portfolio"
+    assert portfolio["base_currency"] == "EUR"
+    assert portfolio["version"] == 3
+    assert result["body"]["has_more"] is False
+    assert store.calls[0]["tenant_id"] == "tenant-a"
+    assert store.calls[0]["bearer_token"] == "valid-token"
+    assert store.calls[0]["page_size"] == 25
+    assert result["headers"]["Cache-Control"] == "no-store"
+
+
+def test_portfolio_endpoint_rejects_bad_cursor_and_handles_permissions():
+    malformed = request(
+        api(portfolio_store=FakePortfolioStore()), "/v1/portfolios",
+        token="valid-token", tenant="tenant-a",
+        query="cursor_updated_at=2026-12-01T00%3A00%3A00Z",
+    )
+    assert malformed["status"] == "400 Bad Request"
+
+    denied = request(
+        api(portfolio_store=FakePortfolioStore(error=PermissionError("private"))),
+        "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert denied["status"] == "403 Forbidden"
+    assert denied["body"] == {"error": "access_denied"}
+
+
+def test_portfolio_endpoint_is_absent_without_store_configuration():
+    result = request(
+        api(), "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert result["status"] == "404 Not Found"
