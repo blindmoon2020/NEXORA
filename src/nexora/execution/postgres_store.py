@@ -42,14 +42,20 @@ class PostgresPaperOrderStore:
             raise ValueError("now_ts must be a non-negative integer")
         if not all(isinstance(value, UUID) for value in (approval_id, portfolio_id, instrument_id)):
             raise TypeError("approval_id, portfolio_id and instrument_id must be UUID values")
-        if not isinstance(idempotency_key, str) or not 8 <= len(idempotency_key.strip()) <= 200:
-            raise ValueError("idempotency_key must contain 8 to 200 non-whitespace characters")
+        if (
+            not isinstance(idempotency_key, str)
+            or idempotency_key != idempotency_key.strip()
+            or not 8 <= len(idempotency_key) <= 200
+        ):
+            raise ValueError("idempotency_key must contain 8 to 200 characters without surrounding whitespace")
         if not isinstance(decision_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", decision_hash):
             raise ValueError("decision_hash must be a lowercase SHA-256 hex digest")
         if side not in ("buy", "sell"):
             raise ValueError("side must be buy or sell")
         if not isinstance(quantity, Decimal) or not quantity.is_finite() or quantity <= 0:
             raise ValueError("quantity must be a finite positive Decimal")
+        if quantity.adjusted() >= 20 or quantity.normalize().as_tuple().exponent < -12:
+            raise ValueError("quantity exceeds PostgreSQL numeric(32, 12) precision")
 
         with self._database.tenant_transaction(
             bearer_token=bearer_token,
@@ -60,7 +66,8 @@ class PostgresPaperOrderStore:
                 raise PermissionError("paper_order:create scope is required")
 
             approval = connection.execute(
-                """SELECT initiator_subject, decision_hash, consumed_at, expires_at
+                """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
+                          action_scope, authentication_strength, mfa_verified_at
                    FROM nexora.human_approvals
                    WHERE tenant_id=%s AND approval_id=%s
                    FOR UPDATE""",
@@ -68,11 +75,18 @@ class PostgresPaperOrderStore:
             ).fetchone()
             if approval is None:
                 raise ApprovalRejected("approval evidence was not found")
-            initiator_subject, approved_hash, consumed_at, expires_at = approval
+            (
+                initiator_subject, approved_hash, consumed_at, expires_at,
+                action_scope, authentication_strength, mfa_verified_at,
+            ) = approval
             if initiator_subject != principal.subject:
                 raise ApprovalRejected("authenticated initiator does not match approval")
             if approved_hash != decision_hash:
                 raise ApprovalRejected("approval does not bind the submitted decision")
+            if action_scope != "paper_order:create":
+                raise ApprovalRejected("approval action scope does not authorize paper order creation")
+            if authentication_strength not in ("mfa", "hardware_key", "qualified_signature") or mfa_verified_at is None:
+                raise ApprovalRejected("approval lacks acceptable strong-authentication evidence")
 
             existing = connection.execute(
                 """SELECT order_id, approval_id, portfolio_id, instrument_id,
