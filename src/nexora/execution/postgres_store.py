@@ -242,6 +242,25 @@ class PostgresPaperOrderStore:
         ):
             if not isinstance(value, Decimal) or not value.is_finite() or (value < 0 if allow_zero else value <= 0):
                 raise ValueError(f"{name} must be a finite {'non-negative' if allow_zero else 'positive'} Decimal")
+        precision = {
+            "execution_price": (18, 10),
+            "executed_quantity": (20, 12),
+            "fee_amount": (18, 10),
+            "contract_multiplier": (12, 8),
+            "price_fx_to_base": (10, 10),
+            "fee_fx_to_base": (10, 10),
+        }
+        for name, value, _allow_zero in (
+            ("execution_price", execution_price, False),
+            ("executed_quantity", executed_quantity, False),
+            ("fee_amount", fee_amount, True),
+            ("contract_multiplier", contract_multiplier, False),
+            ("price_fx_to_base", price_fx_to_base, False),
+            ("fee_fx_to_base", fee_fx_to_base, False),
+        ):
+            integer_digits, scale = precision[name]
+            if value != value.quantize(Decimal(1).scaleb(-scale)) or (value != 0 and value.adjusted() >= integer_digits):
+                raise ValueError(f"{name} exceeds PostgreSQL numeric precision")
         if not isinstance(fee_currency, str) or not re.fullmatch(r"[A-Z]{3}", fee_currency):
             raise ValueError("fee_currency must be a three-letter uppercase code")
         if not isinstance(executed_at, datetime) or executed_at.tzinfo is None or executed_at.utcoffset() is None:
