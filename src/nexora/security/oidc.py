@@ -53,6 +53,45 @@ class PyJWTJWKSVerifier:
         self._max_age = maximum_token_age_seconds
         self._max_length = maximum_token_length
 
+    @classmethod
+    def from_jwks_url(
+        cls,
+        jwks_url: str,
+        *,
+        algorithms: tuple[str, ...] = ("RS256", "ES256"),
+        clock_skew_seconds: int = 60,
+        maximum_token_age_seconds: int = 3600,
+        timeout_seconds: int = 5,
+        cache_lifespan_seconds: int = 300,
+    ) -> "PyJWTJWKSVerifier":
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(jwks_url) if isinstance(jwks_url, str) else None
+        if parsed is None or parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("JWKS URL must use HTTPS and include a host")
+        for name, value in (
+            ("timeout_seconds", timeout_seconds),
+            ("cache_lifespan_seconds", cache_lifespan_seconds),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        try:
+            from jwt import PyJWKClient
+        except ImportError as exc:
+            raise RuntimeError("OIDC support requires the optional 'oidc' dependency") from exc
+        client = PyJWKClient(
+            jwks_url,
+            cache_jwk_set=True,
+            lifespan=cache_lifespan_seconds,
+            timeout=timeout_seconds,
+        )
+        return cls(
+            jwks_client=client,
+            algorithms=algorithms,
+            clock_skew_seconds=clock_skew_seconds,
+            maximum_token_age_seconds=maximum_token_age_seconds,
+        )
+
     def verify(self, token: str, *, issuer: str, audience: str, now_ts: int) -> VerifiedTokenClaims:
         if not isinstance(token, str) or not token or len(token) > self._max_length:
             raise OIDCJWTVerificationError("token verification failed")
