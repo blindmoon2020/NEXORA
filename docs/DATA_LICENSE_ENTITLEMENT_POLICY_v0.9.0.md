@@ -4,7 +4,7 @@
 NEXORA must not treat a technically accessible market-data feed as automatically licensed for storage, analysis, display, redistribution or external AI processing. Access rights are tenant-, provider-, instrument-, purpose-, territory- and time-scoped.
 
 ## Implemented foundation
-- `db/postgresql/0001_core.sql` defines tenant-scoped `data_entitlements` with provider, instrument scope, permitted purposes, storage/display/redistribution/external-AI flags, territory, validity window, retention limit, agreement hash and status.
+- `db/postgresql/0002_data_entitlements.sql` defines tenant-scoped `data_entitlements` with provider, instrument scope, permitted purposes, storage/display/redistribution/external-AI flags, territory, validity window, retention limit, agreement hash and status.
 - The entitlement table is protected by forced tenant Row-Level Security.
 - `src/nexora/data/entitlements.py` defines strict entitlement value objects, fail-closed authorization and `EntitlementAwareDataGateway`.
 - Provider fetch is not invoked when no matching entitlement exists or tenant/provider/instrument/purpose/time/storage rights do not match.
