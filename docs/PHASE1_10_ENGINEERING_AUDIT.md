@@ -44,12 +44,29 @@ A green unit-test workflow alone is insufficient. A code foundation score is not
 - Phase 10 documentation still stated PR #41 was open and unmerged, although it is merged at `d2775e4b9db1ff81ada094e0b366e748e8fe313d`.
 - Phase 8 and Phase 10 status records are corrected in the Phase 11 branch.
 
+### P0 — Paper order and accounting are not yet one end-to-end ledger
+- The original Phase 1 source audit explicitly described itself as a static inspection, not a full line-by-line or runtime audit.
+- `src/nexora/execution/accounting.py` contains deterministic accounting calculations and `src/nexora/execution/sqlite_accounting.py` persists accounting state/fills atomically in its own SQLite ledger.
+- The active `PaperExecutionWorkflow` imports and writes only to `SQLitePaperLedger`; it creates the order but does not call `SQLiteAccountingLedger`. The paper accounting tests validate the accounting primitive separately, not the combined order → fill → cash/position accounting → reconciliation transaction.
+- Phase 9's `PostgresPaperOrderStore` atomically consumes approval and creates a paper order, but the reviewed implementation does not establish a complete PostgreSQL fill/accounting/reconciliation transaction across the full paper workflow.
+- This is a material engineering gap. Do not describe the current paper execution path as a fully integrated institutional accounting ledger. A dedicated remediation phase must bind fill idempotency, accounting snapshots, fees/FX, order state and reconciliation evidence in one durable transaction boundary, with rollback/restart/concurrency tests.
+
 ### P1 — CI evidence boundaries
 - On the Phase 10 merge commit, NEXORA CI and Security Checks both completed successfully.
 - PostgreSQL Integration and Browser E2E passed on the exact reviewed Phase 10 PR code head before merge. Their push triggers are not configured for main, so they were not rerun by the main push event.
 - The OIDC workflow now runs on main, Phase 8–11 pushes and pull requests targeting main. It passed on Phase 11 head `7a44cd6de67adff258586faa22d729a9db16ec85`.
 
-## 4. Cross-cutting acceptance gaps
+## 4. Additional Phase 1–5 audit findings
+
+The Phase 1–5 code is present and has regression coverage, but historical source-review documents explicitly preserve several incomplete boundaries:
+
+- **Data ingestion:** the provider-neutral gateway validates and preserves observations, but real provider authentication, exchange calendars, timezone/DST behavior, vendor failover, source quorum and licensed feeds remain unimplemented or deployment-dependent.
+- **Paper accounting:** the standalone SQLite accounting ledger is not wired into the order/fill workflow as one atomic ledger (see P0 finding above).
+- **Portfolio risk:** covariance and stress primitives have tests, but representative institutional data, numerical conditioning at scale, multi-asset constraints and independent model validation remain open.
+- **API/product:** the current WSGI surface is intentionally read-only; the dashboard is a prototype, not a deployed institutional application.
+- **Identity/approval:** cryptographic and PostgreSQL contracts exist, but real IdP/JWKS, production signer, runtime IAM and staging identities are not provisioned.
+
+## 5. Cross-cutting acceptance gaps
 
 | Domain | Implemented evidence | Remaining acceptance gates |
 |---|---|---|
@@ -61,13 +78,13 @@ A green unit-test workflow alone is insufficient. A code foundation score is not
 | Web / API | Read-only WSGI boundary, quota backend, prototype dashboard, browser tests | Production hosting/reverse proxy, full role views, API contracts, accessibility/localization and operational monitoring |
 | Governance / Pilot | Audit lineage, data policy, workstream backlog and stop conditions | Legal/jurisdiction review, data rights, DPA, named design partner and independently accepted paper pilot |
 
-## 5. Scoring decision
+## 6. Scoring decision
 
 No new blanket 98% score is assigned to Phases 1–10 by this audit. Phase 9 and Phase 10 retain their documented **engineering-foundation estimates** only; external deployment and independent acceptance gates remain open. Phases 1–8 require per-phase evidence reconciliation before a defensible revised score can be published. Phase 11's five exact-head workflows passed; this does not retroactively certify Phases 1–10 at 98%.
 
 The next audit pass must inspect each critical module and migration, map tests to safety requirements, identify untested branches and failure modes, and run the complete CI matrix on the exact resulting commit. Any score must cite the exact commit and test run.
 
-## 6. Safety posture
+## 7. Safety posture
 
 - Paper execution only.
 - Broker connectivity and live trading remain disabled.
