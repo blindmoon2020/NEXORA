@@ -110,3 +110,99 @@ def test_entitlement_validity_window_is_enforced():
     with pytest.raises(DataEntitlementError):
         fetch(gateway, now_ts=100)
     assert provider.calls == 0
+
+
+from contextlib import contextmanager
+from nexora.data.entitlements import PostgresDataEntitlementResolver
+from nexora.security.identity import (
+    AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+)
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+class EntitlementVerifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        if token != "valid-token":
+            raise ValueError("invalid token")
+        return VerifiedTokenClaims(
+            subject="user-1", issuer=issuer, audiences=(audience,),
+            issued_at=now_ts - 10, not_before=now_ts - 10,
+            expires_at=now_ts + 300, token_id="entitlement-token",
+        )
+
+
+class EntitlementMemberships:
+    def get_membership(self, *, subject, tenant_id):
+        if subject != "user-1" or tenant_id != "tenant-1":
+            return None
+        return TenantMembership(
+            subject, tenant_id, frozenset({"analyst"}),
+            frozenset({"market_data:read"}), True,
+        )
+
+
+class EntitlementConnection:
+    def __init__(self):
+        self.in_transaction = False
+        self.row = (
+            "licensed-provider", ["EURUSD"],
+            ["research", "portfolio_analysis"], True, False, False, False,
+            0, 1000, None, "a" * 64, "active",
+        )
+
+    @contextmanager
+    def transaction(self):
+        self.in_transaction = True
+        try:
+            yield self
+        finally:
+            self.in_transaction = False
+
+    def execute(self, query, params=()):
+        assert self.in_transaction
+        if "SELECT set_config" in query:
+            return self
+        assert "FROM nexora.data_entitlements" in query
+        assert params[0] == "tenant-1"
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
+class EntitlementPool:
+    def __init__(self):
+        self.connection_obj = EntitlementConnection()
+
+    @contextmanager
+    def connection(self):
+        yield self.connection_obj
+
+    def close(self):
+        pass
+
+
+def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
+    boundary = AuthenticationBoundary(
+        verifier=EntitlementVerifier(),
+        memberships=EntitlementMemberships(),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=EntitlementPool(), authentication=boundary
+    )
+    resolver = PostgresDataEntitlementResolver(database)
+    result = resolver.resolve(
+        bearer_token="valid-token",
+        tenant_id="tenant-1",
+        provider_id="licensed-provider",
+        instrument="EURUSD",
+        purpose=DataUsePurpose.RESEARCH,
+        now_ts=100,
+    )
+    assert result is not None
+    assert result.tenant_id == "tenant-1"
+    assert result.provider_id == "licensed-provider"
+    assert DataUsePurpose.RESEARCH in result.purpose_scope
+    assert result.allow_storage is True
