@@ -372,3 +372,14 @@ def test_wsgi_streaming_body_reader_enforces_byte_cap():
     bounded = _BoundedInput(BytesIO(b"12345"), maximum_bytes=4)
     with pytest.raises(RequestBodyTooLarge):
         bounded.read()
+
+
+def test_api_rejects_all_unconsumed_request_bodies_and_unknown_length_streams():
+    body = request(api(), "/health", content_length="1")
+    unknown = request(
+        api(), "/health", headers={"wsgi.input_terminated": True}
+    )
+    assert body["status"] == "400 Bad Request"
+    assert body["body"] == {"error": "request_body_not_supported"}
+    assert unknown["status"] == "411 Length Required"
+    assert unknown["body"] == {"error": "content_length_required"}
