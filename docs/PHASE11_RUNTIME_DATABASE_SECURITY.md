@@ -2,7 +2,7 @@
 
 **Branch:** `phase11/runtime-database-security`  
 **Base:** `main` at `d2775e4b9db1ff81ada094e0b366e748e8fe313d`  
-**Status:** implementation and validation in progress  
+**Status:** implementation complete; all five GitHub Actions workflows passed on the exact branch head  
 **Safety:** no production credentials, live provider connections or live trading are introduced.
 
 ## Objective
@@ -40,14 +40,14 @@ Close a concrete gap identified by the Phase 1–10 audit: prove that tenant-own
 
 ## Acceptance criteria
 
-- [ ] New PostgreSQL runtime-role tests pass against PostgreSQL 16.
-- [ ] Every tenant-owned relation has forced RLS.
-- [ ] Runtime test role is non-owner, NOSUPERUSER and NOBYPASSRLS.
-- [ ] Runtime test role has no DELETE privilege on append-only evidence tables.
-- [ ] Tenant context is required and cross-tenant rows remain invisible.
-- [ ] OIDC/JWKS workflow passes on the exact Phase 11 head.
-- [ ] NEXORA CI, Security, PostgreSQL Integration and Browser E2E pass on the exact Phase 11 head.
-- [ ] Documentation accurately records the merged Phase 8/10 status and test evidence.
+- [x] New PostgreSQL runtime-role tests pass against PostgreSQL 16 (25 integration tests in the combined PostgreSQL suite).
+- [x] Every tenant-owned relation has forced RLS.
+- [x] Runtime test role is non-owner, NOSUPERUSER and NOBYPASSRLS.
+- [x] Runtime test role has no DELETE privilege on append-only evidence tables.
+- [x] Tenant context is required and cross-tenant rows remain invisible.
+- [x] OIDC/JWKS workflow passes on the exact Phase 11 head.
+- [x] NEXORA CI, Security, PostgreSQL Integration and Browser E2E pass on the exact Phase 11 head.
+- [x] Documentation accurately records the merged Phase 8/10 status and test evidence.
 
 ## External gates not counted as engineering completion
 
@@ -55,5 +55,15 @@ Close a concrete gap identified by the Phase 1–10 audit: prove that tenant-own
 - Staging verification with actual non-owner deployment credentials and least-privilege grants.
 - Independently witnessed encrypted backup restore drills and measured RPO/RTO.
 - Independent security penetration test and operational approval.
+
+**Engineering foundation estimate: 98%.** The remaining engineering acceptance is reserved for independent review of runtime grants and verification against the actual staging database identity. This is not a production-readiness score.
+
+Exact-head validation on `7a44cd6de67adff258586faa22d729a9db16ec85`:
+
+- [NEXORA CI #47810646913](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646913) — success; 478 passed, 20 skipped; optional optimizer 6 passed.
+- [Security #47810646773](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646773) — success.
+- [PostgreSQL Integration #47810646795](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646795) — success; combined integration suite completed against PostgreSQL 16.
+- [Browser E2E #47810646922](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646922) — success.
+- [OIDC/JWKS #47810646859](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646859) — success.
 
 Passing CI does not authorize production deployment. Live execution remains disabled.
