@@ -59,6 +59,8 @@ class SQLitePaperLedger:
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
         db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA foreign_keys=ON")
         return db
 
@@ -267,6 +269,49 @@ class SQLitePaperLedger:
         """Verify sequence linkage, event digests and accounting-fill coverage."""
         with self._connect() as db:
             return self._audit_chain_valid(db)
+
+    def backup_to(self, destination: str | Path) -> str:
+        """Create a consistent SQLite backup and verify integrity and audit evidence."""
+        import os
+        target_path = Path(destination)
+        if target_path.resolve() == Path(self.path).resolve():
+            raise ValueError("backup destination must differ from the live ledger")
+        if target_path.exists():
+            raise FileExistsError("backup destination already exists; refusing to overwrite")
+        if not target_path.parent.exists():
+            raise FileNotFoundError("backup destination directory does not exist")
+        if not self.verify_audit_chain():
+            raise RuntimeError("cannot back up a ledger with invalid audit evidence")
+        source = self._connect()
+        target = sqlite3.connect(str(target_path))
+        try:
+            source.backup(target)
+            integrity = target.execute("PRAGMA integrity_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise RuntimeError("SQLite backup integrity check failed")
+            target.commit()
+        except Exception:
+            target.close()
+            source.close()
+            try:
+                target_path.unlink(missing_ok=True)
+            finally:
+                raise
+        else:
+            target.close()
+            source.close()
+        try:
+            os.chmod(target_path, 0o600)
+        except OSError:
+            target_path.unlink(missing_ok=True)
+            raise
+        restored = SQLitePaperLedger(target_path, initial_cash_base=0)
+        with restored._connect() as db:
+            integrity = db.execute("PRAGMA integrity_check").fetchone()
+        if integrity is None or integrity[0] != "ok" or not restored.verify_audit_chain():
+            target_path.unlink(missing_ok=True)
+            raise RuntimeError("restored backup failed integrity or audit verification")
+        return str(target_path)
 
     def apply_fill_and_accounting(
         self, fill: Fill, accounting_fill: AccountingFill
