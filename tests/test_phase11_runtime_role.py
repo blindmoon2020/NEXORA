@@ -45,6 +45,11 @@ def runtime_db():
         "GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA nexora "
         "TO nexora_phase11_runtime_test"
     )
+    # Position rows are mutable state and may be deleted only when a position is flattened.
+    connection.execute(
+        "GRANT DELETE ON TABLE nexora.paper_accounting_positions "
+        "TO nexora_phase11_runtime_test"
+    )
     yield connection
     connection.close()
 
@@ -90,6 +95,7 @@ def test_all_tenant_owned_tables_force_row_level_security(runtime_db):
 
 @pytest.mark.parametrize("table", [
     "audit_events", "model_decisions", "paper_fills",
+    "paper_accounting_fills", "paper_accounting_audit",
     "dataset_snapshots", "research_experiment_registrations",
     "research_experiment_evaluations",
 ])
