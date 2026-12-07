@@ -6,6 +6,7 @@ from nexora.data.entitlements import (
 )
 from nexora.data.gateway import DataGateway
 from nexora.data.models import Candle
+import pytest
 
 
 class Provider:
@@ -77,22 +78,16 @@ def test_entitled_gateway_fails_closed_before_provider_call_without_entitlement(
     provider = Provider()
     raw = DataGateway(provider, source="licensed-provider", max_age_seconds=60)
     gateway = EntitlementAwareDataGateway(raw, Resolver(None))
-    try:
+    with pytest.raises(DataEntitlementError):
         fetch(gateway)
-        assert False, "expected DataEntitlementError"
-    except DataEntitlementError:
-        pass
     assert provider.calls == 0
 
 
 def test_entitled_gateway_rejects_tenant_and_instrument_mismatch():
     gateway, provider = make_gateway(entitlement())
     for kwargs in ({"tenant_id": "tenant-2"}, {"instrument": "GBPUSD"}):
-        try:
+        with pytest.raises(DataEntitlementError):
             fetch(gateway, **kwargs)
-            assert False, "expected DataEntitlementError"
-        except DataEntitlementError:
-            pass
     assert provider.calls == 0
 
 
@@ -102,24 +97,15 @@ def test_entitled_gateway_rejects_external_ai_and_storage_without_rights():
         allow_storage=False,
         allow_external_ai=False,
     ))
-    try:
+    with pytest.raises(DataEntitlementError):
         fetch(gateway, purpose=DataUsePurpose.EXTERNAL_AI, will_store=False)
-        assert False, "expected DataEntitlementError"
-    except DataEntitlementError:
-        pass
-    try:
+    with pytest.raises(DataEntitlementError):
         fetch(gateway, purpose=DataUsePurpose.RESEARCH, will_store=True)
-        assert False, "expected DataEntitlementError"
-    except DataEntitlementError:
-        pass
     assert provider.calls == 0
 
 
 def test_entitlement_validity_window_is_enforced():
     gateway, provider = make_gateway(entitlement(valid_until_ts=100))
-    try:
+    with pytest.raises(DataEntitlementError):
         fetch(gateway, now_ts=100)
-        assert False, "expected DataEntitlementError"
-    except DataEntitlementError:
-        pass
     assert provider.calls == 0
