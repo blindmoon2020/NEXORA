@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from nexora.api_security import (
@@ -106,9 +108,41 @@ def test_correlation_id_generated_and_validated():
     assert correlation_id("trace-123") == "trace-123"
 
 
-@pytest.mark.parametrize("candidate", ["bad id", "x" * 65, "../secret", None])
+@pytest.mark.parametrize("candidate", ["bad id", "x" * 65, "../secret"])
 def test_invalid_correlation_id_is_not_echoed(candidate):
-    if candidate is None:
-        return
     with pytest.raises(ValueError):
         correlation_id(candidate)
+
+
+
+def test_concurrent_requests_cannot_exceed_tenant_limit():
+    limiter = TenantRateLimiter(InMemorySlidingWindowStore(), RateLimitPolicy(3, 60))
+    barrier = threading.Barrier(12)
+    outcomes = []
+    lock = threading.Lock()
+
+    def request(index):
+        barrier.wait()
+        allowed = limiter.check("tenant-concurrent", now=10).allowed
+        with lock:
+            outcomes.append(allowed)
+
+    threads = [threading.Thread(target=request, args=(i,)) for i in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert all(not thread.is_alive() for thread in threads)
+    assert sum(outcomes) == 3
+
+
+def test_backend_exception_fails_closed():
+    class BrokenStore:
+        is_shared = True
+
+        def consume(self, tenant_id, now, policy):
+            raise OSError("storage unavailable")
+
+    limiter = TenantRateLimiter(BrokenStore(), RateLimitPolicy(1, 60))
+    with pytest.raises(RateLimitBackendUnavailable):
+        limiter.check("tenant-a", now=1)
