@@ -259,7 +259,8 @@ BEGIN
        OR abs(p_contract_multiplier) >= 1000000000000
        OR abs(p_price_fx_to_base) >= 10000000000
        OR abs(p_fee_fx_to_base) >= 10000000000
-       OR upper(trim(p_fee_currency)) !~ '^[A-Z]{3}        RAISE EXCEPTION 'invalid paper fill accounting parameters';
+       OR upper(trim(p_fee_currency)) !~ '^[A-Z]{3}$' THEN
+        RAISE EXCEPTION 'invalid paper fill accounting parameters';
     END IF;
 
     SELECT * INTO v_order
