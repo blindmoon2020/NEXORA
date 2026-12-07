@@ -106,22 +106,27 @@ class PostgresAtomicWindowStore:
         except Exception as exc:
             raise RateLimitBackendUnavailable("shared quota database unavailable") from exc
 
-    def prune_expired(self, *, retention_seconds: int = 86_400) -> int:
-        """Delete inactive tenant counters; invoke from a controlled maintenance job."""
+    def prune_expired(self, tenant_id: str, *, retention_seconds: int = 86_400) -> int:
+        """Prune one tenant's stale counter under the same RLS tenant boundary."""
+        tenant = validate_tenant_id(tenant_id)
         if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or retention_seconds < 1:
             raise ValueError("retention_seconds must be a positive integer")
         try:
             with self._pool.connection() as connection:
                 with connection.transaction():
-                    # Maintenance requires a dedicated privileged maintenance connection;
-                    # tenant-scoped runtime roles intentionally cannot prune other tenants.
+                    connection.execute(
+                        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant,)
+                    )
                     cursor = connection.execute(
                         """
                         DELETE FROM nexora.tenant_rate_limits
-                        WHERE last_seen_at < clock_timestamp() - (%s * INTERVAL '1 second')
+                        WHERE tenant_id = %s
+                          AND last_seen_at < clock_timestamp() - (%s * INTERVAL '1 second')
                         """,
-                        (retention_seconds,),
+                        (tenant, retention_seconds),
                     )
                     return max(0, int(cursor.rowcount))
+        except (ValueError, RateLimitBackendUnavailable):
+            raise
         except Exception as exc:
             raise RateLimitBackendUnavailable("quota maintenance failed") from exc
