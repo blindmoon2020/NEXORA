@@ -17,6 +17,19 @@ class FakeSignatureVerifier:
         return True
 
 
+class FakeKillSwitch:
+    def __init__(self, *, halted=False, error=None):
+        self.halted = halted
+        self.error = error
+
+    def is_halted(self, *, tenant_id, bearer_token, now_ts):
+        assert tenant_id == "tenant-a"
+        assert bearer_token == "trusted-bearer"
+        if self.error:
+            raise self.error
+        return self.halted
+
+
 class FakeReplayStore:
     def __init__(self):
         self.used = set()
@@ -40,6 +53,7 @@ def workflow(tmp_path):
         RiskGate(RiskLimits()), SQLitePaperLedger(tmp_path/"paper.db"),
         approval_verifier=FakeSignatureVerifier(),
         approval_replay_store=FakeReplayStore(),
+        kill_switch=FakeKillSwitch(),
     )
 
 
@@ -65,7 +79,7 @@ def approval_for(values, *, nonce="nonce-1", **changes):
 def submit(wf, **kw):
     values=dict(order_id="ord-1",symbol="EURUSD",side="long",entry=100,stop=95,
                 equity=100_000,state=state(),now_ts=100,tenant_id="tenant-a",
-                initiator_subject="portfolio-manager",approval_evidence=None)
+                initiator_subject="portfolio-manager",bearer_token="trusted-bearer",approval_evidence=None)
     values.update(kw)
     if values["approval_evidence"] == "valid":
         decision=wf.risk_gate.evaluate(
@@ -136,3 +150,30 @@ def test_approval_replay_is_rejected(tmp_path):
     assert first.status==SubmissionStatus.ACCEPTED_FOR_PAPER
     with pytest.raises(ApprovalDenied):
         submit(wf,approval_evidence=evidence)
+
+
+def test_durable_kill_switch_rejects_order_before_risk_or_approval(tmp_path):
+    kill_switch = FakeKillSwitch(halted=True)
+    wf = PaperExecutionWorkflow(
+        RiskGate(RiskLimits()), SQLitePaperLedger(tmp_path/"halted.db"),
+        approval_verifier=FakeSignatureVerifier(),
+        approval_replay_store=FakeReplayStore(),
+        kill_switch=kill_switch,
+    )
+    result = submit(wf, approval_evidence="valid")
+    assert result.status == SubmissionStatus.REJECTED_BY_RISK
+    assert "kill switch" in result.risk_reason
+    assert wf.ledger.get_order("ord-1") is None
+
+
+def test_kill_switch_storage_failure_fails_closed(tmp_path):
+    kill_switch = FakeKillSwitch(error=OSError("control store unavailable"))
+    wf = PaperExecutionWorkflow(
+        RiskGate(RiskLimits()), SQLitePaperLedger(tmp_path/"control-failure.db"),
+        approval_verifier=FakeSignatureVerifier(),
+        approval_replay_store=FakeReplayStore(),
+        kill_switch=kill_switch,
+    )
+    with pytest.raises(OSError):
+        submit(wf, approval_evidence="valid")
+    assert wf.ledger.get_order("ord-1") is None
