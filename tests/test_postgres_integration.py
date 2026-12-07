@@ -126,3 +126,29 @@ def test_audit_events_are_append_only(postgres):
             (event_id,),
         )
     connection.execute("ROLLBACK")
+
+
+def test_data_entitlement_records_are_tenant_isolated(postgres):
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        (tenant_a, f"lic-{tenant_a}", "Licence Tenant A",
+         tenant_b, f"lic-{tenant_b}", "Licence Tenant B"),
+    )
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s),
+                  (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
+        (tenant_a, now, now + __import__("datetime").timedelta(days=1), "a" * 64,
+         tenant_b, now, now + __import__("datetime").timedelta(days=1), "b" * 64),
+    )
+    _tenant_transaction(connection, tenant_a)
+    rows = connection.execute(
+        "SELECT tenant_id FROM nexora.data_entitlements"
+    ).fetchall()
+    assert rows == [(tenant_a,)]
+    connection.execute("ROLLBACK")
