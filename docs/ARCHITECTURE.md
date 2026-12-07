@@ -1,6 +1,6 @@
 # NEXORA — Target Architecture
 
-**Status:** Proposed architecture, not yet implemented  
+**Status:** Target architecture with implemented research/data foundations; external production integrations remain gated  
 **Date:** 2026-12-05
 
 ## 1. End-to-end flow
@@ -50,6 +50,10 @@ Start with a modular monolith and explicit domain boundaries. Use asynchronous j
 
 ### Research & Analytics
 - Separate deterministic calculations from AI-generated narrative.
+- Point-in-time dataset snapshots bind source, instrument universe, as-of timestamp, revision selection and content hashes.
+- Historical universe membership and corporate-action revisions must be selected by what was knowable at each decision timestamp.
+- Every experiment binds pre-registration, immutable dataset snapshot, code commit, configuration and execution-cost assumptions.
+- Walk-forward/OOS evaluations must enforce temporal embargoes; independent replication evidence is recorded separately from author results.
 - Every model has a version, configuration, training/research window, supported universe and known limitations.
 - Research hypotheses and parameter search counts are pre-registered.
 - AI output cannot silently alter risk limits, position sizing or execution state.
@@ -76,7 +80,7 @@ Start with a modular monolith and explicit domain boundaries. Use asynchronous j
 ### Execution
 - Disabled in initial releases.
 - Paper adapter must model order states: created, submitted, acknowledged, partially filled, filled, rejected, cancelled and expired.
-- Model spread, commissions, financing, slippage, gaps, market impact and rejected orders.
+- Model spread, commissions, financing, borrow, slippage, FX conversion, nonlinear market impact, gaps and rejected orders.
 - Reconcile every fill and account statement against the decision ledger.
 
 ### Decision Ledger
@@ -120,3 +124,10 @@ Track:
 - API latency, availability and security events.
 
 Every alert must have an owner, severity, runbook and audit trail.
+
+
+## Phase 10 implementation record — 2026-12-07
+
+The repository now includes point-in-time snapshot and universe primitives, corporate-action timing controls, reproducible research manifests, authenticated PostgreSQL research evidence persistence, and portfolio liquidity/correlation stress metrics. The PostgreSQL migration adds tenant-forced RLS and append-only snapshot/registration/evaluation records. These capabilities are under PR #41 and are not part of `main` until reviewed and merged.
+
+Licensed historical datasets, vendor factor validation, independent quantitative replication, venue-specific cost calibration and representative crisis/liquidity tests remain required before any investment methodology is accepted.

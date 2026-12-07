@@ -50,6 +50,8 @@ class ResearchRegistration:
         _timestamp("created_at", self.created_at)
         if self.sample_end <= self.sample_start:
             raise ValueError("sample_end must be after sample_start")
+        if self.created_at > self.sample_start:
+            raise ValueError("research must be registered before the sample begins")
         if not isinstance(self.universe, (tuple, list)) or not self.universe:
             raise ValueError("universe must contain unique non-empty instruments")
         for instrument in self.universe:
@@ -127,11 +129,17 @@ class ExecutionCostAssumptions:
     slippage_bps: float
     commission_bps: float
     financing_bps_per_period: float = 0.0
+    borrow_bps_per_period: float = 0.0
+    market_impact_bps_per_turnover: float = 0.0
+    currency_conversion_bps: float = 0.0
 
     def __post_init__(self) -> None:
         for name, value in (("spread_bps", self.spread_bps), ("slippage_bps", self.slippage_bps),
                             ("commission_bps", self.commission_bps),
-                            ("financing_bps_per_period", self.financing_bps_per_period)):
+                            ("financing_bps_per_period", self.financing_bps_per_period),
+                            ("borrow_bps_per_period", self.borrow_bps_per_period),
+                            ("market_impact_bps_per_turnover", self.market_impact_bps_per_turnover),
+                            ("currency_conversion_bps", self.currency_conversion_bps)):
             if not _finite_real(name, value) or value < 0:
                 raise ValueError(f"{name} must be a finite non-negative real number")
 
@@ -143,8 +151,12 @@ class ExecutionCostAssumptions:
                 raise ValueError(f"{name} must be a finite real number")
         if turnover < 0 or holding_periods < 0:
             raise ValueError("turnover and holding periods must be non-negative")
-        round_trip_bps = self.spread_bps + self.slippage_bps + self.commission_bps
-        cost = (round_trip_bps * turnover + self.financing_bps_per_period * holding_periods) / 10_000
+        round_trip_bps = (self.spread_bps + self.slippage_bps + self.commission_bps
+                          + self.currency_conversion_bps)
+        linear_cost = round_trip_bps * turnover
+        market_impact_cost = self.market_impact_bps_per_turnover * turnover * turnover
+        carry_cost = (self.financing_bps_per_period + self.borrow_bps_per_period) * holding_periods
+        cost = (linear_cost + market_impact_cost + carry_cost) / 10_000
         return float(gross_return) - cost
 
 

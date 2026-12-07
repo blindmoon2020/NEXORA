@@ -32,7 +32,7 @@ def test_preregistration_hash_is_deterministic_and_sensitive_to_inputs():
 @pytest.mark.parametrize("overrides", [
     {"registration_id": None}, {"hypothesis": 1}, {"timeframe": ""},
     {"primary_metric": None}, {"acceptance_rule": " "}, {"version": False},
-    {"sample_start": True}, {"sample_end": 100}, {"created_at": -1},
+    {"sample_start": True}, {"sample_end": 100}, {"created_at": -1}, {"created_at": 101},
     {"universe": ("EURUSD", "EURUSD")}, {"universe": ("EURUSD", 7)},
     {"parameter_grid": (("p", (True,)),)},
     {"parameter_grid": (("p", ("1.0",)),)},
@@ -112,3 +112,20 @@ def test_return_metrics_reject_invalid_or_coercible_sequences(values):
 def test_return_metrics_preserve_no_loss_profit_factor_semantics():
     result = summarize_returns((0.1, 0.2))
     assert math.isinf(result.profit_factor)
+
+
+def test_cost_model_includes_borrow_market_impact_and_currency_conversion():
+    costs = ExecutionCostAssumptions(
+        spread_bps=1, slippage_bps=2, commission_bps=1,
+        financing_bps_per_period=.5, borrow_bps_per_period=.25,
+        market_impact_bps_per_turnover=2, currency_conversion_bps=1,
+    )
+    expected_cost = (5 * 2 + 2 * 2 * 2 + (.5 + .25) * 4) / 10_000
+    assert costs.net_return(gross_return=.02, turnover=2, holding_periods=4) == pytest.approx(.02 - expected_cost)
+
+
+def test_cost_model_rejects_negative_new_cost_components():
+    with pytest.raises(ValueError):
+        ExecutionCostAssumptions(1, 1, 1, borrow_bps_per_period=-1)
+    with pytest.raises(ValueError):
+        ExecutionCostAssumptions(1, 1, 1, market_impact_bps_per_turnover=float("nan"))
