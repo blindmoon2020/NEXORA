@@ -143,8 +143,8 @@ class PostgresResearchStore:
         if (not isinstance(result_sha256, str) or len(result_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in result_sha256)):
             raise ValueError("result_sha256 must be a lowercase SHA-256 digest")
-        if not isinstance(metrics, Mapping):
-            raise TypeError("metrics must be a JSON mapping")
+        if not isinstance(metrics, Mapping) or not metrics:
+            raise TypeError("metrics must be a non-empty JSON mapping")
         try:
             encoded = json.dumps(metrics, sort_keys=True, separators=(",", ":"), allow_nan=False)
         except (TypeError, ValueError) as exc:
