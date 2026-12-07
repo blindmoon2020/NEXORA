@@ -1,19 +1,22 @@
--- NEXORA migration 0008: atomic PostgreSQL paper fill accounting.
--- Requires pgcrypto for SHA-256 event-chain digests.
+-- NEXORA migration 0008: tenant-isolated atomic PostgreSQL paper fill accounting.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $role$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_paper_execution_owner') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = 'nexora_paper_execution_owner'
+    ) THEN
         CREATE ROLE nexora_paper_execution_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
     END IF;
-END $role$;
+END;
+$role$;
 
 CREATE TABLE IF NOT EXISTS nexora.paper_accounting_accounts (
     tenant_id uuid NOT NULL,
     portfolio_id uuid NOT NULL,
     base_currency char(3) NOT NULL,
-    cash_base numeric(28,10) NOT NULL CHECK (cash_base::text NOT IN ('NaN','Infinity','-Infinity')),
+    cash_base numeric(28,10) NOT NULL
+        CHECK (cash_base::text NOT IN ('NaN','Infinity','-Infinity')),
     realized_pnl_base numeric(28,10) NOT NULL DEFAULT 0
         CHECK (realized_pnl_base::text NOT IN ('NaN','Infinity','-Infinity')),
     fees_paid_base numeric(28,10) NOT NULL DEFAULT 0
@@ -30,7 +33,9 @@ CREATE TABLE IF NOT EXISTS nexora.paper_accounting_accounts (
 );
 
 CREATE OR REPLACE FUNCTION nexora.guard_paper_account_currency()
-RETURNS trigger LANGUAGE plpgsql AS $guard$
+RETURNS trigger
+LANGUAGE plpgsql
+AS $guard$
 DECLARE
     v_currency char(3);
 BEGIN
@@ -43,6 +48,7 @@ BEGIN
     RETURN NEW;
 END;
 $guard$;
+
 DROP TRIGGER IF EXISTS paper_account_currency_guard ON nexora.paper_accounting_accounts;
 CREATE TRIGGER paper_account_currency_guard
     BEFORE INSERT OR UPDATE OF tenant_id,portfolio_id,base_currency
@@ -115,23 +121,26 @@ CREATE TRIGGER paper_accounting_audit_immutable
     BEFORE UPDATE OR DELETE ON nexora.paper_accounting_audit
     FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_event_mutation();
 
-DO $$
-DECLARE t text;
+DO $rls$
+DECLARE
+    t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY[
-    'paper_accounting_accounts', 'paper_accounting_positions',
-    'paper_accounting_fills', 'paper_accounting_audit'
-  ] LOOP
-    EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
-      t
-    );
-  END LOOP;
-END $fn$;
-
+    FOREACH t IN ARRAY ARRAY[
+        'paper_accounting_accounts',
+        'paper_accounting_positions',
+        'paper_accounting_fills',
+        'paper_accounting_audit'
+    ] LOOP
+        EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON nexora.%I', t);
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation ON nexora.%I USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
+            t
+        );
+    END LOOP;
+END;
+$rls$;
 
 CREATE OR REPLACE FUNCTION nexora.initialize_paper_account(
     p_portfolio_id uuid,
@@ -157,12 +166,63 @@ BEGIN
     END IF;
     IF p_portfolio_id IS NULL OR p_base_currency IS NULL
        OR p_base_currency <> upper(trim(p_base_currency))
-       OR upper(trim(p_base_currency)) !~ '^[A-Z]{3}(p_portfolio_id uuid)
+       OR upper(trim(p_base_currency)) !~ '^[A-Z]{3}$'
+       OR p_initial_cash IS NULL
+       OR p_initial_cash::text IN ('NaN','Infinity','-Infinity')
+       OR p_initial_cash < 0
+       OR p_initial_cash <> round(p_initial_cash,10)
+       OR abs(p_initial_cash) >= 1000000000000000000
+       OR p_actor_subject IS NULL OR length(trim(p_actor_subject))=0 THEN
+        RAISE EXCEPTION 'invalid paper account opening parameters';
+    END IF;
+    SELECT base_currency INTO v_portfolio_currency
+      FROM nexora.portfolios
+     WHERE tenant_id=v_tenant AND portfolio_id=p_portfolio_id;
+    IF NOT FOUND OR v_portfolio_currency <> p_base_currency THEN
+        RAISE EXCEPTION 'paper account currency must match portfolio base currency';
+    END IF;
+
+    INSERT INTO nexora.paper_accounting_accounts(
+        tenant_id,portfolio_id,base_currency,cash_base
+    ) VALUES (
+        v_tenant,p_portfolio_id,p_base_currency,p_initial_cash
+    )
+    ON CONFLICT (tenant_id,portfolio_id) DO NOTHING
+    RETURNING portfolio_id INTO v_created;
+
+    IF v_created IS NULL THEN
+        SELECT base_currency,cash_base
+          INTO v_existing_currency,v_existing_cash
+          FROM nexora.paper_accounting_accounts
+         WHERE tenant_id=v_tenant AND portfolio_id=p_portfolio_id;
+        IF v_existing_currency <> p_base_currency OR v_existing_cash <> p_initial_cash THEN
+            RAISE EXCEPTION 'paper account already exists with different opening terms';
+        END IF;
+        RETURN false;
+    END IF;
+
+    v_payload := jsonb_build_object(
+        'portfolio_id',p_portfolio_id,
+        'base_currency',p_base_currency,
+        'initial_cash_base',p_initial_cash
+    );
+    v_payload_hash := encode(public.digest(convert_to(v_payload::text,'UTF8'),'sha256'),'hex');
+    INSERT INTO nexora.audit_events(
+        tenant_id,actor_subject,correlation_id,event_type,payload_hash,payload
+    ) VALUES (
+        v_tenant,p_actor_subject,'paper-account-init:'||p_portfolio_id::text,
+        'paper_account.initialized',v_payload_hash,v_payload
+    );
+    RETURN true;
+END;
+$init$;
+
+CREATE OR REPLACE FUNCTION nexora.verify_paper_accounting_audit(p_portfolio_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, nexora
-AS $
+AS $verify$
 DECLARE
     v_tenant uuid := NULLIF(current_setting('nexora.tenant_id', true), '')::uuid;
     v_head text;
@@ -225,7 +285,7 @@ BEGIN
        AND v_audit_count = v_fill_count
        AND v_unaccounted = 0;
 END;
-$$;
+$verify$;
 
 CREATE OR REPLACE FUNCTION nexora.record_paper_fill_and_accounting(
     p_fill_id uuid,
@@ -242,7 +302,7 @@ CREATE OR REPLACE FUNCTION nexora.record_paper_fill_and_accounting(
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, nexora
-AS $
+AS $record$
 DECLARE
     v_tenant uuid := NULLIF(current_setting('nexora.tenant_id', true), '')::uuid;
     v_order nexora.paper_orders%ROWTYPE;
@@ -295,6 +355,7 @@ BEGIN
        OR abs(p_contract_multiplier) >= 1000000000000
        OR abs(p_price_fx_to_base) >= 10000000000
        OR abs(p_fee_fx_to_base) >= 10000000000
+       OR p_fee_currency <> upper(trim(p_fee_currency))
        OR upper(trim(p_fee_currency)) !~ '^[A-Z]{3}$' THEN
         RAISE EXCEPTION 'invalid paper fill accounting parameters';
     END IF;
@@ -306,7 +367,10 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'paper order not found';
     END IF;
-
+    IF p_executed_at <= v_order.created_at
+       OR p_executed_at > clock_timestamp() + interval '30 seconds' THEN
+        RAISE EXCEPTION 'paper fill timestamp is outside the permitted order window';
+    END IF;
 
     SELECT * INTO v_account
       FROM nexora.paper_accounting_accounts
@@ -337,9 +401,6 @@ BEGIN
            OR v_accounting.price_fx_to_base <> p_price_fx_to_base
            OR v_accounting.fee_fx_to_base <> p_fee_fx_to_base THEN
             RAISE EXCEPTION 'conflicting or incomplete duplicate paper fill';
-        END IF;
-        IF NOT nexora.verify_paper_accounting_audit(v_order.portfolio_id) THEN
-            RAISE EXCEPTION 'paper accounting audit chain is invalid';
         END IF;
         RETURN p_fill_id;
     END IF;
@@ -400,14 +461,14 @@ BEGIN
         fee_amount,fee_currency,executed_at
     ) VALUES (
         v_tenant,p_fill_id,p_order_id,p_execution_price,p_executed_quantity,
-        p_fee_amount,upper(trim(p_fee_currency)),p_executed_at
+        p_fee_amount,p_fee_currency,p_executed_at
     );
 
     v_payload := jsonb_build_object(
         'fill_id',p_fill_id,'order_id',p_order_id,'portfolio_id',v_order.portfolio_id,
         'instrument_id',v_order.instrument_id,'side',v_order.side,
         'execution_price',p_execution_price,'executed_quantity',p_executed_quantity,
-        'fee_amount',p_fee_amount,'fee_currency',upper(trim(p_fee_currency)),
+        'fee_amount',p_fee_amount,'fee_currency',p_fee_currency,
         'executed_at',p_executed_at,'base_currency',v_account.base_currency,
         'contract_multiplier',p_contract_multiplier,'price_fx_to_base',p_price_fx_to_base,
         'fee_fx_to_base',p_fee_fx_to_base,'fee_base',v_fee_base,
@@ -415,7 +476,7 @@ BEGIN
         'position_quantity_after',v_new_qty,'average_cost_after_base',v_average_cost
     );
     v_previous_hash := v_account.audit_head_hash;
-    v_event_hash := encode(digest(convert_to(
+    v_event_hash := encode(public.digest(convert_to(
         v_previous_hash || ':' || p_fill_id::text || ':' || v_payload::text,
         'UTF8'), 'sha256'), 'hex');
 
@@ -467,10 +528,9 @@ BEGIN
      WHERE tenant_id=v_tenant AND order_id=p_order_id;
     RETURN p_fill_id;
 END;
-$$;
+$record$;
 
--- The dedicated non-login executor is NOBYPASSRLS. SECURITY DEFINER functions retain
--- forced tenant RLS while preventing application roles from directly inserting or rewriting fills.
+-- The dedicated executor is NOLOGIN/NOBYPASSRLS; forced tenant RLS remains active.
 GRANT USAGE ON SCHEMA nexora TO nexora_paper_execution_owner;
 GRANT CREATE ON SCHEMA nexora TO nexora_paper_execution_owner;
 GRANT SELECT ON nexora.portfolios,nexora.paper_orders,nexora.paper_fills,
