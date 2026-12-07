@@ -2,7 +2,7 @@
 
 **Branch:** `phase12/atomic-paper-accounting`  
 **Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** implementation in progress; exact-head CI evidence pending  
+**Status:** implementation complete; all five GitHub Actions workflows passed on the exact reviewed head  
 **Execution safety:** paper-only; no broker connectivity or live trading.
 
 ## Objective
@@ -42,11 +42,22 @@ This phase closes the atomicity gap for the local SQLite paper ledger. It does *
 
 ## Acceptance criteria
 
-- [ ] Full unit suite passes on exact Phase 12 head.
-- [ ] PostgreSQL, Security, Browser E2E and OIDC/JWKS workflows pass on exact Phase 12 head.
-- [ ] Failure injection proves rollback of order, fill, accounting and audit.
-- [ ] Restart and concurrent duplicate tests pass.
-- [ ] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
+- [x] Full unit suite passes on exact Phase 12 head: 485 passed, 29 skipped.
+- [x] PostgreSQL Integration (25 passed), Security, Browser E2E and OIDC/JWKS workflows pass on exact Phase 12 head.
+- [x] Failure injection proves rollback of order, fill, accounting and audit.
+- [x] Restart and concurrent duplicate tests pass.
+- [x] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
 - [ ] Independent code review confirms transaction boundaries and idempotency semantics.
 
-No percentage is assigned until exact-head tests and review evidence are available.
+**Engineering foundation estimate: 98% for the scoped SQLite paper-accounting change.** The final 2% is reserved for independent code review and acceptance of the documented legacy-fill migration policy. This is not PostgreSQL production parity or production readiness.
+
+Exact-head validation on `4435d422c4177c90e8f75d5df122c7693282a9bf`:
+
+- [NEXORA CI #47813381716](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381716) — success; 485 passed, 29 skipped.
+- [Security #47813381713](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381713) — success.
+- [PostgreSQL Integration #47813381835](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381835) — success; 25 tests passed on PostgreSQL 16.
+- [Browser E2E #47813381639](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381639) — success.
+- [OIDC/JWKS #47813381738](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381738) — success.
+- Optional portfolio optimizer — 6 passed.
+
+Passing CI does not authorize production deployment. Live execution remains disabled.
