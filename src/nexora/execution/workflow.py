@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 import hashlib
 import json
+from typing import Protocol
 
 from nexora.risk import RiskGate
 from nexora.risk.models import RiskState
@@ -15,6 +16,11 @@ from nexora.security.approval import (
 from .orders import Order
 from .sqlite_ledger import SQLitePaperLedger
 from .policy import ExecutionMode, validate_execution_mode
+
+
+class ExecutionHaltCheck(Protocol):
+    def is_halted(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> bool:
+        """Read the durable tenant kill switch; errors must propagate."""
 
 
 class SubmissionStatus(str, Enum):
@@ -61,18 +67,20 @@ class PaperExecutionWorkflow:
         self, risk_gate: RiskGate, ledger: SQLitePaperLedger, *,
         approval_verifier: ApprovalSignatureVerifier,
         approval_replay_store: ApprovalReplayStore,
+        kill_switch: ExecutionHaltCheck,
     ):
-        if approval_verifier is None or approval_replay_store is None:
-            raise TypeError("trusted approval verifier and replay store are mandatory")
+        if approval_verifier is None or approval_replay_store is None or kill_switch is None:
+            raise TypeError("trusted approval verifier, replay store and durable kill switch are mandatory")
         self.risk_gate = risk_gate
         self.ledger = ledger
         self.approval_verifier = approval_verifier
         self.approval_replay_store = approval_replay_store
+        self.kill_switch = kill_switch
 
     def submit(
         self, *, order_id: str, symbol: str, side: str, entry: float, stop: float,
         equity: float, state: RiskState, now_ts: int, tenant_id: str,
-        initiator_subject: str, approval_evidence: ApprovalEvidence | None,
+        initiator_subject: str, bearer_token: str, approval_evidence: ApprovalEvidence | None,
         volatility_scalar: float = 1.0,
         mode: ExecutionMode = ExecutionMode.PAPER,
     ) -> PaperSubmission:
@@ -87,6 +95,17 @@ class PaperExecutionWorkflow:
             raise ValueError("tenant_id is required")
         if not isinstance(initiator_subject, str) or not initiator_subject.strip():
             raise ValueError("initiator_subject is required")
+        if not isinstance(bearer_token, str) or not bearer_token.strip():
+            raise ValueError("authenticated bearer_token is required")
+
+        # A failed durable-state read propagates and prevents order creation.
+        if self.kill_switch.is_halted(
+            tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts
+        ):
+            return PaperSubmission(
+                order_id, SubmissionStatus.REJECTED_BY_RISK,
+                "durable tenant kill switch is active", None,
+            )
 
         decision = self.risk_gate.evaluate(
             symbol=symbol, side=side, entry=entry, stop=stop, equity=equity,
