@@ -1,6 +1,7 @@
 # Phase 10 — Quantitative and Data Validation
 
 **Branch:** `phase10/quant-data-validation`  
+**Merge:** PR #41 merged into `main` on 2026-12-07; merge commit `d2775e4b9db1ff81ada094e0b366e748e8fe313d`.  
 **Scope:** Point-in-time research integrity, reproducible datasets, leakage prevention, complete execution-cost assumptions, and portfolio liquidity/correlation stress.  
 **Safety:** Research and paper-mode validation only. No profitability claim, broker connection, or live execution path is introduced.
 
@@ -57,4 +58,4 @@ All four required GitHub Actions workflows succeeded on this exact code/document
 - [PostgreSQL Integration](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443433): **16 integration tests passed** on PostgreSQL 16, including migration 0007, tenant isolation, forced RLS, append-only evidence and replication constraints.
 - [Browser E2E](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443379): **2 Chromium tests passed**.
 
-**Phase 10 engineering foundation estimate: 98%.** The remaining engineering percentage is reserved for final independent review of the supported quantitative and persistence paths. External data rights, independent quantitative replication, vendor-specific adjustment verification, empirical cost calibration and crisis-period validation remain explicit blockers. The PR is open and unmerged.
+**Phase 10 engineering foundation estimate: 98%.** The remaining engineering percentage is reserved for final independent review of the supported quantitative and persistence paths. External data rights, independent quantitative replication, vendor-specific adjustment verification, empirical cost calibration and crisis-period validation remain explicit blockers. PR #41 is merged. The exact reviewed PR head passed all four workflows; CI and Security also passed on the resulting `main` merge commit. PostgreSQL and Browser workflows were validated on the same code tree before merge, not rerun by the push event.
