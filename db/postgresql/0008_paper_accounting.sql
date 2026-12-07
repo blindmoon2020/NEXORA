@@ -259,7 +259,354 @@ BEGIN
        OR abs(p_contract_multiplier) >= 1000000000000
        OR abs(p_price_fx_to_base) >= 10000000000
        OR abs(p_fee_fx_to_base) >= 10000000000
-       OR upper(trim(p_fee_currency)) !~ '^[A-Z]{3}
+       OR upper(trim(p_fee_currency)) !~ '^[A-Z]{3}        RAISE EXCEPTION 'invalid paper fill accounting parameters';
+    END IF;
+
+    SELECT * INTO v_order
+      FROM nexora.paper_orders
+     WHERE tenant_id=v_tenant AND order_id=p_order_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'paper order not found';
+    END IF;
+
+
+    SELECT * INTO v_account
+      FROM nexora.paper_accounting_accounts
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'paper accounting account is not initialized';
+    END IF;
+    IF NOT nexora.verify_paper_accounting_audit(v_order.portfolio_id) THEN
+        RAISE EXCEPTION 'paper accounting audit chain is invalid';
+    END IF;
+
+    SELECT * INTO v_existing
+      FROM nexora.paper_fills
+     WHERE tenant_id=v_tenant AND fill_id=p_fill_id;
+    IF FOUND THEN
+        SELECT * INTO v_accounting
+          FROM nexora.paper_accounting_fills
+         WHERE tenant_id=v_tenant AND fill_id=p_fill_id;
+        IF NOT FOUND
+           OR v_existing.order_id <> p_order_id
+           OR v_existing.execution_price <> p_execution_price
+           OR v_existing.executed_quantity <> p_executed_quantity
+           OR v_existing.fee_amount <> p_fee_amount
+           OR v_existing.fee_currency <> p_fee_currency
+           OR v_existing.executed_at <> p_executed_at
+           OR v_accounting.contract_multiplier <> p_contract_multiplier
+           OR v_accounting.price_fx_to_base <> p_price_fx_to_base
+           OR v_accounting.fee_fx_to_base <> p_fee_fx_to_base THEN
+            RAISE EXCEPTION 'conflicting or incomplete duplicate paper fill';
+        END IF;
+        IF NOT nexora.verify_paper_accounting_audit(v_order.portfolio_id) THEN
+            RAISE EXCEPTION 'paper accounting audit chain is invalid';
+        END IF;
+        RETURN p_fill_id;
+    END IF;
+
+    IF v_account.last_executed_at IS NOT NULL
+       AND p_executed_at < v_account.last_executed_at THEN
+        RAISE EXCEPTION 'paper fill timestamps must be monotonic';
+    END IF;
+    IF v_order.order_status NOT IN ('pending','accepted','partially_filled') THEN
+        RAISE EXCEPTION 'terminal paper order cannot accept fills';
+    END IF;
+    SELECT COALESCE(sum(executed_quantity),0) INTO v_filled
+      FROM nexora.paper_fills
+     WHERE tenant_id=v_tenant AND order_id=p_order_id;
+    IF v_filled + p_executed_quantity > v_order.quantity THEN
+        RAISE EXCEPTION 'paper fill would overfill order';
+    END IF;
+
+    SELECT * INTO v_position
+      FROM nexora.paper_accounting_positions
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+       AND instrument_id=v_order.instrument_id
+     FOR UPDATE;
+    IF FOUND THEN
+        v_old_qty := v_position.quantity;
+        v_old_cost := v_position.average_cost_base;
+    END IF;
+
+    v_signed_qty := CASE WHEN v_order.side='buy'
+                         THEN p_executed_quantity ELSE -p_executed_quantity END;
+    v_unit_cost := p_execution_price * p_contract_multiplier * p_price_fx_to_base;
+    v_fee_base := p_fee_amount * p_fee_fx_to_base;
+    v_cash_delta := -v_signed_qty * v_unit_cost - v_fee_base;
+    v_new_qty := v_old_qty + v_signed_qty;
+
+    IF abs(v_old_qty) <= 0.000000000001 THEN
+        v_average_cost := v_unit_cost;
+    ELSIF v_old_qty * v_signed_qty > 0 THEN
+        v_average_cost := (
+            abs(v_old_qty) * v_old_cost + abs(v_signed_qty) * v_unit_cost
+        ) / (abs(v_old_qty) + abs(v_signed_qty));
+    ELSE
+        v_closed := least(abs(v_old_qty), abs(v_signed_qty));
+        v_realized := v_closed * (v_unit_cost - v_old_cost)
+                      * CASE WHEN v_old_qty > 0 THEN 1 ELSE -1 END;
+        IF abs(v_new_qty) <= 0.000000000001 THEN
+            v_new_qty := 0;
+            v_average_cost := 0;
+        ELSIF v_old_qty * v_new_qty < 0 THEN
+            v_average_cost := v_unit_cost;
+        ELSE
+            v_average_cost := v_old_cost;
+        END IF;
+    END IF;
+
+    INSERT INTO nexora.paper_fills(
+        tenant_id,fill_id,order_id,execution_price,executed_quantity,
+        fee_amount,fee_currency,executed_at
+    ) VALUES (
+        v_tenant,p_fill_id,p_order_id,p_execution_price,p_executed_quantity,
+        p_fee_amount,upper(trim(p_fee_currency)),p_executed_at
+    );
+
+    v_payload := jsonb_build_object(
+        'fill_id',p_fill_id,'order_id',p_order_id,'portfolio_id',v_order.portfolio_id,
+        'instrument_id',v_order.instrument_id,'side',v_order.side,
+        'execution_price',p_execution_price,'executed_quantity',p_executed_quantity,
+        'fee_amount',p_fee_amount,'fee_currency',upper(trim(p_fee_currency)),
+        'executed_at',p_executed_at,'base_currency',v_account.base_currency,
+        'contract_multiplier',p_contract_multiplier,'price_fx_to_base',p_price_fx_to_base,
+        'fee_fx_to_base',p_fee_fx_to_base,'fee_base',v_fee_base,
+        'cash_delta_base',v_cash_delta,'realized_pnl_delta_base',v_realized,
+        'position_quantity_after',v_new_qty,'average_cost_after_base',v_average_cost
+    );
+    v_previous_hash := v_account.audit_head_hash;
+    v_event_hash := encode(digest(convert_to(
+        v_previous_hash || ':' || p_fill_id::text || ':' || v_payload::text,
+        'UTF8'), 'sha256'), 'hex');
+
+    INSERT INTO nexora.paper_accounting_fills(
+        tenant_id,fill_id,portfolio_id,order_id,base_currency,
+        contract_multiplier,price_fx_to_base,fee_fx_to_base,fee_base,
+        cash_delta_base,realized_pnl_delta_base,position_quantity_after,
+        average_cost_after_base,payload
+    ) VALUES (
+        v_tenant,p_fill_id,v_order.portfolio_id,p_order_id,v_account.base_currency,
+        p_contract_multiplier,p_price_fx_to_base,p_fee_fx_to_base,v_fee_base,
+        v_cash_delta,v_realized,v_new_qty,v_average_cost,v_payload
+    );
+    INSERT INTO nexora.paper_accounting_audit(
+        tenant_id,portfolio_id,fill_id,previous_hash,event_hash,payload
+    ) VALUES (
+        v_tenant,v_order.portfolio_id,p_fill_id,v_previous_hash,v_event_hash,v_payload
+    );
+
+    IF abs(v_new_qty) <= 0.000000000001 THEN
+        DELETE FROM nexora.paper_accounting_positions
+         WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+           AND instrument_id=v_order.instrument_id;
+    ELSE
+        INSERT INTO nexora.paper_accounting_positions(
+            tenant_id,portfolio_id,instrument_id,quantity,average_cost_base,updated_at
+        ) VALUES (
+            v_tenant,v_order.portfolio_id,v_order.instrument_id,v_new_qty,v_average_cost,clock_timestamp()
+        )
+        ON CONFLICT (tenant_id,portfolio_id,instrument_id) DO UPDATE
+           SET quantity=EXCLUDED.quantity,
+               average_cost_base=EXCLUDED.average_cost_base,
+               updated_at=clock_timestamp();
+    END IF;
+
+    UPDATE nexora.paper_accounting_accounts
+       SET cash_base=cash_base+v_cash_delta,
+           realized_pnl_base=realized_pnl_base+v_realized,
+           fees_paid_base=fees_paid_base+v_fee_base,
+           last_executed_at=p_executed_at,
+           audit_head_hash=v_event_hash,
+           updated_at=clock_timestamp()
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id;
+
+    v_new_status := CASE WHEN v_filled+p_executed_quantity >= v_order.quantity
+                         THEN 'filled' ELSE 'partially_filled' END;
+    UPDATE nexora.paper_orders
+       SET order_status=v_new_status, updated_at=clock_timestamp()
+     WHERE tenant_id=v_tenant AND order_id=p_order_id;
+    RETURN p_fill_id;
+END;
+$$;
+
+-- Functions execute with caller privileges and preserve forced tenant RLS.
+ THEN
+        RAISE EXCEPTION 'invalid paper fill accounting parameters';
+    END IF;
+
+    SELECT * INTO v_order
+      FROM nexora.paper_orders
+     WHERE tenant_id=v_tenant AND order_id=p_order_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'paper order not found';
+    END IF;
+
+    SELECT * INTO v_existing
+      FROM nexora.paper_fills
+     WHERE tenant_id=v_tenant AND fill_id=p_fill_id;
+    IF FOUND THEN
+        SELECT * INTO v_accounting
+          FROM nexora.paper_accounting_fills
+         WHERE tenant_id=v_tenant AND fill_id=p_fill_id;
+        IF NOT FOUND
+           OR v_existing.order_id <> p_order_id
+           OR v_existing.execution_price <> p_execution_price
+           OR v_existing.executed_quantity <> p_executed_quantity
+           OR v_existing.fee_amount <> p_fee_amount
+           OR v_existing.fee_currency <> p_fee_currency
+           OR v_existing.executed_at <> p_executed_at
+           OR v_accounting.contract_multiplier <> p_contract_multiplier
+           OR v_accounting.price_fx_to_base <> p_price_fx_to_base
+           OR v_accounting.fee_fx_to_base <> p_fee_fx_to_base THEN
+            RAISE EXCEPTION 'conflicting or incomplete duplicate paper fill';
+        END IF;
+        IF NOT nexora.verify_paper_accounting_audit(v_order.portfolio_id) THEN
+            RAISE EXCEPTION 'paper accounting audit chain is invalid';
+        END IF;
+        RETURN p_fill_id;
+    END IF;
+
+    SELECT * INTO v_account
+      FROM nexora.paper_accounting_accounts
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'paper accounting account is not initialized';
+    END IF;
+    IF NOT nexora.verify_paper_accounting_audit(v_order.portfolio_id) THEN
+        RAISE EXCEPTION 'paper accounting audit chain is invalid';
+    END IF;
+    IF v_account.last_executed_at IS NOT NULL
+       AND p_executed_at < v_account.last_executed_at THEN
+        RAISE EXCEPTION 'paper fill timestamps must be monotonic';
+    END IF;
+    IF v_order.order_status NOT IN ('pending','accepted','partially_filled') THEN
+        RAISE EXCEPTION 'terminal paper order cannot accept fills';
+    END IF;
+    SELECT COALESCE(sum(executed_quantity),0) INTO v_filled
+      FROM nexora.paper_fills
+     WHERE tenant_id=v_tenant AND order_id=p_order_id;
+    IF v_filled + p_executed_quantity > v_order.quantity THEN
+        RAISE EXCEPTION 'paper fill would overfill order';
+    END IF;
+
+    SELECT * INTO v_position
+      FROM nexora.paper_accounting_positions
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+       AND instrument_id=v_order.instrument_id
+     FOR UPDATE;
+    IF FOUND THEN
+        v_old_qty := v_position.quantity;
+        v_old_cost := v_position.average_cost_base;
+    END IF;
+
+    v_signed_qty := CASE WHEN v_order.side='buy'
+                         THEN p_executed_quantity ELSE -p_executed_quantity END;
+    v_unit_cost := p_execution_price * p_contract_multiplier * p_price_fx_to_base;
+    v_fee_base := p_fee_amount * p_fee_fx_to_base;
+    v_cash_delta := -v_signed_qty * v_unit_cost - v_fee_base;
+    v_new_qty := v_old_qty + v_signed_qty;
+
+    IF abs(v_old_qty) <= 0.000000000001 THEN
+        v_average_cost := v_unit_cost;
+    ELSIF v_old_qty * v_signed_qty > 0 THEN
+        v_average_cost := (
+            abs(v_old_qty) * v_old_cost + abs(v_signed_qty) * v_unit_cost
+        ) / (abs(v_old_qty) + abs(v_signed_qty));
+    ELSE
+        v_closed := least(abs(v_old_qty), abs(v_signed_qty));
+        v_realized := v_closed * (v_unit_cost - v_old_cost)
+                      * CASE WHEN v_old_qty > 0 THEN 1 ELSE -1 END;
+        IF abs(v_new_qty) <= 0.000000000001 THEN
+            v_new_qty := 0;
+            v_average_cost := 0;
+        ELSIF v_old_qty * v_new_qty < 0 THEN
+            v_average_cost := v_unit_cost;
+        ELSE
+            v_average_cost := v_old_cost;
+        END IF;
+    END IF;
+
+    INSERT INTO nexora.paper_fills(
+        tenant_id,fill_id,order_id,execution_price,executed_quantity,
+        fee_amount,fee_currency,executed_at
+    ) VALUES (
+        v_tenant,p_fill_id,p_order_id,p_execution_price,p_executed_quantity,
+        p_fee_amount,upper(trim(p_fee_currency)),p_executed_at
+    );
+
+    v_payload := jsonb_build_object(
+        'fill_id',p_fill_id,'order_id',p_order_id,'portfolio_id',v_order.portfolio_id,
+        'instrument_id',v_order.instrument_id,'side',v_order.side,
+        'execution_price',p_execution_price,'executed_quantity',p_executed_quantity,
+        'fee_amount',p_fee_amount,'fee_currency',upper(trim(p_fee_currency)),
+        'executed_at',p_executed_at,'base_currency',v_account.base_currency,
+        'contract_multiplier',p_contract_multiplier,'price_fx_to_base',p_price_fx_to_base,
+        'fee_fx_to_base',p_fee_fx_to_base,'fee_base',v_fee_base,
+        'cash_delta_base',v_cash_delta,'realized_pnl_delta_base',v_realized,
+        'position_quantity_after',v_new_qty,'average_cost_after_base',v_average_cost
+    );
+    v_previous_hash := v_account.audit_head_hash;
+    v_event_hash := encode(digest(convert_to(
+        v_previous_hash || ':' || p_fill_id::text || ':' || v_payload::text,
+        'UTF8'), 'sha256'), 'hex');
+
+    INSERT INTO nexora.paper_accounting_fills(
+        tenant_id,fill_id,portfolio_id,order_id,base_currency,
+        contract_multiplier,price_fx_to_base,fee_fx_to_base,fee_base,
+        cash_delta_base,realized_pnl_delta_base,position_quantity_after,
+        average_cost_after_base,payload
+    ) VALUES (
+        v_tenant,p_fill_id,v_order.portfolio_id,p_order_id,v_account.base_currency,
+        p_contract_multiplier,p_price_fx_to_base,p_fee_fx_to_base,v_fee_base,
+        v_cash_delta,v_realized,v_new_qty,v_average_cost,v_payload
+    );
+    INSERT INTO nexora.paper_accounting_audit(
+        tenant_id,portfolio_id,fill_id,previous_hash,event_hash,payload
+    ) VALUES (
+        v_tenant,v_order.portfolio_id,p_fill_id,v_previous_hash,v_event_hash,v_payload
+    );
+
+    IF abs(v_new_qty) <= 0.000000000001 THEN
+        DELETE FROM nexora.paper_accounting_positions
+         WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id
+           AND instrument_id=v_order.instrument_id;
+    ELSE
+        INSERT INTO nexora.paper_accounting_positions(
+            tenant_id,portfolio_id,instrument_id,quantity,average_cost_base,updated_at
+        ) VALUES (
+            v_tenant,v_order.portfolio_id,v_order.instrument_id,v_new_qty,v_average_cost,clock_timestamp()
+        )
+        ON CONFLICT (tenant_id,portfolio_id,instrument_id) DO UPDATE
+           SET quantity=EXCLUDED.quantity,
+               average_cost_base=EXCLUDED.average_cost_base,
+               updated_at=clock_timestamp();
+    END IF;
+
+    UPDATE nexora.paper_accounting_accounts
+       SET cash_base=cash_base+v_cash_delta,
+           realized_pnl_base=realized_pnl_base+v_realized,
+           fees_paid_base=fees_paid_base+v_fee_base,
+           last_executed_at=p_executed_at,
+           audit_head_hash=v_event_hash,
+           updated_at=clock_timestamp()
+     WHERE tenant_id=v_tenant AND portfolio_id=v_order.portfolio_id;
+
+    v_new_status := CASE WHEN v_filled+p_executed_quantity >= v_order.quantity
+                         THEN 'filled' ELSE 'partially_filled' END;
+    UPDATE nexora.paper_orders
+       SET order_status=v_new_status, updated_at=clock_timestamp()
+     WHERE tenant_id=v_tenant AND order_id=p_order_id;
+    RETURN p_fill_id;
+END;
+$$;
+
+-- Functions execute with caller privileges and preserve forced tenant RLS.
+ THEN
         RAISE EXCEPTION 'invalid paper fill accounting parameters';
     END IF;
 
