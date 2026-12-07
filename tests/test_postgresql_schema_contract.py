@@ -47,3 +47,9 @@ def test_every_tenant_owned_table_is_in_forced_rls_policy_list():
         "paper_orders", "paper_fills",
     ):
         assert f"'{table}'" in policy_block
+
+
+def test_market_observation_ingestion_time_is_not_limited_by_arbitrary_lookback():
+    sql = Path("db/postgresql/0001_core.sql").read_text(encoding="utf-8").lower()
+    assert "check (fetched_at >= observed_at)" in sql
+    assert "interval '365 days'" not in sql
