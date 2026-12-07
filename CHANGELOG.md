@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Phase 2 engineering
+
+- Hardened Data Gateway, Candle validation, data-quality inspection and Risk Gate against boolean/coercible numeric inputs and invalid provider observations.
+- Added durable tenant-scoped SQLite approval nonce consumption; production KMS/database and atomic order-plus-approval transaction remain pending.
+- Added a minimal WSGI API boundary with bearer authentication, server-side tenant membership and cross-tenant denial tests; no portfolio or trading endpoints exposed.
+- Required attributable correlation IDs for AI provider egress.
+- Added a local-only Risk Gate web interaction and expanded non-execution tests.
+- Added seven-workstream acceptance plan and controlled-pilot stop conditions.
+
 ## 0.8.2 — 2026-12-07
 
 - Merged Stage 1 P0 security foundations: strict data-egress validation, AI Orchestrator egress enforcement, provider-neutral identity and tenant-membership contracts, authenticated approval workflow contracts, and protected-storage interfaces.
