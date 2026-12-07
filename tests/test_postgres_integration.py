@@ -295,9 +295,6 @@ def _make_real_postgres_order_store(connection, tenant_id):
             )
 
     class Memberships:
-        def get_membership(self, *, subject, tenant_id_requested):
-            raise AssertionError("unexpected keyword alias")
-
         def get_membership(self, *, subject, tenant_id):
             if subject != "user-1" or tenant_id != str(tenant_id_expected):
                 return None
