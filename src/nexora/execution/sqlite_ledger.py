@@ -191,6 +191,8 @@ class SQLitePaperLedger:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
+            if not self._audit_chain_valid(db):
+                raise RuntimeError("paper accounting audit chain is invalid; reconciliation required")
             legacy = db.execute(
                 "SELECT order_id,payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
             ).fetchone()
@@ -232,24 +234,23 @@ class SQLitePaperLedger:
         finally:
             db.close()
 
-    def verify_audit_chain(self) -> bool:
-        """Verify sequence linkage, event digests and accounting-fill coverage."""
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT fill_id,event_hash,payload,previous_hash "
-                "FROM paper_accounting_audit ORDER BY sequence"
+    @staticmethod
+    def _audit_chain_valid(db) -> bool:
+        rows = db.execute(
+            "SELECT fill_id,event_hash,payload,previous_hash "
+            "FROM paper_accounting_audit ORDER BY sequence"
+        ).fetchall()
+        accounting = {
+            row[0]: row[1] for row in db.execute(
+                "SELECT fill_id,payload FROM paper_accounting_fills"
             ).fetchall()
-            accounting = {
-                row[0]: row[1] for row in db.execute(
-                    "SELECT fill_id,payload FROM paper_accounting_fills"
-                ).fetchall()
-            }
+        }
         previous_hash = ""
         seen = set()
         for fill_id, event_hash, payload, stored_previous in rows:
             if fill_id in seen or stored_previous != previous_hash:
                 return False
-            if self._audit_digest(previous_hash, fill_id, payload) != event_hash:
+            if SQLitePaperLedger._audit_digest(previous_hash, fill_id, payload) != event_hash:
                 return False
             try:
                 event = json.loads(payload)
@@ -261,6 +262,11 @@ class SQLitePaperLedger:
             seen.add(fill_id)
             previous_hash = event_hash
         return len(rows) == len(accounting) and seen == set(accounting)
+
+    def verify_audit_chain(self) -> bool:
+        """Verify sequence linkage, event digests and accounting-fill coverage."""
+        with self._connect() as db:
+            return self._audit_chain_valid(db)
 
     def apply_fill_and_accounting(
         self, fill: Fill, accounting_fill: AccountingFill
@@ -303,6 +309,8 @@ class SQLitePaperLedger:
             data["fill_ids"] = tuple(data["fill_ids"])
             current = Order(**data)
 
+            if not self._audit_chain_valid(db):
+                raise RuntimeError("paper accounting audit chain is invalid; execution halted")
             legacy_count = db.execute(
                 """SELECT COUNT(*) FROM paper_fills f
                    LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
