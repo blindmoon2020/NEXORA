@@ -96,3 +96,39 @@ def test_unknown_order_and_invalid_accounting_fill_fail_closed(tmp_path):
     order_fill, accounting_fill = make_pair()
     with pytest.raises(ValueError, match="unknown paper order"):
         ledger.apply_fill_and_accounting(order_fill, accounting_fill)
+
+
+def test_accounting_survives_ledger_restart(tmp_path):
+    database = tmp_path / "paper.db"
+    ledger = SQLitePaperLedger(database, initial_cash_base=10_000)
+    ledger.create_order(Order("order-1", "EURUSD", "buy", 10, 100))
+    pair = make_pair()
+    ledger.apply_fill_and_accounting(*pair)
+
+    reopened = SQLitePaperLedger(database, initial_cash_base=0)
+    assert reopened.accounting_state().cash_base == pytest.approx(9_993.6)
+    assert reopened.get_order("order-1").filled_quantity == 4
+    assert reopened.accounting_audit_count() == 1
+
+
+def test_concurrent_duplicate_fill_is_applied_once(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "paper.db"
+    ledger = SQLitePaperLedger(database, initial_cash_base=10_000)
+    ledger.create_order(Order("order-1", "EURUSD", "buy", 10, 100))
+    pair = make_pair()
+
+    def apply_once():
+        worker = SQLitePaperLedger(database, initial_cash_base=0)
+        return worker.apply_fill_and_accounting(*pair)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: apply_once(), range(2)))
+
+    assert results[0] == results[1]
+    reopened = SQLitePaperLedger(database, initial_cash_base=0)
+    assert reopened.fill_count("order-1") == 1
+    assert reopened.accounting_fill_count() == 1
+    assert reopened.accounting_audit_count() == 1
+    assert reopened.accounting_state().cash_base == pytest.approx(9_993.6)
