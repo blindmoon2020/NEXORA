@@ -112,3 +112,7 @@ Unit tests use fake verifier, membership store and connection pool to verify tha
 - Relies on database triggers to prevent approval evidence mutation and invalid paper-order state transitions.
 
 The service does not connect to a broker and does not create live orders. A production cryptographic approval issuance/verification adapter, real identity provider, runtime DB role and PostgreSQL integration evidence are still required.
+
+
+## AI model evaluation
+`src/nexora/ai/evaluation.py` adds deterministic promotion gates for sample size, pass rate, p95 latency, average cost, required evaluation categories and shared-evidence overlap. Only hashes, identifiers and metrics are retained; raw prompt/output content is excluded. The code is covered by unit tests. A curated, independently labeled domain evaluation corpus and live provider telemetry remain outstanding.
