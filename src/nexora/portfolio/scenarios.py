@@ -16,8 +16,9 @@ class StressScenario:
             raise ValueError("scenario identity, description and shocks are required")
         if any(not isinstance(k, str) or not k.strip() for k in self.asset_shocks):
             raise ValueError("scenario asset identifiers must be non-empty")
-        if any(isinstance(v, bool) or not math.isfinite(float(v)) or v <= -1 for v in self.asset_shocks.values()):
-            raise ValueError("scenario shocks must be finite and greater than -100%")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
+               or not math.isfinite(float(v)) or v <= -1 for v in self.asset_shocks.values()):
+            raise ValueError("scenario shocks must be numeric, finite and greater than -100%")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +51,9 @@ def assess_scenarios(weights: Mapping[str, float], scenarios: Sequence[StressSce
         or not math.isfinite(float(customer_loss_ceiling_pct)) or customer_loss_ceiling_pct < 0
     ):
         raise ValueError("customer loss ceiling must be finite and non-negative")
-    if any(isinstance(v, bool) or not math.isfinite(float(v)) or v < 0 for v in weights.values()):
-        raise ValueError("weights must be finite and non-negative")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(float(v)) or v < 0 for v in weights.values()):
+        raise ValueError("weights must be numeric, finite and non-negative")
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=1e-9, abs_tol=1e-9):
         raise ValueError("weights must sum to one")
     if len({s.scenario_id for s in scenarios}) != len(scenarios):
