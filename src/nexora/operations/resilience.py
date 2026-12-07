@@ -66,7 +66,8 @@ class KillSwitch:
             bearer_token=bearer_token, now_ts=now_ts,
         )
 
-    def resume(self, *, tenant_id: str, actor: str, independent_clearance: str,\n               bearer_token: str, now_ts: int) -> ControlState:
+    def resume(self, *, tenant_id: str, actor: str, independent_clearance: str,
+               bearer_token: str, now_ts: int) -> ControlState:
         if not actor.strip() or not independent_clearance.strip():
             raise ValueError("actor and independent clearance evidence are required")
         current = self.store.read(tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts)
@@ -74,7 +75,9 @@ class KillSwitch:
             return current
         return self.store.compare_and_set(
             tenant_id=tenant_id, expected_generation=current.generation,
-            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,\n            bearer_token=bearer_token, now_ts=now_ts,\n        )
+            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,
+            bearer_token=bearer_token, now_ts=now_ts,
+        )
 
 
 @dataclass(frozen=True, slots=True)
