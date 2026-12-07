@@ -212,25 +212,12 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
             return self.raw.execute(query, params)
 
     class RolePool:
+        @contextmanager
         def connection(self):
-            return RoleConnectionContext(RoleConnection(connection))
+            yield RoleConnection(connection)
 
         def close(self):
             return None
-
-    @contextmanager
-    def role_connection_context(role_connection):
-        yield role_connection
-
-    class RoleConnectionContext:
-        def __init__(self, role_connection):
-            self.role_connection = role_connection
-
-        def __enter__(self):
-            return self.role_connection
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
 
     tenant_id_expected = tenant_id
     boundary = AuthenticationBoundary(
