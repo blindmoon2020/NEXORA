@@ -34,9 +34,10 @@ class ControlState:
 
 
 class ControlStateStore(Protocol):
-    def read(self, *, tenant_id: str) -> ControlState: ...
+    def read(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> ControlState: ...
     def compare_and_set(self, *, tenant_id: str, expected_generation: int,
-                        halted: bool, reason: str | None, actor: str) -> ControlState: ...
+                        halted: bool, reason: str | None, actor: str,
+                        bearer_token: str, now_ts: int) -> ControlState: ...
 
 
 class KillSwitch:
@@ -47,31 +48,33 @@ class KillSwitch:
             raise TypeError("durable control-state store is mandatory")
         self.store = store
 
-    def is_halted(self, *, tenant_id: str) -> bool:
+    def is_halted(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> bool:
         # Deliberately do not catch store failures: callers must fail closed.
-        return self.store.read(tenant_id=tenant_id).halted
+        return self.store.read(tenant_id=tenant_id, bearer_token=bearer_token,
+                               now_ts=now_ts).halted
 
-    def halt(self, *, tenant_id: str, reason: HaltReason, actor: str) -> ControlState:
+    def halt(self, *, tenant_id: str, reason: HaltReason, actor: str,
+             bearer_token: str, now_ts: int) -> ControlState:
         if not isinstance(reason, HaltReason) or not actor.strip():
             raise ValueError("typed halt reason and authenticated actor are required")
-        current = self.store.read(tenant_id=tenant_id)
+        current = self.store.read(tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts)
         if current.halted:
             return current
         return self.store.compare_and_set(
             tenant_id=tenant_id, expected_generation=current.generation,
             halted=True, reason=reason.value, actor=actor,
+            bearer_token=bearer_token, now_ts=now_ts,
         )
 
-    def resume(self, *, tenant_id: str, actor: str, independent_clearance: str) -> ControlState:
+    def resume(self, *, tenant_id: str, actor: str, independent_clearance: str,\n               bearer_token: str, now_ts: int) -> ControlState:
         if not actor.strip() or not independent_clearance.strip():
             raise ValueError("actor and independent clearance evidence are required")
-        current = self.store.read(tenant_id=tenant_id)
+        current = self.store.read(tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts)
         if not current.halted:
             return current
         return self.store.compare_and_set(
             tenant_id=tenant_id, expected_generation=current.generation,
-            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,
-        )
+            halted=False, reason=None, actor=actor + "|clearance:" + independent_clearance,\n            bearer_token=bearer_token, now_ts=now_ts,\n        )
 
 
 @dataclass(frozen=True, slots=True)
