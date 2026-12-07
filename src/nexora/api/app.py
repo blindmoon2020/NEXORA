@@ -413,6 +413,11 @@ class NexoraAPI:
                 secured_start_response, "400 Bad Request",
                 {"error": "invalid_content_length"},
             )
+        elif len(raw_length) > 20:
+            return _response(
+                secured_start_response, "413 Payload Too Large",
+                {"error": "request_too_large"},
+            )
         else:
             content_length = int(raw_length)
             try:
