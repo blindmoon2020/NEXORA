@@ -875,3 +875,43 @@ def test_phase9_kill_switch_state_is_tenant_isolated(postgres):
     ).fetchall()
     assert visible == [(tenant_a, True)]
     connection.execute("ROLLBACK")
+
+
+def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence(postgres):
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        (tenant_a, f"p10-{tenant_a}", "Phase10 A", tenant_b, f"p10-{tenant_b}", "Phase10 B"),
+    )
+    snapshot_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.dataset_snapshots
+           (tenant_id,snapshot_id,dataset_id,as_of_ts,manifest_sha256,manifest)
+           VALUES (%s,%s,'pit-test',100,%s,'{"sources":["vendor-a"]}'::jsonb)""",
+        (tenant_a, snapshot_id, "a" * 64),
+    )
+    _tenant_transaction(connection, tenant_b)
+    visible = connection.execute(
+        "SELECT count(*) FROM nexora.dataset_snapshots WHERE snapshot_id=%s", (snapshot_id,)
+    ).fetchone()[0]
+    assert visible == 0
+    connection.execute("COMMIT")
+
+    _tenant_transaction(connection, tenant_a)
+    with pytest.raises(Exception, match="immutable research evidence"):
+        connection.execute(
+            "UPDATE nexora.dataset_snapshots SET dataset_id='tampered' WHERE snapshot_id=%s",
+            (snapshot_id,),
+        )
+    connection.execute("ROLLBACK")
+
+    rows = connection.execute(
+        """SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+           FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname='nexora' AND c.relname IN
+             ('dataset_snapshots','point_in_time_universe','corporate_action_revisions',
+              'research_experiment_registrations','research_experiment_evaluations')"""
+    ).fetchall()
+    assert len(rows) == 5
+    assert all(enabled and forced for _, enabled, forced in rows)
