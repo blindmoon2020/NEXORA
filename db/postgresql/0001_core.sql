@@ -149,7 +149,9 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['tenant_memberships','market_observations','portfolios',
-                           'portfolio_positions','audit_events']
+                           'portfolio_positions','audit_events','research_runs',
+                           'model_decisions','risk_snapshots','human_approvals',
+                           'paper_orders','paper_fills']
   LOOP
     EXECUTE format('ALTER TABLE nexora.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE nexora.%I FORCE ROW LEVEL SECURITY', t);
