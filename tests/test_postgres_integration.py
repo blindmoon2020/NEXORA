@@ -154,3 +154,100 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
     ).fetchall()
     assert rows == [(tenant_a,)]
     connection.execute("ROLLBACK")
+
+
+def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
+    from contextlib import contextmanager
+
+    from nexora.data.entitlements import DataUsePurpose, PostgresDataEntitlementResolver
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"resolver-{tenant_id}", "Resolver Tenant"),
+    )
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
+        (tenant_id, now - timedelta(minutes=1), now + timedelta(hours=1), "c" * 64),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "valid-token"
+            return VerifiedTokenClaims(
+                subject="user-1", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="pg-entitlement-token",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id != str(tenant_id_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"market_data:read"}), True,
+            )
+
+    class RoleConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RolePool:
+        def connection(self):
+            return RoleConnectionContext(RoleConnection(connection))
+
+        def close(self):
+            return None
+
+    @contextmanager
+    def role_connection_context(role_connection):
+        yield role_connection
+
+    class RoleConnectionContext:
+        def __init__(self, role_connection):
+            self.role_connection = role_connection
+
+        def __enter__(self):
+            return self.role_connection
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    tenant_id_expected = tenant_id
+    boundary = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(pool=RolePool(), authentication=boundary)
+    resolver = PostgresDataEntitlementResolver(database)
+    entitlement = resolver.resolve(
+        bearer_token="valid-token",
+        tenant_id=str(tenant_id),
+        provider_id="provider-a",
+        instrument="EURUSD",
+        purpose=DataUsePurpose.RESEARCH,
+        now_ts=int(now.timestamp()),
+    )
+    assert entitlement is not None
+    assert entitlement.tenant_id == str(tenant_id)
+    assert entitlement.provider_id == "provider-a"
+    assert entitlement.allow_storage is True
