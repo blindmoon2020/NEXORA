@@ -63,6 +63,7 @@ class ScriptedConnection:
             self.pending = (
                 "initiator-1", self.approved_hash, self.consumed,
                 datetime.now(timezone.utc) + timedelta(minutes=5),
+                "paper_order:create", "mfa", datetime.now(timezone.utc),
             )
         elif "SELECT order_id, approval_id" in query:
             self.pending = self.existing_order
