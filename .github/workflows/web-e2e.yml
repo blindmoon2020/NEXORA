@@ -2,7 +2,7 @@ name: NEXORA Browser E2E
 
 on:
   push:
-    branches: ["phase8/**", "phase9/**"]
+    branches: ["phase8/**", "phase9/**", "phase10/**"]
   pull_request:
     branches: ["main"]
 
