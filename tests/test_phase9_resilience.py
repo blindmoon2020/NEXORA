@@ -79,3 +79,59 @@ def test_recovery_rejects_naive_timestamps():
             completed_at=now, duration_seconds=1, integrity_verified=True,
             tenant_scope_verified=True,
         )
+
+
+def test_key_rotation_requires_provider_confirmed_new_version_and_tenant():
+    from nexora.security.signing import (
+        KeyLifecycleService, KeyStatus, SigningKeyMetadata,
+    )
+
+    old = SigningKeyMetadata("tenant-a", "key-v1", "approved-kms", "ECDSA-P256", 1, KeyStatus.ACTIVE)
+    new = SigningKeyMetadata("tenant-a", "key-v2", "approved-kms", "ECDSA-P256", 2, KeyStatus.ACTIVE)
+
+    class Store:
+        def __init__(self):
+            self.transition = None
+        def get_active(self, *, tenant_id, purpose, bearer_token, now_ts):
+            assert tenant_id == "tenant-a" and purpose == "signing"
+            assert bearer_token == "trusted-session"
+            return old
+        def record_transition(self, **kwargs):
+            self.transition = kwargs
+
+    class Signer:
+        def sign(self, **kwargs):
+            raise NotImplementedError
+        def verify(self, **kwargs):
+            raise NotImplementedError
+        def rotate(self, **kwargs):
+            return new
+        def revoke(self, **kwargs):
+            return SigningKeyMetadata("tenant-a", "key-v1", "approved-kms",
+                                      "ECDSA-P256", 1, KeyStatus.REVOKED)
+
+    store = Store()
+    result = KeyLifecycleService(signer=Signer(), store=store).rotate(
+        tenant_id="tenant-a", key_id="key-v1", reason="scheduled rotation",
+        bearer_token="trusted-session", now_ts=1000,
+    )
+    assert result == new
+    assert store.transition["previous"] == old
+    assert store.transition["current"] == new
+
+
+def test_key_rotation_rejects_non_advancing_provider_response():
+    from nexora.security.signing import (
+        KeyLifecycleService, KeyStatus, SigningKeyMetadata,
+    )
+    key = SigningKeyMetadata("tenant-a", "key-v1", "kms", "ECDSA-P256", 1, KeyStatus.ACTIVE)
+    class Store:
+        def get_active(self, **kwargs): return key
+        def record_transition(self, **kwargs): raise AssertionError("must not persist")
+    class Signer:
+        def rotate(self, **kwargs): return key
+    with pytest.raises(RuntimeError):
+        KeyLifecycleService(signer=Signer(), store=Store()).rotate(
+            tenant_id="tenant-a", key_id="key-v1", reason="rotation",
+            bearer_token="token", now_ts=1,
+        )
