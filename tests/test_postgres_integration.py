@@ -720,3 +720,58 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     assert len(index_rows) == 1
     assert "updated_at DESC" in index_rows[0][0]
     assert "portfolio_id DESC" in index_rows[0][0]
+
+
+def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
+    """Real multi-connection test: parallel workers cannot exceed one tenant quota."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    import threading
+
+    from psycopg_pool import ConnectionPool
+
+    from nexora.api_rate_limit_postgres import PostgresAtomicWindowStore
+    from nexora.api_security import RateLimitPolicy, TenantRateLimiter
+
+    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
+    raw_pool = ConnectionPool(conninfo=dsn, min_size=1, max_size=12, open=True)
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            with raw_pool.connection() as raw:
+                yield RuntimeConnection(raw)
+
+    try:
+        store = PostgresAtomicWindowStore(pool=RuntimePool())
+        policy = RateLimitPolicy(requests=5, window_seconds=60)
+        limiter = TenantRateLimiter(store, policy, require_shared_store=True)
+        tenant_a = f"parallel-{uuid4()}"
+        tenant_b = f"parallel-{uuid4()}"
+        barrier = threading.Barrier(12)
+
+        def consume(_):
+            barrier.wait(timeout=10)
+            return limiter.check(tenant_a, now=0.0).allowed
+
+        with ThreadPoolExecutor(max_workers=12) as executor:
+            outcomes = list(executor.map(consume, range(12)))
+
+        assert sum(outcomes) == 5
+        assert limiter.check(tenant_b, now=0.0).allowed is True
+        assert limiter.check(tenant_a, now=0.0).allowed is False
+    finally:
+        raw_pool.close()
