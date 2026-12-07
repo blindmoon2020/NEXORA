@@ -1,0 +1,41 @@
+# Phase 10 — Quantitative and Data Validation
+
+**Branch:** `phase10/quant-data-validation`  
+**Scope:** Point-in-time research integrity, reproducible datasets, leakage prevention, complete execution-cost assumptions, and portfolio liquidity/correlation stress.  
+**Safety:** Research and paper-mode validation only. No profitability claim, broker connection, or live execution path is introduced.
+
+## Engineering delivered
+
+1. **Point-in-time dataset snapshots** — deterministic SHA-256 snapshot manifests bind dataset identity, as-of timestamp, sources, instruments and selected observation revisions. Future events, unpublished observations and future revisions are excluded. Duplicate observation and revision identities are rejected.
+2. **Survivorship-bias controls** — historical universe membership is selected using valid-from/valid-to and the timestamp at which membership information became known. Later additions and delistings cannot rewrite an earlier universe snapshot.
+3. **Look-ahead controls** — feature availability must precede the decision timestamp; label windows must start strictly after the decision. Research registration must precede the sample start.
+4. **Corporate-action point-in-time adjustment** — split/dividend action revisions are applied only when announced and revised by the requested as-of time and effective after the historical observation. Vendor factor convention remains explicit and requires provider-specific verification.
+5. **Reproducible research manifest** — pre-registration, dataset snapshot, code commit, canonical configuration and explicit cost assumptions are bound into a deterministic run hash.
+6. **Execution-cost model** — spread, slippage, commissions, financing, borrow, nonlinear market impact and currency conversion costs are included. Cost inputs are explicit; defaults do not assert that a venue has zero actual costs.
+7. **Portfolio stress** — correlation breakdown is stressed toward +1, concentration is summarized by HHI/effective positions, and liquidation days are estimated under an explicit ADV participation cap.
+8. **PostgreSQL evidence schema** — migration 0007 adds tenant-isolated point-in-time universe, corporate-action revisions, immutable dataset snapshots, pre-registered experiments and walk-forward/OOS/replication evaluation records. Forced RLS and append-only triggers protect evidence. Replication rows require a named reviewer and an explicit independent-reproduction attestation.
+9. **Regression and integration tests** — point-in-time selection, look-ahead rejection, survivorship, corporate-action timing, manifest tampering, cost components, correlation stress, liquidity, tenant RLS, append-only evidence and replication constraints.
+
+## Acceptance evidence
+
+- All dataset and experiment identities are content-hashed.
+- Future-known observations and revisions are not included in historical snapshots.
+- Research registration after sample start is rejected.
+- Feature/label temporal alignment is enforced before evaluation.
+- Execution costs include all supported cost categories, with venue calibration still required.
+- PostgreSQL migration applies in CI and tests forced RLS, tenant isolation, append-only behavior and independent-replication evidence constraints.
+- Unit, security, PostgreSQL and browser workflows must pass on the same PR head.
+
+## External / independent gates not represented as completed
+
+- Licensed point-in-time vendor datasets, complete historical security master, delisted constituents and corporate-action reference feeds.
+- Independent quantitative reviewer to reproduce a representative strategy and verify vendor adjustment-factor semantics.
+- Empirical calibration of spread, commissions, borrow, financing, FX and market impact by asset, venue, size and regime.
+- Crisis-period liquidity and correlation validation on representative institutional datasets.
+- Independent review of research methodology and acceptance criteria.
+
+These are not simulated by fixtures or CI. The implementation is a reproducible engineering foundation, not evidence of an investment edge or production readiness.
+
+## Phase 9 engineering status update
+
+Phase 9's software foundation is assessed at **98% engineering completion** after PR #40 was merged and its CI, security, PostgreSQL and browser checks passed. The remaining 2% engineering acceptance is reserved for staging verification of the actual PostgreSQL kill-switch interlock and non-owner runtime grants. Production KMS/HSM provisioning, encrypted immutable backup service, witnessed restore drills and independent operational sign-off remain separately tracked external deployment blockers and are not represented as completed.
