@@ -16,6 +16,11 @@ from nexora.data.entitlements import DataUsePurpose
 from nexora.data.postgres_store import MarketObservationCursor
 from nexora.portfolio.postgres_store import PortfolioCursor
 from nexora.security.identity import AuthenticationBoundary, AuthenticationError
+from nexora.api_security import (
+    InMemorySlidingWindowStore, RateLimitBackendUnavailable, RateLimitPolicy,
+    TenantRateLimiter, correlation_id, rate_limit_headers, validate_pagination,
+    validate_request_size,
+)
 
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -39,6 +44,63 @@ def _response(start_response: StartResponse, status: str, payload: dict[str, obj
     return [body]
 
 
+class RequestBodyTooLarge(ValueError):
+    """Raised when a WSGI consumer attempts to read beyond the configured body cap."""
+
+
+class _BoundedInput:
+    """Bounded WSGI input wrapper, including reads of unknown-length streams."""
+
+    def __init__(self, stream: object, maximum_bytes: int):
+        if not callable(getattr(stream, "read", None)) or not callable(getattr(stream, "readline", None)):
+            raise TypeError("wsgi.input must provide read() and readline()")
+        self._stream = stream
+        self._maximum = maximum_bytes
+        self._read = 0
+
+    def _bounded_read(self, method: str, size: int = -1):
+        remaining = self._maximum - self._read
+        requested = remaining + 1 if size is None or size < 0 else min(size, remaining + 1)
+        data = getattr(self._stream, method)(requested)
+        if data is None:
+            return data
+        if len(data) > remaining:
+            raise RequestBodyTooLarge("request body exceeds configured size limit")
+        self._read += len(data)
+        return data
+
+    def read(self, size: int = -1):
+        return self._bounded_read("read", size)
+
+    def readline(self, size: int = -1):
+        return self._bounded_read("readline", size)
+
+    def readlines(self, hint: int = -1):
+        lines = []
+        total = 0
+        while hint < 0 or total < hint:
+            line = self.readline()
+            if not line:
+                break
+            lines.append(line)
+            total += len(line)
+        return lines
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        if not data:
+            return 0
+        buffer[:len(data)] = data
+        return len(data)
+
+    def __iter__(self):
+        while True:
+            line = self.readline()
+            if not line:
+                return
+            yield line
+
+
 def _aware_datetime(value: str, name: str) -> datetime:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} is required")
@@ -58,6 +120,11 @@ class NexoraAPI:
         clock: Callable[[], int],
         market_observation_store: object | None = None,
         portfolio_store: object | None = None,
+        rate_limiter: TenantRateLimiter | None = None,
+        require_shared_rate_limit_store: bool = False,
+        rate_limit_requests: int = 120,
+        rate_limit_window_seconds: float = 60,
+        maximum_request_bytes: int = 1_048_576,
     ):
         if not isinstance(authentication, AuthenticationBoundary):
             raise TypeError("a configured AuthenticationBoundary is mandatory")
@@ -72,7 +139,24 @@ class NexoraAPI:
         self.authentication = authentication
         self.clock = clock
         self.market_observation_store = market_observation_store
+        if type(require_shared_rate_limit_store) is not bool:
+            raise TypeError("require_shared_rate_limit_store must be a strict boolean")
+        if isinstance(maximum_request_bytes, bool) or not isinstance(maximum_request_bytes, int) or maximum_request_bytes < 1:
+            raise ValueError("maximum_request_bytes must be a positive integer")
+        if rate_limiter is None:
+            if require_shared_rate_limit_store:
+                raise ValueError("a shared rate limiter must be injected for multi-worker deployments")
+            rate_limiter = TenantRateLimiter(
+                InMemorySlidingWindowStore(),
+                RateLimitPolicy(rate_limit_requests, rate_limit_window_seconds),
+            )
+        elif not isinstance(rate_limiter, TenantRateLimiter):
+            raise TypeError("rate_limiter must be a configured TenantRateLimiter")
+        if require_shared_rate_limit_store and not rate_limiter.is_shared:
+            raise ValueError("multi-worker API requires a shared atomic rate-limit store")
         self.portfolio_store = portfolio_store
+        self.rate_limiter = rate_limiter
+        self.maximum_request_bytes = maximum_request_bytes
 
     def _market_data(self, environ: dict[str, object], start_response: StartResponse):
         store = self.market_observation_store
@@ -111,12 +195,13 @@ class NexoraAPI:
             interval_code = query["interval_code"][0]
             start_at = _aware_datetime(query["start_at"][0], "start_at")
             end_at = _aware_datetime(query["end_at"][0], "end_at")
-            page_size = 500
+            page_size = 100
             if "page_size" in query:
                 raw_page_size = query["page_size"][0]
                 if not raw_page_size.isascii() or not raw_page_size.isdigit():
                     raise ValueError("page_size must be an integer")
                 page_size = int(raw_page_size)
+            _, page_size = validate_pagination(1, page_size, maximum_page_size=100)
             cursor_at = query.get("cursor_observed_at")
             cursor_id = query.get("cursor_observation_id")
             if (cursor_at is None) != (cursor_id is None):
@@ -208,6 +293,7 @@ class NexoraAPI:
                 if not raw_page_size.isascii() or not raw_page_size.isdigit():
                     raise ValueError("page_size must be an integer")
                 page_size = int(raw_page_size)
+            _, page_size = validate_pagination(1, page_size, maximum_page_size=50)
             cursor_at = query.get("cursor_updated_at")
             cursor_id = query.get("cursor_portfolio_id")
             if (cursor_at is None) != (cursor_id is None):
@@ -254,7 +340,7 @@ class NexoraAPI:
             "has_more": page.has_more,
         })
 
-    def __call__(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
+    def _dispatch(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
         if method == "GET" and path == "/health":
@@ -290,3 +376,128 @@ class NexoraAPI:
             "roles": sorted(principal.roles),
             "scopes": sorted(principal.scopes),
         })
+
+
+    def __call__(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
+        """Apply request-size, correlation and authenticated tenant quota controls."""
+        raw_correlation = environ.get("HTTP_X_CORRELATION_ID")
+        try:
+            request_correlation = correlation_id(
+                raw_correlation if isinstance(raw_correlation, str) else None
+            )
+        except ValueError:
+            request_correlation = correlation_id()
+        environ["nexora.correlation_id"] = request_correlation
+
+        extra_headers: dict[str, str] = {}
+
+        def secured_start_response(status: str, headers: list[tuple[str, str]]):
+            filtered = [
+                (key, value) for key, value in headers
+                if key.lower() not in {"x-correlation-id", "x-ratelimit-limit",
+                                       "x-ratelimit-remaining", "x-ratelimit-reset-after",
+                                       "retry-after"}
+            ]
+            filtered.append(("X-Correlation-ID", request_correlation))
+            filtered.extend(extra_headers.items())
+            return start_response(status, filtered)
+
+        raw_length = environ.get("CONTENT_LENGTH", "")
+        if raw_length in (None, ""):
+            content_length = None
+        elif (
+            not isinstance(raw_length, str) or not raw_length.isascii()
+            or not raw_length.isdigit()
+        ):
+            return _response(
+                secured_start_response, "400 Bad Request",
+                {"error": "invalid_content_length"},
+            )
+        elif len(raw_length) > 20:
+            return _response(
+                secured_start_response, "413 Payload Too Large",
+                {"error": "request_too_large"},
+            )
+        else:
+            content_length = int(raw_length)
+            try:
+                validate_request_size(
+                    content_length, maximum_bytes=self.maximum_request_bytes
+                )
+            except ValueError:
+                return _response(
+                    secured_start_response, "413 Payload Too Large",
+                    {"error": "request_too_large"},
+                )
+
+        if environ.get("HTTP_TRANSFER_ENCODING"):
+            return _response(
+                secured_start_response, "400 Bad Request",
+                {"error": "unsupported_transfer_encoding"},
+            )
+
+        if content_length is None and environ.get("wsgi.input_terminated"):
+            return _response(
+                secured_start_response, "411 Length Required",
+                {"error": "content_length_required"},
+            )
+        if content_length not in (None, 0):
+            return _response(
+                secured_start_response, "400 Bad Request",
+                {"error": "request_body_not_supported"},
+            )
+
+        input_stream = environ.get("wsgi.input")
+        if input_stream is not None:
+            try:
+                environ["wsgi.input"] = _BoundedInput(
+                    input_stream, self.maximum_request_bytes
+                )
+            except TypeError:
+                return _response(
+                    secured_start_response, "400 Bad Request",
+                    {"error": "invalid_request_stream"},
+                )
+
+        path = environ.get("PATH_INFO", "")
+        method = environ.get("REQUEST_METHOD", "")
+        if path.startswith("/v1/") and method == "GET":
+            authorization = environ.get("HTTP_AUTHORIZATION", "")
+            requested_tenant = environ.get("HTTP_X_TENANT_ID", "")
+            if (
+                isinstance(authorization, str)
+                and authorization.startswith("Bearer ")
+                and isinstance(requested_tenant, str)
+                and requested_tenant.strip()
+            ):
+                try:
+                    principal = self.authentication.authenticate(
+                        authorization[7:].strip(),
+                        requested_tenant_id=requested_tenant,
+                        now_ts=self.clock(),
+                    )
+                except (AuthenticationError, ValueError, TypeError):
+                    # The route returns the established non-disclosing 401 response.
+                    return self._dispatch(environ, secured_start_response)
+                try:
+                    decision = self.rate_limiter.check(
+                        principal.tenant_id, now=float(self.clock())
+                    )
+                except RateLimitBackendUnavailable:
+                    return _response(
+                        secured_start_response, "503 Service Unavailable",
+                        {"error": "rate_limit_unavailable"},
+                    )
+                except ValueError:
+                    return _response(
+                        secured_start_response, "401 Unauthorized",
+                        {"error": "authentication_failed"},
+                    )
+                extra_headers.update(rate_limit_headers(decision))
+                if not decision.allowed:
+                    return _response(
+                        secured_start_response, "429 Too Many Requests",
+                        {"error": "rate_limit_exceeded"},
+                    )
+
+        return self._dispatch(environ, secured_start_response)

@@ -35,7 +35,7 @@ class Memberships:
         )
 
 
-def api(market_store=None, portfolio_store=None):
+def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
@@ -44,10 +44,13 @@ def api(market_store=None, portfolio_store=None):
         boundary, clock=lambda: 1000,
         market_observation_store=market_store,
         portfolio_store=portfolio_store,
+        rate_limiter=rate_limiter,
+        maximum_request_bytes=maximum_request_bytes,
+        require_shared_rate_limit_store=require_shared_rate_limit_store,
     )
 
 
-def request(app, path, *, method="GET", token=None, tenant=None, query=None):
+def request(app, path, *, method="GET", token=None, tenant=None, query=None, headers=None, content_length=None):
     environ = {"REQUEST_METHOD": method, "PATH_INFO": path}
     if query is not None:
         environ["QUERY_STRING"] = query
@@ -55,6 +58,10 @@ def request(app, path, *, method="GET", token=None, tenant=None, query=None):
         environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
     if tenant is not None:
         environ["HTTP_X_TENANT_ID"] = tenant
+    if headers:
+        environ.update(headers)
+    if content_length is not None:
+        environ["CONTENT_LENGTH"] = content_length
     captured = {}
 
     def start_response(status, headers):
@@ -271,3 +278,111 @@ def test_portfolio_endpoint_is_absent_without_store_configuration():
         api(), "/v1/portfolios", token="valid-token", tenant="tenant-a",
     )
     assert result["status"] == "404 Not Found"
+
+
+
+def test_api_rate_limit_returns_429_and_safe_retry_headers():
+    from nexora.api_security import InMemorySlidingWindowStore, RateLimitPolicy, TenantRateLimiter
+
+    limiter = TenantRateLimiter(
+        InMemorySlidingWindowStore(), RateLimitPolicy(requests=1, window_seconds=60)
+    )
+    app = api(rate_limiter=limiter)
+    first = request(app, "/v1/session", token="valid-token", tenant="tenant-a")
+    second = request(app, "/v1/session", token="valid-token", tenant="tenant-a")
+    assert first["status"] == "200 OK"
+    assert first["headers"]["X-RateLimit-Limit"] == "1"
+    assert first["headers"]["X-RateLimit-Remaining"] == "0"
+    assert second["status"] == "429 Too Many Requests"
+    assert second["body"] == {"error": "rate_limit_exceeded"}
+    assert second["headers"]["Retry-After"] == "60"
+    assert second["headers"]["X-RateLimit-Remaining"] == "0"
+
+
+def test_api_fails_closed_when_shared_rate_limit_backend_is_unavailable():
+    from nexora.api_security import RateLimitPolicy, TenantRateLimiter
+
+    class BrokenSharedStore:
+        is_shared = True
+
+        def consume(self, tenant_id, now, policy):
+            raise OSError("database unavailable")
+
+    limiter = TenantRateLimiter(BrokenSharedStore(), RateLimitPolicy(10, 60))
+    result = request(
+        api(rate_limiter=limiter), "/v1/session",
+        token="valid-token", tenant="tenant-a",
+    )
+    assert result["status"] == "503 Service Unavailable"
+    assert result["body"] == {"error": "rate_limit_unavailable"}
+
+
+def test_api_requires_shared_store_when_multi_worker_mode_is_enabled():
+    with pytest.raises(ValueError, match="shared atomic"):
+        from nexora.api_security import InMemorySlidingWindowStore, RateLimitPolicy, TenantRateLimiter
+        api(rate_limiter=TenantRateLimiter(
+            InMemorySlidingWindowStore(), RateLimitPolicy(10, 60)
+        ), require_shared_rate_limit_store=True)
+
+
+def test_api_enforces_request_size_and_content_length_syntax():
+    app = api(maximum_request_bytes=64)
+    oversized = request(app, "/health", content_length="65")
+    malformed = request(app, "/health", content_length="1x")
+    excessive_digits = request(app, "/health", content_length="9" * 5000)
+    assert oversized["status"] == "413 Payload Too Large"
+    assert oversized["body"] == {"error": "request_too_large"}
+    assert malformed["status"] == "400 Bad Request"
+    assert malformed["body"] == {"error": "invalid_content_length"}
+    assert excessive_digits["status"] == "413 Payload Too Large"
+    assert excessive_digits["body"] == {"error": "request_too_large"}
+
+
+def test_api_propagates_valid_correlation_id_and_replaces_invalid_value():
+    valid = request(
+        api(), "/health", headers={"HTTP_X_CORRELATION_ID": "trace-2026-01"}
+    )
+    invalid = request(
+        api(), "/health", headers={"HTTP_X_CORRELATION_ID": "untrusted value"}
+    )
+    assert valid["headers"]["X-Correlation-ID"] == "trace-2026-01"
+    assert invalid["headers"]["X-Correlation-ID"] != "untrusted value"
+    assert len(invalid["headers"]["X-Correlation-ID"]) == 32
+
+
+def test_api_rejects_transfer_encoding_without_trusting_streamed_length():
+    result = request(
+        api(), "/health", headers={"HTTP_TRANSFER_ENCODING": "chunked"}
+    )
+    assert result["status"] == "400 Bad Request"
+    assert result["body"] == {"error": "unsupported_transfer_encoding"}
+
+
+def test_api_rejects_market_data_page_size_above_hard_limit():
+    result = request(
+        api(FakeMarketStore()), "/v1/market-data/observations",
+        token="valid-token", tenant="tenant-a",
+        query=market_query().replace("page_size=100", "page_size=101"),
+    )
+    assert result["status"] == "400 Bad Request"
+
+
+def test_wsgi_streaming_body_reader_enforces_byte_cap():
+    from io import BytesIO
+
+    from nexora.api.app import RequestBodyTooLarge, _BoundedInput
+
+    bounded = _BoundedInput(BytesIO(b"12345"), maximum_bytes=4)
+    with pytest.raises(RequestBodyTooLarge):
+        bounded.read()
+
+
+def test_api_rejects_all_unconsumed_request_bodies_and_unknown_length_streams():
+    body = request(api(), "/health", content_length="1")
+    unknown = request(
+        api(), "/health", headers={"wsgi.input_terminated": True}
+    )
+    assert body["status"] == "400 Bad Request"
+    assert body["body"] == {"error": "request_body_not_supported"}
+    assert unknown["status"] == "411 Length Required"
+    assert unknown["body"] == {"error": "content_length_required"}
