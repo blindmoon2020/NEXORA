@@ -44,6 +44,63 @@ def _response(start_response: StartResponse, status: str, payload: dict[str, obj
     return [body]
 
 
+class RequestBodyTooLarge(ValueError):
+    """Raised when a WSGI consumer attempts to read beyond the configured body cap."""
+
+
+class _BoundedInput:
+    """Bounded WSGI input wrapper, including reads of unknown-length streams."""
+
+    def __init__(self, stream: object, maximum_bytes: int):
+        if not callable(getattr(stream, "read", None)) or not callable(getattr(stream, "readline", None)):
+            raise TypeError("wsgi.input must provide read() and readline()")
+        self._stream = stream
+        self._maximum = maximum_bytes
+        self._read = 0
+
+    def _bounded_read(self, method: str, size: int = -1):
+        remaining = self._maximum - self._read
+        requested = remaining + 1 if size is None or size < 0 else min(size, remaining + 1)
+        data = getattr(self._stream, method)(requested)
+        if data is None:
+            return data
+        if len(data) > remaining:
+            raise RequestBodyTooLarge("request body exceeds configured size limit")
+        self._read += len(data)
+        return data
+
+    def read(self, size: int = -1):
+        return self._bounded_read("read", size)
+
+    def readline(self, size: int = -1):
+        return self._bounded_read("readline", size)
+
+    def readlines(self, hint: int = -1):
+        lines = []
+        total = 0
+        while hint < 0 or total < hint:
+            line = self.readline()
+            if not line:
+                break
+            lines.append(line)
+            total += len(line)
+        return lines
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        if not data:
+            return 0
+        buffer[:len(data)] = data
+        return len(data)
+
+    def __iter__(self):
+        while True:
+            line = self.readline()
+            if not line:
+                return
+            yield line
+
+
 def _aware_datetime(value: str, name: str) -> datetime:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} is required")
@@ -373,6 +430,18 @@ class NexoraAPI:
                 secured_start_response, "400 Bad Request",
                 {"error": "unsupported_transfer_encoding"},
             )
+
+        input_stream = environ.get("wsgi.input")
+        if input_stream is not None:
+            try:
+                environ["wsgi.input"] = _BoundedInput(
+                    input_stream, self.maximum_request_bytes
+                )
+            except TypeError:
+                return _response(
+                    secured_start_response, "400 Bad Request",
+                    {"error": "invalid_request_stream"},
+                )
 
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "")
