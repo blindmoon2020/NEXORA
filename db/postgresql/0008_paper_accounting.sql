@@ -22,6 +22,26 @@ CREATE TABLE IF NOT EXISTS nexora.paper_accounting_accounts (
     CHECK (base_currency = upper(trim(base_currency)))
 );
 
+CREATE OR REPLACE FUNCTION nexora.guard_paper_account_currency()
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+    v_currency char(3);
+BEGIN
+    SELECT base_currency INTO v_currency
+      FROM nexora.portfolios
+     WHERE tenant_id=NEW.tenant_id AND portfolio_id=NEW.portfolio_id;
+    IF NOT FOUND OR NEW.base_currency <> v_currency THEN
+        RAISE EXCEPTION 'paper accounting base currency must match portfolio base currency';
+    END IF;
+    RETURN NEW;
+END;
+$;
+DROP TRIGGER IF EXISTS paper_account_currency_guard ON nexora.paper_accounting_accounts;
+CREATE TRIGGER paper_account_currency_guard
+    BEFORE INSERT OR UPDATE OF tenant_id,portfolio_id,base_currency
+    ON nexora.paper_accounting_accounts
+    FOR EACH ROW EXECUTE FUNCTION nexora.guard_paper_account_currency();
+
 CREATE TABLE IF NOT EXISTS nexora.paper_accounting_positions (
     tenant_id uuid NOT NULL,
     portfolio_id uuid NOT NULL,
