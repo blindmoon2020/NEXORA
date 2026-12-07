@@ -1,0 +1,154 @@
+"""Tenant-scoped PostgreSQL market-observation reads with stable keyset pagination.
+
+Only quality-accepted observations are returned. Financial numeric values remain
+Decimal values; this adapter never converts database prices to binary floats.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+@dataclass(frozen=True, slots=True)
+class MarketObservationCursor:
+    observed_at: datetime
+    observation_id: UUID
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.observed_at, datetime) or self.observed_at.tzinfo is None:
+            raise ValueError("cursor observed_at must be timezone-aware")
+        if not isinstance(self.observation_id, UUID):
+            raise TypeError("cursor observation_id must be UUID")
+
+
+@dataclass(frozen=True, slots=True)
+class PostgresMarketObservation:
+    observed_at: datetime
+    observation_id: UUID
+    instrument_id: UUID
+    interval_code: str
+    source_id: str
+    fetched_at: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+    quality_status: str
+
+    def __post_init__(self) -> None:
+        for name in ("observed_at", "fetched_at"):
+            value = getattr(self, name)
+            if not isinstance(value, datetime) or value.tzinfo is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        for name in ("observation_id", "instrument_id"):
+            if not isinstance(getattr(self, name), UUID):
+                raise TypeError(f"{name} must be UUID")
+        for name in ("interval_code", "source_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ValueError(f"{name} must be a normalized non-empty string")
+        for name in ("open", "high", "low", "close", "volume"):
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise TypeError(f"{name} must be a finite Decimal")
+        if min(self.open, self.high, self.low, self.close) <= 0 or self.volume < 0:
+            raise ValueError("OHLC values must be positive and volume non-negative")
+        if self.high < max(self.open, self.close, self.low):
+            raise ValueError("high must be greater than or equal to all OHLC values")
+        if self.low > min(self.open, self.close, self.high):
+            raise ValueError("low must be less than or equal to all OHLC values")
+        if self.fetched_at < self.observed_at:
+            raise ValueError("fetched_at cannot precede observed_at")
+        if self.quality_status != "accepted":
+            raise ValueError("only accepted observations may leave this repository")
+
+
+@dataclass(frozen=True, slots=True)
+class MarketObservationPage:
+    observations: tuple[PostgresMarketObservation, ...]
+    next_cursor: MarketObservationCursor | None
+    has_more: bool
+
+
+class PostgresMarketObservationStore:
+    """Read accepted market observations using tenant RLS and bounded keyset pages."""
+
+    _SELECT = """SELECT observed_at, observation_id, instrument_id, interval_code,
+                        source_id, fetched_at, open, high, low, close, volume,
+                        quality_status
+                 FROM nexora.market_observations
+                 WHERE tenant_id=%s AND instrument_id=%s AND interval_code=%s
+                   AND quality_status='accepted'
+                   AND observed_at >= %s AND observed_at < %s"""
+
+    def __init__(self, database: PostgresTenantDatabase):
+        if not isinstance(database, PostgresTenantDatabase):
+            raise TypeError("PostgresTenantDatabase is required")
+        self._database = database
+
+    def list_page(
+        self,
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+        instrument_id: UUID,
+        interval_code: str,
+        start_at: datetime,
+        end_at: datetime,
+        page_size: int = 500,
+        cursor: MarketObservationCursor | None = None,
+    ) -> MarketObservationPage:
+        if not isinstance(instrument_id, UUID):
+            raise TypeError("instrument_id must be UUID")
+        if not isinstance(interval_code, str) or not interval_code.strip() or interval_code != interval_code.strip():
+            raise ValueError("interval_code must be a normalized non-empty string")
+        for name, value in (("start_at", start_at), ("end_at", end_at)):
+            if not isinstance(value, datetime) or value.tzinfo is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        if start_at >= end_at:
+            raise ValueError("start_at must be earlier than end_at")
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 1000:
+            raise ValueError("page_size must be an integer between 1 and 1000")
+        if cursor is not None:
+            if not isinstance(cursor, MarketObservationCursor):
+                raise TypeError("cursor must be MarketObservationCursor or None")
+            if not start_at <= cursor.observed_at < end_at:
+                raise ValueError("cursor must fall inside the requested time range")
+
+        query = self._SELECT
+        params: list[object] = [
+            None, instrument_id, interval_code, start_at, end_at,
+        ]
+        if cursor is not None:
+            query += " AND (observed_at, observation_id) < (%s, %s)"
+            params.extend((cursor.observed_at, cursor.observation_id))
+        query += " ORDER BY observed_at DESC, observation_id DESC LIMIT %s"
+        params[0] = tenant_id
+        params.append(page_size + 1)
+
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token,
+            requested_tenant_id=tenant_id,
+            now_ts=now_ts,
+        ) as (connection, principal):
+            params[0] = principal.tenant_id
+            rows = connection.execute(query, tuple(params)).fetchall()
+
+        has_more = len(rows) > page_size
+        visible_rows = rows[:page_size]
+        observations = tuple(PostgresMarketObservation(*row) for row in visible_rows)
+        next_cursor = None
+        if has_more and observations:
+            last = observations[-1]
+            next_cursor = MarketObservationCursor(last.observed_at, last.observation_id)
+        return MarketObservationPage(
+            observations=observations,
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )
