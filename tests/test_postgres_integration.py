@@ -62,7 +62,8 @@ def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
     connection.execute("ROLLBACK")
 
     _tenant_transaction(connection, tenant_a)
-    with pytest.raises(Exception):
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute(
             "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) VALUES (%s,%s,%s,%s)",
             (tenant_b, uuid4(), "cross-tenant write", "EUR"),
@@ -94,7 +95,8 @@ def test_audit_events_are_append_only(postgres):
            VALUES (%s,%s,%s,%s,%s,%s)""",
         (event_id, tenant_id, "subject-1", "corr-1", "test.event", "a" * 64),
     )
-    with pytest.raises(Exception):
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.errors.RaiseException):
         connection.execute(
             "UPDATE nexora.audit_events SET event_type='tampered' WHERE event_id=%s",
             (event_id,),
