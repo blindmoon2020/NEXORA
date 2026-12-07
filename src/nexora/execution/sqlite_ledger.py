@@ -28,10 +28,33 @@ class SQLitePaperLedger:
             db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_audit (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
                 event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(paper_accounting_audit)")}
+            if "previous_hash" not in columns:
+                db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN previous_hash TEXT")
+                previous_hash = ""
+                for sequence, fill_id, payload in db.execute(
+                    "SELECT sequence, fill_id, payload FROM paper_accounting_audit ORDER BY sequence"
+                ).fetchall():
+                    event_hash = self._audit_digest(previous_hash, fill_id, payload)
+                    db.execute(
+                        "UPDATE paper_accounting_audit SET previous_hash=?, event_hash=? WHERE sequence=?",
+                        (previous_hash, event_hash, sequence),
+                    )
+                    previous_hash = event_hash
             db.execute(
                 "INSERT OR IGNORE INTO paper_accounting_state(singleton,payload) VALUES(1,?)",
                 (self._encode_accounting_state(AccountingState(cash_base=self.initial_cash_base)),),
             )
+            for table, action in (
+                ("paper_accounting_audit", "UPDATE"), ("paper_accounting_audit", "DELETE"),
+                ("paper_accounting_fills", "UPDATE"), ("paper_accounting_fills", "DELETE"),
+                ("paper_fills", "UPDATE"), ("paper_fills", "DELETE"),
+            ):
+                trigger = f"nexora_{table}_{action.lower()}_guard"
+                db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {trigger} BEFORE {action} ON {table} "
+                    "BEGIN SELECT RAISE(ABORT, 'append-only ledger evidence'); END"
+                )
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
@@ -69,29 +92,11 @@ class SQLitePaperLedger:
         return Order(**data)
 
     def apply_fill(self, fill: Fill) -> Order:
-        with self._connect() as db:
-            row = db.execute("SELECT payload FROM paper_orders WHERE order_id=?", (fill.order_id,)).fetchone()
-            if row is None:
-                raise ValueError("unknown paper order")
-            data = json.loads(row[0])
-            data["status"] = OrderStatus(data["status"])
-            data["fill_ids"] = tuple(data["fill_ids"])
-            current = Order(**data)
-            payload = json.dumps({"order_id": fill.order_id, "symbol": fill.symbol,
-                "side": fill.side, "quantity": fill.quantity, "price": fill.price,
-                "timestamp": fill.timestamp}, allow_nan=False, sort_keys=True)
-            existing = db.execute("SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)).fetchone()
-            if existing is not None:
-                if existing[0] != payload:
-                    raise ValueError("conflicting duplicate fill identifier")
-                return current
-            updated = apply_fill(current, fill)
-            if updated != current:
-                db.execute("UPDATE paper_orders SET payload=? WHERE order_id=?",
-                           (self._encode_order(updated), fill.order_id))
-                db.execute("INSERT INTO paper_fills VALUES(?,?,?)", (fill.fill_id, fill.order_id, payload))
-            return updated
-
+        """Reject the legacy order-only write path to prevent accounting bypass."""
+        raise RuntimeError(
+            "order-only fills are disabled; use PaperExecutionWorkflow.record_fill "
+            "or apply_fill_and_accounting with matching accounting evidence"
+        )
 
     @staticmethod
     def _encode_accounting_state(state: AccountingState) -> str:
@@ -126,6 +131,136 @@ class SQLitePaperLedger:
         if row is None:
             raise RuntimeError("paper accounting state is missing")
         return self._decode_accounting_state(row[0])
+
+    @staticmethod
+    def _audit_digest(previous_hash: str, fill_id: str, payload: str) -> str:
+        import hashlib
+        material = f"{previous_hash}\\n{fill_id}\\n{payload}".encode("utf-8")
+        return hashlib.sha256(material).hexdigest()
+
+    def _append_audit(self, db, fill_id: str, payload: str) -> None:
+        row = db.execute(
+            "SELECT event_hash FROM paper_accounting_audit ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        previous_hash = row[0] if row else ""
+        event_hash = self._audit_digest(previous_hash, fill_id, payload)
+        db.execute(
+            "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload,previous_hash) "
+            "VALUES(?,?,?,?)",
+            (fill_id, event_hash, payload, previous_hash),
+        )
+
+    def legacy_unaccounted_fill_count(self) -> int:
+        with self._connect() as db:
+            return db.execute(
+                """SELECT COUNT(*) FROM paper_fills f
+                   LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
+                   WHERE a.fill_id IS NULL"""
+            ).fetchone()[0]
+
+    def record_legacy_fill_accounting(
+        self, fill: Fill, accounting_fill: AccountingFill, *,
+        reviewed_by: str, reason: str,
+    ) -> AccountingState:
+        """Explicitly reconcile one historical order fill after human review."""
+        if not isinstance(reviewed_by, str) or not reviewed_by.strip():
+            raise ValueError("reviewed_by is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("a reconciliation reason is required")
+        if (
+            fill.fill_id != accounting_fill.fill_id
+            or fill.symbol != accounting_fill.symbol
+            or fill.side != accounting_fill.side
+            or fill.quantity != accounting_fill.quantity
+            or fill.price != accounting_fill.price
+            or fill.timestamp != accounting_fill.timestamp
+        ):
+            raise ValueError("order fill and accounting fill do not describe the same event")
+        order_payload = json.dumps({
+            "order_id": fill.order_id, "symbol": fill.symbol, "side": fill.side,
+            "quantity": fill.quantity, "price": fill.price, "timestamp": fill.timestamp,
+        }, allow_nan=False, sort_keys=True)
+        accounting_payload = json.dumps({
+            "fill_id": accounting_fill.fill_id, "symbol": accounting_fill.symbol,
+            "side": accounting_fill.side, "quantity": accounting_fill.quantity,
+            "price": accounting_fill.price, "fee": accounting_fill.fee,
+            "currency": accounting_fill.currency,
+            "contract_multiplier": accounting_fill.contract_multiplier,
+            "fx_to_base": accounting_fill.fx_to_base, "timestamp": accounting_fill.timestamp,
+        }, allow_nan=False, sort_keys=True)
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            legacy = db.execute(
+                "SELECT order_id,payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
+            ).fetchone()
+            if legacy is None or legacy != (fill.order_id, order_payload):
+                raise ValueError("legacy order fill does not exactly match reviewed evidence")
+            if db.execute(
+                "SELECT 1 FROM paper_accounting_fills WHERE fill_id=?", (fill.fill_id,)
+            ).fetchone():
+                raise ValueError("legacy fill already has accounting evidence")
+            state_row = db.execute(
+                "SELECT payload FROM paper_accounting_state WHERE singleton=1"
+            ).fetchone()
+            if state_row is None:
+                raise RuntimeError("paper accounting state is missing")
+            updated = apply_accounting_fill(
+                self._decode_accounting_state(state_row[0]), accounting_fill
+            )
+            audit_payload = json.dumps({
+                "event_type": "legacy_fill_reconciliation",
+                "reviewed_by": reviewed_by.strip(),
+                "reason": reason.strip(),
+                "accounting_fill": json.loads(accounting_payload),
+            }, sort_keys=True, allow_nan=False)
+            db.execute(
+                "INSERT INTO paper_accounting_fills(fill_id,payload) VALUES(?,?)",
+                (fill.fill_id, accounting_payload),
+            )
+            db.execute(
+                "UPDATE paper_accounting_state SET payload=? WHERE singleton=1",
+                (self._encode_accounting_state(updated),),
+            )
+            self._append_audit(db, fill.fill_id, audit_payload)
+            db.execute("COMMIT")
+            return updated
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+
+    def verify_audit_chain(self) -> bool:
+        """Verify sequence linkage, event digests and accounting-fill coverage."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT fill_id,event_hash,payload,previous_hash "
+                "FROM paper_accounting_audit ORDER BY sequence"
+            ).fetchall()
+            accounting = {
+                row[0]: row[1] for row in db.execute(
+                    "SELECT fill_id,payload FROM paper_accounting_fills"
+                ).fetchall()
+            }
+        previous_hash = ""
+        seen = set()
+        for fill_id, event_hash, payload, stored_previous in rows:
+            if fill_id in seen or stored_previous != previous_hash:
+                return False
+            if self._audit_digest(previous_hash, fill_id, payload) != event_hash:
+                return False
+            try:
+                event = json.loads(payload)
+                fill_payload = event.get("accounting_fill") if event.get("event_type") == "legacy_fill_reconciliation" else event
+                if accounting.get(fill_id) != json.dumps(fill_payload, sort_keys=True, allow_nan=False):
+                    return False
+            except (TypeError, ValueError):
+                return False
+            seen.add(fill_id)
+            previous_hash = event_hash
+        return len(rows) == len(accounting) and seen == set(accounting)
 
     def apply_fill_and_accounting(
         self, fill: Fill, accounting_fill: AccountingFill
@@ -168,6 +303,16 @@ class SQLitePaperLedger:
             data["fill_ids"] = tuple(data["fill_ids"])
             current = Order(**data)
 
+            legacy_count = db.execute(
+                """SELECT COUNT(*) FROM paper_fills f
+                   LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
+                   WHERE a.fill_id IS NULL"""
+            ).fetchone()[0]
+            if legacy_count:
+                raise RuntimeError(
+                    f"{legacy_count} legacy paper fills lack accounting evidence; "
+                    "reconcile them explicitly before accepting new fills"
+                )
             existing_order_fill = db.execute(
                 "SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
             ).fetchone()
@@ -213,11 +358,7 @@ class SQLitePaperLedger:
                 "UPDATE paper_accounting_state SET payload=? WHERE singleton=1",
                 (state_encoded,),
             )
-            digest = hashlib.sha256(accounting_payload.encode("utf-8")).hexdigest()
-            db.execute(
-                "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload) VALUES(?,?,?)",
-                (fill.fill_id, digest, accounting_payload),
-            )
+            self._append_audit(db, fill.fill_id, accounting_payload)
             db.execute("COMMIT")
             return updated_order, updated_state
         except Exception:
