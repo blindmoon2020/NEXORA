@@ -176,6 +176,7 @@ def test_market_data_endpoint_requires_authentication_and_configured_store():
         market_query() + "&page_size=10",
         market_query() + "&unknown=value",
         market_query() + "&cursor_observed_at=2026-12-03T00:00:00Z",
+        market_query() + "&" + "&".join(f"extra{i}=1" for i in range(20)),
     ],
 )
 def test_market_data_endpoint_rejects_malformed_or_ambiguous_queries(query):
