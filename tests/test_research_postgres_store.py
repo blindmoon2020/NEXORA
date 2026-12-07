@@ -44,9 +44,9 @@ class FakeConnection:
 
 
 class FakeDatabase(PostgresTenantDatabase):
-    def __init__(self, connection, scopes):
+    def __init__(self, connection, scopes, subject="reviewer"):
         self.connection = connection
-        self.principal = SimpleNamespace(tenant_id="tenant-a", subject="reviewer",
+        self.principal = SimpleNamespace(tenant_id="tenant-a", subject=subject,
                                          scopes=frozenset(scopes))
 
     @contextmanager
@@ -88,13 +88,13 @@ def test_postgres_research_store_persists_snapshot_registration_and_oos_evaluati
         result_sha256="c" * 64, bearer_token="trusted-token",
         tenant_id="tenant-a", now_ts=200,
     ) == evaluation_id
-    assert len(connection.calls) == 4
+    assert len(connection.calls) == 5
 
 
 def test_postgres_research_store_rejects_non_author_independent_replication():
     snapshot = make_snapshot()
     connection = FakeConnection(uuid4(), uuid4(), uuid4(), snapshot.snapshot_sha256)
-    store = PostgresResearchStore(FakeDatabase(connection, {"research:replicate"}))
+    store = PostgresResearchStore(FakeDatabase(connection, {"research:replicate"}, subject="author"))
     with pytest.raises(PermissionError, match="cannot independently replicate"):
         store.record_evaluation(
             experiment_id=uuid4(), kind="replication",
