@@ -262,6 +262,11 @@ def test_legacy_audit_hashes_require_explicit_reviewed_migration(tmp_path):
         new_head,
     )
     assert SQLitePaperLedger(path, initial_cash_base=0).verify_audit_chain() is True
+    with ledger._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE paper_accounting_audit_migrations SET reason='tampered'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM paper_accounting_audit_migrations")
 
 
 def test_legacy_audit_migration_rejects_tampered_unverifiable_hash(tmp_path):
