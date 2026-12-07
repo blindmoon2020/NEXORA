@@ -41,7 +41,7 @@ def test_snapshot_rejects_duplicate_ids_and_duplicate_revision_identity():
 def test_snapshot_excludes_future_published_or_future_event_rows():
     rows = (observation("a", value=1),
             observation("b", value=2, available=30, revision=30, event=5),
-            observation("c", value=3, available=30, revision=30, event=40))
+            observation("c", value=3, available=30, revision=30, event=25))
     snap = build_dataset_snapshot("d", rows, as_of_ts=20)
     assert [item.observation_id for item in snap.observations] == ["a"]
 
