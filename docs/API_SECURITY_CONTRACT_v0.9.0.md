@@ -1,11 +1,12 @@
 # NEXORA API Security Contract — v0.9.0
 
 ## Implemented surface
-The current WSGI boundary intentionally exposes only:
+The current WSGI boundary exposes:
 - `GET /health`: liveness response; it does not imply database readiness or production availability.
 - `GET /v1/session`: bearer-token verification and server-side tenant membership resolution.
+- `GET /v1/market-data/observations`: available only when the PostgreSQL market-observation store is configured; returns accepted market observations only when tenant RLS, `market_data:read` scope and active provider/instrument/purpose/retention entitlements permit customer display.
 
-Portfolio, customer, order, execution and administrative routes are not exposed yet.
+Portfolio, customer administration, order, execution and trading routes are not exposed.
 
 ## Authentication and tenant boundary
 - Require a bearer token; verify issuer, audience, signature, time claims and token age in the configured authentication adapter.
@@ -28,3 +29,15 @@ The API emits no-store, MIME-sniffing, referrer, frame, CSP, permissions, cross-
 
 ## Current limitations
 This is a minimal security boundary, not a production API deployment. The app does not yet include business endpoints, distributed rate limiting, CORS, CSRF, a production reverse proxy, real IdP/JWKS or production observability. Live execution remains disabled.
+
+
+## Market-data display endpoint — Phase 5
+- Requires bearer token and tenant context; the underlying PostgreSQL repository independently verifies membership and the `market_data:read` scope.
+- The endpoint fixes the usage purpose to `display`; clients cannot override it to research, redistribution or external-AI purposes.
+- Provider/instrument licensing, `allow_storage`, `allow_display`, active validity window and retention expiry are enforced in the SQL query.
+- Uses timezone-aware start/end timestamps and stable keyset cursor fields; page size is bounded by the repository to 1–1,000.
+- Rejects unknown/repeated parameters, query strings over 4 KiB and more than 20 query fields.
+- Returns PostgreSQL numeric values as decimal strings to avoid binary floating-point conversion.
+- Responses remain `no-store`; authentication, authorization, malformed request and backend errors use generic response bodies.
+
+The endpoint is not exposed unless a configured `PostgresMarketObservationStore` is injected. It does not provide portfolio recommendations, customer writes or trading. Distributed rate limiting, per-tenant quotas, production deployment, TLS reverse proxy, browser E2E and load/abuse testing remain mandatory before external exposure.
