@@ -23,8 +23,8 @@ def _finite_real(name: str, value: object) -> bool:
 
 
 def _required_text(name: str, value: object) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{name} must be a non-empty string")
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{name} must be a non-empty normalized string")
 
 
 def _timestamp(name: str, value: object) -> None:
