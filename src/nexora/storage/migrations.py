@@ -87,6 +87,8 @@ def apply_migrations(
         getattr(connection, "transaction", None)
     ):
         raise TypeError("connection must support execute() and transaction()")
+    if getattr(connection, "autocommit", None) is not True:
+        raise ValueError("migration connection must use autocommit=True for isolated migration transactions")
     migrations = _load_migrations(directory)
     by_version = {item.version: item for item in migrations}
 
