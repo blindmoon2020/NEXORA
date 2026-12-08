@@ -129,6 +129,9 @@ def test_postgres_pool_close_is_forwarded():
         {"lock_timeout_ms": -1},
         {"idle_transaction_timeout_ms": True},
         {"statement_timeout_ms": 300001},
+        {"max_waiting": 0},
+        {"max_waiting": 1001},
+        {"max_waiting": True},
     ],
 )
 def test_postgres_tenant_database_rejects_unsafe_transaction_limits(kwargs):
