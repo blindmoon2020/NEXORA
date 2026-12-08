@@ -1,9 +1,11 @@
 # Phase 12 — Atomic Paper Execution and Accounting
 
-**Branch:** `phase12/close-engineering-gaps`  
+**Merged PR:** [#45](https://github.com/blindmoon2020/NEXORA/pull/45)  
+**Merge commit:** `b18d0731ed88f3a816151f39f559b90ece0953f7`  
+**Validated implementation head:** `db81a3955e56b3da58c4cf08d0f51ffff2d9e857`  
 **Scope:** Local SQLite paper ledger only  
 **Execution safety:** Paper-only; no broker connectivity or live trading  
-**Certification:** Open — not certified at 100%
+**Engineering status:** 99% — implementation and automated functional acceptance pass; independent review remains open
 
 ## Objective
 
@@ -22,7 +24,7 @@ Prevent a paper order fill from being persisted without its corresponding accoun
 - Existing chain metadata that is erased, inconsistent or only partially present causes initialization to fail closed; it is not silently regenerated.
 - `PaperExecutionWorkflow.record_fill` is the workflow-facing atomic entry point.
 
-## Automated acceptance coverage
+## Automated functional acceptance
 
 - Atomic success across order, accounting and audit tables.
 - Duplicate idempotency and conflicting duplicate rejection.
@@ -37,23 +39,38 @@ Prevent a paper order fill from being persisted without its corresponding accoun
 - Valid pre-chain schema migration.
 - Erased chain metadata and partial chain schema rejected.
 
-## Exact-head CI evidence
+## Exact-head validation evidence
 
-Latest code head at the time of this document: `e7923310e6aea1ae55ec193b79920c65c514ce55`.
+### Validated implementation head `db81a3955e56b3da58c4cf08d0f51ffff2d9e857`
 
-The exact-head results are authoritative only after all five push workflows and all five pull-request workflows complete successfully. The prior validated head `582d110c3ded7822391140efee788a6d76b4bad3` had 497 passing tests, 29 skipped tests, 6 optional optimizer tests passing, and successful PostgreSQL 16, Security, Browser E2E and OIDC/JWT workflows. Those results do not certify the newer audit-migration fix; it requires fresh exact-head runs.
+All five push workflows and all five pull-request workflows completed successfully:
+- NEXORA CI
+- Security Checks
+- PostgreSQL Integration
+- Browser E2E
+- OIDC/JWT Verification
 
-## Known scope limitations
+### Merged main commit `b18d0731ed88f3a816151f39f559b90ece0953f7`
 
-- This is not PostgreSQL accounting parity, multi-process deployment validation, tenant-scoped accounting in PostgreSQL, broker settlement, tax-lot accounting or production financial reconciliation.
-- SQLite triggers and a local hash chain are not tamper-proof against an actor with direct privileged access to the database file.
-- External immutable/WORM audit storage, encrypted backups and witnessed restore drills are separate operational controls.
-- Legacy order fills without matching accounting evidence require a separately approved reconciliation/backfill procedure.
-- A current-worktree secret scan is not a historical Git-object scan. Because this repository is public, a full history-wide secret scan and manual review remain required.
-- Independent code review and operational acceptance are not yet recorded.
+- NEXORA CI: success — **499 passed, 29 skipped**.
+- Optional portfolio optimizer job: success.
+- Security Checks: success, including SAST, dependency audit, secret scan, license inventory and CycloneDX SBOM verification.
+- OIDC/JWT Verification: success.
+
+PostgreSQL and Browser E2E were both successful on the exact validated PR implementation head; the merge commit itself reran CI, Security and OIDC on `main`.
+
+## Remaining gates — not represented as completed
+
+1. Independent reviewer must inspect transaction boundaries, schema migration and failure/recovery behavior and record findings.
+2. Legacy fills without matching accounting evidence require a separately approved reconciliation/backfill procedure before any operational migration.
+3. The public repository requires a history-wide Git-object secret review; the passing CI secret scan is not evidence that every historical object was independently reviewed.
+4. SQLite triggers and a local hash chain are not tamper-proof against an actor with direct privileged access to the database file.
+5. External immutable/WORM audit storage, encrypted backups and witnessed restore drills are separate operational controls.
 
 ## Certification decision
 
-**Phase 12 is not yet certified at 100%.** Passing automated tests is necessary but insufficient. Certification requires exact-head CI, independent review of transaction and migration behavior, approved legacy-fill reconciliation, review of public-repository secret exposure, and documented acceptance of the local SQLite audit limitations.
+**Phase 12 engineering implementation and automated functional test scope: 99%.** The exact-head functional, PostgreSQL, browser, security and OIDC checks passed. The final 1% is reserved for an independent code review and recorded closure of its findings; this review must not be self-certified.
+
+This is not PostgreSQL accounting parity, multi-process deployment validation, broker settlement, tax-lot accounting, production financial reconciliation or production readiness.
 
 Live execution remains disabled.
