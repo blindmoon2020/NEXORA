@@ -33,10 +33,12 @@ def entitlement(**overrides):
     values = dict(
         tenant_id="tenant-1",
         provider_id="licensed-provider",
+        territory_code="DE",
         instrument_scope=frozenset({"EURUSD"}),
         purpose_scope=frozenset({DataUsePurpose.RESEARCH, DataUsePurpose.PORTFOLIO_ANALYSIS}),
         valid_from_ts=0,
         valid_until_ts=1000,
+        retention_until_ts=900,
         agreement_hash="a" * 64,
         allow_storage=True,
     )
@@ -145,9 +147,9 @@ class EntitlementConnection:
     def __init__(self):
         self.in_transaction = False
         self.row = (
-            "licensed-provider", ["EURUSD"],
+            "licensed-provider", "DE", ["EURUSD"],
             ["research", "portfolio_analysis"], True, False, False, False,
-            0, 1000, None, "a" * 64, "active",
+            0, 1000, 900, "a" * 64, "active",
         )
 
     @contextmanager
