@@ -1037,3 +1037,129 @@ def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres
         (tenant_id,),
     ).fetchone()
     assert stale_resume is None
+
+
+
+def _make_real_postgres_operations_store(connection, tenant_id, scopes):
+    from contextlib import contextmanager
+
+    from nexora.operations.postgres import PostgresOperationsStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "phase9-operations-token"
+            return VerifiedTokenClaims(
+                subject="risk-operator", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="phase9-operations-token-id",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "risk-operator" or tenant_id != str(expected_tenant):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"risk_officer"}),
+                frozenset(scopes), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    expected_tenant = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    return PostgresOperationsStore(database)
+
+
+def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(postgres):
+    from nexora.operations.resilience import HaltReason, KillSwitch
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"phase9-ops-{tenant_id}", "Phase 9 Operations Tenant"),
+    )
+    store = _make_real_postgres_operations_store(
+        connection, tenant_id, {"risk:control:read", "risk:control:write"}
+    )
+    switch = KillSwitch(store)
+    token = "phase9-operations-token"
+
+    initial = switch.is_halted(
+        tenant_id=str(tenant_id), bearer_token=token, now_ts=1000
+    )
+    assert initial is False
+
+    halted = switch.halt(
+        tenant_id=str(tenant_id), reason=HaltReason.RISK_BREACH,
+        actor="risk-operator", bearer_token=token, now_ts=1001,
+    )
+    assert (halted.halted, halted.reason, halted.generation) == (
+        True, "risk_breach", 1
+    )
+    assert switch.is_halted(
+        tenant_id=str(tenant_id), bearer_token=token, now_ts=1002
+    ) is True
+
+    # Repeated halt is idempotent and does not advance the generation.
+    repeated = switch.halt(
+        tenant_id=str(tenant_id), reason=HaltReason.OPERATOR_REQUEST,
+        actor="risk-operator", bearer_token=token, now_ts=1003,
+    )
+    assert repeated == halted
+
+    # Resume is accepted only with independent clearance evidence.
+    resumed = switch.resume(
+        tenant_id=str(tenant_id), actor="risk-operator",
+        independent_clearance="e" * 64, bearer_token=token, now_ts=1004,
+    )
+    assert (resumed.halted, resumed.reason, resumed.generation) == (
+        False, None, 2
+    )
+
+    # A caller with read-only scope cannot change the persisted control.
+    read_only = _make_real_postgres_operations_store(
+        connection, tenant_id, {"risk:control:read"}
+    )
+    with pytest.raises(PermissionError):
+        read_only.compare_and_set(
+            tenant_id=str(tenant_id), bearer_token=token, now_ts=1005,
+            expected_generation=2, halted=True, reason="risk_breach",
+            actor="risk-operator",
+        )
+
+    persisted = store.read(
+        tenant_id=str(tenant_id), bearer_token=token, now_ts=1006
+    )
+    assert persisted == resumed
