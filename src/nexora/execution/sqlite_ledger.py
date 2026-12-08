@@ -394,19 +394,8 @@ class SQLitePaperLedger:
             data["fill_ids"] = tuple(data["fill_ids"])
             current = Order(**data)
 
-            if not self._audit_chain_valid(db):
+            if not self._audit_chain_valid(db, allow_unaccounted=True):
                 raise RuntimeError("paper accounting audit chain is invalid; execution halted")
-            legacy_count = db.execute(
-                """SELECT COUNT(*) FROM paper_fills f
-                   LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
-                   WHERE a.fill_id IS NULL"""
-            ).fetchone()[0]
-            if legacy_count:
-                raise RuntimeError(
-                    f"{legacy_count} legacy paper fills lack accounting evidence; "
-                    "reconcile them explicitly before accepting new fills"
-                )
-
             existing_order_fill = db.execute(
                 "SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
             ).fetchone()
@@ -427,6 +416,17 @@ class SQLitePaperLedger:
                     raise RuntimeError("paper accounting state is missing")
                 db.execute("COMMIT")
                 return current, self._decode_accounting_state(state_row[0])
+
+            legacy_count = db.execute(
+                """SELECT COUNT(*) FROM paper_fills f
+                   LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
+                   WHERE a.fill_id IS NULL"""
+            ).fetchone()[0]
+            if legacy_count:
+                raise RuntimeError(
+                    f"{legacy_count} legacy paper fills lack accounting evidence; "
+                    "reconcile them explicitly before accepting new fills"
+                )
 
             updated_order = apply_order_fill(current, fill)
             state_row = db.execute(
