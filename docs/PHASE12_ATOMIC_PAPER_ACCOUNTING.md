@@ -2,7 +2,7 @@
 
 **Branch:** `phase12/atomic-paper-accounting`  
 **Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** exact-head automated validation passed; independent review and external operational acceptance remain pending  
+**Status:** exact-head automated validation passed on `2b4705fa5080060095d62214a9557ed41e41b517`; independent review and operational acceptance remain pending  
 **Execution safety:** paper-only; no broker connectivity or live trading.
 
 ## Objective
@@ -77,11 +77,11 @@ No percentage is promoted until the branch's exact-head CI and independent revie
 
 ## Exact-head validation — 2026-12-08
 
-Commit: `72761c100d331174a3003cc309736dc2abeb0dc7`
+Commit: `2b4705fa5080060095d62214a9557ed41e41b517`
 
-All five push workflows and all five pull-request workflows completed successfully on this exact commit:
+All five push workflows and all five pull-request workflows completed successfully on this exact commit (both push and pull-request events):
 
-- NEXORA CI: 492 passed, 29 skipped; optional portfolio optimizer: 6 passed.
+- NEXORA CI: 497 passed, 29 skipped; optional portfolio optimizer: 6 passed.
 - PostgreSQL 16 integration: passed.
 - Security: unit suite, Bandit SAST, pip-audit, detect-secrets scan, license inventory and CycloneDX SBOM generation all completed successfully.
 - Browser E2E: passed.
@@ -90,11 +90,21 @@ All five push workflows and all five pull-request workflows completed successful
 Security scan review note: detect-secrets emitted heuristic findings for GitHub checkout metadata, pytest cache metadata and hard-coded local-only PostgreSQL test credentials in the workflow. These are not verified production credentials; however, the scan is not a historical Git-object scan and must not be interpreted as proof that no secret was ever committed. A separate history-wide scan and manual review are required because the repository is public.
 
 CI evidence:
-- [Push CI #48007525519](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525519)
-- [Push Security #48007525528](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525528)
-- [Push PostgreSQL #48007525429](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525429)
-- [Push Browser E2E #48007525472](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525472)
-- [Push OIDC #48007525458](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525458)
+- [Push CI #48007957312](https://github.com/blindmoon2020/NEXORA/actions/runs/48007957312)
+- [Push Security #48007957408](https://github.com/blindmoon2020/NEXORA/actions/runs/48007957408)
+- [Push PostgreSQL #48007957509](https://github.com/blindmoon2020/NEXORA/actions/runs/48007957509)
+- [Push Browser E2E #48007957384](https://github.com/blindmoon2020/NEXORA/actions/runs/48007957384)
+- [Push OIDC #48007957377](https://github.com/blindmoon2020/NEXORA/actions/runs/48007957377)
 - [PR checks on same head](https://github.com/blindmoon2020/NEXORA/pull/45)
 
 Automated validation is not a substitute for independent review. Phase 12 is not yet certified at 100%.
+
+
+Pull-request event validation for the same head:
+- [PR CI #48007962920](https://github.com/blindmoon2020/NEXORA/actions/runs/48007962920)
+- [PR Security #48007962851](https://github.com/blindmoon2020/NEXORA/actions/runs/48007962851)
+- [PR PostgreSQL #48007962873](https://github.com/blindmoon2020/NEXORA/actions/runs/48007962873)
+- [PR Browser E2E #48007962982](https://github.com/blindmoon2020/NEXORA/actions/runs/48007962982)
+- [PR OIDC #48007962904](https://github.com/blindmoon2020/NEXORA/actions/runs/48007962904)
+
+Latest test summary on this head: 497 passed, 29 skipped, plus 6 optional optimizer tests passed. All five push workflows and all five PR workflows passed.
