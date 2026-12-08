@@ -1,7 +1,8 @@
 """Phase 11 PostgreSQL runtime-role acceptance tests.
 
-These tests use an isolated non-login role. They do not provision production
-credentials or claim that a deployed runtime role has been reviewed.
+The role created here is a disposable test identity, never a production grant.
+Tests deliberately verify effective privileges, inherited memberships and
+negative SQL paths rather than only inspecting migration text.
 """
 from __future__ import annotations
 
@@ -10,6 +11,19 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+
+
+RUNTIME_ROLE = "nexora_phase11_runtime_test"
+APPEND_ONLY_TABLES = (
+    "audit_events",
+    "model_decisions",
+    "paper_fills",
+    "dataset_snapshots",
+    "point_in_time_universe",
+    "corporate_action_revisions",
+    "research_experiment_registrations",
+    "research_experiment_evaluations",
+)
 
 
 @pytest.fixture(scope="module")
@@ -22,49 +36,64 @@ def runtime_db():
     for migration in sorted(Path("db/postgresql").glob("*.sql")):
         connection.execute(migration.read_text(encoding="utf-8"))
 
-    connection.execute("""
+    connection.execute(f"""
         DO $$
         BEGIN
-          IF NOT EXISTS (
-            SELECT 1 FROM pg_roles WHERE rolname = 'nexora_phase11_runtime_test'
-          ) THEN
-            CREATE ROLE nexora_phase11_runtime_test
-              NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{RUNTIME_ROLE}') THEN
+            CREATE ROLE {RUNTIME_ROLE}
+              NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+          ELSE
+            ALTER ROLE {RUNTIME_ROLE}
+              NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
           END IF;
         END $$;
     """)
     connection.execute(
-        "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA nexora "
-        "FROM nexora_phase11_runtime_test"
+        f"REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
     )
     connection.execute(
-        "GRANT USAGE ON SCHEMA nexora TO nexora_phase11_runtime_test"
+        f"REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
     )
-    # Deliberately omit DELETE, TRUNCATE, REFERENCES and TRIGGER privileges.
+    connection.execute(f"GRANT USAGE ON SCHEMA nexora TO {RUNTIME_ROLE}")
+    # The only table grant needed by the RLS behavior test is SELECT on portfolios.
     connection.execute(
-        "GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA nexora "
-        "TO nexora_phase11_runtime_test"
+        f"GRANT SELECT ON TABLE nexora.portfolios TO {RUNTIME_ROLE}"
     )
     yield connection
     connection.close()
 
 
-def test_runtime_role_is_not_privileged_or_table_owner(runtime_db):
+def test_runtime_role_is_non_login_non_privileged_non_owner_and_non_member(runtime_db):
     role = runtime_db.execute(
-        "SELECT rolsuper, rolbypassrls FROM pg_roles "
-        "WHERE rolname='nexora_phase11_runtime_test'"
+        """
+        SELECT rolcanlogin, rolsuper, rolbypassrls, rolinherit
+        FROM pg_roles WHERE rolname=%s
+        """,
+        (RUNTIME_ROLE,),
     ).fetchone()
-    assert role == (False, False)
+    assert role == (False, False, False, False)
 
     owned = runtime_db.execute(
         """
         SELECT count(*)
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='nexora'
-          AND pg_get_userbyid(c.relowner)='nexora_phase11_runtime_test'
-        """
+          AND pg_get_userbyid(c.relowner)=%s
+        """,
+        (RUNTIME_ROLE,),
     ).fetchone()[0]
     assert owned == 0
+
+    memberships = runtime_db.execute(
+        """
+        SELECT count(*)
+        FROM pg_auth_members m
+        JOIN pg_roles r ON r.oid=m.member
+        WHERE r.rolname=%s
+        """,
+        (RUNTIME_ROLE,),
+    ).fetchone()[0]
+    assert memberships == 0, "runtime role must not inherit privileges through role membership"
 
 
 def test_all_tenant_owned_tables_force_row_level_security(runtime_db):
@@ -88,17 +117,28 @@ def test_all_tenant_owned_tables_force_row_level_security(runtime_db):
     assert not missing, f"tenant-owned tables without forced RLS: {missing}"
 
 
-@pytest.mark.parametrize("table", [
-    "audit_events", "model_decisions", "paper_fills",
-    "dataset_snapshots", "research_experiment_registrations",
-    "research_experiment_evaluations",
-])
+@pytest.mark.parametrize("table", APPEND_ONLY_TABLES)
 def test_runtime_role_cannot_delete_append_only_evidence(runtime_db, table):
+    exists = runtime_db.execute(
+        "SELECT to_regclass(%s)", (f"nexora.{table}",)
+    ).fetchone()[0]
+    assert exists is not None, f"append-only evidence table missing: {table}"
+
     allowed = runtime_db.execute(
         "SELECT has_table_privilege(%s, %s, 'DELETE')",
-        ("nexora_phase11_runtime_test", f"nexora.{table}"),
+        (RUNTIME_ROLE, f"nexora.{table}"),
     ).fetchone()[0]
     assert allowed is False, f"DELETE must not be granted on {table}"
+
+    # Exercise PostgreSQL's actual privilege enforcement, not only ACL metadata.
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute(f"DELETE FROM nexora.{table} WHERE false")
+        assert exc.type.__name__ == "InsufficientPrivilege"
+    finally:
+        runtime_db.execute("ROLLBACK")
 
 
 def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
@@ -118,15 +158,17 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         (tenant_a, uuid4(), tenant_b, uuid4()),
     )
     runtime_db.execute("BEGIN")
-    runtime_db.execute("SET LOCAL ROLE nexora_phase11_runtime_test")
-    assert runtime_db.execute(
-        "SELECT tenant_id FROM nexora.portfolios"
-    ).fetchall() == []
-    runtime_db.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_a),)
-    )
-    visible = runtime_db.execute(
-        "SELECT tenant_id FROM nexora.portfolios"
-    ).fetchall()
-    assert visible == [(tenant_a,)]
-    runtime_db.execute("ROLLBACK")
+    try:
+        runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.portfolios"
+        ).fetchall() == []
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_a),)
+        )
+        visible = runtime_db.execute(
+            "SELECT tenant_id FROM nexora.portfolios"
+        ).fetchall()
+        assert visible == [(tenant_a,)]
+    finally:
+        runtime_db.execute("ROLLBACK")
