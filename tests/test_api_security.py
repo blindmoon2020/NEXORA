@@ -60,10 +60,11 @@ def test_store_capacity_fails_closed():
         limiter.check("tenant-b", now=1)
 
 
-def test_invalid_clock_is_rejected():
+@pytest.mark.parametrize("invalid_now", [float("nan"), float("inf"), True, "1", None])
+def test_invalid_clock_is_rejected(invalid_now):
     limiter = TenantRateLimiter(InMemorySlidingWindowStore(), RateLimitPolicy(1, 1))
-    with pytest.raises(ValueError):
-        limiter.check("tenant-a", now=float("nan"))
+    with pytest.raises(ValueError, match="finite number"):
+        limiter.check("tenant-a", now=invalid_now)
 
 
 @pytest.mark.parametrize("kwargs", [
