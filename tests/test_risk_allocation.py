@@ -32,3 +32,30 @@ def test_equal_risk_weights_rejects_bad_covariance_and_bad_controls():
     valid = {"a": {"a": 1.0, "b": 0.0}, "b": {"a": 0.0, "b": 2.0}}
     with pytest.raises(ValueError):
         equal_risk_weights(valid, max_iterations=0)
+
+
+@pytest.mark.parametrize("covariance", [
+    {"a": {"a": True}},
+    {"a": {"a": "1.0"}},
+])
+def test_equal_risk_weights_rejects_boolean_and_string_covariance_values(covariance):
+    with pytest.raises(ValueError):
+        equal_risk_weights(covariance)
+
+
+def test_equal_risk_weights_rejects_boolean_weights_and_returns():
+    from nexora.portfolio.risk_budget import assess_portfolio_risk
+
+    with pytest.raises(ValueError):
+        assess_portfolio_risk({"a": [0.01, -0.01, 0.02]}, {"a": True})
+    with pytest.raises(ValueError):
+        assess_portfolio_risk({"a": [0.01, True, 0.02]}, {"a": 1.0})
+
+
+def test_covariance_validator_rejects_non_mapping_rows_and_boolean_crisis_input():
+    from nexora.portfolio.risk_budget import stress_correlations, validate_covariance_matrix
+
+    with pytest.raises(ValueError):
+        validate_covariance_matrix({"a": [1.0]})
+    with pytest.raises(ValueError):
+        stress_correlations({"a": {"a": 1.0}}, crisis_correlation=True)
