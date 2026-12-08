@@ -108,7 +108,7 @@ def test_entitled_gateway_rejects_external_ai_and_storage_without_rights():
 
 
 def test_entitlement_validity_window_is_enforced():
-    gateway, provider = make_gateway(entitlement(valid_until_ts=100))
+    gateway, provider = make_gateway(entitlement(valid_until_ts=100, retention_until_ts=100))
     with pytest.raises(DataEntitlementError):
         fetch(gateway, now_ts=100)
     assert provider.calls == 0
