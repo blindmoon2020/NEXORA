@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Phase 1 risk-state freshness and audit integrity
+
+- Added a timestamp to RiskState snapshots and made PaperExecutionWorkflow reject missing, stale (>30 seconds) and future-dated risk state before approval or order creation.
+- Bound the risk-state timestamp into the approval decision digest and persisted it in the SQLite risk-state store.
+- Added append-only SQLite risk audit triggers and strict state/account/event/version validation.
+- Added regression coverage for fresh/stale/future state, workflow rejection, version conflicts and audit UPDATE/DELETE attempts.
+- This closes specific software-control gaps only; independent risk-state sourcing, multi-asset sizing and external validation remain open.
+
 ## Unreleased — Phase 11 runtime database security
 
 - Added a PostgreSQL runtime-role acceptance suite for forced RLS, non-owner/NOBYPASSRLS identity, append-only DELETE restrictions and tenant-context isolation.
