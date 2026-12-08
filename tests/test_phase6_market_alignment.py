@@ -146,7 +146,7 @@ def test_fx_conversion_handles_both_quote_conventions():
     "asset_return,fx_return,convention",
     [(True, 0.1, "base_per_local"), (0.1, float("nan"), "base_per_local"),
      (0.1, -1.0, "base_per_local"), (0.1, 0.1, "unknown"),
-     (10**4000, 0.1, "base_per_local")],
+     pytest.param(10**4000, 0.1, "base_per_local", id="unrepresentable-int")],
 )
 def test_fx_conversion_rejects_invalid_or_unrepresentable_inputs(asset_return, fx_return, convention):
     with pytest.raises(ValueError):
