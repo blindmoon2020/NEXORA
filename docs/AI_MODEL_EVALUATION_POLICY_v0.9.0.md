@@ -33,3 +33,17 @@ A model/provider remains advisory and cannot be promoted if any required gate fa
 - Real provider-specific telemetry and cost/latency measurement.
 - Scheduled drift evaluation, release gates, rollback and audit integration.
 - Customer-specific data processing and DPA/retention validation.
+
+
+## Phase 7 hardening — versioned, case-complete evaluation gates
+
+The evaluator now requires each report to represent exactly one provider, model, model version and evaluation-set version. Missing model/evaluation-set version metadata prevents promotion. The report carries the policy version and reports per-category pass rates and evidence coverage, without storing prompts or generated text.
+
+Additional promotion checks:
+- Every evaluation case must have its own evidence lineage when `require_evidence=True`; evidence on unrelated cases cannot compensate for a missing case source.
+- Each represented category must meet `minimum_category_pass_rate` and `minimum_cases_per_category`, so a weak security/risk category cannot be hidden by a strong aggregate pass rate.
+- Evidence reuse is capped by a stricter development default (0.50); thresholds remain configurable and must be approved/calibrated by model-risk owners.
+- Average cost is aggregated with overflow-resistant finite arithmetic.
+- Required category identifiers and policy/model/dataset version identifiers are normalized.
+
+The current default thresholds remain development controls, not production-approved thresholds. A passing deterministic gate verifies the evaluation metadata and measured labels supplied to it; it does not prove that labels are correct or that an LLM is factually accurate.
