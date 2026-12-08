@@ -160,7 +160,7 @@ class SQLitePaperLedger:
             previous = expected_chain
 
     @staticmethod
-    def _audit_chain_valid(db: sqlite3.Connection) -> bool:
+    def _audit_chain_valid(db: sqlite3.Connection, *, allow_unaccounted: bool = False) -> bool:
         rows = db.execute(
             "SELECT sequence,fill_id,event_hash,payload,previous_hash,chain_hash "
             "FROM paper_accounting_audit ORDER BY sequence"
@@ -198,7 +198,7 @@ class SQLitePaperLedger:
                LEFT JOIN paper_accounting_fills a ON a.fill_id=f.fill_id
                WHERE a.fill_id IS NULL"""
         ).fetchone()[0]
-        return not unaccounted and len(rows) == len(accounting) and seen == set(accounting)
+        return (allow_unaccounted or not unaccounted) and len(rows) == len(accounting) and seen == set(accounting)
 
     def legacy_unaccounted_fill_count(self) -> int:
         with self._connect() as db:
@@ -242,7 +242,7 @@ class SQLitePaperLedger:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            if not self._audit_chain_valid(db):
+            if not self._audit_chain_valid(db, allow_unaccounted=True):
                 raise RuntimeError("paper accounting audit chain is invalid; reconciliation halted")
             legacy = db.execute(
                 "SELECT order_id,payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)
