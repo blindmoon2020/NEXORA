@@ -1,6 +1,6 @@
 # NEXORA — Phase 1–11 Engineering Status and 100% Blockers
 
-**Baseline:** main after PRs #45, #46 and #47 merges; Phase 10 remediation PR #48 is under validation  
+**Baseline:** main after PRs #45, #46, #47 and #48 merges; Phase 10 final evidence record is in progress  
 **Date:** 2026-12-08  
 **Purpose:** transparent phase-by-phase status. A phase score measures only its defined software-engineering scope; it is not production readiness, legal compliance or evidence of investment performance.
 
@@ -24,7 +24,7 @@
 | 7 | AI evaluation regression | Specialist evaluation policies and regression suite exist | Not certified | Independent labeled benchmark; prompt-injection red-team; hallucination/factuality/calibration metrics; drift/fallback; provider retention/DPA/egress review |
 | 8 | API security and reliability | PR #39 merged; read-only WSGI boundary, shared quota backend, request bounds and browser tests exist | Not certified | Penetration testing; production reverse-proxy/TLS/header configuration; authorization matrix; abuse/load; accessibility and deployed observability |
 | 9 | Operational resilience | PR #40 merged; KMS/HSM contracts, atomic approval-to-paper-order transaction, kill switch and recovery interfaces exist | 98% engineering-foundation estimate (previously documented) | Staging kill-switch interlock; non-owner deployment grants; provisioned KMS/HSM; encrypted immutable backup; witnessed restore and measured RPO/RTO; independent review |
-| 10 | Point-in-time quantitative data validation | PR #41 merged; PR #48 corrects multi-revision corporate-action adjustment by selecting only the latest knowable revision; new regression tests cover corrected split/dividend, future revision and duplicate revision identity | 99% engineering implementation candidate; exact-head CI pending | Independent review; licensed PIT datasets; vendor factor verification; venue-calibrated costs; crisis liquidity/correlation validation |
+| 10 | Point-in-time quantitative data validation | PR #41 and audit remediation PR #48 merged; latest knowable corporate-action revision is applied once; regression tests cover corrected split/dividend, future revision and duplicate revision identity; exact remediation-head push CI, Security, PostgreSQL 16, Browser E2E and OIDC all passed (502 passed, 31 skipped) | 99% engineering implementation | Independent code/quant review; licensed PIT datasets; vendor factor verification; venue-calibrated costs; crisis liquidity/correlation validation |
 | 11 | Runtime database security acceptance | PR #42 and hardening PR #46 merged; NOINHERIT, least-privilege grants, membership/ownership assertions, effective DELETE denial and tenant-context checks; all five push and five PR workflows passed on exact head `76f63f49c4184607589988e16b4f8096932fd0a2` | 99% engineering implementation and automated PostgreSQL acceptance | Independent security review; actual staging runtime identity/grants and inherited privilege review |
 | 12 | Atomic paper execution and accounting | PR #45 merged; exact implementation head passed five push and five PR workflows; main CI 499 passed / 29 skipped; main Security and OIDC passed | 99% scoped engineering implementation | Independent code review and recorded closure of findings; separately approved legacy-fill reconciliation; history-wide secret review |
 
