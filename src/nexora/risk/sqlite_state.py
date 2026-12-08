@@ -41,16 +41,24 @@ class SQLiteRiskStateStore:
     def save(self, account_id: str, state: RiskState, *, expected_version: int, event: str) -> int:
         if not isinstance(account_id, str) or not account_id.strip():
             raise ValueError("account_id is required")
-        if not isinstance(event, str) or not event.strip():
-            raise ValueError("event is required")
+        if not isinstance(event, str) or not event.strip() or event != event.strip():
+            raise ValueError("event must be a non-empty normalized string")
+        if account_id != account_id.strip():
+            raise ValueError("account_id must be normalized")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer")
         if not isinstance(state, RiskState):
             raise TypeError("state must be a validated RiskState")
+        if state.as_of_ts is None:
+            raise ValueError("persisted risk state must include as_of_ts")
         payload = self._payload(state)
         with self._connect() as db:
-            row = db.execute("SELECT version FROM risk_state WHERE account_id=?", (account_id,)).fetchone()
-            current = row[0] if row else 0
+            row = db.execute("SELECT payload,version FROM risk_state WHERE account_id=?", (account_id,)).fetchone()
+            current = row[1] if row else 0
+            if row is not None:
+                previous = RiskState(**json.loads(row[0]))
+                if previous.as_of_ts is not None and state.as_of_ts < previous.as_of_ts:
+                    raise ValueError("risk-state timestamp must be monotonic")
             if current != expected_version:
                 raise RuntimeError(f"risk-state version conflict: expected {expected_version}, found {current}")
             version = current + 1
