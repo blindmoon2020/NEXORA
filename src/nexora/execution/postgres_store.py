@@ -267,8 +267,8 @@ class PostgresPaperOrderStore:
         with self._database.tenant_transaction(
             bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
         ) as (connection, principal):
-            if "paper_order:fill" not in principal.scopes:
-                raise PermissionError("paper_order:fill scope is required")
+            if "paper_accounting:audit:read" not in principal.scopes:
+                raise PermissionError("paper_accounting:audit:read scope is required")
             row = connection.execute(
                 "SELECT nexora.verify_paper_accounting_audit(%s)",
                 (portfolio_id,),
