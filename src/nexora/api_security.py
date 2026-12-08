@@ -63,8 +63,9 @@ class InMemorySlidingWindowStore:
         self._lock = threading.Lock()
 
     def consume(self, tenant_id: str, now: float, policy: RateLimitPolicy) -> RateLimitDecision:
-        if not math.isfinite(now):
-            raise ValueError("now must be finite")
+        if (isinstance(now, bool) or not isinstance(now, (int, float))
+                or not math.isfinite(now)):
+            raise ValueError("now must be a finite number")
         cutoff = now - policy.window_seconds
         with self._lock:
             # Prune expired entries globally so idle tenants do not grow memory forever.

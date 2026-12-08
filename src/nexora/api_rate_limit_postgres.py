@@ -88,6 +88,17 @@ class PostgresAtomicWindowStore:
                         if row is None:
                             raise RateLimitBackendUnavailable("quota row disappeared during update")
                         window_started_at, count = row
+                        # A denied request is still activity. Refresh last_seen_at while
+                        # holding the conflicting row lock so tenant-scoped cleanup cannot
+                        # delete a live, continuously throttled tenant's counter.
+                        touched = connection.execute(
+                            """UPDATE nexora.tenant_rate_limits
+                               SET last_seen_at = clock_timestamp()
+                               WHERE tenant_id = %s""",
+                            (tenant,),
+                        ).rowcount
+                        if touched != 1:
+                            raise RateLimitBackendUnavailable("quota row disappeared during denied request")
                         retry = max(
                             1,
                             math.ceil((window_started_at + timedelta(seconds=policy.window_seconds) - db_now).total_seconds()),

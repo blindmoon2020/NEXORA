@@ -1163,3 +1163,138 @@ def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(po
         tenant_id=str(tenant_id), bearer_token=token, now_ts=1006
     )
     assert persisted == resumed
+
+
+
+def test_postgres_shared_rate_limiter_uses_database_clock_and_rolls_window(postgres):
+    """Caller clock values cannot shift the shared quota window; DB time controls rollover."""
+    from contextlib import contextmanager
+    from psycopg_pool import ConnectionPool
+
+    from nexora.api_rate_limit_postgres import PostgresAtomicWindowStore
+    from nexora.api_security import RateLimitPolicy, TenantRateLimiter
+
+    raw_pool = ConnectionPool(
+        conninfo=os.environ["NEXORA_TEST_POSTGRES_DSN"], min_size=1, max_size=3, open=True
+    )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            with raw_pool.connection() as raw:
+                yield RuntimeConnection(raw)
+
+    tenant = f"window-{uuid4()}"
+    try:
+        limiter = TenantRateLimiter(
+            PostgresAtomicWindowStore(pool=RuntimePool()),
+            RateLimitPolicy(requests=2, window_seconds=60),
+            require_shared_store=True,
+        )
+        assert limiter.check(tenant, now=0.0).allowed
+        assert limiter.check(tenant, now=10**12).allowed
+        assert limiter.check(tenant, now=-10**12).allowed is False
+
+        # Move only this tenant's persisted window beyond expiry using the DB clock.
+        with raw_pool.connection() as raw:
+            raw.execute(
+                """UPDATE nexora.tenant_rate_limits
+                   SET window_started_at = clock_timestamp() - INTERVAL '61 seconds'
+                   WHERE tenant_id = %s""",
+                (tenant,),
+            )
+        assert limiter.check(tenant, now=10**12).allowed
+        with raw_pool.connection() as raw:
+            count = raw.execute(
+                "SELECT request_count FROM nexora.tenant_rate_limits WHERE tenant_id=%s",
+                (tenant,),
+            ).fetchone()[0]
+            assert count == 1
+    finally:
+        raw_pool.close()
+
+
+def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
+    """Maintenance deletes only the requested tenant's expired quota row."""
+    from contextlib import contextmanager
+    from psycopg_pool import ConnectionPool
+
+    from nexora.api_rate_limit_postgres import PostgresAtomicWindowStore
+    from nexora.api_security import RateLimitPolicy
+
+    raw_pool = ConnectionPool(
+        conninfo=os.environ["NEXORA_TEST_POSTGRES_DSN"], min_size=1, max_size=3, open=True
+    )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            with raw_pool.connection() as raw:
+                yield RuntimeConnection(raw)
+
+    tenant_a, tenant_b = f"prune-a-{uuid4()}", f"prune-b-{uuid4()}"
+    store = PostgresAtomicWindowStore(pool=RuntimePool())
+    try:
+        policy = RateLimitPolicy(requests=1, window_seconds=60)
+        assert store.consume(tenant_a, 0.0, policy).allowed
+        assert store.consume(tenant_b, 0.0, policy).allowed
+        with raw_pool.connection() as raw:
+            raw.execute(
+                """UPDATE nexora.tenant_rate_limits
+                   SET last_seen_at = clock_timestamp() - INTERVAL '2 seconds'
+                   WHERE tenant_id IN (%s, %s)""",
+                (tenant_a, tenant_b),
+            )
+
+        # A denied request refreshes activity and prevents cleanup from deleting
+        # the active tenant's quota row and unintentionally resetting its limit.
+        assert store.consume(tenant_a, 0.0, policy).allowed is False
+        assert store.prune_expired(tenant_a, retention_seconds=1) == 0
+        assert store.prune_expired(tenant_b, retention_seconds=1) == 1
+        with raw_pool.connection() as raw:
+            remaining = raw.execute(
+                "SELECT tenant_id FROM nexora.tenant_rate_limits WHERE tenant_id IN (%s, %s) ORDER BY tenant_id",
+                (tenant_a, tenant_b),
+            ).fetchall()
+        assert remaining == [(tenant_a,)]
+
+        with raw_pool.connection() as raw:
+            raw.execute(
+                """UPDATE nexora.tenant_rate_limits
+                   SET last_seen_at = clock_timestamp() - INTERVAL '2 seconds'
+                   WHERE tenant_id = %s""",
+                (tenant_a,),
+            )
+        assert store.prune_expired(tenant_a, retention_seconds=1) == 1
+
+        for invalid in (0, -1, True, 1.5):
+            with pytest.raises(ValueError):
+                store.prune_expired(tenant_a, retention_seconds=invalid)
+    finally:
+        raw_pool.close()
