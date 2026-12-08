@@ -1,6 +1,6 @@
 # NEXORA — Phase 1–11 Engineering Status and 100% Blockers
 
-**Baseline:** main after PR #45 merge, `b18d0731ed88f3a816151f39f559b90ece0953f7`  
+**Baseline:** main after PRs #45, #46 and #47 merges; Phase 10 remediation PR #48 is under validation  
 **Date:** 2026-12-08  
 **Purpose:** transparent phase-by-phase status. A phase score measures only its defined software-engineering scope; it is not production readiness, legal compliance or evidence of investment performance.
 
@@ -25,8 +25,12 @@
 | 8 | API security and reliability | PR #39 merged; read-only WSGI boundary, shared quota backend, request bounds and browser tests exist | Not certified | Penetration testing; production reverse-proxy/TLS/header configuration; authorization matrix; abuse/load; accessibility and deployed observability |
 | 9 | Operational resilience | PR #40 merged; KMS/HSM contracts, atomic approval-to-paper-order transaction, kill switch and recovery interfaces exist | 98% engineering-foundation estimate (previously documented) | Staging kill-switch interlock; non-owner deployment grants; provisioned KMS/HSM; encrypted immutable backup; witnessed restore and measured RPO/RTO; independent review |
 | 10 | Point-in-time quantitative data validation | PR #41 merged; PIT snapshots, temporal controls, reproducible manifests, costs and stress primitives exist | 98% scoped engineering-foundation estimate | Independent quant replication; licensed PIT datasets; vendor corporate-action verification; venue-calibrated costs; crisis liquidity/correlation validation |
-| 11 | Runtime database security acceptance | PR #42 merged; Phase 11 hardening PR #46 adds NOINHERIT, least-privilege test grants, membership assertions and actual DELETE-denial tests; all five push and five PR workflows passed on exact head `76f63f49c4184607589988e16b4f8096932fd0a2` | 98% on main; hardening candidate validated, pending independent review | Independent review; actual staging runtime identity/grants and inherited privilege review |
+| 11 | Runtime database security acceptance | PR #42 and hardening PR #46 merged; NOINHERIT, least-privilege grants, membership/ownership assertions, effective DELETE denial and tenant-context checks; all five push and five PR workflows passed on exact head `76f63f49c4184607589988e16b4f8096932fd0a2` | 99% engineering implementation and automated PostgreSQL acceptance | Independent security review; actual staging runtime identity/grants and inherited privilege review |
 | 12 | Atomic paper execution and accounting | PR #45 merged; exact implementation head passed five push and five PR workflows; main CI 499 passed / 29 skipped; main Security and OIDC passed | 99% scoped engineering implementation | Independent code review and recorded closure of findings; separately approved legacy-fill reconciliation; history-wide secret review |
+
+## Phase 11 audit closure — 99% engineering
+
+PR #46 is merged as `c7e7a6a2fb03a68f78b6981067d68e49a0ea9f67`. The expanded PostgreSQL runtime-role acceptance passed all five push and five pull-request workflows on its exact head. It verifies a NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT role, no owned tenant relations, no inherited role memberships, forced RLS inventory, denied DELETE grants and actual denied DELETE statements, plus tenant-context isolation. Remaining 1% is reserved for independent security review and actual staging runtime identity/grant verification; these are not claimed as completed.
 
 ## Cross-phase P0 remediation
 
