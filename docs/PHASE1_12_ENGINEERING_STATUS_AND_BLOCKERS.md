@@ -36,6 +36,9 @@
 | #68 | Phase 10 strict quantitative analytics input contracts | `e55a3539ca508c85fc5fe414406d825d21c6028e` |
 | #69 | Phase 12 current-main PostgreSQL accounting and legacy-fill remediation | `922c109782eb57d728fa48e63f626b696818673c` |
 | #70 | Phase 8–12 migration/RLS/runtime-role audit remediation | `b6ea7f1d5b23287a3cdd35a81c872006f4a26ec2` |
+| #72 | Phase 4 real PostgreSQL runtime acceptance and bounded pool controls | `c99c6279b9d43a87ca30ac1f72eb59a824859eb2` |
+| #76 | Complete file-level engineering audit for Phases 1–3 | `fb1c7b4c630c3cbb9c1e3102db1dcdcc8be59c2f` |
+| #77 | Phase 1 timestamped risk-state freshness and immutable audit | `4a0ca64d785a09bd7cfd234400f492f33a0cc9ec` |
 
 PR #44 was closed as superseded; its stale divergent branch was not merged. Its relevant PostgreSQL accounting and SQLite audit changes were ported to PR #69, with migration renumbered to 0009 to avoid the Phase 5 migration 0008 collision.
 
