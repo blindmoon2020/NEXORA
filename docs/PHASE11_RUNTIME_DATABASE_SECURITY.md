@@ -2,7 +2,7 @@
 
 **Branch:** `phase11/runtime-database-security`  
 **Base:** `main` at `d2775e4b9db1ff81ada094e0b366e748e8fe313d`  
-**Status:** implementation complete; all five GitHub Actions workflows passed on the exact branch head  
+**Status:** PR #46 merged; expanded runtime-role hardening passed all five push and five pull-request workflows on exact head `76f63f49c4184607589988e16b4f8096932fd0a2`  
 **Safety:** no production credentials, live provider connections or live trading are introduced.
 
 ## Objective
@@ -12,18 +12,18 @@ Close a concrete gap identified by the Phase 1–10 audit: prove that tenant-own
 ## Engineering scope
 
 1. **Runtime-role test identity**
-   - Create a dedicated non-login test role with `NOSUPERUSER` and `NOBYPASSRLS`.
+   - Create a dedicated non-login test role with `NOSUPERUSER`, `NOBYPASSRLS` and `NOINHERIT`.
    - Reset privileges on every test run to prevent stale grants from accumulating.
-   - Grant only the CRUD operations required by the integration suite; do not grant DELETE, TRUNCATE, REFERENCES or TRIGGER.
+   - Grant only the SELECT permission needed by the RLS test; no DELETE, TRUNCATE, REFERENCES or TRIGGER grant is given.
    - Keep this test role distinct from any production database identity.
 
 2. **Dynamic RLS inventory**
    - Enumerate every tenant-owned table/partition that has a `tenant_id` column, excluding the tenant registry root.
    - Assert RLS is enabled and forced on every enumerated relation.
-   - Assert the runtime test role owns none of those relations and has neither superuser nor RLS-bypass privileges.
+   - Assert the runtime test role owns none of those relations, has no inherited role memberships, and has neither superuser nor RLS-bypass privileges.
 
 3. **Append-only evidence permissions**
-   - Assert DELETE is not granted to the runtime test role on audit, paper-fill and Phase 10 research evidence tables.
+   - Assert DELETE is not granted and issue actual DELETE statements under `SET LOCAL ROLE` against audit, model-decision, paper-fill, dataset snapshot, PIT universe, corporate-action and experiment evidence tables; PostgreSQL must reject every statement.
    - Existing immutable triggers remain a second line of defense for update attempts.
 
 4. **Tenant-context negative path**
@@ -56,7 +56,7 @@ Close a concrete gap identified by the Phase 1–10 audit: prove that tenant-own
 - Independently witnessed encrypted backup restore drills and measured RPO/RTO.
 - Independent security penetration test and operational approval.
 
-**Engineering foundation estimate: 98%.** The remaining engineering acceptance is reserved for independent review of runtime grants and verification against the actual staging database identity. This is not a production-readiness score.
+**Engineering foundation estimate: 99%.** PR #46 is merged (`c7e7a6a2fb03a68f78b6981067d68e49a0ea9f67`). The final 1% is reserved for independent security review and verification against the actual staging runtime identity and effective grants. This is not a production-readiness score.
 
 Exact-head validation on `7a44cd6de67adff258586faa22d729a9db16ec85`:
 
