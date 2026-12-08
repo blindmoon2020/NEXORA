@@ -1,7 +1,7 @@
 # Phase 3 — PostgreSQL Migration and Tenant-Isolation Acceptance
 
-**PR:** #75  
-**Validated head before this documentation commit:** `c143b2bf2c51df28c4b838397b18ae110eb4af60`  
+**PR:** #78  
+**Exact PR #78 head validated by all required workflows:** `ef496ed07f918916f13d10c5a0eea914958d71f8`  
 **Database:** disposable PostgreSQL 16 service and uniquely named temporary databases  
 **Mode:** schema-owner test role only; no production/customer database
 
@@ -16,11 +16,11 @@
 
 ## Exact-head CI evidence
 
-At head `c143b2bf2c51df28c4b838397b18ae110eb4af60`:
+At head `ef496ed07f918916f13d10c5a0eea914958d71f8`:
 
 | Workflow | Result |
 |---|---|
-| NEXORA CI | 663 passed, 49 skipped |
+| NEXORA CI | 675 passed, 49 skipped |
 | PostgreSQL Integration (PostgreSQL 16) | Success |
 | Security Checks | Success |
 | Browser E2E (Chromium) | Success |
