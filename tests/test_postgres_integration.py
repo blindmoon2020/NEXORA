@@ -32,6 +32,19 @@ def postgres():
     connection.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
     )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.initialize_paper_account(uuid,character,numeric,text)
+           TO nexora_runtime_test"""
+    )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.verify_paper_accounting_audit(uuid)
+           TO nexora_runtime_test"""
+    )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.record_paper_fill_and_accounting(
+               uuid,uuid,numeric,numeric,numeric,character,timestamptz,numeric,numeric,numeric
+           ) TO nexora_runtime_test"""
+    )
     yield connection
     connection.close()
 
