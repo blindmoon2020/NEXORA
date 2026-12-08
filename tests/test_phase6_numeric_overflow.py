@@ -25,7 +25,7 @@ def _registration(**overrides):
     return ResearchRegistration(**values)
 
 
-@pytest.mark.parametrize("value", [True, "1.0", float("nan"), float("inf"), 10**10000])
+@pytest.mark.parametrize("value", [True, "1.0", float("nan"), float("inf"), 10**4000])
 def test_registration_rejects_non_real_or_unrepresentable_parameter_values(value):
     with pytest.raises(ValueError):
         _registration(parameter_grid=(("weight", (value,)),))
