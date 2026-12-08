@@ -2,7 +2,7 @@
 
 **Branch:** `phase12/atomic-paper-accounting`  
 **Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** implementation complete; all five GitHub Actions workflows passed on the exact reviewed head  
+**Status:** remediation branch in progress; exact-head CI and independent review are pending  
 **Execution safety:** paper-only; no broker connectivity or live trading.
 
 ## Objective
@@ -24,7 +24,7 @@ Close the P0 cross-phase gap recorded in the Phase 1–10 audit: the paper order
 - A failure at any point in the write path rolls back order, fill, accounting state and audit changes together.
 - Duplicate identical fills are idempotent; reuse of a fill ID with different economics is rejected.
 - SQLite write serialization and busy timeout are used for local paper-mode concurrency.
-- Existing legacy fills without matching accounting evidence are not silently backfilled; they are rejected by the combined path and require a separately reviewed migration/reconciliation.
+- Existing legacy order fills without matching accounting evidence are not silently backfilled; they are rejected by the combined path and require separately reviewed reconciliation.\n- Existing audit rows are migrated only if their stored event hashes validate; mismatches stop initialization for manual reconciliation.\n- SQLite triggers and a local hash chain detect/prevent ordinary application-level mutation; they are not tamper-proof against an actor with direct privileged access to the database file. External immutable/WORM storage and independent backup remain separate operational controls.
 
 ## Automated acceptance tests
 
@@ -47,9 +47,9 @@ This phase closes the atomicity gap for the local SQLite paper ledger. It does *
 - [x] Failure injection proves rollback of order, fill, accounting and audit.
 - [x] Restart and concurrent duplicate tests pass.
 - [x] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
-- [ ] Independent code review confirms transaction boundaries and idempotency semantics.
+- [ ] Exact-head CI, including the full unit suite and PostgreSQL 16 integration suite, passes on this remediation branch.\n- [ ] Independent code review confirms transaction boundaries, compatibility behavior, migration safety and idempotency semantics.\n- [ ] Operational owner accepts the documented legacy-fill reconciliation policy and the limits of local SQLite audit immutability.
 
-**Engineering foundation estimate: 98% for the scoped SQLite paper-accounting change.** The final 2% is reserved for independent code review and acceptance of the documented legacy-fill migration policy. This is not PostgreSQL production parity or production readiness.
+**Engineering status: not yet certified at 100%.** The remediation closes a confirmed accounting bypass and strengthens local audit integrity, but the phase remains open until exact-head CI, an independent review, migration acceptance and full regression evidence are recorded. This is not PostgreSQL production parity or production readiness.
 
 Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code unchanged after the earlier test run; documentation-only commits were revalidated):
 
@@ -61,3 +61,15 @@ Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code 
 - Optional portfolio optimizer — 6 passed.
 
 Passing CI does not authorize production deployment. Live execution remains disabled.
+
+
+## Remediation record — 2026-12-08
+
+Branch: `phase12/close-engineering-gaps`
+
+- Closed the legacy `SQLitePaperLedger.apply_fill(fill)` accounting bypass: accounting data is mandatory and the compatibility method delegates to the atomic operation.
+- Added append-only SQLite triggers and a verifiable SHA-256 audit chain.
+- Added a migration that validates legacy event hashes before backfilling chain metadata; inconsistent legacy audit evidence fails initialization rather than being rewritten silently.
+- Added targeted regression tests for bypass rejection, compatibility routing, update/delete rejection, privileged tampering detection, legacy fill mismatch and pre-chain audit migration.
+
+No percentage is promoted until the branch's exact-head CI and independent review are complete.
