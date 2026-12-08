@@ -4,7 +4,9 @@ import math
 
 import pytest
 
-from nexora.research.analytics_layers import atr, ema, macd, rsi
+from nexora.research.analytics_layers import (
+    FundamentalObservation, atr, ema, macd, rsi, safe_ratio,
+)
 
 
 @pytest.mark.parametrize("values", [
@@ -69,3 +71,33 @@ def test_indicators_accept_valid_numeric_sequences():
     ))
     line, signal, histogram = macd(values * 6, fast_period=2, slow_period=3, signal_period=2)
     assert len(line) == len(signal) == len(histogram) == len(values * 6)
+
+
+@pytest.mark.parametrize("value", [True, "12.5", object(), 10**10000, float("nan"), float("inf")])
+def test_fundamental_observation_rejects_invalid_values(value):
+    with pytest.raises((TypeError, ValueError)):
+        FundamentalObservation(
+            entity_id="issuer-1", metric_id="revenue",
+            period_end_ts=10, published_ts=11, observed_ts=12, revision_ts=13,
+            value=value, source_id="filing-vendor", filing_id="filing-1",
+        )
+
+
+@pytest.mark.parametrize("pair", [
+    (True, 1),
+    (1, False),
+    ("1", 2),
+    (1, "2"),
+    (float("nan"), 1),
+    (1, float("inf")),
+    (10**10000, 1),
+])
+def test_safe_ratio_rejects_invalid_numeric_inputs(pair):
+    with pytest.raises((TypeError, ValueError)):
+        safe_ratio(*pair)
+
+
+def test_safe_ratio_preserves_missing_and_zero_denominator_states():
+    assert safe_ratio(None, 1).status == "missing_input"
+    assert safe_ratio(1, 0).status == "zero_denominator"
+    assert safe_ratio(6, 3).value == pytest.approx(2.0)
