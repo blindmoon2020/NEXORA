@@ -74,3 +74,26 @@ PostgreSQL and Browser E2E were both successful on the exact validated PR implem
 This is not PostgreSQL accounting parity, multi-process deployment validation, broker settlement, tax-lot accounting, production financial reconciliation or production readiness.
 
 Live execution remains disabled.
+
+
+## PR #44 remediation ported onto current main
+
+The original PR #44 branch was based on an outdated main commit and had diverged from current main. It also used migration number `0008`, which is now assigned to Phase 5 entitlement territory/retention. The PostgreSQL accounting implementation has therefore been ported onto a fresh branch from current main and assigned migration `0009_paper_accounting.sql`; the stale PR is not merged.
+
+### SQLite audit and legacy-fill controls
+- New fills fail closed when any historical order fill lacks accounting evidence.
+- A legacy fill can be reconciled only when order and accounting representations match exactly and a non-empty reviewer and reason are recorded.
+- Reconciliation, accounting state and chained audit evidence are committed in one SQLite transaction.
+- Audit verification now checks the hash chain, exact accounting-fill coverage and absence of unaccounted order fills.
+- Paper fill and accounting-fill evidence are append-only at the SQLite trigger boundary.
+- A backup is created with SQLite's online backup API, then integrity-checked and reopened to verify the audit chain.
+
+### PostgreSQL accounting parity
+- Migration `0009_paper_accounting.sql` creates tenant-isolated accounting accounts, positions, fills and audit tables with forced RLS.
+- Dedicated NOLOGIN/NOSUPERUSER/NOBYPASSRLS function owner controls SECURITY DEFINER execution; PUBLIC execution is revoked.
+- Authenticated API store methods require explicit `paper_account:initialize`, `paper_order:fill` and `paper_accounting:audit:read` scopes.
+- PostgreSQL functions persist order state, fill, cash, positions, realized P&L, fees and audit evidence atomically.
+- Integration tests use PostgreSQL 16, a non-owner runtime role, explicit function EXECUTE grants, tenant context, duplicate-fill idempotency, rollback and tamper-detection cases.
+
+### Current acceptance gates
+The implementation is not certified until the exact PR head passes NEXORA CI, Security, PostgreSQL Integration, Browser E2E and OIDC/JWT workflows. The original PR #44 failures are not bypassed. The fresh remediation PR must be independently reviewed before any engineering-completion score is raised.
