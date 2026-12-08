@@ -1,7 +1,7 @@
 # NEXORA — Phase 1–12 Engineering Status and Remaining Gates
 
 **Status date:** 2026-12-08  
-**Verified main commit:** `e8afeb012727d7cab11f4a525b049266aa262a9a`  
+**Verified main commit after PR #80:** `6854355f08a434bc01c3d7f167e2a798e1ff30ee`  
 **Scope:** Repository engineering implementation only. Percentages are not production-readiness, investment-performance, legal-compliance or operational-authorization scores.
 
 ## Scoring rules
@@ -15,7 +15,7 @@
 
 | Phase | Scope | Engineering status | Verified evidence / main remaining gate |
 |---:|---|---:|---|
-| 1 | Bootstrap, core services and baseline | Not certified | PR #77 merged timestamped RiskState freshness and append-only risk audit controls; exact head passed CI (all workflows green). Historical local 47/47 result is not the official baseline; clean-clone baseline, independent risk-state source and multi-asset sizing remain. |
+| 1 | Bootstrap, core risk services and paper workflow | **99% engineering** | PR #81 exact tested code head `435dfbf` passed all five workflows: NEXORA CI **717 passed/49 skipped**, optimizer **6 passed**, Security, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT. Account-currency multi-asset sizing, converted leverage exposure, approval-digest binding and monotonic timestamped state persistence added. Independent review, authoritative instrument/FX/account data and clean-clone baseline remain. See `docs/PHASE1_CORE_RISK_ENGINEERING_ACCEPTANCE.md`. |
 | 2 | AI intelligence, specialist agents and security/data boundaries | **99% engineering** | PR #80 exact head `4d12a6f` passed all five workflows: NEXORA CI 697 passed/49 skipped, optimizer 6 passed, Security, PostgreSQL 16 Integration, Browser E2E 2 passed, and OIDC/JWT. Strict model contracts, provider allowlists, future-response rejection and fail-before-egress validation added. Independent review and real provider/DPA/red-team evidence remain. See `docs/PHASE2_AI_INTELLIGENCE_ACCEPTANCE.md`. |
 | 3 | PostgreSQL foundation | **99%** | PR #78 merged at `e8afeb0`; exact head passed NEXORA CI (675 passed/49 skipped), PostgreSQL 16 Integration, Security, Browser E2E, OIDC/JWT and optional optimizer. Checksum migration runner, advisory lock, clean-install/repeat/drift, untracked-schema rejection, 0008/0011 rollback/backfill and tenant rate-limit RLS tests passed. Independent review, staging grants, query-plan/load/failover and witnessed restore remain. |
 | 4 | PostgreSQL runtime | **99%** | PR #72 exact head passed NEXORA CI (663 passed/46 skipped), PostgreSQL 16 Integration (41 passed), Security, Browser E2E, OIDC/JWT and optional optimizer. Real pooled-connection tests verify transaction-local tenant/timeouts and rollback isolation. Independent review and actual staging TLS/grants, pool exhaustion, failover/reconnect remain. |
@@ -39,7 +39,7 @@
 | #72 | Phase 4 real PostgreSQL runtime acceptance and bounded pool controls | `c99c6279b9d43a87ca30ac1f72eb59a824859eb2` |
 | #76 | Complete file-level engineering audit for Phases 1–3 | `fb1c7b4c630c3cbb9c1e3102db1dcdcc8be59c2f` |
 | #77 | Phase 1 timestamped risk-state freshness and immutable audit | `4a0ca64d785a09bd7cfd234400f492f33a0cc9ec` |
-| #78 | Phase 3 PostgreSQL migration lifecycle and tenant isolation acceptance | `e8afeb012727d7cab11f4a525b049266aa262a9a` |
+| #78 | Phase 3 PostgreSQL migration lifecycle and tenant isolation acceptance | `e8afeb012727d7cab11f4a525b049266aa262a9a` |\n| #80 | Phase 2 AI intelligence contract hardening and exact-head CI acceptance | `6854355f08a434bc01c3d7f167e2a798e1ff30ee` |
 
 PR #44 was closed as superseded; its stale divergent branch was not merged. Its relevant PostgreSQL accounting and SQLite audit changes were ported to PR #69, with migration renumbered to 0009 to avoid the Phase 5 migration 0008 collision.
 

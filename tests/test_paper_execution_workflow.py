@@ -192,3 +192,44 @@ def test_paper_workflow_rejects_stale_or_missing_risk_state_before_approval(tmp_
     assert missing.status == SubmissionStatus.REJECTED_BY_RISK
     assert "timestamp missing" in missing.risk_reason
     assert wf.ledger.get_order("ord-1") is None
+
+
+
+def test_human_approval_is_bound_to_contract_multiplier_and_fx_snapshot(tmp_path):
+    wf = workflow(tmp_path)
+    values = dict(
+        order_id="ord-fx", symbol="SYNTH", side="long", entry=100, stop=99,
+        equity=100_000, state=state(), now_ts=100, tenant_id="tenant-a",
+        initiator_subject="portfolio-manager",
+    )
+    decision = wf.risk_gate.evaluate(
+        symbol="SYNTH", side="long", entry=100, stop=99,
+        equity=100_000, state=state(), now_ts=100,
+    )
+    evidence = approval_for({
+        **values, "decision_units": decision.units,
+        "risk_amount": decision.risk_amount, "risk_reason": decision.reason,
+    })
+    with pytest.raises(ApprovalDenied):
+        submit(
+            wf, order_id="ord-fx", symbol="SYNTH", unit_value_multiplier=10.0,
+            quote_to_account_fx=1.25, approval_evidence=evidence,
+        )
+    assert wf.ledger.get_order("ord-fx") is None
+
+
+def test_paper_workflow_uses_account_currency_contract_and_fx_for_position_size(tmp_path):
+    wf = workflow(tmp_path)
+    result = submit(
+        wf, order_id="ord-multiplier", symbol="SYNTH",
+        unit_value_multiplier=10.0, quote_to_account_fx=1.25,
+        approval_evidence=None,
+    )
+    assert result.status == SubmissionStatus.PENDING_HUMAN_APPROVAL
+    decision = wf.risk_gate.evaluate(
+        symbol="SYNTH", side="long", entry=100, stop=95, equity=100_000,
+        state=state(), now_ts=100, unit_value_multiplier=10.0,
+        quote_to_account_fx=1.25,
+    )
+    assert decision.approved
+    assert decision.units == pytest.approx(8.0)

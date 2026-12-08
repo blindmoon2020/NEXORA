@@ -19,14 +19,16 @@ class RiskGate:
     def evaluate(self, *, symbol: str, side: str, entry: float, stop: float, equity: float,
                  state: RiskState, volatility_scalar: float = 1.0,
                  now_ts: int | None = None,
-                 max_state_age_seconds: int = 30) -> RiskDecision:
+                 max_state_age_seconds: int = 30,
+                 unit_value_multiplier: float = 1.0,
+                 quote_to_account_fx: float = 1.0) -> RiskDecision:
         if not isinstance(symbol, str) or not symbol.strip():
             return self._reject("invalid symbol")
         if side not in ("long", "short"):
             return self._reject("side must be long or short")
         if not isinstance(state, RiskState):
             return self._reject("risk state must be a validated RiskState snapshot")
-        numeric = (entry, stop, equity, volatility_scalar)
+        numeric = (entry, stop, equity, volatility_scalar, unit_value_multiplier, quote_to_account_fx)
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in numeric):
             return self._reject("numeric inputs must be numbers, not booleans or coercible strings")
         if not all(math.isfinite(float(v)) for v in numeric):
@@ -35,6 +37,8 @@ class RiskGate:
             return self._reject("entry, stop and equity must be positive")
         if not 0 < volatility_scalar <= 1:
             return self._reject("volatility_scalar must be in (0, 1]; risk may only be reduced")
+        if unit_value_multiplier <= 0 or quote_to_account_fx <= 0:
+            return self._reject("unit_value_multiplier and quote_to_account_fx must be positive")
         if state.day_start_equity is None or state.peak_equity is None:
             return self._reject("missing risk baseline; fail closed")
         if now_ts is not None:
@@ -69,9 +73,15 @@ class RiskGate:
         if distance <= 0:
             return self._reject("zero stop distance")
         risk_amount = equity * self.limits.risk_per_trade_pct / 100.0 * volatility_scalar
-        units = risk_amount / distance
+        account_risk_per_unit = distance * unit_value_multiplier * quote_to_account_fx
+        if not math.isfinite(account_risk_per_unit) or account_risk_per_unit <= 0:
+            return self._reject("invalid account-currency risk per unit")
+        units = risk_amount / account_risk_per_unit
         if not math.isfinite(units) or units <= 0:
             return self._reject("invalid calculated position size")
-        if units * entry > equity * self.limits.max_leverage:
+        gross_exposure = units * entry * unit_value_multiplier * quote_to_account_fx
+        if not math.isfinite(gross_exposure):
+            return self._reject("calculated gross exposure overflowed")
+        if gross_exposure > equity * self.limits.max_leverage:
             return self._reject("maximum leverage exceeded")
         return RiskDecision(True, units, risk_amount, "approved by independent pre-trade risk checks")

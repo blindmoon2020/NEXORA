@@ -42,6 +42,7 @@ def paper_decision_digest(
     *, order_id: str, symbol: str, side: str, entry: float, stop: float,
     equity: float, now_ts: int, decision_units: float, risk_amount: float,
     risk_reason: str, state: RiskState,
+    unit_value_multiplier: float = 1.0, quote_to_account_fx: float = 1.0,
 ) -> str:
     """Canonical hash binding approval to the complete risk/order snapshot."""
     payload = {
@@ -49,6 +50,8 @@ def paper_decision_digest(
         "entry": entry, "stop": stop, "equity": equity, "now_ts": now_ts,
         "decision_units": decision_units, "risk_amount": risk_amount,
         "risk_reason": risk_reason,
+        "unit_value_multiplier": unit_value_multiplier,
+        "quote_to_account_fx": quote_to_account_fx,
         "risk_state": {
             "day_start_equity": state.day_start_equity,
             "peak_equity": state.peak_equity,
@@ -84,6 +87,8 @@ class PaperExecutionWorkflow:
         equity: float, state: RiskState, now_ts: int, tenant_id: str,
         initiator_subject: str, bearer_token: str, approval_evidence: ApprovalEvidence | None,
         volatility_scalar: float = 1.0,
+        unit_value_multiplier: float = 1.0,
+        quote_to_account_fx: float = 1.0,
         mode: ExecutionMode = ExecutionMode.PAPER,
     ) -> PaperSubmission:
         validate_execution_mode(mode)
@@ -112,6 +117,8 @@ class PaperExecutionWorkflow:
         decision = self.risk_gate.evaluate(
             symbol=symbol, side=side, entry=entry, stop=stop, equity=equity,
             state=state, volatility_scalar=volatility_scalar, now_ts=now_ts,
+            unit_value_multiplier=unit_value_multiplier,
+            quote_to_account_fx=quote_to_account_fx,
         )
         if not decision.approved:
             return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK, decision.reason, None)
@@ -125,6 +132,8 @@ class PaperExecutionWorkflow:
             order_id=order_id, symbol=symbol, side=side, entry=entry, stop=stop,
             equity=equity, now_ts=now_ts, decision_units=decision.units,
             risk_amount=decision.risk_amount, risk_reason=decision.reason, state=state,
+            unit_value_multiplier=unit_value_multiplier,
+            quote_to_account_fx=quote_to_account_fx,
         )
         authorize_sensitive_action(
             approval_evidence, verifier=self.approval_verifier,

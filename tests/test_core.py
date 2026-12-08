@@ -227,3 +227,52 @@ def test_risk_gate_rejects_invalid_freshness_controls():
     )
     assert not result.approved
     assert "max_state_age_seconds" in result.reason
+
+
+
+@pytest.mark.parametrize(
+    "multiplier,fx,expected_units",
+    [
+        (1.0, 1.0, 50.0),
+        (100.0, 1.0, 0.5),
+        (100.0, 1.2, 50.0 / 120.0),
+        (0.01, 150.0, 50.0 / 1.5),
+    ],
+)
+def test_risk_gate_sizes_positions_in_account_currency(multiplier, fx, expected_units):
+    result = RiskGate(RiskLimits()).evaluate(
+        symbol="SYNTHETIC", side="long", entry=100, stop=99, equity=10_000,
+        state=state(as_of_ts=990), now_ts=1_000,
+        unit_value_multiplier=multiplier, quote_to_account_fx=fx,
+    )
+    assert result.approved
+    assert result.units == pytest.approx(expected_units)
+    assert result.units * (100 - 99) * multiplier * fx == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize(
+    "multiplier,fx",
+    [
+        (0, 1.0), (-1, 1.0), (1.0, 0), (1.0, -1),
+        (True, 1.0), (1.0, False), (float("nan"), 1.0),
+        (1.0, float("inf")),
+    ],
+)
+def test_risk_gate_rejects_invalid_contract_multiplier_or_fx(multiplier, fx):
+    result = RiskGate(RiskLimits()).evaluate(
+        symbol="SYNTHETIC", side="long", entry=100, stop=99, equity=10_000,
+        state=state(as_of_ts=990), unit_value_multiplier=multiplier,
+        quote_to_account_fx=fx,
+    )
+    assert not result.approved
+    assert result.units == 0
+
+
+def test_risk_gate_rejects_non_finite_account_currency_exposure():
+    result = RiskGate(RiskLimits()).evaluate(
+        symbol="SYNTHETIC", side="long", entry=1e308, stop=1e308 - 1e292,
+        equity=10_000, state=state(as_of_ts=990), unit_value_multiplier=1e308,
+        quote_to_account_fx=1e308,
+    )
+    assert not result.approved
+    assert "account-currency risk per unit" in result.reason

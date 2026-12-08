@@ -15,6 +15,7 @@ def valid_state(**changes):
         "daily_trades": 0,
         "open_positions": 0,
         "kill_switch_reason": None,
+        "as_of_ts": 100,
     }
     values.update(changes)
     return RiskState(**values)
@@ -67,3 +68,30 @@ def test_risk_audit_rows_are_append_only(tmp_path, statement):
         with pytest.raises(sqlite3.IntegrityError, match="risk audit is append-only"):
             db.execute(statement)
     assert store.audit_count("account-a") == 1
+
+
+
+def test_risk_state_store_requires_timestamped_monotonic_snapshots(tmp_path):
+    store = SQLiteRiskStateStore(tmp_path / "risk-state.db")
+    with pytest.raises(ValueError, match="as_of_ts"):
+        store.save("account-a", RiskState(100_000, 100_000), expected_version=0, event="init")
+    assert store.save("account-a", valid_state(as_of_ts=200), expected_version=0, event="init") == 1
+    with pytest.raises(ValueError, match="monotonic"):
+        store.save(
+            "account-a", valid_state(as_of_ts=199),
+            expected_version=1, event="older-snapshot",
+        )
+    assert store.load("account-a") == (valid_state(as_of_ts=200), 1)
+    assert store.audit_count("account-a") == 1
+
+
+@pytest.mark.parametrize("account_id,event", [
+    (" account-a", "init"),
+    ("account-a ", "init"),
+    ("account-a", " init"),
+    ("account-a", "init "),
+])
+def test_risk_state_store_rejects_non_normalized_identifiers(tmp_path, account_id, event):
+    store = SQLiteRiskStateStore(tmp_path / "risk-state.db")
+    with pytest.raises(ValueError, match="normalized"):
+        store.save(account_id, valid_state(), expected_version=0, event=event)

@@ -43,7 +43,7 @@ def test_sqlite_candle_store_preserves_source_duplicates(tmp_path):
 def test_risk_state_store_is_durable_versioned_and_audited(tmp_path):
     path = tmp_path / "risk.db"
     store = SQLiteRiskStateStore(path)
-    state = RiskState(10000, 11000, realized_pnl_today=-10, unrealized_pnl=-20)
+    state = RiskState(10000, 11000, realized_pnl_today=-10, unrealized_pnl=-20, as_of_ts=100)
     assert store.save("acct", state, expected_version=0, event="daily_snapshot") == 1
     assert SQLiteRiskStateStore(path).load("acct") == (state, 1)
     assert store.audit_count("acct") == 1
