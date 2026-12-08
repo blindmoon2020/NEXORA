@@ -133,3 +133,15 @@ Migration `0010_phase9_operational_evidence_guards.sql` closes these database-bo
 - reconciliation breaks can only move from open/investigating to resolved/accepted_risk with a resolution-evidence digest; identity mutation and deletion are rejected.
 
 These controls supplement, not replace, authenticated tenant transactions and forced RLS. They do not prove an external backup provider, KMS/HSM or restore drill exists. `RecoveryEvidence` remains a structured attestation supplied by the caller and requires independent operational evidence.
+
+## Phase 8–12 database audit remediation — PR #70
+
+- PR #70 merged as `b6ea7f1d5b23287a3cdd35a81c872006f4a26ec2`.
+- Exact PR head: `ff26415f64d6614c473bc80bc2f2a0aaa3b4425`.
+- NEXORA CI: 658 passed, 43 skipped.
+- Security Checks, PostgreSQL Integration (PostgreSQL 16), Browser E2E and OIDC/JWT: all successful on the exact PR head.
+- Migration 0010 guards backup evidence immutability, kill-switch generation and clearance-gated resume, managed-key lifecycle, and reconciliation resolution.
+- Migration 0011 makes tenant territory mandatory and fails closed if any existing tenant is unprovisioned.
+- The dedicated Phase 12 function-owner role and PUBLIC EXECUTE revocation are checked by runtime-role tests.
+
+The merged main commit `b6ea7f1d5b23287a3cdd35a81c872006f4a26ec2` also passed main NEXORA CI, Security Checks and OIDC/JWT push workflows. PostgreSQL and Browser acceptance were successful on the exact PR head.
