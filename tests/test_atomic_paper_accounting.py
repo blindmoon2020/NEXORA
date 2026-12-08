@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 
 import pytest
 
@@ -147,9 +148,7 @@ def test_concurrent_duplicate_fill_is_applied_once(tmp_path):
 def test_accounting_fill_rejects_boolean_numeric_fields(tmp_path, field, value):
     ledger = make_ledger(tmp_path)
     order_fill, accounting_fill = make_pair()
-    changed = accounting_fill.__class__(
-        **{**accounting_fill.__dict__, field: value}
-    )
+    changed = replace(accounting_fill, **{field: value})
     with pytest.raises(ValueError, match="boolean|numeric|positive|fee"):
         ledger.apply_fill_and_accounting(order_fill, changed)
     assert ledger.get_order("order-1").filled_quantity == 0
