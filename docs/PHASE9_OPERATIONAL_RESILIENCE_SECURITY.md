@@ -84,3 +84,16 @@ These tests run against the PostgreSQL 16 service in the repository's integratio
 - Record independent security/operational review and close any findings.
 
 The 99% score is limited to repository engineering implementation and automated PostgreSQL behavior. It is not a production-readiness certification. Paper-only execution remains mandatory; broker connectivity and live trading remain disabled.
+
+
+## PostgreSQL kill-switch adapter audit — new remediation
+
+A real adapter-path audit found that the PostgreSQL compare-and-set statement only attempted an INSERT when the expected generation was zero. That meant an existing halted row could not be resumed through the production adapter, even though a lower-level SQL test of UPDATE behavior passed.
+
+The adapter now reads the requested tenant/generation inside the authenticated tenant transaction; permits initial insertion only for generation zero; permits conflict-update only when the persisted generation still equals the expected generation; rejects stale writers through an empty RETURNING result and explicit conflict error; and validates expected_generation as a strict non-negative integer.
+
+A PostgreSQL 16 integration test now exercises the actual application chain: KillSwitch -> PostgresOperationsStore -> PostgresTenantDatabase -> PostgreSQL. It verifies initial state, halt persistence, read-after-write, idempotent repeated halt, generation-checked resume, persisted state, and rejection of a read-only principal attempting a write.
+
+**Acceptance status:** this remediation is pending exact-head CI and merge. The previous PR #50 CAS tests passed, but they exercised raw SQL and did not cover this application adapter defect. This is precisely why the full adapter test was added.
+
+Paper-only operation remains mandatory. This code and CI do not establish provisioned KMS/HSM, immutable encrypted backups, witnessed restore drills, staging runtime identity, or authorization for live execution.
