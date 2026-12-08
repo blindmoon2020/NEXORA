@@ -73,9 +73,15 @@ class RiskGate:
         if distance <= 0:
             return self._reject("zero stop distance")
         risk_amount = equity * self.limits.risk_per_trade_pct / 100.0 * volatility_scalar
-        units = risk_amount / distance
+        account_risk_per_unit = distance * unit_value_multiplier * quote_to_account_fx
+        if not math.isfinite(account_risk_per_unit) or account_risk_per_unit <= 0:
+            return self._reject("invalid account-currency risk per unit")
+        units = risk_amount / account_risk_per_unit
         if not math.isfinite(units) or units <= 0:
             return self._reject("invalid calculated position size")
-        if units * entry > equity * self.limits.max_leverage:
+        gross_exposure = units * entry * unit_value_multiplier * quote_to_account_fx
+        if not math.isfinite(gross_exposure):
+            return self._reject("calculated gross exposure overflowed")
+        if gross_exposure > equity * self.limits.max_leverage:
             return self._reject("maximum leverage exceeded")
         return RiskDecision(True, units, risk_amount, "approved by independent pre-trade risk checks")
