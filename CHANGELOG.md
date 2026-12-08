@@ -77,3 +77,11 @@
 ## Limitations
 
 This release is not production or regulatory certification. External identity/KYC, licensed market data, AI providers, broker services and production API infrastructure are not connected. The dashboard remains a prototype. Portfolio profiles and optimization are research/human-review foundations only; no investment edge or profitability is claimed. Live execution remains disabled.
+
+## Unreleased — Phase 3 PostgreSQL migration lifecycle
+
+- Added a checksum-verified PostgreSQL migration runner with a session advisory lock, contiguous version checks, per-migration atomic transactions and drift rejection.
+- The runner refuses to silently adopt an existing schema without a migration ledger; existing deployments require a separately reviewed baseline process.
+- Added real PostgreSQL 16 tests for clean installation, repeat application, checksum drift, untracked schema rejection, and fail-closed legacy backfills for entitlement retention and tenant territory.
+- Added a live RLS negative-write test for tenant rate-limit rows.
+- External staging role grants, vendor/legal backfills, TLS/CA verification, backup/restore and load/failover evidence remain open.
