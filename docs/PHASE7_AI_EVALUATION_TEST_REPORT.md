@@ -54,3 +54,20 @@ The equal-weight workstream foundation estimate therefore remains **78.9%** at t
 - No raw prompt or model response content is persisted by the evaluation test additions.
 - Model outputs remain advisory and cannot bypass the independent Risk Gate or human approval.
 - No profitability, predictive-accuracy or production-readiness claim is made from passing tests.
+
+
+## 2026-12-08 engineering re-audit and hardening
+
+The source audit found that the previous evidence rule passed when at least one case in the whole dataset had evidence. This allowed individual ungrounded cases to be counted as evaluated. The gate now fails if any case lacks evidence when evidence is required and reports the evidence coverage ratio.
+
+The evaluator also now:
+- prevents aggregate pass rates from masking poor performance in an individual category;
+- requires a minimum sample count for each represented category;
+- binds each report to one provider, model, model version and evaluation-set version, and records the policy version;
+- rejects promotion when model/evaluation-set version metadata is unspecified;
+- reports deterministic per-category pass rates; and
+- aggregates large finite cost observations without intermediate float overflow.
+
+New regression coverage includes a one-case evidence omission, aggregate/category disagreement, inclusive category thresholds, mixed model/dataset versions, missing version metadata, malformed policy/observation metadata and large finite costs.
+
+**Acceptance status:** implementation and regression tests are committed to the Phase 7 hardening branch. Exact-head GitHub Actions results are pending; no 99% acceptance claim is made until all required workflows pass on the final PR head.
