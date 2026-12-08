@@ -122,9 +122,11 @@ class SQLitePaperLedger:
     @classmethod
     def _migrate_audit_chain(cls, db: sqlite3.Connection) -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(paper_accounting_audit)")}
-        if "previous_hash" not in columns:
+        legacy_schema = "previous_hash" not in columns and "chain_hash" not in columns
+        if ("previous_hash" in columns) != ("chain_hash" in columns):
+            raise RuntimeError("partial accounting audit-chain schema; manual reconciliation required")
+        if legacy_schema:
             db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
-        if "chain_hash" not in columns:
             db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN chain_hash TEXT NOT NULL DEFAULT ''")
         previous = ""
         rows = db.execute(
