@@ -14,7 +14,12 @@ from typing import Sequence
 
 
 def _finite_real(name: str, value: object) -> bool:
-    return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(float(value))
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _required_text(name: str, value: object) -> None:
@@ -151,13 +156,21 @@ class ExecutionCostAssumptions:
                 raise ValueError(f"{name} must be a finite real number")
         if turnover < 0 or holding_periods < 0:
             raise ValueError("turnover and holding periods must be non-negative")
-        round_trip_bps = (self.spread_bps + self.slippage_bps + self.commission_bps
-                          + self.currency_conversion_bps)
-        linear_cost = round_trip_bps * turnover
-        market_impact_cost = self.market_impact_bps_per_turnover * turnover * turnover
-        carry_cost = (self.financing_bps_per_period + self.borrow_bps_per_period) * holding_periods
-        cost = (linear_cost + market_impact_cost + carry_cost) / 10_000
-        return float(gross_return) - cost
+        try:
+            round_trip_bps = math.fsum((self.spread_bps, self.slippage_bps,
+                                        self.commission_bps, self.currency_conversion_bps))
+            linear_cost = round_trip_bps * turnover
+            market_impact_cost = self.market_impact_bps_per_turnover * turnover * turnover
+            carry_cost = math.fsum((self.financing_bps_per_period,
+                                    self.borrow_bps_per_period)) * holding_periods
+            cost = math.fsum((linear_cost, market_impact_cost, carry_cost)) / 10_000
+            result = float(gross_return) - cost
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("execution-cost calculation overflowed") from exc
+        if not all(math.isfinite(value) for value in
+                   (round_trip_bps, linear_cost, market_impact_cost, carry_cost, cost, result)):
+            raise ValueError("execution-cost calculation must remain finite")
+        return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,19 +190,35 @@ def summarize_returns(returns: Sequence[float]) -> ReturnMetrics:
     if any(not _finite_real("return", value) or value <= -1 for value in returns):
         raise ValueError("returns must be finite real numbers greater than -100%")
     numeric_returns = tuple(float(value) for value in returns)
+    count = len(numeric_returns)
+    try:
+        mean = math.fsum(value / count for value in numeric_returns)
+        variance = math.fsum(((value - mean) ** 2) / count for value in numeric_returns)
+        gains = math.fsum(value for value in numeric_returns if value > 0)
+        losses = math.fsum(-value for value in numeric_returns if value < 0)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("return metrics exceed finite numeric range") from exc
+
     equity = peak = 1.0
     max_drawdown = 0.0
-    gains = losses = 0.0
     for value in numeric_returns:
         equity *= 1.0 + value
+        if not math.isfinite(equity):
+            raise ValueError("compounded return exceeds finite numeric range")
         peak = max(peak, equity)
-        max_drawdown = max(max_drawdown, (peak - equity) / peak)
-        if value > 0:
-            gains += value
-        elif value < 0:
-            losses += abs(value)
-    mean = sum(numeric_returns) / len(numeric_returns)
-    variance = sum((value - mean) ** 2 for value in numeric_returns) / len(numeric_returns)
-    return ReturnMetrics(len(numeric_returns), equity - 1.0, mean, math.sqrt(variance),
-                         max_drawdown, sum(value > 0 for value in numeric_returns) / len(numeric_returns),
-                         gains / losses if losses else (math.inf if gains else None))
+        drawdown = (peak - equity) / peak
+        if not math.isfinite(drawdown):
+            raise ValueError("drawdown calculation is not finite")
+        max_drawdown = max(max_drawdown, drawdown)
+
+    volatility = math.sqrt(variance)
+    if not math.isfinite(volatility):
+        raise ValueError("return volatility exceeds finite numeric range")
+    profit_factor = gains / losses if losses else (math.inf if gains else None)
+    if profit_factor is not None and not math.isfinite(profit_factor) and losses:
+        raise ValueError("profit factor exceeds finite numeric range")
+    total_return = equity - 1.0
+    win_rate = sum(value > 0 for value in numeric_returns) / count
+    if not all(math.isfinite(value) for value in (mean, variance, total_return, max_drawdown, win_rate)):
+        raise ValueError("return metrics must remain finite")
+    return ReturnMetrics(count, total_return, mean, volatility, max_drawdown, win_rate, profit_factor)
