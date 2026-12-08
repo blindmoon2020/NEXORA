@@ -68,7 +68,7 @@ def test_fx_service_fails_over_after_stale_or_wide_spread_primary():
 
 @pytest.mark.parametrize("bad_quote", [
     quote("wrong", event_ts=990),
-    quote("primary", event_ts=1_001),
+    quote("primary", event_ts=1_001, received_ts=1_002),
     quote("primary", received_ts=1_001),
     quote("primary", event_ts=900),
     quote("primary", base="GBP", target="USD"),
