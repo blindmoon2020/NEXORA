@@ -2,7 +2,7 @@
 
 **Scope:** PostgreSQL runtime guardrails introduced by Phase 4  
 **Reviewed PR:** [#72](https://github.com/blindmoon2020/NEXORA/pull/72)  
-**Exact validated head:** `dfd1bd8f4967ef59d30643e85990ef59de74a949`  
+**Exact validated head:** `adb9fd748b74606cb06865e2d455433336a6222d`  
 **Base:** `main` at `a83e862ceaa320f4a6eb5f80cbc22a4b55848031`  
 **Validation date:** 2026-12-08  
 **Execution mode:** Disposable PostgreSQL 16 CI service; paper-only; no production/customer data
