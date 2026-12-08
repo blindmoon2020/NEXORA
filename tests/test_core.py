@@ -275,4 +275,4 @@ def test_risk_gate_rejects_non_finite_account_currency_exposure():
         quote_to_account_fx=1e308,
     )
     assert not result.approved
-    assert "overflowed" in result.reason
+    assert "account-currency risk per unit" in result.reason
