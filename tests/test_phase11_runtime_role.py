@@ -174,3 +174,53 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         assert visible == [(tenant_a,)]
     finally:
         runtime_db.execute("ROLLBACK")
+
+
+def test_paper_execution_function_owner_is_non_login_non_inheriting_and_not_table_owner(runtime_db):
+    role = runtime_db.execute(
+        """SELECT rolcanlogin, rolsuper, rolbypassrls, rolinherit
+           FROM pg_roles WHERE rolname='nexora_paper_execution_owner'"""
+    ).fetchone()
+    assert role == (False, False, False, False)
+    owned_tables = runtime_db.execute(
+        """SELECT count(*) FROM pg_class c
+           JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname='nexora'
+             AND pg_get_userbyid(c.relowner)='nexora_paper_execution_owner'"""
+    ).fetchone()[0]
+    assert owned_tables == 0
+    memberships = runtime_db.execute(
+        """SELECT count(*) FROM pg_auth_members m
+           JOIN pg_roles r ON r.oid=m.member
+           WHERE r.rolname='nexora_paper_execution_owner'"""
+    ).fetchone()[0]
+    assert memberships == 0
+    assert runtime_db.execute(
+        "SELECT has_schema_privilege('nexora_paper_execution_owner','nexora','CREATE')"
+    ).fetchone()[0] is False
+
+
+def test_paper_accounting_functions_are_definer_owned_and_not_publicly_executable(runtime_db):
+    rows = runtime_db.execute(
+        """SELECT p.proname, r.rolname, p.prosecdef, p.proconfig,
+                  EXISTS (
+                    SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+                    WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
+                  ) AS public_execute
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid=p.pronamespace
+           JOIN pg_roles r ON r.oid=p.proowner
+           WHERE n.nspname='nexora'
+             AND p.proname IN (
+               'initialize_paper_account',
+               'verify_paper_accounting_audit',
+               'record_paper_fill_and_accounting'
+             )
+           ORDER BY p.proname"""
+    ).fetchall()
+    assert len(rows) == 3
+    for _name, owner, security_definer, config, public_execute in rows:
+        assert owner == "nexora_paper_execution_owner"
+        assert security_definer is True
+        assert any("search_path=pg_catalog, nexora" in item for item in config)
+        assert public_execute is False
