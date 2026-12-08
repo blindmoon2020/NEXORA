@@ -59,3 +59,22 @@ def test_covariance_validator_rejects_non_mapping_rows_and_boolean_crisis_input(
         validate_covariance_matrix({"a": [1.0]})
     with pytest.raises(ValueError):
         stress_correlations({"a": {"a": 1.0}}, crisis_correlation=True)
+
+
+@pytest.mark.parametrize("returns,weights", [
+    (None, {"a": 1.0}),
+    ({"a": [0.01, 0.02, 0.03]}, None),
+    ({"a": None}, {"a": 1.0}),
+])
+def test_assess_portfolio_risk_rejects_invalid_container_contracts(returns, weights):
+    from nexora.portfolio.risk_budget import assess_portfolio_risk
+
+    with pytest.raises(ValueError):
+        assess_portfolio_risk(returns, weights)
+
+
+def test_assess_portfolio_risk_rejects_string_return_series():
+    from nexora.portfolio.risk_budget import assess_portfolio_risk
+
+    with pytest.raises(ValueError):
+        assess_portfolio_risk({"a": "123"}, {"a": 1.0})

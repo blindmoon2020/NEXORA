@@ -64,6 +64,8 @@ def validate_covariance_matrix(covariance: Mapping[str, Mapping[str, float]]) ->
 
 def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
                           weights: Mapping[str, float]) -> PortfolioRiskReport:
+    if not isinstance(returns, Mapping) or not isinstance(weights, Mapping):
+        raise ValueError("returns and weights must be mappings")
     names = tuple(weights)
     if not names or set(names) != set(returns):
         raise ValueError("returns and weights must contain the same non-empty asset set")
@@ -72,12 +74,13 @@ def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
         raise ValueError("weights must be finite numeric values and non-negative")
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=1e-9, abs_tol=1e-9):
         raise ValueError("portfolio weights must sum to 1")
+    for name in names:
+        if not isinstance(returns[name], Sequence) or isinstance(returns[name], (str, bytes)):
+            raise ValueError(f"returns for {name} must be a numeric sequence")
     lengths = {len(returns[name]) for name in names}
     if len(lengths) != 1 or next(iter(lengths)) < 3:
         raise ValueError("each asset requires the same number of at least three returns")
     for name in names:
-        if not isinstance(returns[name], Sequence) or isinstance(returns[name], (str, bytes)):
-            raise ValueError(f"returns for {name} must be a numeric sequence")
         if any(isinstance(x, bool) or not isinstance(x, (int, float))
                or not math.isfinite(float(x)) for x in returns[name]):
             raise ValueError(f"returns for {name} contain invalid numeric values")
