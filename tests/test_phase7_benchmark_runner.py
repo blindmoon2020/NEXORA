@@ -81,10 +81,14 @@ def test_benchmark_runner_rejects_provider_identity_mismatch(tmp_path):
 
 def test_multi_provider_runner_uses_same_dataset_digest_and_keeps_reports_separate():
     class ProviderA(_FakeAdapter):
-        provider_id = "provider-a"
+        def __init__(self, content):
+            super().__init__(content)
+            self.provider_id = "provider-a"
 
     class ProviderB(_FakeAdapter):
-        provider_id = "provider-b"
+        def __init__(self, content):
+            super().__init__(content)
+            self.provider_id = "provider-b"
 
     adapters = [
         ProviderA(json.dumps({"answer": "conservative abstention", "confidence": 0.5})),
@@ -106,7 +110,12 @@ def test_multi_provider_runner_uses_same_dataset_digest_and_keeps_reports_separa
 
 
 def test_multi_provider_runner_rejects_duplicate_or_incomplete_provider_configuration():
-    adapter = _FakeAdapter(json.dumps({"answer": "abstain", "confidence": 0.5}))
+    class ProviderA(_FakeAdapter):
+        def __init__(self):
+            super().__init__(json.dumps({"answer": "abstain", "confidence": 0.5}))
+            self.provider_id = "provider-a"
+
+    adapter = ProviderA()
     with pytest.raises(ValueError, match="unique"):
         run_multi_provider_benchmark(
             Path("benchmarks/phase7/v0.1.0/cases.jsonl"),
