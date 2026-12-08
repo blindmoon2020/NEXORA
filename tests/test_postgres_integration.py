@@ -148,6 +148,14 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
         (tenant_a, now, now + timedelta(days=1), now + timedelta(hours=12), "a" * 64,
          tenant_b, now, now + __import__("datetime").timedelta(days=1), now + timedelta(hours=12), "b" * 64),
     )
+    matching_territories = connection.execute(
+        """SELECT e.tenant_id FROM nexora.data_entitlements e
+           JOIN nexora.tenants t ON t.tenant_id=e.tenant_id
+           WHERE e.territory_code=t.territory_code
+           ORDER BY e.tenant_id"""
+    ).fetchall()
+    assert matching_territories == [(tenant_a,)]
+
     _tenant_transaction(connection, tenant_a)
     rows = connection.execute(
         "SELECT tenant_id FROM nexora.data_entitlements"
