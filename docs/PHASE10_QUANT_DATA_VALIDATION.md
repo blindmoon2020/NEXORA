@@ -101,3 +101,17 @@ New functional regressions verify:
 - the resulting manifest hash verifies and lists both sources.
 
 **Current target:** 99% engineering implementation, pending exact-head CI and merge verification. The final 1% remains reserved for independent quant/code review of vendor normalization and representative research results. Licensed data, empirical venue-cost calibration, independent strategy replication and crisis-period validation remain external acceptance gates. No production readiness or investment edge is implied.
+
+
+## Strict analytics input-contract remediation
+
+The source audit identified that indicator inputs were being coerced with `float(value)`, which allowed booleans and numeric strings to enter quantitative calculations. Period validation also occurred after calculations such as `period + 1`, creating inconsistent errors for malformed values.
+
+The remediation now:
+- accepts only finite real-number sequences (excluding booleans, strings, bytes, mappings, sets, nulls and non-finite values);
+- rejects integers that cannot be represented as finite floats;
+- validates EMA, RSI, ATR and MACD periods as positive integers before deriving sample lengths or calculating indicators;
+- validates fundamental observations and safe-ratio inputs as real numeric values and rejects overflow/non-finite results;
+- adds adversarial regression tests for malformed containers, Boolean-as-number, numeric strings, NaN/infinity, huge integers, invalid period types, and valid control cases.
+
+CI on the exact PR head, including PostgreSQL, security and browser workflows, is required before merge. This is a software input-contract improvement; it does not validate vendor data or quantitative strategy performance.

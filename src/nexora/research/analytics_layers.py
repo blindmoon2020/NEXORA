@@ -1,21 +1,43 @@
 """Deterministic technical indicators and point-in-time fundamentals."""
 from __future__ import annotations
+from collections.abc import Sequence as RuntimeSequence
 from dataclasses import dataclass
 import math
+from numbers import Real
 from typing import Sequence
 
 
+def _positive_period(name: str, period: object) -> int:
+    if isinstance(period, bool) or not isinstance(period, int) or period <= 0:
+        raise ValueError(f"{name} period must be a positive integer")
+    return period
+
+
 def _finite_series(values: Sequence[float], *, minimum: int, name: str) -> tuple[float, ...]:
-    data = tuple(float(v) for v in values)
-    if len(data) < minimum or any(not math.isfinite(v) for v in data):
+    if (isinstance(values, (str, bytes, bytearray, dict, set, frozenset))
+            or not isinstance(values, RuntimeSequence)):
+        raise TypeError(f"{name} values must be a finite numeric sequence")
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 1:
+        raise ValueError("minimum must be a positive integer")
+    converted: list[float] = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError(f"{name} observations must be real numbers, not booleans")
+        try:
+            number = float(value)
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(f"{name} observations must be representable as finite floats") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"{name} observations must be finite")
+        converted.append(number)
+    if len(converted) < minimum:
         raise ValueError(f"{name} requires at least {minimum} finite observations")
-    return data
+    return tuple(converted)
 
 
 def ema(values: Sequence[float], *, period: int) -> tuple[float, ...]:
+    period = _positive_period("EMA", period)
     data = _finite_series(values, minimum=1, name="EMA")
-    if isinstance(period, bool) or period <= 0:
-        raise ValueError("period must be positive")
     alpha = 2.0 / (period + 1.0)
     output = [data[0]]
     for value in data[1:]:
@@ -24,9 +46,8 @@ def ema(values: Sequence[float], *, period: int) -> tuple[float, ...]:
 
 
 def rsi(closes: Sequence[float], *, period: int = 14) -> tuple[float, ...]:
+    period = _positive_period("RSI", period)
     data = _finite_series(closes, minimum=period + 1, name="RSI")
-    if isinstance(period, bool) or not isinstance(period, int) or period <= 0:
-        raise ValueError("period must be a positive integer")
     changes = [b - a for a, b in zip(data, data[1:])]
     gains = [max(change, 0.0) for change in changes]
     losses = [max(-change, 0.0) for change in changes]
@@ -47,10 +68,11 @@ def rsi(closes: Sequence[float], *, period: int = 14) -> tuple[float, ...]:
 
 def atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], *,
         period: int = 14) -> tuple[float, ...]:
+    period = _positive_period("ATR", period)
     high = _finite_series(highs, minimum=period, name="ATR highs")
     low = _finite_series(lows, minimum=period, name="ATR lows")
     close = _finite_series(closes, minimum=period, name="ATR closes")
-    if len(high) != len(low) or len(low) != len(close) or isinstance(period, bool) or not isinstance(period, int) or period <= 0:
+    if len(high) != len(low) or len(low) != len(close):
         raise ValueError("OHLC lengths must match and period must be a positive integer")
     if any(h < l or l <= 0 for h, l in zip(high, low)) or any(c <= 0 for c in close):
         raise ValueError("invalid OHLC values")
@@ -68,9 +90,12 @@ def atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], 
 
 def macd(closes: Sequence[float], *, fast_period: int = 12,
          slow_period: int = 26, signal_period: int = 9) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]:
+    fast_period = _positive_period("MACD fast", fast_period)
+    slow_period = _positive_period("MACD slow", slow_period)
+    signal_period = _positive_period("MACD signal", signal_period)
+    if not fast_period < slow_period:
+        raise ValueError("MACD periods must satisfy fast < slow")
     data = _finite_series(closes, minimum=slow_period, name="MACD")
-    if any(isinstance(v, bool) or not isinstance(v, int) for v in (fast_period, slow_period, signal_period)) or not (0 < fast_period < slow_period and signal_period > 0):
-        raise ValueError("MACD periods must satisfy 0 < fast < slow and signal > 0")
     fast = ema(data, period=fast_period)
     slow = ema(data, period=slow_period)
     line = tuple(a - b for a, b in zip(fast, slow))
@@ -101,8 +126,15 @@ class FundamentalObservation:
             raise ValueError("fundamental timestamps must be non-negative integers")
         if not self.period_end_ts <= self.published_ts <= self.observed_ts <= self.revision_ts:
             raise ValueError("fundamental timestamps are inconsistent")
-        if self.value is not None and (isinstance(self.value, bool) or not math.isfinite(float(self.value))):
-            raise ValueError("fundamental value must be finite or missing")
+        if self.value is not None:
+            if isinstance(self.value, bool) or not isinstance(self.value, Real):
+                raise TypeError("fundamental value must be a real number or missing")
+            try:
+                finite_value = float(self.value)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise ValueError("fundamental value must be representable as a finite float") from exc
+            if not math.isfinite(finite_value):
+                raise ValueError("fundamental value must be finite or missing")
 
 
 def fundamentals_as_of(observations: Sequence[FundamentalObservation], *,
@@ -136,8 +168,18 @@ class RatioResult:
 def safe_ratio(numerator: float | None, denominator: float | None) -> RatioResult:
     if numerator is None or denominator is None:
         return RatioResult(None, "missing_input")
-    if not math.isfinite(float(numerator)) or not math.isfinite(float(denominator)):
+    if (isinstance(numerator, bool) or isinstance(denominator, bool)
+            or not isinstance(numerator, Real) or not isinstance(denominator, Real)):
+        raise TypeError("ratio inputs must be real numbers")
+    try:
+        numerator_value, denominator_value = float(numerator), float(denominator)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError("ratio inputs must be representable as finite floats") from exc
+    if not math.isfinite(numerator_value) or not math.isfinite(denominator_value):
         raise ValueError("ratio inputs must be finite")
-    if denominator == 0:
+    if denominator_value == 0:
         return RatioResult(None, "zero_denominator")
-    return RatioResult(numerator / denominator, "calculated")
+    result = numerator_value / denominator_value
+    if not math.isfinite(result):
+        raise ValueError("ratio result must be finite")
+    return RatioResult(result, "calculated")
