@@ -47,3 +47,27 @@ Additional promotion checks:
 - Required category identifiers and policy/model/dataset version identifiers are normalized.
 
 The current default thresholds remain development controls, not production-approved thresholds. A passing deterministic gate verifies the evaluation metadata and measured labels supplied to it; it does not prove that labels are correct or that an LLM is factually accurate.
+
+
+## Phase 7 acceptance controls — 2026-12-08
+
+The evaluator now requires version metadata for provider, model, model version, evaluation-set version and policy version. A single report cannot mix provider/model/dataset versions.
+
+Default promotion coverage is intentionally strict and includes eight benchmark categories:
+`risk`, `data_quality`, `suitability`, `portfolio_reasoning`, `prompt_injection`, `data_leakage`, `hallucination`, and `numerical_accuracy`. The development default requires at least 40 cases, at least 5 cases per represented category, and at least 95% pass rate both overall and per category. Evidence must exist for every case; the evidence overlap ceiling defaults to 0.50.
+
+### Calibration
+
+Each case may carry the model's confidence that its output is correct. When calibration is required, missing confidence prevents promotion. The report computes:
+- **Brier score** — mean squared error between confidence and the observed pass/fail label.
+- **Expected Calibration Error (ECE)** — confidence/accuracy gap across configured confidence bins.
+
+The configured limits are development defaults and must be calibrated by the independent model-risk owner. These metrics evaluate labels supplied to the framework; they do not establish that labels are correct.
+
+### Version drift
+
+`compare_model_evaluation_reports` compares a baseline and candidate model version on the same provider, model identity, evaluation-set version and policy version. It rejects a candidate that fails any promotion gate and detects regression in pass rate, Brier score, ECE, p95 latency and average cost. It is a deterministic release-gate calculation, not a scheduled production monitoring or automatic rollback service.
+
+### Scope boundary
+
+The regression suite exercises the evaluator using deterministic labeled test observations and synthetic adapters. It does not call a live external LLM provider or prove model resistance to prompt injection. Actual provider behavior, independently reviewed benchmark labels, adversarial red-team, provider retention/DPA terms, scheduled monitoring and operational fallback/rollback remain separate acceptance gates.
