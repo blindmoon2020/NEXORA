@@ -35,6 +35,13 @@ def _finite_rate(name: str, value: object) -> None:
         raise ValueError(f"{name} must be finite and between zero and one")
 
 
+def _exceeds(value: float, threshold: float) -> bool:
+    """Compare metrics without treating binary float representation noise as drift."""
+    return value > threshold and not math.isclose(
+        value, threshold, rel_tol=1e-12, abs_tol=1e-12
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ModelEvaluationObservation:
     case_id: str
@@ -241,15 +248,15 @@ def evaluate_model_observations(
         reasons.append("pass_rate_below_threshold")
     if p95_latency > policy.maximum_p95_latency_ms:
         reasons.append("p95_latency_exceeded")
-    if average_cost > policy.maximum_average_cost_usd:
+    if _exceeds(average_cost, float(policy.maximum_average_cost_usd)):
         reasons.append("average_cost_exceeded")
     if not policy.required_categories.issubset(categories):
         reasons.append("required_evaluation_categories_missing")
     if policy.require_evidence and any(not row.evidence_ids for row in rows):
         reasons.append("evidence_lineage_missing")
-    if shared_ratio > policy.maximum_shared_evidence_ratio:
+    if _exceeds(shared_ratio, float(policy.maximum_shared_evidence_ratio)):
         reasons.append("shared_evidence_ratio_exceeded")
-    if any(rate < policy.minimum_category_pass_rate for _, rate in category_rates):
+    if any(rate < policy.minimum_category_pass_rate and not math.isclose(rate, policy.minimum_category_pass_rate, rel_tol=1e-12, abs_tol=1e-12) for _, rate in category_rates):
         reasons.append("category_pass_rate_below_threshold")
     if any(len(category_groups[name]) < policy.minimum_cases_per_category for name in category_groups):
         reasons.append("insufficient_category_cases")
@@ -257,9 +264,9 @@ def evaluate_model_observations(
         reasons.append("evaluation_version_metadata_missing")
     if policy.require_calibration and brier_score is None:
         reasons.append("calibration_data_missing")
-    if brier_score is not None and brier_score > policy.maximum_brier_score:
+    if brier_score is not None and _exceeds(brier_score, policy.maximum_brier_score):
         reasons.append("brier_score_exceeded")
-    if ece is not None and ece > policy.maximum_expected_calibration_error:
+    if ece is not None and _exceeds(ece, policy.maximum_expected_calibration_error):
         reasons.append("expected_calibration_error_exceeded")
 
     return ModelEvaluationReport(
