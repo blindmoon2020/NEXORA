@@ -71,7 +71,7 @@ def _finite_positive(name: str, value: float) -> None:
         raise ValueError(f"{name} must be a finite positive number (boolean values are invalid)")
 
 
-def _validate_fill(fill: AccountingFill) -> None:
+def validate_accounting_fill(fill: AccountingFill) -> None:
     if not all(isinstance(v, str) and v.strip() for v in
                (fill.fill_id, fill.symbol, fill.currency)):
         raise ValueError("fill_id, symbol and currency are required")
@@ -92,7 +92,7 @@ def _validate_fill(fill: AccountingFill) -> None:
 
 def apply_accounting_fill(state: AccountingState, fill: AccountingFill) -> AccountingState:
     """Apply one fill exactly once; conflicting reuse of a fill ID is rejected."""
-    _validate_fill(fill)
+    validate_accounting_fill(fill)
     for previous in state.applied_fills:
         if previous.fill_id == fill.fill_id:
             if previous != fill:
