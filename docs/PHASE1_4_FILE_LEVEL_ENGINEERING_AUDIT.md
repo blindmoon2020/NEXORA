@@ -29,9 +29,9 @@
 | `src/nexora/data/providers.py` | allowlist، priority failover و رد quote stale/future | vendor adapter واقعی و آزمون تضاد/تأخیر بین providerها وجود ندارد؛ تبدیل float ورودی‌های بسیار بزرگ باید به خطای دامنه‌ای یکنواخت تبدیل شود |
 | `src/nexora/data/instruments.py` | registry صریح و fail-closed برای instrument/venue | metadata معتبر tick/contract/session هنوز باید از منبع رسمی هر venue وارد و مستقل تأیید شود |
 | `src/nexora/data/news.py` | RSS/Atom parser محدود، XML امن و calendar fail-closed؛ تست در `tests/test_news.py` | دریافت شبکه‌ای عمداً وجود ندارد؛ SSRF-safe fetcher، امتیاز اعتبار منبع و آزمون پوشش تقویم واقعی لازم است |
-| `src/nexora/risk/models.py` | محدودیت‌ها و RiskState با اعتبارسنجی عددی | RiskState فاقد timestamp/version/source freshness است؛ snapshot قدیمی یا غیرمستقل می‌تواند وارد Risk Gate شود |
-| `src/nexora/risk/gate.py` | fail-closed روی ورودی‌ها، drawdown، daily loss، limits و kill switch | sizing عمومی بر اساس فاصله قیمت است؛ contract multiplier، tick value، FX، margin، fees و liquidity برای همه asset classها مدل نشده‌اند |
-| `src/nexora/risk/sqlite_state.py` | ذخیره نسخه‌دار با کنترل optimistic concurrency | audit table در SQLite با trigger append-only محافظت نشده؛ شناسه و ورودی‌های save نیز اعتبارسنجی نوعی کامل ندارند |
+| `src/nexora/risk/models.py` | محدودیت‌ها و RiskState با اعتبارسنجی عددی؛ PR #74 فیلد `as_of_ts` را اضافه می‌کند | timestamp اکنون کنترل می‌شود، اما همچنان توسط caller تأمین می‌شود؛ source identity، version مستقل و بارگذاری اجباری از store مورد اعتماد باقی است |
+| `src/nexora/risk/gate.py` | fail-closed روی ورودی‌ها، drawdown، daily loss، limits و kill switch؛ PR #74 timestamp freshness را در مسیر Paper enforce می‌کند | sizing عمومی بر اساس فاصله قیمت است؛ contract multiplier، tick value، FX، margin، fees و liquidity برای همه asset classها مدل نشده‌اند |
+| `src/nexora/risk/sqlite_state.py` | PR #74 triggerهای append-only، اعتبارسنجی strict و ذخیره timestamp را اضافه می‌کند | source authenticity و حفاظت در برابر مدیر/دسترسی مستقیم فایل SQLite همچنان تضمین نشده؛ برای production باید storage کنترل‌شده استفاده شود |
 | `src/nexora/portfolio/risk_budget.py` | covariance symmetry/PSD و risk contribution؛ تست در `tests/test_risk_allocation.py` | اعتبارسنجی عددی پایه مناسب؛ تخمین covariance، انتخاب پنجره و اثر داده گمشده باید با PIT dataset و benchmark مستقل اثبات شود |
 | `src/nexora/portfolio/risk_allocation.py` | ERC و محدودیت iteration؛ تست‌های allocation | همگرایی و رفتار در covariance بدشرط باید در universeهای واقعی و crisis window ارزیابی شود |
 | `src/nexora/portfolio/profiles.py` | ظرفیت و تحمل زیان جدا؛ unknown facts باعث UNASSESSED؛ تست در `tests/test_portfolio_profiles.py` | profile thresholds صراحتاً DESIGN-only هستند؛ آزمون suitability، رفتارشناسی و تأیید حقوقی مشتری لازم است |
@@ -40,10 +40,10 @@
 | `src/nexora/execution/orders.py` | state machine، جلوگیری از overfill و fill idempotency | مدل سفارش‌ها هنوز محدود به lifecycle ساده paper است؛ partial/cancel race و venue-specific semantics باید در adapterهای مستقل آزمون شوند |
 | `src/nexora/execution/accounting.py` | weighted-average cost و تبدیل FX در fill؛ تست‌های accounting | این دفترکل tax-lot/broker statement نیست؛ corporate actions، funding، borrow، financing، multi-currency cash و reconciliation واقعی نیازمند پوشش بیشترند |
 | `src/nexora/execution/sqlite_ledger.py` | تراکنش اتمیک order/fill/accounting و hash chain | SQLite برای یک محیط کنترل‌شده محلی است؛ مقاومت در برابر دسترسی مستقیم فایل/backup tampering و چندنویسنده عملیاتی باید جداگانه اثبات شود |
-| `src/nexora/execution/workflow.py` | Risk Gate، kill switch، approval و paper-only | مصرف nonce approval و ساخت سفارش در دو storage مستقل SQLite اتمیک نیست؛ در صورت شکست ایجاد سفارش پس از مصرف nonce، نیاز به recovery/reconciliation وجود دارد |
+| `src/nexora/execution/workflow.py` | Risk Gate، kill switch، approval و paper-only؛ PR #74 پیش از approval/order، RiskState را تازه و timestamped می‌خواهد | مصرف nonce approval و ساخت سفارش در دو storage مستقل SQLite اتمیک نیست؛ در صورت شکست ایجاد سفارش پس از مصرف nonce، نیاز به recovery/reconciliation وجود دارد |
 | `src/nexora/execution/policy.py` | Live mode به‌صورت صریح رد می‌شود | کنترل مناسب برای این build؛ هیچ Live path مجاز یا فعال نیست |
 
-**نتیجه فاز ۱:** پایه نرم‌افزاری موجود است، اما ۹۹٪ مهندسی بدون state freshness مستقل، مدل ریسک چنددارایی، داده واقعی دارای مجوز، backtest مستقل و آزمون بحران قابل دفاع نیست.
+**نتیجه فاز ۱:** PR #74 بخشی از state freshness و audit immutability را در سطح نرم‌افزار بهبود می‌دهد (NEXORA CI: 675 passed/46 skipped و Security Checks موفق روی head آن). با این حال state هنوز caller-supplied است و مدل ریسک چنددارایی، داده واقعی دارای مجوز، backtest مستقل و آزمون بحران برای اعلام ۹۹٪ کافی نیست.
 
 ### فاز ۲ — Identity, API, AI Egress, Approval
 
@@ -86,6 +86,7 @@
 ## 3. شواهد آزمون و حدود آن
 
 - Main baseline پیشین: NEXORA CI، Security، PostgreSQL Integration، Browser E2E و OIDC/JWT موفق بوده‌اند.
+- PR #74 head `496ef90e5fad99a6707aa78a86830e8fe3ec05e6`: NEXORA CI برابر 675 passed/46 skipped؛ Security Checks موفق. این PR شامل RiskState freshness، جلوگیری از سفارش با state قدیمی/بدون timestamp و triggerهای append-only برای risk audit است.
 - PR #72 روی Head قبلی `dfd1bd8f4967ef59d30643e85990ef59de74a949`: NEXORA CI برابر 663 passed/46 skipped؛ PostgreSQL Integration برابر 41 passed؛ Security، Browser E2E، OIDC/JWT و optional optimizer موفق.
 - مستندات Phase 4 در Head جدید PR #72 به‌روزرسانی شده‌اند؛ نتیجه workflowهای همان Head جدید باید جداگانه بررسی شود.
 - تست‌های CI از داده synthetic و PostgreSQL disposable استفاده می‌کنند؛ هیچ‌کدام گواهی داده بازار دارای مجوز، عملکرد سودآور، امنیت Production یا آمادگی Live Trading نیستند.
