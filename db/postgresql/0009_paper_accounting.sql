@@ -538,7 +538,7 @@ GRANT SELECT ON nexora.portfolios,nexora.paper_orders,nexora.paper_fills,
     nexora.paper_accounting_accounts,nexora.paper_accounting_positions,
     nexora.paper_accounting_fills,nexora.paper_accounting_audit,
     nexora.instruments TO nexora_paper_execution_owner;
-GRANT INSERT ON nexora.paper_accounting_accounts,nexora.paper_fills,
+GRANT INSERT ON nexora.paper_accounting_accounts,nexora.paper_accounting_positions,nexora.paper_fills,
     nexora.paper_accounting_fills,nexora.paper_accounting_audit,
     nexora.audit_events TO nexora_paper_execution_owner;
 GRANT UPDATE ON nexora.paper_orders,nexora.paper_accounting_accounts,
