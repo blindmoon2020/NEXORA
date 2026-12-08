@@ -1,7 +1,7 @@
 # NEXORA — Phase 1–12 Engineering Status and Remaining Gates
 
 **Status date:** 2026-12-08  
-**Verified main baseline before Phase 3 acceptance merge:** `4a0ca64d785a09bd7cfd234400f492f33a0cc9ec`  
+**Verified main commit:** `e8afeb012727d7cab11f4a525b049266aa262a9a`  
 **Scope:** Repository engineering implementation only. Percentages are not production-readiness, investment-performance, legal-compliance or operational-authorization scores.
 
 ## Scoring rules
@@ -17,7 +17,7 @@
 |---:|---|---:|---|
 | 1 | Bootstrap, core services and baseline | Not certified | PR #77 merged timestamped RiskState freshness and append-only risk audit controls; exact head passed CI (all workflows green). Historical local 47/47 result is not the official baseline; clean-clone baseline, independent risk-state source and multi-asset sizing remain. |
 | 2 | Workstreams, security/data boundaries | Not certified | Contracts exist; complete provider-adapter tests, threat model, egress/secret negative paths and independent security review. |
-| 3 | PostgreSQL foundation | **99%** | Phase 3 migration lifecycle branch adds a checksum runner, advisory lock, clean-install/repeat/drift tests, legacy 0008/0011 rollback/backfill tests and tenant rate-limit RLS negative-write test. Exact-head PostgreSQL 16, Security, Browser E2E, OIDC/JWT and NEXORA CI must pass before this score is accepted. Independent review, staging grants, query-plan/load/failover and witnessed restore remain. |
+| 3 | PostgreSQL foundation | **99%** | PR #78 merged at `e8afeb0`; exact head passed NEXORA CI (675 passed/49 skipped), PostgreSQL 16 Integration, Security, Browser E2E, OIDC/JWT and optional optimizer. Checksum migration runner, advisory lock, clean-install/repeat/drift, untracked-schema rejection, 0008/0011 rollback/backfill and tenant rate-limit RLS tests passed. Independent review, staging grants, query-plan/load/failover and witnessed restore remain. |
 | 4 | PostgreSQL runtime | **99%** | PR #72 exact head passed NEXORA CI (663 passed/46 skipped), PostgreSQL 16 Integration (41 passed), Security, Browser E2E, OIDC/JWT and optional optimizer. Real pooled-connection tests verify transaction-local tenant/timeouts and rollback isolation. Independent review and actual staging TLS/grants, pool exhaustion, failover/reconnect remain. |
 | 5 | Data entitlements and territory | **99%** | PR #67 merged; exact head passed CI (597 passed/36 skipped), Security, PostgreSQL, Browser and OIDC. Migration 0011 makes tenant territory NOT NULL and blocks if existing tenants lack authoritative legal/contract territory. External vendor licensing/feed verification and approved territory/retention evidence remain. |
 | 6 | Quantitative input and market-series validation | **99%** | PRs #58–60 merged; exact PR #60 validation included 577 passed/36 skipped plus optimizer 6 passed and successful Security/OIDC/PostgreSQL checks. Independent quant review, licensed PIT/calendar/corporate-action feeds, venue costs and crisis validation remain. |
@@ -39,6 +39,7 @@
 | #72 | Phase 4 real PostgreSQL runtime acceptance and bounded pool controls | `c99c6279b9d43a87ca30ac1f72eb59a824859eb2` |
 | #76 | Complete file-level engineering audit for Phases 1–3 | `fb1c7b4c630c3cbb9c1e3102db1dcdcc8be59c2f` |
 | #77 | Phase 1 timestamped risk-state freshness and immutable audit | `4a0ca64d785a09bd7cfd234400f492f33a0cc9ec` |
+| #78 | Phase 3 PostgreSQL migration lifecycle and tenant isolation acceptance | `e8afeb012727d7cab11f4a525b049266aa262a9a` |
 
 PR #44 was closed as superseded; its stale divergent branch was not merged. Its relevant PostgreSQL accounting and SQLite audit changes were ported to PR #69, with migration renumbered to 0009 to avoid the Phase 5 migration 0008 collision.
 
