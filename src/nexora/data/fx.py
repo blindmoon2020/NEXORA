@@ -87,6 +87,33 @@ class FxConversionResult:
     spread_bps: float
     attempts: tuple[FxConversionAttempt, ...]
 
+    def __post_init__(self) -> None:
+        _currency("from_currency", self.from_currency)
+        _currency("to_currency", self.to_currency)
+        if not isinstance(self.provider_id, str) or not self.provider_id.strip():
+            raise ValueError("provider_id must be a non-empty string")
+        for name, value in (("amount", self.amount), ("converted_amount", self.converted_amount)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{name} must be numeric")
+            if not math.isfinite(float(value)) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+        _positive("rate", self.rate)
+        _timestamp("event_ts", self.event_ts)
+        _timestamp("received_ts", self.received_ts)
+        if self.event_ts > self.received_ts:
+            raise ValueError("FX result event timestamp cannot exceed receive timestamp")
+        if isinstance(self.spread_bps, bool) or not isinstance(self.spread_bps, (int, float)):
+            raise ValueError("spread_bps must be numeric")
+        if not math.isfinite(float(self.spread_bps)) or self.spread_bps < 0:
+            raise ValueError("spread_bps must be finite and non-negative")
+        if not isinstance(self.attempts, tuple):
+            raise ValueError("attempts must be an immutable tuple")
+        if not math.isclose(
+            float(self.converted_amount), float(self.amount) * float(self.rate),
+            rel_tol=1e-12, abs_tol=1e-12,
+        ):
+            raise ValueError("converted_amount must match amount multiplied by rate")
+
 
 class FxConversionError(RuntimeError):
     def __init__(self, attempts: Sequence[FxConversionAttempt]):
