@@ -289,6 +289,8 @@ class AccountingConnection:
             self.pending = None
         elif "SELECT base_currency,cash_base" in query:
             self.pending = ("USD", Decimal("10000"))
+        elif "SELECT nexora.initialize_paper_account" in query:
+            self.pending = (True,)
         elif "SELECT nexora.record_paper_fill_and_accounting" in query:
             self.pending = (params[0],)
         elif "SELECT nexora.verify_paper_accounting_audit" in query:
