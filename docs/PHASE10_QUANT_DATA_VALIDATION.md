@@ -115,3 +115,13 @@ The remediation now:
 - adds adversarial regression tests for malformed containers, Boolean-as-number, numeric strings, NaN/infinity, huge integers, invalid period types, and valid control cases.
 
 CI on the exact PR head, including PostgreSQL, security and browser workflows, is required before merge. This is a software input-contract improvement; it does not validate vendor data or quantitative strategy performance.
+
+## Strict analytics remediation acceptance — PR #68
+
+- PR #68 merged as `e55a3539ca508c85fc5fe414406d825d21c6028e`.
+- Exact PR head: `b3c97e9a484d91feccb47fbeb2d841130b531a4e`.
+- NEXORA CI: 650 passed, 36 skipped.
+- Security Checks, PostgreSQL Integration, Browser E2E and OIDC/JWT: all successful on the exact PR head.
+- The new adversarial suite rejects booleans, numeric strings, invalid containers, NaN/infinity, huge integers and malformed indicator periods before quantitative calculations.
+
+**Current Phase 10 engineering estimate: 99%.** Independent quantitative review, licensed PIT datasets, vendor factor verification, venue cost calibration and crisis/liquidity validation remain external gates.

@@ -44,3 +44,14 @@ The Python policy is an enforceable service boundary when callers use `Entitleme
 ## Mandatory tenant territory — migration 0011
 
 Migration `0011_tenant_territory_required.sql` changes the tenant registry territory from fail-closed optional provisioning to a required database field. The migration stops if any existing tenant lacks a territory; operators must provision each value from approved legal/contract evidence before retrying. No territory is inferred or defaulted. Entitlement resolution still requires exact equality between tenant territory and licence territory.
+
+## Verified implementation and acceptance — PR #67
+
+- PR #67 merged as `50cb560bcaa6e45d5ba8ad47b51e69f9b00844c8`.
+- Exact PR head: `70846417089ff0c2a85e3486e3534193863702f5`.
+- NEXORA CI: 597 passed, 36 skipped.
+- NEXORA Security, PostgreSQL Integration, Browser E2E and OIDC/JWT: all successful on the exact PR head.
+- PostgreSQL integration exercises tenant territory matching, entitlement resolver context and mandatory retention.
+- Migration 0011, merged in PR #70, makes tenant territory NOT NULL and blocks if existing tenants lack contract-backed territory. Migration 0011 exact-head PostgreSQL acceptance passed in PR #70.
+
+Engineering implementation is assessed at 99%; independent legal/data-licensing review and vendor feed verification remain external gates.

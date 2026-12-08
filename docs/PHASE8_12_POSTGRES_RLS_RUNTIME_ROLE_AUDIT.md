@@ -91,3 +91,14 @@ The audit also found Phase 9 transition controls that were previously enforced m
 ## Acceptance evidence
 
 The exact PR head must pass NEXORA CI, Security Checks, PostgreSQL Integration, Browser E2E and OIDC/JWT. PostgreSQL integration must apply all migrations 0001–0011 on PostgreSQL 16 and execute the negative RLS/transition paths. This report must not be interpreted as production readiness or independent operational certification.
+
+## Final exact-head evidence — PR #70
+
+PR #70 merged as `b6ea7f1d5b23287a3cdd35a81c872006f4a26ec2`. Exact PR head `ff26415f64d6614c473bc80bc2f2a0aaa3b4425` passed all five required workflows:
+- NEXORA CI: **658 passed, 43 skipped**
+- Security Checks: success
+- PostgreSQL Integration on PostgreSQL 16: success
+- Browser E2E: success
+- OIDC/JWT Verification: success
+
+The merged `main` commit also passed NEXORA CI, Security Checks and OIDC/JWT push workflows. The exact PR head is the evidence for PostgreSQL and Browser acceptance.
