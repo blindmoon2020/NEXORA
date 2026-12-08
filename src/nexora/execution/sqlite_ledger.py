@@ -136,13 +136,13 @@ class SQLitePaperLedger:
             if event_hash != expected_event:
                 raise RuntimeError("legacy accounting audit event hash mismatch; manual reconciliation required")
             expected_chain = cls._chain_digest(sequence, previous, event_hash)
-            if chain_hash and (previous_hash != previous or chain_hash != expected_chain):
-                raise RuntimeError("legacy accounting audit chain mismatch; manual reconciliation required")
-            if not chain_hash:
+            if legacy_schema:
                 db.execute(
                     "UPDATE paper_accounting_audit SET previous_hash=?,chain_hash=? WHERE sequence=?",
                     (previous, expected_chain, sequence),
                 )
+            elif previous_hash != previous or chain_hash != expected_chain:
+                raise RuntimeError("accounting audit chain mismatch; manual reconciliation required")
             previous = expected_chain
 
     def verify_audit_chain(self) -> bool:
