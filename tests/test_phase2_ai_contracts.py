@@ -6,7 +6,7 @@ from nexora.ai.contracts import DataClassification, ModelRequest, ModelResponse
 from nexora.ai.orchestrator import (
     ModelPolicy, ModelRegistry, MultiModelOrchestrator,
 )
-from nexora.security.data_policy import DataEgressContext, ProcessingDestination
+from nexora.security.data_policy import (\n    DataClassification as EgressClassification,\n    DataEgressContext, ProcessingDestination,\n)
 from nexora.security.egress import EgressGateway
 
 
