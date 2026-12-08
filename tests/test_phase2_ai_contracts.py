@@ -6,7 +6,7 @@ from nexora.ai.contracts import ModelRequest, ModelResponse
 from nexora.ai.orchestrator import (
     ModelPolicy, ModelRegistry, MultiModelOrchestrator,
 )
-from nexora.security.data_policy import (\n    DataClassification as EgressClassification,\n    DataEgressContext, ProcessingDestination,\n)
+from nexora.security.data_policy import (DataClassification as EgressClassification, DataEgressContext, ProcessingDestination)
 from nexora.security.egress import EgressGateway
 
 
@@ -32,9 +32,7 @@ class Adapter:
 
 def public_context():
     return DataEgressContext(
-        classification=__import__(
-            "nexora.security.data_policy", fromlist=["DataClassification"]
-        ).DataClassification.PUBLIC,
+        classification=EgressClassification.PUBLIC,
         destination=ProcessingDestination.EXTERNAL_AI,
         purpose="synthetic security test",
         licensed_for_use=True,
