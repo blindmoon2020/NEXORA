@@ -50,8 +50,12 @@ class PostgresOperationsStore:
                         now_ts: int, expected_generation: int,
                                 halted: bool, reason: str | None, actor: str,
                         clearance_evidence: str | None = None) -> ControlState:
-        if type(halted) is not bool or not actor.strip():
+        if type(halted) is not bool or not isinstance(actor, str) or not actor.strip():
             raise ValueError("strict halted flag and authenticated actor are required")
+        if (isinstance(expected_generation, bool)
+                or not isinstance(expected_generation, int)
+                or expected_generation < 0):
+            raise ValueError("expected_generation must be a non-negative integer")
         if halted != bool(reason and reason.strip()):
             raise ValueError("halted state requires a reason; resume must clear it")
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
