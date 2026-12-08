@@ -134,7 +134,7 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'FR')",
         (tenant_a, f"lic-{tenant_a}", "Licence Tenant A",
          tenant_b, f"lic-{tenant_b}", "Licence Tenant B"),
     )
@@ -168,7 +168,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"resolver-{tenant_id}", "Resolver Tenant"),
     )
     now = datetime.now(timezone.utc)
