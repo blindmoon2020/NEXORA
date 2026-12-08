@@ -1630,3 +1630,112 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
         "SELECT cash_base FROM nexora.paper_accounting_accounts WHERE tenant_id=%s AND portfolio_id=%s",
         (tenant_id, portfolio_id),
     ).fetchone()[0] == Decimal("878.8000000000")
+
+
+def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guarded(postgres):
+    connection = postgres
+    psycopg = pytest.importorskip("psycopg")
+    tenant_id = uuid4()
+    now = datetime.now(timezone.utc)
+    key_id = f"phase9-key-{tenant_id}"
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"phase9-{tenant_id}", "Phase 9 Guard Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.managed_keys
+           (tenant_id,key_id,purpose,provider,algorithm,key_version,status)
+           VALUES (%s,%s,'backup','test-kms','AES-256-GCM',1,'active')""",
+        (tenant_id, key_id),
+    )
+    evidence_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.backup_restore_evidence
+           (tenant_id,evidence_id,operation,provider,immutable_reference,
+            manifest_sha256,encryption_key_id,source_watermark,completed_at,
+            duration_seconds,integrity_verified,tenant_scope_verified,outcome)
+           VALUES (%s,%s,'restore_drill','test-provider','immutable://backup/1',
+                   %s,%s,%s,%s,12.5,true,true,'success')""",
+        (tenant_id, evidence_id, "a" * 64, key_id, now, now),
+    )
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            "UPDATE nexora.backup_restore_evidence SET outcome='failed' WHERE tenant_id=%s AND evidence_id=%s",
+            (tenant_id, evidence_id),
+        )
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            "DELETE FROM nexora.backup_restore_evidence WHERE tenant_id=%s AND evidence_id=%s",
+            (tenant_id, evidence_id),
+        )
+
+    connection.execute(
+        """INSERT INTO nexora.tenant_control_state
+           (tenant_id,halted,halt_reason,generation,changed_by)
+           VALUES (%s,false,NULL,0,NULL)""",
+        (tenant_id,),
+    )
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            """UPDATE nexora.tenant_control_state
+               SET halted=false,halt_reason=NULL,generation=1,changed_by='operator'
+               WHERE tenant_id=%s""",
+            (tenant_id,),
+        )
+    connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=true,halt_reason='independent safety stop',
+               generation=1,changed_by='risk-officer'
+           WHERE tenant_id=%s""",
+        (tenant_id,),
+    )
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            """UPDATE nexora.tenant_control_state
+               SET halted=false,halt_reason=NULL,generation=2,changed_by='operator'
+               WHERE tenant_id=%s""",
+            (tenant_id,),
+        )
+    connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=false,halt_reason=NULL,generation=2,
+               changed_by=%s
+           WHERE tenant_id=%s""",
+        ("operator|clearance:" + "b" * 64, tenant_id),
+    )
+
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            """UPDATE nexora.managed_keys
+               SET status='retired',transition_reason='rotation'
+               WHERE tenant_id=%s AND key_id=%s""",
+            (tenant_id, key_id),
+        )
+    connection.execute(
+        """UPDATE nexora.managed_keys
+           SET status='retired',rotated_at=%s,transition_reason='rotation'
+           WHERE tenant_id=%s AND key_id=%s""",
+        (now, tenant_id, key_id),
+    )
+
+    break_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.reconciliation_breaks
+           (tenant_id,break_id,source_system,entity_type,entity_key,
+            expected_hash,observed_hash,severity)
+           VALUES (%s,%s,'ledger','fill','fill-1',%s,%s,'high')""",
+        (tenant_id, break_id, "c" * 64, "d" * 64),
+    )
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            """UPDATE nexora.reconciliation_breaks
+               SET status='resolved',resolved_at=%s
+               WHERE tenant_id=%s AND break_id=%s""",
+            (now, tenant_id, break_id),
+        )
+    connection.execute(
+        """UPDATE nexora.reconciliation_breaks
+           SET status='resolved',resolved_at=%s,resolution_evidence_hash=%s
+           WHERE tenant_id=%s AND break_id=%s""",
+        (now, "e" * 64, tenant_id, break_id),
+    )
