@@ -17,7 +17,9 @@ class RiskGate:
         return RiskDecision(False, 0.0, 0.0, reason)
 
     def evaluate(self, *, symbol: str, side: str, entry: float, stop: float, equity: float,
-                 state: RiskState, volatility_scalar: float = 1.0) -> RiskDecision:
+                 state: RiskState, volatility_scalar: float = 1.0,
+                 now_ts: int | None = None,
+                 max_state_age_seconds: int = 30) -> RiskDecision:
         if not isinstance(symbol, str) or not symbol.strip():
             return self._reject("invalid symbol")
         if side not in ("long", "short"):
@@ -35,6 +37,19 @@ class RiskGate:
             return self._reject("volatility_scalar must be in (0, 1]; risk may only be reduced")
         if state.day_start_equity is None or state.peak_equity is None:
             return self._reject("missing risk baseline; fail closed")
+        if now_ts is not None:
+            if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+                return self._reject("now_ts must be a non-negative integer")
+            if (isinstance(max_state_age_seconds, bool)
+                    or not isinstance(max_state_age_seconds, int)
+                    or max_state_age_seconds < 1):
+                return self._reject("max_state_age_seconds must be a positive integer")
+            if state.as_of_ts is None:
+                return self._reject("risk state timestamp missing; fail closed")
+            if state.as_of_ts > now_ts:
+                return self._reject("risk state timestamp is future-dated")
+            if now_ts - state.as_of_ts > max_state_age_seconds:
+                return self._reject("risk state is stale; fail closed")
         if state.kill_switch_reason:
             return self._reject(f"kill switch active: {state.kill_switch_reason}")
         if (side == "long" and stop >= entry) or (side == "short" and stop <= entry):
