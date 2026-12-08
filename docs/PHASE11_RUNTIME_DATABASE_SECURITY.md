@@ -71,3 +71,7 @@ Passing CI does not authorize production deployment. Live execution remains disa
 ## Expanded Phase 8–12 runtime-role audit
 
 The dynamic tenant-table inventory now includes the Phase 12 accounting tables and Phase 9 immutable backup evidence. The test suite also verifies that the dedicated `nexora_paper_execution_owner` role is NOLOGIN, NOSUPERUSER, NOBYPASSRLS and NOINHERIT; owns no tables; has no role memberships; cannot CREATE in the application schema; and owns only the pinned-search-path SECURITY DEFINER accounting functions. PUBLIC EXECUTE is revoked.
+
+## Final expanded runtime-role acceptance — PR #70
+
+PR #70 merged as `b6ea7f1d5b23287a3cdd35a81c872006f4a26ec2`. Exact PR head `ff26415f64d6614c473bc80bc2f2a0aaa3b4425` passed NEXORA CI (658 passed, 43 skipped), Security Checks, PostgreSQL Integration on PostgreSQL 16, Browser E2E and OIDC/JWT. The test inventory includes the Phase 9 backup evidence and Phase 12 accounting tables and checks the dedicated function-owner role's effective security attributes and function ACLs.
