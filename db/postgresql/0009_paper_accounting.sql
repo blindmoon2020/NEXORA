@@ -11,6 +11,8 @@ BEGIN
 END;
 $role$;
 
+ALTER ROLE nexora_paper_execution_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+
 CREATE TABLE IF NOT EXISTS nexora.paper_accounting_accounts (
     tenant_id uuid NOT NULL,
     portfolio_id uuid NOT NULL,
