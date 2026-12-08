@@ -126,8 +126,15 @@ class FundamentalObservation:
             raise ValueError("fundamental timestamps must be non-negative integers")
         if not self.period_end_ts <= self.published_ts <= self.observed_ts <= self.revision_ts:
             raise ValueError("fundamental timestamps are inconsistent")
-        if self.value is not None and (isinstance(self.value, bool) or not math.isfinite(float(self.value))):
-            raise ValueError("fundamental value must be finite or missing")
+        if self.value is not None:
+            if isinstance(self.value, bool) or not isinstance(self.value, Real):
+                raise TypeError("fundamental value must be a real number or missing")
+            try:
+                finite_value = float(self.value)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise ValueError("fundamental value must be representable as a finite float") from exc
+            if not math.isfinite(finite_value):
+                raise ValueError("fundamental value must be finite or missing")
 
 
 def fundamentals_as_of(observations: Sequence[FundamentalObservation], *,
@@ -161,8 +168,18 @@ class RatioResult:
 def safe_ratio(numerator: float | None, denominator: float | None) -> RatioResult:
     if numerator is None or denominator is None:
         return RatioResult(None, "missing_input")
-    if not math.isfinite(float(numerator)) or not math.isfinite(float(denominator)):
+    if (isinstance(numerator, bool) or isinstance(denominator, bool)
+            or not isinstance(numerator, Real) or not isinstance(denominator, Real)):
+        raise TypeError("ratio inputs must be real numbers")
+    try:
+        numerator_value, denominator_value = float(numerator), float(denominator)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError("ratio inputs must be representable as finite floats") from exc
+    if not math.isfinite(numerator_value) or not math.isfinite(denominator_value):
         raise ValueError("ratio inputs must be finite")
-    if denominator == 0:
+    if denominator_value == 0:
         return RatioResult(None, "zero_denominator")
-    return RatioResult(numerator / denominator, "calculated")
+    result = numerator_value / denominator_value
+    if not math.isfinite(result):
+        raise ValueError("ratio result must be finite")
+    return RatioResult(result, "calculated")
