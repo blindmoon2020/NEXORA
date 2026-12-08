@@ -117,10 +117,10 @@ def test_corporate_action_uses_latest_known_revision_once():
         CorporateAction("ABC", "split-1", "split", 10, 20, 15, 0.4, "vendor-a", "r2"),
         CorporateAction("ABC", "split-1", "split", 10, 20, 30, 0.25, "vendor-a", "r3"),
     )
-    # At t=18 the second revision is the latest known one; r3 is future-known.
+    # At t=25 the action is effective and r2 is the latest known revision; r3 is future-known.
     assert adjust_historical_price(
         instrument_id="ABC", price_ts=5, raw_price=100,
-        actions=revisions, as_of_ts=18,
+        actions=revisions, as_of_ts=25,
     ) == pytest.approx(40.0)
 
 
