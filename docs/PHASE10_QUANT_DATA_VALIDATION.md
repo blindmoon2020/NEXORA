@@ -1,7 +1,8 @@
 # Phase 10 — Quantitative and Data Validation
 
 **Branch:** `phase10/quant-data-validation`  
-**Merge:** PR #41 merged into `main` on 2026-12-07; merge commit `d2775e4b9db1ff81ada094e0b366e748e8fe313d`.  
+**Base implementation:** PR #41 merged into `main`; merge commit `d2775e4b9db1ff81ada094e0b366e748e8fe313d`.  
+**Audit remediation:** PR #48 merged into `main`; merge commit `0422416b22ae1c9b1138049b44c279e6498f8342`.  
 **Scope:** Point-in-time research integrity, reproducible datasets, leakage prevention, complete execution-cost assumptions, and portfolio liquidity/correlation stress.  
 **Safety:** Research and paper-mode validation only. No profitability claim, broker connection, or live execution path is introduced.
 
@@ -72,3 +73,18 @@ Functional regressions assert:
 - duplicate revision identities fail closed.
 
 The implementation does not validate whether a vendor's factor convention is economically correct. Vendor methodology, licensed historical feeds and independent quant replication remain mandatory external gates.
+
+
+## Final audit and CI evidence — PR #48
+
+- PR #48 merged: `0422416b22ae1c9b1138049b44c279e6498f8342`.
+- Exact remediation head: `09840457ad472f835f29f7008b5e6fe52c203041`.
+- NEXORA CI push: success — **502 passed, 31 skipped**; optional portfolio optimizer passed.
+- PostgreSQL Integration push: success on PostgreSQL 16.
+- Security Checks push: success.
+- Browser E2E push: success.
+- OIDC/JWT Verification push: success.
+- Four pull-request workflows also passed on that exact head (CI, PostgreSQL, Browser E2E, OIDC/JWT). The pull-request Security workflow remained pending, while the Security push workflow on the same exact commit completed successfully.
+- The merged `main` commit is `0422416b22ae1c9b1138049b44c279e6498f8342`; its own push CI is being re-run after merge.
+
+**Certification decision: 99% engineering implementation.** The code and automated acceptance suite are merged and passed on the exact remediation head. The remaining 1% is reserved for independent code/quant review and recorded closure of findings. Licensed PIT data, independent strategy replication, vendor-specific corporate-action factor verification, empirical execution-cost calibration and crisis-liquidity validation remain external research/operational gates and are not represented as completed.
