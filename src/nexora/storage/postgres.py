@@ -65,6 +65,7 @@ class PostgresTenantDatabase:
         max_size: int = 10,
         timeout: float = 10.0,
         application_name: str = "nexora-api",
+        max_waiting: int = 100,
         require_tls: bool = True,
         statement_timeout_ms: int = 15_000,
         lock_timeout_ms: int = 3_000,
@@ -80,6 +81,8 @@ class PostgresTenantDatabase:
             raise ValueError("timeout must be finite and positive")
         if not isinstance(application_name, str) or not application_name.strip() or len(application_name) > 63:
             raise ValueError("application_name must contain 1 to 63 characters")
+        if isinstance(max_waiting, bool) or not isinstance(max_waiting, int) or not 1 <= max_waiting <= 1000:
+            raise ValueError("max_waiting must be an integer between 1 and 1000")
         if type(require_tls) is not bool:
             raise TypeError("require_tls must be a strict boolean")
         try:
@@ -99,7 +102,7 @@ class PostgresTenantDatabase:
             min_size=min_size,
             max_size=max_size,
             timeout=float(timeout),
-            max_waiting=100,
+            max_waiting=max_waiting,
             open=True,
         )
         return cls(
