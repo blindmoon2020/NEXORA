@@ -262,3 +262,121 @@ def test_idempotent_retry_returns_existing_order_even_after_mfa_freshness_window
     assert result == order_id
     assert not any("UPDATE nexora.human_approvals" in q for q, _ in connection.queries)
     assert not any("INSERT INTO nexora.paper_orders" in q for q, _ in connection.queries)
+
+
+class AccountingConnection:
+    def __init__(self):
+        self.pending = None
+        self.queries = []
+        self.in_transaction = False
+
+    @contextmanager
+    def transaction(self):
+        self.in_transaction = True
+        try:
+            yield self
+        finally:
+            self.in_transaction = False
+
+    def execute(self, query, params=()):
+        assert self.in_transaction
+        self.queries.append((query, params))
+        if "SELECT set_config" in query:
+            self.pending = None
+        elif "INSERT INTO nexora.paper_accounting_accounts" in query:
+            self.pending = (params[1],)
+        elif "INSERT INTO nexora.audit_events" in query:
+            self.pending = None
+        elif "SELECT base_currency,cash_base" in query:
+            self.pending = ("USD", Decimal("10000"))
+        elif "SELECT nexora.record_paper_fill_and_accounting" in query:
+            self.pending = (params[0],)
+        elif "SELECT nexora.verify_paper_accounting_audit" in query:
+            self.pending = (True,)
+        else:
+            raise AssertionError(f"unexpected accounting SQL: {query}")
+        return self
+
+    def fetchone(self):
+        return self.pending
+
+
+class AccountingMemberships:
+    def __init__(self, scopes):
+        self.scopes = frozenset(scopes)
+
+    def get_membership(self, *, subject, tenant_id):
+        return TenantMembership(
+            subject=subject, tenant_id=tenant_id,
+            roles=frozenset({"portfolio_manager"}),
+            scopes=self.scopes, active=True,
+        )
+
+
+def make_accounting_store(connection, scopes):
+    boundary = AuthenticationBoundary(
+        verifier=Verifier(), memberships=AccountingMemberships(scopes),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    return PostgresPaperOrderStore(database)
+
+
+def test_postgres_paper_accounting_store_uses_authenticated_scopes_and_atomic_function():
+    from decimal import Decimal
+
+    connection = AccountingConnection()
+    store = make_accounting_store(
+        connection,
+        {"paper_order:create", "paper_order:fill", "paper_account:initialize"},
+    )
+    portfolio_id, fill_id, order_id = uuid4(), uuid4(), uuid4()
+    store.initialize_paper_account(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+        portfolio_id=portfolio_id, base_currency="USD",
+        initial_cash_base=Decimal("10000"),
+    )
+    executed_at = datetime.now(timezone.utc)
+    result = store.record_paper_fill_and_accounting(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+        fill_id=fill_id, order_id=order_id,
+        execution_price=Decimal("100"), executed_quantity=Decimal("1"),
+        fee_amount=Decimal("1"), fee_currency="EUR",
+        executed_at=executed_at, contract_multiplier=Decimal("1"),
+        price_fx_to_base=Decimal("1.2"), fee_fx_to_base=Decimal("1.2"),
+    )
+    assert result == fill_id
+    assert any("paper_account.initialized" in query for query, _ in connection.queries)
+    assert store.verify_paper_accounting_audit(
+        bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+        portfolio_id=portfolio_id,
+    ) is True
+    assert any("nexora.record_paper_fill_and_accounting" in query for query, _ in connection.queries)
+
+
+def test_postgres_paper_accounting_store_rejects_missing_scope_and_invalid_decimal():
+    from decimal import Decimal
+
+    connection = AccountingConnection()
+    store = make_accounting_store(connection, {"paper_order:create"})
+    with pytest.raises(PermissionError, match="paper_order:fill"):
+        store.record_paper_fill_and_accounting(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+            fill_id=uuid4(), order_id=uuid4(),
+            execution_price=Decimal("100"), executed_quantity=Decimal("1"),
+            fee_amount=Decimal("0"), fee_currency="EUR",
+            executed_at=datetime.now(timezone.utc),
+            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
+            fee_fx_to_base=Decimal("1"),
+        )
+    with pytest.raises(ValueError, match="execution_price"):
+        store.record_paper_fill_and_accounting(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+            fill_id=uuid4(), order_id=uuid4(),
+            execution_price=Decimal("NaN"), executed_quantity=Decimal("1"),
+            fee_amount=Decimal("0"), fee_currency="EUR",
+            executed_at=datetime.now(timezone.utc),
+            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
+            fee_fx_to_base=Decimal("1"),
+        )
+    assert not any("nexora.record_paper_fill_and_accounting" in query for query, _ in connection.queries)
