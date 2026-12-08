@@ -6,6 +6,8 @@ NEXORA must not treat a technically accessible market-data feed as automatically
 ## Implemented foundation
 - `db/postgresql/0002_data_entitlements.sql` defines tenant-scoped `data_entitlements` with provider, instrument scope, permitted purposes, storage/display/redistribution/external-AI flags, territory, validity window, retention limit, agreement hash and status.
 - The entitlement table is protected by forced tenant Row-Level Security.
+- Migration `0008_entitlement_territory_retention.sql` adds the authoritative tenant territory field and makes `retention_until` NOT NULL. The resolver joins the tenant registry and requires exact equality between tenant territory and licence territory; missing tenant territory fails closed.
+- The Python entitlement model requires a normalized ISO-3166 alpha-2 territory and a finite retention deadline strictly after `valid_from` and no later than `valid_until`.
 - `src/nexora/data/entitlements.py` defines strict entitlement value objects, fail-closed authorization and `EntitlementAwareDataGateway`.
 - Provider fetch is not invoked when no matching entitlement exists or tenant/provider/instrument/purpose/time/storage rights do not match.
 - External-AI use requires an explicit external-AI entitlement in addition to the independent Data Egress Gateway authorization.
@@ -24,8 +26,17 @@ NEXORA must not treat a technically accessible market-data feed as automatically
 4. Purpose absent from the licence means deny.
 5. Storage without storage permission means deny.
 6. Display, redistribution and external-AI use each require their own explicit permission.
-7. Retention beyond the authorized window means deny storage.
-8. The agreement is referenced by a SHA-256 hash; the actual contract remains in controlled legal storage, not in this source repository.
+7. A missing retention deadline is invalid; storage at or after the explicit retention deadline is denied.
+8. A tenant without an authoritative territory, or an entitlement whose territory differs from the tenant registry, is denied.
+9. The agreement is referenced by a SHA-256 hash; the actual contract remains in controlled legal storage, not in this source repository.
 
 ## Integration status and remaining work
 The Python policy is an enforceable service boundary when callers use `EntitlementAwareDataGateway`; existing raw `DataGateway` remains a low-level adapter for controlled tests and ingestion internals. Production services must use the entitlement-aware wrapper. The PostgreSQL-backed resolver now authenticates the tenant, enforces `market_data:read`, queries only matching provider/instrument/purpose/storage rights under RLS, and has passed an isolated PostgreSQL 16 integration test. Contract-document workflow, vendor licence evidence, automated expiry/renewal alerts and jurisdiction-specific redistribution review remain open. No vendor licence is assumed to exist merely because an adapter is configured.
+
+
+## Migration 0008 rollout requirements
+
+- Existing entitlement rows with NULL retention deadlines cause migration 0008 to stop with an explicit exception. Operators must obtain the contract-backed retention deadline and remediate those rows before retrying; no date is guessed or backfilled.
+- Existing tenants may have NULL territory after the migration. They remain unable to resolve entitlements until an authorized administrator provisions the tenant's actual legal/contract territory.
+- Entitlement territory must match the tenant registry territory exactly. A client-supplied territory is never trusted.
+- PostgreSQL integration tests exercise the migration, tenant-territory join, forced RLS context, and explicit retention deadlines.

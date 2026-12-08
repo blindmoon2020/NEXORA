@@ -48,7 +48,7 @@ def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
         (tenant_a, f"test-{tenant_a}", "Tenant A", tenant_b, f"test-{tenant_b}", "Tenant B"),
     )
     portfolio_a, portfolio_b = uuid4(), uuid4()
@@ -110,7 +110,7 @@ def test_audit_events_are_append_only(postgres):
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"audit-{tenant_id}", "Audit Tenant"),
     )
     _tenant_transaction(connection, tenant_id)
@@ -134,7 +134,7 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'FR')",
         (tenant_a, f"lic-{tenant_a}", "Licence Tenant A",
          tenant_b, f"lic-{tenant_b}", "Licence Tenant B"),
     )
@@ -142,12 +142,20 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
-            territory_code,valid_from,valid_until,agreement_hash)
-           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s),
-                  (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
-        (tenant_a, now, now + timedelta(days=1), "a" * 64,
-         tenant_b, now, now + __import__("datetime").timedelta(days=1), "b" * 64),
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s),
+                  (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s)""",
+        (tenant_a, now, now + timedelta(days=1), now + timedelta(hours=12), "a" * 64,
+         tenant_b, now, now + __import__("datetime").timedelta(days=1), now + timedelta(hours=12), "b" * 64),
     )
+    matching_territories = connection.execute(
+        """SELECT e.tenant_id FROM nexora.data_entitlements e
+           JOIN nexora.tenants t ON t.tenant_id=e.tenant_id
+           WHERE e.territory_code=t.territory_code
+           ORDER BY e.tenant_id"""
+    ).fetchall()
+    assert matching_territories == [(tenant_a,)]
+
     _tenant_transaction(connection, tenant_a)
     rows = connection.execute(
         "SELECT tenant_id FROM nexora.data_entitlements"
@@ -168,16 +176,16 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"resolver-{tenant_id}", "Resolver Tenant"),
     )
     now = datetime.now(timezone.utc)
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
-            territory_code,valid_from,valid_until,agreement_hash)
-           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
-        (tenant_id, now - timedelta(minutes=1), now + timedelta(hours=1), "c" * 64),
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s)""",
+        (tenant_id, now - timedelta(minutes=1), now + timedelta(hours=1), now + timedelta(minutes=30), "c" * 64),
     )
 
     class Verifier:
@@ -247,7 +255,7 @@ def _seed_paper_order_case(connection):
     tenant_id, portfolio_id, instrument_id, approval_id = (uuid4() for _ in range(4))
     now = datetime.now(timezone.utc)
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"paper-{tenant_id}", "Paper Order Tenant"),
     )
     connection.execute(
@@ -410,7 +418,7 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     tenant_id, instrument_id = uuid4(), uuid4()
     now = datetime.now(timezone.utc)
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"market-page-{tenant_id}", "Market Page Tenant"),
     )
     canonical_symbol = f"PAGE_{instrument_id.hex[:10].upper()}"
@@ -446,12 +454,12 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
-            territory_code,valid_from,valid_until,agreement_hash)
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
            VALUES (%s,'licensed-feed',ARRAY[%s],ARRAY['portfolio_analysis'],true,
-                   'DE',%s,%s,%s)""",
+                   'DE',%s,%s,%s,%s)""",
         (
             tenant_id, canonical_symbol, now - timedelta(hours=1),
-            now + timedelta(days=1), "e" * 64,
+            now + timedelta(days=1), now + timedelta(hours=12), "e" * 64,
         ),
     )
 
@@ -605,7 +613,7 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     tenant_a, tenant_b = uuid4(), uuid4()
     now = datetime.now(timezone.utc)
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
         (tenant_a, f"portfolio-a-{tenant_a}", "Portfolio Tenant A",
          tenant_b, f"portfolio-b-{tenant_b}", "Portfolio Tenant B"),
     )
@@ -861,7 +869,7 @@ def test_phase9_kill_switch_state_is_tenant_isolated(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
         (tenant_a, f"halt-a-{tenant_a}", "Halt Tenant A",
          tenant_b, f"halt-b-{tenant_b}", "Halt Tenant B"),
     )
@@ -881,7 +889,7 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
         (tenant_a, f"p10-{tenant_a}", "Phase10 A", tenant_b, f"p10-{tenant_b}", "Phase10 B"),
     )
     instrument_id = uuid4()
@@ -964,7 +972,7 @@ def test_phase9_kill_switch_generation_cas_rejects_stale_writer(postgres):
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-cas-{tenant_id}", "Phase 9 CAS Tenant"),
     )
 
@@ -1010,7 +1018,7 @@ def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-resume-{tenant_id}", "Phase 9 Resume Tenant"),
     )
     connection.execute(
@@ -1107,7 +1115,7 @@ def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(po
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-ops-{tenant_id}", "Phase 9 Operations Tenant"),
     )
     store = _make_real_postgres_operations_store(

@@ -33,10 +33,12 @@ def entitlement(**overrides):
     values = dict(
         tenant_id="tenant-1",
         provider_id="licensed-provider",
+        territory_code="DE",
         instrument_scope=frozenset({"EURUSD"}),
         purpose_scope=frozenset({DataUsePurpose.RESEARCH, DataUsePurpose.PORTFOLIO_ANALYSIS}),
         valid_from_ts=0,
         valid_until_ts=1000,
+        retention_until_ts=900,
         agreement_hash="a" * 64,
         allow_storage=True,
     )
@@ -106,7 +108,7 @@ def test_entitled_gateway_rejects_external_ai_and_storage_without_rights():
 
 
 def test_entitlement_validity_window_is_enforced():
-    gateway, provider = make_gateway(entitlement(valid_until_ts=100))
+    gateway, provider = make_gateway(entitlement(valid_until_ts=100, retention_until_ts=100))
     with pytest.raises(DataEntitlementError):
         fetch(gateway, now_ts=100)
     assert provider.calls == 0
@@ -145,9 +147,9 @@ class EntitlementConnection:
     def __init__(self):
         self.in_transaction = False
         self.row = (
-            "licensed-provider", ["EURUSD"],
+            "licensed-provider", "DE", ["EURUSD"],
             ["research", "portfolio_analysis"], True, False, False, False,
-            0, 1000, None, "a" * 64, "active",
+            0, 1000, 900, "a" * 64, "active",
         )
 
     @contextmanager
@@ -207,3 +209,19 @@ def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
     assert result.provider_id == "licensed-provider"
     assert DataUsePurpose.RESEARCH in result.purpose_scope
     assert result.allow_storage is True
+
+
+def test_entitlement_requires_valid_territory_and_mandatory_retention():
+    with pytest.raises(ValueError, match="territory_code"):
+        entitlement(territory_code="de")
+    with pytest.raises(ValueError, match="retention_until_ts"):
+        entitlement(retention_until_ts=None)
+    with pytest.raises(ValueError, match="retention_until_ts"):
+        entitlement(retention_until_ts=0)
+
+
+def test_storage_is_denied_at_retention_deadline():
+    gateway, provider = make_gateway(entitlement(retention_until_ts=100))
+    with pytest.raises(DataEntitlementError, match="retention_window_expired"):
+        fetch(gateway, now_ts=100)
+    assert provider.calls == 0
