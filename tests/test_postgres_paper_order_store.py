@@ -328,7 +328,7 @@ def test_postgres_paper_accounting_store_uses_authenticated_scopes_and_atomic_fu
     connection = AccountingConnection()
     store = make_accounting_store(
         connection,
-        {"paper_order:create", "paper_order:fill", "paper_account:initialize"},
+        {"paper_order:create", "paper_order:fill", "paper_account:initialize", "paper_accounting:audit:read"},
     )
     portfolio_id, fill_id, order_id = uuid4(), uuid4(), uuid4()
     store.initialize_paper_account(
