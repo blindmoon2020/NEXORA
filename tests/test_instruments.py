@@ -87,7 +87,7 @@ def test_investment_readiness_rejects_incomplete_stale_or_inconsistent_metadata(
     overrides, now_ts, reason
 ):
     with pytest.raises(UnverifiedInstrumentError, match=reason):
-        registry(**overrides).require_investment_ready("us-aapl", now_ts=now_ts)
+        registry(**overrides).require_investment_ready(\n            "us-aapl", now_ts=now_ts, max_age_seconds=100\n        )
 
 
 def test_investment_readiness_rejects_invalid_time_controls():
