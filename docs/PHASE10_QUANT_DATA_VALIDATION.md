@@ -44,7 +44,7 @@ Phase 9's software foundation is assessed at **98% engineering completion** afte
 
 ## Phase 10 engineering completion estimate
 
-**Engineering foundation: 98% target.** The software scope includes deterministic point-in-time primitives, authenticated persistence contracts, schema enforcement, negative-path unit tests and CI gates. The remaining engineering acceptance depends on all workflows passing on the exact PR head and final review of the database integration evidence.
+**Engineering implementation: 99% after PR #48 remediation.** A code audit found that multiple known revisions of one corporate action were being multiplied together. The adjustment path now selects only the latest revision known at the requested as-of timestamp, rejects duplicate revision identities, and excludes future-known revisions. Dedicated regressions cover corrected splits, corrected dividends, future revisions and duplicate revision identities. Exact-head CI and independent review remain required for final certification.
 
 The remaining external acceptance work is not included in this engineering percentage: licensed point-in-time datasets, independent quant reviewer, vendor corporate-action factor verification, venue-specific cost calibration and crisis/liquidity validation.
 
@@ -59,3 +59,16 @@ All four required GitHub Actions workflows succeeded on this exact code/document
 - [Browser E2E](https://github.com/blindmoon2020/NEXORA/actions/runs/47800443379): **2 Chromium tests passed**.
 
 **Phase 10 engineering foundation estimate: 98%.** The remaining engineering percentage is reserved for final independent review of the supported quantitative and persistence paths. External data rights, independent quantitative replication, vendor-specific adjustment verification, empirical cost calibration and crisis-period validation remain explicit blockers. PR #41 is merged. The exact reviewed PR head passed all four workflows; CI and Security also passed on the resulting `main` merge commit. PostgreSQL and Browser workflows were validated on the same code tree before merge, not rerun by the push event.
+
+
+## Phase 10 audit remediation — PR #48
+
+The post-merge audit identified a material point-in-time defect in corporate-action revision handling: a historical adjustment could multiply superseded and corrected factors for the same action. PR #48 changes the model to carry an explicit revision identity and applies exactly one latest knowable revision per instrument/action pair.
+
+Functional regressions assert:
+- the latest revision known by the as-of timestamp is applied once;
+- a later vendor correction is excluded from an earlier as-of view;
+- multiple revisions of one dividend do not compound;
+- duplicate revision identities fail closed.
+
+The implementation does not validate whether a vendor's factor convention is economically correct. Vendor methodology, licensed historical feeds and independent quant replication remain mandatory external gates.
