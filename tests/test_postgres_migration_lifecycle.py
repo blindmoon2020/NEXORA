@@ -26,13 +26,12 @@ def test_clean_install_and_contract_backfill_upgrade_gates():
     target = None
     try:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
-        target = psycopg.connect(make_conninfo(dsn, dbname=database_name))
+        target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         migration_dir = Path("db/postgresql")
 
         # Build the legacy schema through 0007, then test the two deliberately
         # fail-closed data-contract migrations against legacy rows.
         for number in range(1, 8):
-            migration = migration_dir / f"{number:04d}_" 
             matches = sorted(migration_dir.glob(f"{number:04d}_*.sql"))
             assert len(matches) == 1, f"expected exactly one migration for {number:04d}"
             with target.transaction():
