@@ -133,3 +133,54 @@ def test_clean_install_and_contract_backfill_upgrade_gates():
         )
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
         admin.close()
+
+
+
+def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_path):
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    from psycopg.conninfo import make_conninfo
+    from psycopg import sql
+    import shutil
+
+    from nexora.storage.migrations import (
+        MigrationDriftError,
+        apply_migrations,
+    )
+
+    database_name = f"nexora_runner_{uuid4().hex[:16]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    target = None
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
+        migration_dir = Path("db/postgresql")
+        first = apply_migrations(target, migration_dir)
+        expected = tuple(f"{number:04d}" for number in range(1, 12))
+        assert first.applied_versions == expected
+        assert first.already_applied_versions == ()
+
+        second = apply_migrations(target, migration_dir)
+        assert second.applied_versions == ()
+        assert second.already_applied_versions == expected
+
+        drift_dir = tmp_path / "drifted-migrations"
+        shutil.copytree(migration_dir, drift_dir)
+        first_migration = drift_dir / "0001_core.sql"
+        first_migration.write_text(
+            first_migration.read_text(encoding="utf-8") + "\n-- unreviewed drift\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(MigrationDriftError, match="differs"):
+            apply_migrations(target, drift_dir)
+    finally:
+        if target is not None:
+            target.close()
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
