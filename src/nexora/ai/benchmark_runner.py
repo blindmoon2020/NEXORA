@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -217,7 +218,7 @@ def run_multi_provider_benchmark(
         if not isinstance(version, str) or not version.strip() or version != version.strip():
             raise ValueError(f"invalid model version for provider {provider_id}")
         if (isinstance(cost, bool) or not isinstance(cost, (int, float))
-                or not __import__("math").isfinite(float(cost)) or cost < 0):
+                or not math.isfinite(float(cost)) or cost < 0):
             raise ValueError(f"invalid per-call cost for provider {provider_id}")
         report = run_benchmark(
             cases_path, adapter, model_version=version,
