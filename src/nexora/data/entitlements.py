@@ -45,8 +45,8 @@ class DataEntitlement:
         for name, value in (("tenant_id", self.tenant_id), ("provider_id", self.provider_id)):
             if not isinstance(value, str) or not value.strip() or value != value.strip():
                 raise ValueError(f"{name} must be a non-empty normalized string")
-        if not isinstance(self.territory_code, str) or not re.fullmatch(r\"[A-Z]{2}\", self.territory_code):
-            raise ValueError(\"territory_code must be an uppercase ISO-3166 alpha-2 code\")
+        if not isinstance(self.territory_code, str) or not re.fullmatch(r"[A-Z]{2}", self.territory_code):
+            raise ValueError("territory_code must be an uppercase ISO-3166 alpha-2 code")
         if not isinstance(self.instrument_scope, frozenset) or not self.instrument_scope:
             raise ValueError("instrument_scope must be a non-empty frozenset")
         if any(not isinstance(item, str) or not item.strip() or item != item.strip()
@@ -62,12 +62,11 @@ class DataEntitlement:
                 raise ValueError(f"{name} must be a non-negative integer")
         if self.valid_until_ts <= self.valid_from_ts:
             raise ValueError("valid_until_ts must be later than valid_from_ts")
-        if self.retention_until_ts is not None:
-            if (isinstance(self.retention_until_ts, bool)
-                    or not isinstance(self.retention_until_ts, int)
-                    or self.retention_until_ts < 0
-                    or self.retention_until_ts > self.valid_until_ts):
-                raise ValueError("retention_until_ts must be within the entitlement validity window")
+        if (isinstance(self.retention_until_ts, bool)
+                or not isinstance(self.retention_until_ts, int)
+                or self.retention_until_ts <= self.valid_from_ts
+                or self.retention_until_ts > self.valid_until_ts):
+            raise ValueError("retention_until_ts must be within the entitlement validity window")
         if not isinstance(self.agreement_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", self.agreement_hash):
             raise ValueError("agreement_hash must be a lowercase SHA-256 digest")
         if not isinstance(self.status, EntitlementStatus):
@@ -237,11 +236,11 @@ class PostgresDataEntitlementResolver:
                 raise PermissionError("market_data:read scope is required")
             row = connection.execute(
                 """SELECT e.provider_id, e.territory_code, e.instrument_scope, e.purpose_scope,
-                          allow_storage, allow_display, allow_redistribution,
-                          allow_external_ai, floor(EXTRACT(EPOCH FROM valid_from))::bigint,
-                          floor(EXTRACT(EPOCH FROM valid_until))::bigint,
+                          e.allow_storage, e.allow_display, e.allow_redistribution,
+                          e.allow_external_ai, floor(EXTRACT(EPOCH FROM e.valid_from))::bigint,
+                          floor(EXTRACT(EPOCH FROM e.valid_until))::bigint,
                           floor(EXTRACT(EPOCH FROM e.retention_until))::bigint,
-                          agreement_hash, status
+                          e.agreement_hash, e.status
                    FROM nexora.data_entitlements e
                    JOIN nexora.tenants t ON t.tenant_id=e.tenant_id
                    WHERE e.tenant_id=%s AND e.provider_id=%s
