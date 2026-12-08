@@ -1,19 +1,21 @@
 """Transactional SQLite paper ledger; deliberately has no broker connectivity."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
-from .orders import Fill, Order, OrderStatus, apply_fill
+
+from .orders import Fill, Order, OrderStatus, apply_fill as apply_order_fill
 from .accounting import AccountingFill, AccountingState, apply_accounting_fill
 
 
 class SQLitePaperLedger:
     def __init__(self, path: str | Path, *, initial_cash_base: float = 0.0):
-        self.path = str(path)
         import math
         if isinstance(initial_cash_base, bool) or not isinstance(initial_cash_base, (int, float)) or not math.isfinite(float(initial_cash_base)):
             raise ValueError("initial_cash_base must be finite")
+        self.path = str(path)
         self.initial_cash_base = float(initial_cash_base)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
@@ -27,11 +29,19 @@ class SQLitePaperLedger:
                 fill_id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS paper_accounting_audit (
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
-                event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
+                event_hash TEXT NOT NULL, payload TEXT NOT NULL,
+                previous_hash TEXT NOT NULL DEFAULT '', chain_hash TEXT NOT NULL DEFAULT '')""")
             db.execute(
                 "INSERT OR IGNORE INTO paper_accounting_state(singleton,payload) VALUES(1,?)",
                 (self._encode_accounting_state(AccountingState(cash_base=self.initial_cash_base)),),
             )
+            self._migrate_audit_chain(db)
+            db.execute("""CREATE TRIGGER IF NOT EXISTS paper_accounting_audit_no_update
+                BEFORE UPDATE ON paper_accounting_audit
+                BEGIN SELECT RAISE(ABORT, 'paper accounting audit is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS paper_accounting_audit_no_delete
+                BEFORE DELETE ON paper_accounting_audit
+                BEGIN SELECT RAISE(ABORT, 'paper accounting audit is append-only'); END""")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
@@ -41,11 +51,12 @@ class SQLitePaperLedger:
 
     @staticmethod
     def _encode_order(order: Order) -> str:
-        return json.dumps({**order.__dict__} if hasattr(order, "__dict__") else {
+        return json.dumps({
             "order_id": order.order_id, "symbol": order.symbol, "side": order.side,
             "quantity": order.quantity, "created_ts": order.created_ts,
             "status": order.status.value, "filled_quantity": order.filled_quantity,
-            "last_event_ts": order.last_event_ts, "fill_ids": order.fill_ids}, allow_nan=False)
+            "last_event_ts": order.last_event_ts, "fill_ids": order.fill_ids,
+        }, allow_nan=False)
 
     def create_order(self, order: Order) -> None:
         import math
@@ -68,30 +79,12 @@ class SQLitePaperLedger:
         data["fill_ids"] = tuple(data["fill_ids"])
         return Order(**data)
 
-    def apply_fill(self, fill: Fill) -> Order:
-        with self._connect() as db:
-            row = db.execute("SELECT payload FROM paper_orders WHERE order_id=?", (fill.order_id,)).fetchone()
-            if row is None:
-                raise ValueError("unknown paper order")
-            data = json.loads(row[0])
-            data["status"] = OrderStatus(data["status"])
-            data["fill_ids"] = tuple(data["fill_ids"])
-            current = Order(**data)
-            payload = json.dumps({"order_id": fill.order_id, "symbol": fill.symbol,
-                "side": fill.side, "quantity": fill.quantity, "price": fill.price,
-                "timestamp": fill.timestamp}, allow_nan=False, sort_keys=True)
-            existing = db.execute("SELECT payload FROM paper_fills WHERE fill_id=?", (fill.fill_id,)).fetchone()
-            if existing is not None:
-                if existing[0] != payload:
-                    raise ValueError("conflicting duplicate fill identifier")
-                return current
-            updated = apply_fill(current, fill)
-            if updated != current:
-                db.execute("UPDATE paper_orders SET payload=? WHERE order_id=?",
-                           (self._encode_order(updated), fill.order_id))
-                db.execute("INSERT INTO paper_fills VALUES(?,?,?)", (fill.fill_id, fill.order_id, payload))
-            return updated
-
+    def apply_fill(self, fill: Fill, accounting_fill: AccountingFill | None = None) -> Order:
+        """Compatibility entry point; accounting is mandatory and cannot be bypassed."""
+        if accounting_fill is None:
+            raise ValueError("accounting_fill is required; use atomic order/accounting recording")
+        order, _ = self.apply_fill_and_accounting(fill, accounting_fill)
+        return order
 
     @staticmethod
     def _encode_accounting_state(state: AccountingState) -> str:
@@ -118,6 +111,55 @@ class SQLitePaperLedger:
         data["applied_fills"] = tuple(AccountingFill(**item) for item in data["applied_fills"])
         return AccountingState(**data)
 
+    @staticmethod
+    def _chain_digest(sequence: int, previous_hash: str, event_hash: str) -> str:
+        canonical = json.dumps(
+            {"sequence": sequence, "previous_hash": previous_hash, "event_hash": event_hash},
+            sort_keys=True, separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _migrate_audit_chain(cls, db: sqlite3.Connection) -> None:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(paper_accounting_audit)")}
+        if "previous_hash" not in columns:
+            db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
+        if "chain_hash" not in columns:
+            db.execute("ALTER TABLE paper_accounting_audit ADD COLUMN chain_hash TEXT NOT NULL DEFAULT ''")
+        previous = ""
+        rows = db.execute(
+            "SELECT sequence,event_hash,payload,previous_hash,chain_hash "
+            "FROM paper_accounting_audit ORDER BY sequence"
+        ).fetchall()
+        for sequence, event_hash, payload, previous_hash, chain_hash in rows:
+            expected_event = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            if event_hash != expected_event:
+                raise RuntimeError("legacy accounting audit event hash mismatch; manual reconciliation required")
+            expected_chain = cls._chain_digest(sequence, previous, event_hash)
+            if chain_hash and (previous_hash != previous or chain_hash != expected_chain):
+                raise RuntimeError("legacy accounting audit chain mismatch; manual reconciliation required")
+            if not chain_hash:
+                db.execute(
+                    "UPDATE paper_accounting_audit SET previous_hash=?,chain_hash=? WHERE sequence=?",
+                    (previous, expected_chain, sequence),
+                )
+            previous = expected_chain
+
+    def verify_audit_chain(self) -> bool:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT sequence,event_hash,payload,previous_hash,chain_hash "
+                "FROM paper_accounting_audit ORDER BY sequence"
+            ).fetchall()
+        previous = ""
+        for sequence, event_hash, payload, previous_hash, chain_hash in rows:
+            if hashlib.sha256(payload.encode("utf-8")).hexdigest() != event_hash:
+                return False
+            if previous_hash != previous or chain_hash != self._chain_digest(sequence, previous, event_hash):
+                return False
+            previous = chain_hash
+        return True
+
     def accounting_state(self) -> AccountingState:
         with self._connect() as db:
             row = db.execute(
@@ -130,7 +172,7 @@ class SQLitePaperLedger:
     def apply_fill_and_accounting(
         self, fill: Fill, accounting_fill: AccountingFill
     ) -> tuple[Order, AccountingState]:
-        """Atomically persist order fill, cash/position accounting and audit evidence."""
+        """Atomically persist order fill, accounting state and chained audit evidence."""
         if (
             fill.fill_id != accounting_fill.fill_id
             or fill.symbol != accounting_fill.symbol
@@ -154,7 +196,6 @@ class SQLitePaperLedger:
             "fx_to_base": accounting_fill.fx_to_base, "timestamp": accounting_fill.timestamp,
         }, allow_nan=False, sort_keys=True)
 
-        import hashlib
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -184,10 +225,12 @@ class SQLitePaperLedger:
                 state_row = db.execute(
                     "SELECT payload FROM paper_accounting_state WHERE singleton=1"
                 ).fetchone()
+                if state_row is None:
+                    raise RuntimeError("paper accounting state is missing")
                 db.execute("COMMIT")
                 return current, self._decode_accounting_state(state_row[0])
 
-            updated_order = apply_fill(current, fill)
+            updated_order = apply_order_fill(current, fill)
             state_row = db.execute(
                 "SELECT payload FROM paper_accounting_state WHERE singleton=1"
             ).fetchone()
@@ -196,7 +239,6 @@ class SQLitePaperLedger:
             updated_state = apply_accounting_fill(
                 self._decode_accounting_state(state_row[0]), accounting_fill
             )
-            state_encoded = self._encode_accounting_state(updated_state)
             db.execute(
                 "UPDATE paper_orders SET payload=? WHERE order_id=?",
                 (self._encode_order(updated_order), fill.order_id),
@@ -211,12 +253,23 @@ class SQLitePaperLedger:
             )
             db.execute(
                 "UPDATE paper_accounting_state SET payload=? WHERE singleton=1",
-                (state_encoded,),
+                (self._encode_accounting_state(updated_state),),
             )
-            digest = hashlib.sha256(accounting_payload.encode("utf-8")).hexdigest()
+            previous_row = db.execute(
+                "SELECT chain_hash FROM paper_accounting_audit ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            previous_hash = previous_row[0] if previous_row else ""
+            event_hash = hashlib.sha256(accounting_payload.encode("utf-8")).hexdigest()
+            cursor = db.execute(
+                "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload,previous_hash,chain_hash) "
+                "VALUES(?,?,?,?,?)",
+                (fill.fill_id, event_hash, accounting_payload, previous_hash, ""),
+            )
+            sequence = cursor.lastrowid
+            chain_hash = self._chain_digest(sequence, previous_hash, event_hash)
             db.execute(
-                "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload) VALUES(?,?,?)",
-                (fill.fill_id, digest, accounting_payload),
+                "UPDATE paper_accounting_audit SET chain_hash=? WHERE sequence=?",
+                (chain_hash, sequence),
             )
             db.execute("COMMIT")
             return updated_order, updated_state
