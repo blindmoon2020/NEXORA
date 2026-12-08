@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 from .orders import Fill, Order, OrderStatus, apply_fill as apply_order_fill
-from .accounting import AccountingFill, AccountingState, apply_accounting_fill
+from .accounting import AccountingFill, AccountingState, apply_accounting_fill, validate_accounting_fill
 
 
 class SQLitePaperLedger:
@@ -173,6 +173,7 @@ class SQLitePaperLedger:
         self, fill: Fill, accounting_fill: AccountingFill
     ) -> tuple[Order, AccountingState]:
         """Atomically persist order fill, accounting state and chained audit evidence."""
+        validate_accounting_fill(accounting_fill)
         if (
             fill.fill_id != accounting_fill.fill_id
             or fill.symbol != accounting_fill.symbol
