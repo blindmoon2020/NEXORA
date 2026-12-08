@@ -98,3 +98,23 @@ The CI workflow also runs security scans, PostgreSQL 16 integration, OIDC/JWT ve
 - The Risk Gate can reject; AI cannot override it.
 - Missing, stale, untrusted or invalid risk data must reject the action.
 - This engineering score is not a production-readiness certification.
+
+
+## Exact-head GitHub Actions acceptance — 2026-12-08
+
+**PR #81 tested head:** `435dfbf28ac33aff77eec6fd2e9755fe0d76dbb9`
+
+All five required workflows completed successfully on that exact code-and-test commit:
+
+| Workflow | Result | Verified evidence |
+|---|---|---|
+| NEXORA CI | PASS | **717 passed, 49 skipped** |
+| Portfolio Optimizer | PASS | **6 passed** |
+| Security Checks | PASS | Unit suite, Python SAST, dependency audit, secret scan, license inventory and CycloneDX SBOM evidence all successful |
+| PostgreSQL 16 Integration | PASS | Disposable PostgreSQL integration and migration/RLS/audit acceptance job successful |
+| Browser E2E | PASS | Chromium E2E and keyboard accessibility job successful |
+| OIDC/JWT | PASS | Signed JWT verification and rejection-path job successful |
+
+The results above are from GitHub Actions on GitHub-hosted runners, not claims of local execution. The tests use deterministic synthetic fixtures and a disposable PostgreSQL 16 service. They do not prove external market-data correctness, broker reconciliation, vendor instrument metadata, real-world FX rates, or production deployment readiness.
+
+**Engineering score:** 99% implementation is accepted for the repository-defined Phase 1 engineering scope. The remaining 1% is reserved for independent quantitative/security review and closure of findings. External authoritative data and operational gates remain separately open.
