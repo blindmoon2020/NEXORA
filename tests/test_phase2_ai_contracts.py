@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from nexora.ai.contracts import DataClassification, ModelRequest, ModelResponse
+from nexora.ai.contracts import ModelRequest, ModelResponse
 from nexora.ai.orchestrator import (
     ModelPolicy, ModelRegistry, MultiModelOrchestrator,
 )
