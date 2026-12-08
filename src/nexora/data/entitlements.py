@@ -40,7 +40,7 @@ class DataEntitlement:
     allow_display: bool = False
     allow_redistribution: bool = False
     allow_external_ai: bool = False
-    retention_until_ts: int | None = None
+    retention_until_ts: int = 0
 
     def __post_init__(self) -> None:
         for name, value in (("tenant_id", self.tenant_id), ("provider_id", self.provider_id)):
