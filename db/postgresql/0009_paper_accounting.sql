@@ -532,6 +532,7 @@ $record$;
 
 -- The dedicated executor is NOLOGIN/NOBYPASSRLS; forced tenant RLS remains active.
 GRANT USAGE ON SCHEMA nexora TO nexora_paper_execution_owner;
+GRANT USAGE, SELECT ON SEQUENCE nexora.paper_accounting_audit_audit_sequence_seq TO nexora_paper_execution_owner;
 GRANT CREATE ON SCHEMA nexora TO nexora_paper_execution_owner;
 GRANT SELECT ON nexora.portfolios,nexora.paper_orders,nexora.paper_fills,
     nexora.paper_accounting_accounts,nexora.paper_accounting_positions,
