@@ -93,10 +93,13 @@ def build_dataset_snapshot(dataset_id: str, observations: Iterable[PITObservatio
     visible = [row for row in rows
                if row.event_ts <= as_of_ts and row.available_ts <= as_of_ts
                and row.revision_ts <= as_of_ts]
-    latest: dict[tuple[str, str, int], PITObservation] = {}
-    revision_keys: set[tuple[str, str, int, str]] = set()
+    # Revision streams are source-specific: two vendors may legitimately publish
+    # the same instrument/field/event with identical revision labels. Preserve
+    # both streams in the snapshot rather than silently selecting one vendor.
+    latest: dict[tuple[str, str, int, str], PITObservation] = {}
+    revision_keys: set[tuple[str, str, int, str, str]] = set()
     for row in visible:
-        key = (row.instrument_id, row.field_id, row.event_ts)
+        key = (row.instrument_id, row.field_id, row.event_ts, row.source_id)
         revision_key = (*key, row.revision_id)
         if revision_key in revision_keys:
             raise ValueError("duplicate revision identity for one observation")
@@ -107,7 +110,7 @@ def build_dataset_snapshot(dataset_id: str, observations: Iterable[PITObservatio
         ):
             latest[key] = row
     selected = tuple(sorted(latest.values(), key=lambda o: (
-        o.instrument_id, o.field_id, o.event_ts, o.revision_ts, o.observation_id
+        o.instrument_id, o.field_id, o.event_ts, o.source_id, o.revision_ts, o.observation_id
     )))
     if not selected:
         raise ValueError("no point-in-time observations are available for this snapshot")
