@@ -348,7 +348,7 @@ def test_postgres_paper_accounting_store_uses_authenticated_scopes_and_atomic_fu
         price_fx_to_base=Decimal("1.2"), fee_fx_to_base=Decimal("1.2"),
     )
     assert result == fill_id
-    assert any("paper_account.initialized" in query for query, _ in connection.queries)
+    assert any("nexora.initialize_paper_account" in query for query, _ in connection.queries)
     assert store.verify_paper_accounting_audit(
         bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
         portfolio_id=portfolio_id,
