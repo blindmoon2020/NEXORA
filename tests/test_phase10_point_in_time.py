@@ -11,8 +11,8 @@ from nexora.research.portfolio_validation import (
 )
 
 
-def observation(oid, *, value, available=10, revision=10, rev="r1", event=5):
-    return PITObservation(oid, "ABC", "close", event, available, revision, rev, "vendor-a", value)
+def observation(oid, *, value, available=10, revision=10, rev="r1", event=5, source="vendor-a"):
+    return PITObservation(oid, "ABC", "close", event, available, revision, rev, source, value)
 
 
 def test_snapshot_selects_latest_revision_known_at_asof_and_hashes_manifest():
@@ -143,3 +143,34 @@ def test_corporate_action_rejects_duplicate_revision_identity():
             instrument_id="ABC", price_ts=5, raw_price=100,
             actions=(duplicate, duplicate), as_of_ts=25,
         )
+
+
+
+def test_snapshot_preserves_independent_vendor_revision_streams():
+    rows = (
+        observation("vendor-a-r1", value=100, rev="r1", source="vendor-a"),
+        observation("vendor-a-r2", value=101, revision=20, available=20,
+                    rev="r2", source="vendor-a"),
+        observation("vendor-b-r1", value=99, rev="r1", source="vendor-b"),
+    )
+    snapshot = build_dataset_snapshot("multi-source-prices", rows, as_of_ts=25)
+    selected = {(row.source_id, row.value) for row in snapshot.observations}
+    assert selected == {("vendor-a", 101), ("vendor-b", 99)}
+    assert snapshot.source_ids == ("vendor-a", "vendor-b")
+    assert snapshot.verify()
+
+
+def test_snapshot_rejects_duplicate_revision_identity_within_same_source_only():
+    rows = (
+        observation("a1", value=100, rev="r1", source="vendor-a"),
+        observation("a2", value=101, rev="r1", source="vendor-a"),
+    )
+    with pytest.raises(ValueError, match="duplicate revision identity"):
+        build_dataset_snapshot("prices", rows, as_of_ts=20)
+
+    independent_sources = (
+        observation("a1", value=100, rev="r1", source="vendor-a"),
+        observation("b1", value=99, rev="r1", source="vendor-b"),
+    )
+    snapshot = build_dataset_snapshot("prices", independent_sources, as_of_ts=20)
+    assert len(snapshot.observations) == 2

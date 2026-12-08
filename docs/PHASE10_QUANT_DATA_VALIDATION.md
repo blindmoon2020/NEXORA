@@ -88,3 +88,16 @@ The implementation does not validate whether a vendor's factor convention is eco
 - The merged `main` commit is `0422416b22ae1c9b1138049b44c279e6498f8342`; its own push CI is being re-run after merge.
 
 **Certification decision: 99% engineering implementation.** The code and automated acceptance suite are merged and passed on the exact remediation head. The remaining 1% is reserved for independent code/quant review and recorded closure of findings. Licensed PIT data, independent strategy replication, vendor-specific corporate-action factor verification, empirical execution-cost calibration and crisis-liquidity validation remain external research/operational gates and are not represented as completed.
+
+
+## Source-isolated PIT revision audit — current remediation
+
+A further file-level audit found that the snapshot selector grouped revisions only by instrument, field and event timestamp. That could collapse two independent vendors' observations into one row, or treat equal vendor-local revision labels as a duplicate. The selection key now includes source identity, so each vendor's revision stream is preserved and the latest knowable revision is selected independently per source.
+
+New functional regressions verify:
+- two vendors publishing the same instrument/field/event and the same revision label are both retained;
+- the latest known revision is selected within each vendor stream;
+- duplicate revision identities within one source fail closed;
+- the resulting manifest hash verifies and lists both sources.
+
+**Current target:** 99% engineering implementation, pending exact-head CI and merge verification. The final 1% remains reserved for independent quant/code review of vendor normalization and representative research results. Licensed data, empirical venue-cost calibration, independent strategy replication and crisis-period validation remain external acceptance gates. No production readiness or investment edge is implied.
