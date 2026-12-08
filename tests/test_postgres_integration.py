@@ -956,3 +956,84 @@ def test_phase10_point_in_time_schema_enforces_tenant_rls_and_immutable_evidence
     ).fetchall()
     assert len(rows) == 5
     assert all(enabled and forced for _, enabled, forced in rows)
+
+
+
+def test_phase9_kill_switch_generation_cas_rejects_stale_writer(postgres):
+    """Exercise the durable PostgreSQL kill-switch CAS and stale-writer path."""
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"phase9-cas-{tenant_id}", "Phase 9 CAS Tenant"),
+    )
+
+    # First writer creates generation 1 from the absent/zero state.
+    first = connection.execute(
+        """INSERT INTO nexora.tenant_control_state
+           (tenant_id,halted,halt_reason,generation,changed_by)
+           SELECT %s,true,'risk incident',1,'risk-officer' WHERE %s=0
+           ON CONFLICT (tenant_id) DO UPDATE SET
+             halted=EXCLUDED.halted, halt_reason=EXCLUDED.halt_reason,
+             generation=nexora.tenant_control_state.generation + 1,
+             changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
+           WHERE nexora.tenant_control_state.generation=%s
+           RETURNING halted,halt_reason,generation""",
+        (tenant_id, 0, 0),
+    ).fetchone()
+    assert first == (True, "risk incident", 1)
+
+    # A stale second writer must not overwrite the halt or advance generation.
+    stale = connection.execute(
+        """INSERT INTO nexora.tenant_control_state
+           (tenant_id,halted,halt_reason,generation,changed_by)
+           SELECT %s,false,NULL,1,'operator' WHERE %s=0
+           ON CONFLICT (tenant_id) DO UPDATE SET
+             halted=EXCLUDED.halted, halt_reason=EXCLUDED.halt_reason,
+             generation=nexora.tenant_control_state.generation + 1,
+             changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
+           WHERE nexora.tenant_control_state.generation=%s
+           RETURNING halted,halt_reason,generation""",
+        (tenant_id, 0, 0),
+    ).fetchone()
+    assert stale is None
+
+    current = connection.execute(
+        "SELECT halted,halt_reason,generation FROM nexora.tenant_control_state WHERE tenant_id=%s",
+        (tenant_id,),
+    ).fetchone()
+    assert current == (True, "risk incident", 1)
+
+
+def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres):
+    """A resume is accepted only against the current generation."""
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"phase9-resume-{tenant_id}", "Phase 9 Resume Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.tenant_control_state
+           (tenant_id,halted,halt_reason,generation,changed_by)
+           VALUES (%s,true,'security incident',4,'security')""",
+        (tenant_id,),
+    )
+    resumed = connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=false,halt_reason=NULL,generation=generation+1,
+               changed_by='independent-operator',changed_at=clock_timestamp()
+           WHERE tenant_id=%s AND generation=4
+           RETURNING halted,halt_reason,generation""",
+        (tenant_id,),
+    ).fetchone()
+    assert resumed == (False, None, 5)
+
+    stale_resume = connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=false,halt_reason=NULL,generation=generation+1
+           WHERE tenant_id=%s AND generation=4
+           RETURNING generation""",
+        (tenant_id,),
+    ).fetchone()
+    assert stale_resume is None
