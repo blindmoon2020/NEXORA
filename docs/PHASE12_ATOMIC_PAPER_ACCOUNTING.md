@@ -97,3 +97,16 @@ The original PR #44 branch was based on an outdated main commit and had diverged
 
 ### Current acceptance gates
 The implementation is not certified until the exact PR head passes NEXORA CI, Security, PostgreSQL Integration, Browser E2E and OIDC/JWT workflows. The original PR #44 failures are not bypassed. The fresh remediation PR must be independently reviewed before any engineering-completion score is raised.
+
+## PR #69 — current-main remediation and exact-head acceptance
+
+The stale PR #44 branch was not merged. It was superseded by PR #69, freshly ported from current main. The paper accounting migration was renumbered from 0008 to 0009 because 0008 is the Phase 5 territory/retention migration.
+
+- PR #69 merged as `922c109782eb57d728fa48e63f626b696818673c`.
+- Exact PR head: `f5f32b039328a53da48f9cf38169811c896afd43`.
+- NEXORA CI: 658 passed, 41 skipped.
+- Security Checks, PostgreSQL Integration (PostgreSQL 16), Browser E2E and OIDC/JWT: all successful on the exact PR head.
+- The dedicated function owner is NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT, owns no tables, has no memberships, has a pinned search path, and does not expose SECURITY DEFINER execution to PUBLIC.
+- PostgreSQL integration explicitly grants function EXECUTE only to its disposable authenticated test role.
+
+PR #70 subsequently extended the runtime-role tests to verify these function-owner properties and the new Phase 9 evidence controls.
