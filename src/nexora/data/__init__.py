@@ -17,7 +17,11 @@ from .providers import (
     MarketQuote, MarketDataRouter, ProviderRegistry,
     ProviderAttempt, ProviderUnavailableError, RoutedQuote,
 )
-from .fx import (\n    FxQuote, FxRateProvider, FxConversionAttempt, FxConversionResult,\n    FxConversionError, FxProviderRegistry, FxConversionService,\n)\nfrom .instruments import (
+from .fx import (
+    FxQuote, FxRateProvider, FxConversionAttempt, FxConversionResult,
+    FxConversionError, FxProviderRegistry, FxConversionService,
+)
+from .instruments import (
     Instrument, Venue, InstrumentRegistry, UnknownInstrumentError,
     UnverifiedInstrumentError,
 )
@@ -36,7 +40,9 @@ __all__ = [
     "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
     "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
     "RoutedQuote", "Instrument", "Venue", "InstrumentRegistry",
-    "UnknownInstrumentError", "UnverifiedInstrumentError",\n    "FxQuote", "FxRateProvider", "FxConversionAttempt", "FxConversionResult",\n    "FxConversionError", "FxProviderRegistry", "FxConversionService", "NewsItem",
+    "UnknownInstrumentError", "UnverifiedInstrumentError",
+    "FxQuote", "FxRateProvider", "FxConversionAttempt", "FxConversionResult",
+    "FxConversionError", "FxProviderRegistry", "FxConversionService", "NewsItem",
     "CalendarEvent", "CalendarSnapshot", "CalendarCoverage", "EventImpact",
     "EventRiskDecision", "parse_feed", "evaluate_event_risk",
 ]
