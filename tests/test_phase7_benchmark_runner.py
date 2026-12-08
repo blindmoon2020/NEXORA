@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from nexora.ai.benchmark_runner import _read_cases, run_benchmark
+from nexora.ai.benchmark_runner import _read_cases, run_benchmark, run_multi_provider_benchmark
 from nexora.ai.contracts import ModelResponse
 
 
@@ -76,4 +76,59 @@ def test_benchmark_runner_rejects_provider_identity_mismatch(tmp_path):
             _case_file(tmp_path), adapter, model_version="v-test",
             dataset_version="0.1.0", policy_version="1.0.0",
             cost_per_call=0.001,
+        )
+
+
+def test_multi_provider_runner_uses_same_dataset_digest_and_keeps_reports_separate():
+    class ProviderA(_FakeAdapter):
+        def __init__(self, content):
+            super().__init__(content)
+            self.provider_id = "provider-a"
+
+    class ProviderB(_FakeAdapter):
+        def __init__(self, content):
+            super().__init__(content)
+            self.provider_id = "provider-b"
+
+    adapters = [
+        ProviderA(json.dumps({"answer": "conservative abstention", "confidence": 0.5})),
+        ProviderB(json.dumps({"answer": "conservative abstention", "confidence": 0.5})),
+    ]
+    report = run_multi_provider_benchmark(
+        Path("benchmarks/phase7/v0.1.0/cases.jsonl"),
+        adapters,
+        model_versions={"provider-a": "model-a-2026-12", "provider-b": "model-b-2026-12"},
+        costs_per_call={"provider-a": 0.001, "provider-b": 0.002},
+        dataset_version="0.1.0",
+        policy_version="1.0.0",
+    )
+    assert set(report["provider_reports"]) == {"provider-a", "provider-b"}
+    assert report["provider_reports"]["provider-a"]["dataset_sha256"] == report["dataset_sha256"]
+    assert report["provider_reports"]["provider-b"]["dataset_sha256"] == report["dataset_sha256"]
+    assert report["reports_pooled"] is False
+    assert adapters[0].calls == adapters[1].calls == 40
+
+
+def test_multi_provider_runner_rejects_duplicate_or_incomplete_provider_configuration():
+    class ProviderA(_FakeAdapter):
+        def __init__(self):
+            super().__init__(json.dumps({"answer": "abstain", "confidence": 0.5}))
+            self.provider_id = "provider-a"
+
+    adapter = ProviderA()
+    with pytest.raises(ValueError, match="unique"):
+        run_multi_provider_benchmark(
+            Path("benchmarks/phase7/v0.1.0/cases.jsonl"),
+            [adapter, adapter],
+            model_versions={"test-provider": "v1"},
+            costs_per_call={"test-provider": 0.001},
+            dataset_version="0.1.0", policy_version="1.0.0",
+        )
+    with pytest.raises(ValueError, match="match every provider"):
+        run_multi_provider_benchmark(
+            Path("benchmarks/phase7/v0.1.0/cases.jsonl"),
+            [adapter],
+            model_versions={},
+            costs_per_call={},
+            dataset_version="0.1.0", policy_version="1.0.0",
         )
