@@ -124,8 +124,8 @@ class FxConversionService:
     """
 
     def __init__(self, registry: FxProviderRegistry, *, provider_priority: Sequence[str]):
-        if not provider_priority or len(set(provider_priority)) != len(provider_priority):
-            raise ValueError("provider_priority must be non-empty and contain no duplicates")
+        if len(set(provider_priority)) != len(provider_priority):
+            raise ValueError("provider_priority must contain no duplicates")
         for provider_id in provider_priority:
             registry.get(provider_id)
         self.registry = registry
