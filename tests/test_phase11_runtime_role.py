@@ -20,6 +20,7 @@ APPEND_ONLY_TABLES = (
     "paper_fills",
     "paper_accounting_fills",
     "paper_accounting_audit",
+    "backup_restore_evidence",
     "dataset_snapshots",
     "point_in_time_universe",
     "corporate_action_revisions",
