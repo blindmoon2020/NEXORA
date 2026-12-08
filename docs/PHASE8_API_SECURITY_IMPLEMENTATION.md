@@ -138,3 +138,33 @@ The same merged main commit's push CI, Security and OIDC workflows also complete
 4. Production observability, SLO/alerting and load/abuse acceptance at agreed institutional traffic levels.
 
 Passing CI does not authorize production deployment. Portfolio mutation, broker connectivity and live trading remain disabled.
+
+
+## Final file-level audit record — 2026-12-08
+
+**Audit baseline:** main commit `1f08b7a70920061eae319eb2ac01d2f91a5eddf0` (includes PR #54 code and PR #55 audit documentation).
+
+| Audit area | Evidence reviewed | Result |
+|---|---|---|
+| Authentication and tenant binding | WSGI API boundary and authenticated-principal tenant quota selection | Automated regression coverage present |
+| Rate-limit correctness | Atomic PostgreSQL upsert, database clock, concurrency, boundary rollover and active-denied-request cleanup | PostgreSQL 16 integration tests pass on PR #54 head |
+| Tenant isolation | Forced RLS migration 0005 and tenant-scoped quota maintenance | PostgreSQL integration tests pass on PR #54 head |
+| Fail-closed behavior | Quota-store unavailable, invalid request framing, oversized body and unsupported method | Automated unit/API tests present |
+| Request limits and metadata | Bounded stream, pagination caps, correlation ID normalization, HTTP 413/429/503 | Automated tests present |
+| Security supply chain | Bandit, pip-audit, secret scan, license inventory and CycloneDX SBOM workflow | Security workflow passed |
+| Mainline regression | Exact main commit `1f08b7a70920061eae319eb2ac01d2f91a5eddf0` | 508 passed, 36 skipped; optimizer 6 passed; OIDC/JWT passed |
+| Browser/accessibility | Chromium E2E and keyboard accessibility suite | Passed on PR #54 exact head |
+
+### Audit findings and disposition
+
+- The earlier clock validation defect (Python booleans accepted as numeric timestamps) was corrected and covered with invalid-type/NaN/infinity tests.
+- The earlier cleanup defect (a continuously throttled tenant could have its quota row deleted and counter reset) was corrected by refreshing `last_seen_at` for denied active requests under the row lock; PostgreSQL integration coverage verifies tenant-scoped cleanup.
+- Fixed-window boundary behavior is explicit and uses PostgreSQL time. Production quota settings must still account for fixed-window boundary bursts.
+- The WSGI application rejects Transfer-Encoding at its own boundary. Production deployment must use a standards-compliant reverse proxy that normalizes framing and enforces an equal or smaller body cap.
+- The local in-memory rate limiter remains development-only; multi-worker configuration requires the shared PostgreSQL store.
+
+### Final engineering conclusion
+
+**Phase 8 = 99% repository engineering implementation.** The source-level audit, negative-path tests, PostgreSQL 16 integration, browser checks, security workflow and exact-main CI evidence are recorded. The final 1% is deliberately reserved for independent penetration testing and deployment verification (real identity provider, least-privilege staging grants, TLS/reverse-proxy framing, production alerting/SLOs and institutional load/abuse profile). These checks require a controlled staging/production-like environment and cannot honestly be certified from GitHub CI alone.
+
+This is an engineering audit conclusion, not a production-readiness or regulatory-compliance certificate. Portfolio mutation, broker connectivity and live trading remain disabled.
