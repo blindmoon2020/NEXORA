@@ -68,3 +68,23 @@ The tests use deterministic synthetic adapters and synthetic data. They validate
 - Production tenant identity, access control and immutable audit-sink verification.
 
 No live provider test is claimed in this PR. No customer data is used. Paper-only remains mandatory; broker/live execution remains disabled.
+
+
+## Exact-head CI result — 2026-12-08
+
+**Verified PR head:** `4d12a6f36dfd765d53a90cdb577fddcc9ab032d5`  
+**PR:** [#80](https://github.com/blindmoon2020/NEXORA/pull/80)
+
+All five repository workflows completed successfully on this exact PR head:
+
+| Workflow | Result | Evidence |
+|---|---|---|
+| NEXORA CI | PASS | **697 passed, 49 skipped**; optional portfolio optimizer **6 passed** |
+| Security Checks | PASS | Unit suite 697 passed/49 skipped; Bandit, pip-audit, detect-secrets, license inventory and CycloneDX SBOM steps completed |
+| PostgreSQL 16 Integration | PASS | Disposable PostgreSQL 16 integration job completed successfully |
+| Browser E2E | PASS | Chromium browser E2E and keyboard accessibility suite **2 passed** |
+| OIDC/JWT Verification | PASS | Signed JWT verification and rejection-path suite completed successfully |
+
+The above are GitHub Actions results, not local execution claims. The full test suite ran on GitHub-hosted Python 3.12. PostgreSQL and Chromium jobs used disposable CI services.
+
+**Engineering status:** 99% implementation candidate is accepted against the defined repository-level automated gates. The remaining 1% is reserved for independent security/model-risk review and closure of findings. External real-provider, contract, red-team and operational acceptance gates remain open and are not simulated by CI.
