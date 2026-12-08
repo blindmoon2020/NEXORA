@@ -12,6 +12,12 @@
 - A failed primary provider may fall through to the next explicitly configured provider; all attempts are preserved without leaking exception text.
 - Same-currency conversion is an identity operation and requires no external quote.
 
+## Paper workflow integration
+
+When quote and account currencies are explicitly supplied to the paper submission workflow, cross-currency submissions now require a fresh FX result matching that exact pair. The rate must match the Risk Gate input; the conversion source, timestamps, spread and rate are bound into the signed human-approval digest. Missing, stale, mismatched or tampered FX evidence rejects the paper order before ledger creation. Same-currency sizing must use exactly 1.0 and does not accept an external conversion.
+
+Legacy callers that omit currency context remain supported for backward compatibility; production callers must always supply both currencies. The FX adapter remains paper-only and does not create broker connectivity.
+
 ## Tests
 
 Deterministic fake providers cover direct conversion, provenance, identity conversion, stale/wide-spread fallback, missing data, mismatched pair/provider, future timestamps, overflow and invalid inputs.
