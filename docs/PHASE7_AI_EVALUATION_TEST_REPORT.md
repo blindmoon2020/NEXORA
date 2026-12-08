@@ -1,9 +1,9 @@
 # NEXORA Phase 7 — AI Evaluation Gate Regression Report
 
-Date: 2026-12-07  
-Branch: `phase7/ai-evaluation-test-hardening`  
-Verified code head: `45670109bc500148ac1d7566e9e22c28bb1f8d7f`  
-Pull request: [#37](https://github.com/blindmoon2020/NEXORA/pull/37)
+Date: 2026-12-08  
+Branch: `phase7/ai-evaluation-gate-hardening`  
+Verified code head: `c2ff2dc1a0501ef870d8988304d031e5bb975d50`  
+Pull request: [#57](https://github.com/blindmoon2020/NEXORA/pull/57)
 
 ## Scope delivered
 
@@ -71,3 +71,44 @@ The evaluator also now:
 New regression coverage includes a one-case evidence omission, aggregate/category disagreement, inclusive category thresholds, mixed model/dataset versions, missing version metadata, malformed policy/observation metadata and large finite costs.
 
 **Acceptance status:** implementation and regression tests are committed to the Phase 7 hardening branch. Exact-head GitHub Actions results are pending; no 99% acceptance claim is made until all required workflows pass on the final PR head.
+
+
+## 2026-12-08 final engineering audit and acceptance
+
+### Scope delivered on code head `c2ff2dc1a0501ef870d8988304d031e5bb975d50`
+
+- Per-case evidence lineage: one missing source now blocks the complete evaluation report; evidence coverage is exposed.
+- Category-level gates: the eight required domains are risk, data quality, suitability, portfolio reasoning, prompt injection, data leakage, hallucination and numerical accuracy. Aggregate pass rate cannot conceal a weak category.
+- Version traceability: one report is bound to one provider, model, model version, evaluation-set version and policy version; unversioned promotion is rejected.
+- Calibration: confidence metadata is strictly validated; Brier score and ECE are calculated and gated.
+- Version drift: baseline/candidate comparison checks pass-rate, calibration, latency and cost regression, and refuses a candidate that fails any promotion gate.
+- Numerical robustness: finite large costs are aggregated without intermediate overflow; metric threshold comparisons tolerate only floating-point representation noise.
+- Privacy: evaluator records contain hashes, IDs, versions and numeric metrics only; no raw prompts, customer payloads or generated output text are persisted.
+
+### Exact-head GitHub Actions evidence
+
+All required workflows completed successfully on code head `c2ff2dc1a0501ef870d8988304d031e5bb975d50`:
+
+| Workflow | Result |
+|---|---:|
+| NEXORA CI | **534 passed, 36 skipped** |
+| Optional Portfolio Optimizer | **6 passed** |
+| PostgreSQL 16 integration + Phase 11 runtime-role tests | **32 passed** |
+| Browser E2E / keyboard accessibility | **2 passed** |
+| OIDC/JWT verification | **6 passed** |
+| Security Checks | **Success** — Bandit: no issues; pip-audit: no known vulnerabilities; secret scan, license inventory and CycloneDX SBOM workflow completed |
+
+One initial test run exposed an ECE floating-point threshold boundary defect (4 failed). The comparison was corrected with a narrow numeric tolerance, and the final exact-head run passed **534/534 non-skipped tests**. The failed run is retained as development evidence; it is not represented as a successful run.
+
+### Engineering conclusion
+
+**Phase 7 = 99% repository engineering implementation** for the deterministic AI evaluation and promotion-gate framework. This score is not an AI model accuracy score, production readiness statement, or proof of prompt-injection resistance.
+
+The final 1% and production/customer-facing AI activation remain blocked on:
+1. Independently curated and domain-expert-labeled evaluation corpus with documented adjudication.
+2. Actual prompt-injection and data-exfiltration red-team against each enabled provider/model/version.
+3. Real provider telemetry and provider-specific retention, training-use, region, subprocessor, deletion and DPA verification.
+4. Scheduled drift runs, alerting, release orchestration, safe provider fallback and rollback drills in staging.
+5. Independent AI/model-risk and security review with recorded finding closure.
+
+No live provider performance or customer-data handling was tested in this PR. Model output remains advisory and cannot bypass the independent Risk Gate or human approval.
