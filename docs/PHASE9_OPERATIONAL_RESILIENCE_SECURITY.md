@@ -62,3 +62,25 @@ All four GitHub Actions workflows completed successfully on the same Phase 9 hea
 - [ ] Staging migration 0006, runtime grants and non-owner NOBYPASSRLS validation completed.
 
 **Engineering foundation estimate: 98%.** The remaining engineering acceptance is staging verification of the production PostgreSQL kill-switch interlock and non-owner runtime grants. Production KMS/HSM provisioning, encrypted immutable backups, witnessed restore drills and independent operational review remain external deployment blockers. Passing CI does not authorize live trading.
+
+
+## Engineering acceptance update — 99% target
+
+**Status:** 99% engineering implementation target, pending exact-head CI and merge verification.
+
+Two real PostgreSQL integration cases were added to tests/test_postgres_integration.py:
+
+- A generation-based kill-switch compare-and-set (CAS) creates a halt state and proves that a stale writer receives no updated row and cannot clear or overwrite the halt.
+- A resume transition requires the expected current generation, clears the halt reason, increments the generation, and rejects a repeated stale resume.
+
+These tests run against the PostgreSQL 16 service in the repository's integration workflow; they are not SQLite mocks. They exercise persisted state and PostgreSQL conflict-update and conditional-update behavior.
+
+### Remaining 1% and deployment gates
+
+- Apply migration 0006 in an isolated staging environment using the actual non-owner NOBYPASSRLS runtime identity and least-privilege grants.
+- Exercise the complete application path from PaperExecutionWorkflow through the durable PostgreSQL kill-switch adapter under staging failure and recovery.
+- Provision and independently validate the selected KMS/HSM provider, tenant IAM/key policy, rotation and revocation propagation.
+- Provision encrypted immutable off-site backups and complete witnessed restore drills with measured RPO/RTO.
+- Record independent security/operational review and close any findings.
+
+The 99% score is limited to repository engineering implementation and automated PostgreSQL behavior. It is not a production-readiness certification. Paper-only execution remains mandatory; broker connectivity and live trading remain disabled.
