@@ -102,3 +102,25 @@ def test_pre_chain_audit_schema_is_migrated_and_verified(tmp_path):
         ).fetchone()
     assert row[0] == ""
     assert len(row[1]) == 64
+
+
+def test_reopen_fails_closed_when_existing_chain_metadata_is_erased(tmp_path):
+    database = tmp_path / "tampered.db"
+    ledger = ledger_at(database)
+    ledger.apply_fill_and_accounting(*pair())
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER paper_accounting_audit_no_update")
+        db.execute("UPDATE paper_accounting_audit SET chain_hash='' WHERE fill_id='f-1'")
+    with pytest.raises(RuntimeError, match="audit chain mismatch"):
+        SQLitePaperLedger(database)
+
+
+def test_partial_audit_chain_schema_fails_closed(tmp_path):
+    database = tmp_path / "partial-schema.db"
+    with sqlite3.connect(database) as db:
+        db.execute("""CREATE TABLE paper_accounting_audit (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
+            event_hash TEXT NOT NULL, payload TEXT NOT NULL,
+            previous_hash TEXT NOT NULL DEFAULT '')""")
+    with pytest.raises(RuntimeError, match="partial accounting audit-chain schema"):
+        SQLitePaperLedger(database)
