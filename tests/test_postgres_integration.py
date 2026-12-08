@@ -1739,3 +1739,36 @@ def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guar
            WHERE tenant_id=%s AND break_id=%s""",
         (now, "e" * 64, tenant_id, break_id),
     )
+
+
+
+def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
+    connection = postgres
+    tenant_a, tenant_b = f"rls-{uuid4()}", f"rls-{uuid4()}"
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.tenant_rate_limits
+           (tenant_id, window_started_at, request_count, last_seen_at)
+           VALUES (%s,%s,1,%s),(%s,%s,2,%s)""",
+        (tenant_a, now, now, tenant_b, now, now),
+    )
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
+    )
+    visible = connection.execute(
+        "SELECT tenant_id, request_count FROM nexora.tenant_rate_limits ORDER BY tenant_id"
+    ).fetchall()
+    assert visible == [(tenant_a, 1)]
+
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """INSERT INTO nexora.tenant_rate_limits
+               (tenant_id, window_started_at, request_count, last_seen_at)
+               VALUES (%s,%s,1,%s)""",
+            (tenant_b, now, now),
+        )
+    connection.execute("ROLLBACK")
