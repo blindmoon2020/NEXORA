@@ -124,6 +124,11 @@ def test_clean_install_and_contract_backfill_upgrade_gates():
             "SELECT territory_code FROM nexora.tenants WHERE tenant_id=%s",
             (tenant_id,),
         ).fetchone() == ("DE",)
+
+        # Existing schemas without a reviewed migration ledger are never silently adopted.
+        from nexora.storage.migrations import UntrackedSchemaError, apply_migrations
+        with pytest.raises(UntrackedSchemaError, match="no migration ledger"):
+            apply_migrations(target, migration_dir)
     finally:
         if target is not None:
             target.close()
