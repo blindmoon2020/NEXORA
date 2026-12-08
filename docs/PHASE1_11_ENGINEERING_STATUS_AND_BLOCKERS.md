@@ -1,6 +1,6 @@
 # NEXORA — Phase 1–11 Engineering Status and 100% Blockers
 
-**Baseline:** main after PRs #45, #46, #47 and #48 merges; Phase 10 final evidence record is in progress  
+**Baseline:** main commit `1f08b7a70920061eae319eb2ac01d2f91a5eddf0` after PRs #51–55 merges  
 **Date:** 2026-12-08  
 **Purpose:** transparent phase-by-phase status. A phase score measures only its defined software-engineering scope; it is not production readiness, legal compliance or evidence of investment performance.
 
