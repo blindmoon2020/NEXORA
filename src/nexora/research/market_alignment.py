@@ -70,6 +70,7 @@ class CorporateActionEvidence:
     source_id: str
     dataset_version: str
     adjusted_through_timestamp: int
+    known_at_timestamp: int
     complete: bool
 
     def __post_init__(self) -> None:
@@ -77,6 +78,7 @@ class CorporateActionEvidence:
         _identifier("source_id", self.source_id)
         _identifier("dataset_version", self.dataset_version)
         _timestamp("adjusted_through_timestamp", self.adjusted_through_timestamp)
+        _timestamp("known_at_timestamp", self.known_at_timestamp)
         if type(self.complete) is not bool:
             raise ValueError("complete must be a strict boolean")
 
@@ -173,6 +175,7 @@ def validate_market_series(
             evidence is not None
             and evidence.instrument_id == instrument_id
             and evidence.complete is True
+            and evidence.known_at_timestamp <= as_of_timestamp
             and evidence.adjusted_through_timestamp >= actual[-1]
         )
     elif corporate_action_evidence is not None:
