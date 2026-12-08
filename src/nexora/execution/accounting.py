@@ -42,26 +42,36 @@ class AccountingState:
     last_timestamp: int = 0
 
     def __post_init__(self) -> None:
-        if not all(math.isfinite(float(v)) for v in
-                   (self.cash_base, self.realized_pnl_base, self.fees_paid_base)):
+        amounts = (self.cash_base, self.realized_pnl_base, self.fees_paid_base)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in amounts):
+            raise ValueError("accounting state amounts must be numeric and not boolean")
+        if not all(math.isfinite(float(v)) for v in amounts):
             raise ValueError("accounting state amounts must be finite")
         if self.fees_paid_base < 0 or self.last_timestamp < 0:
             raise ValueError("fees and timestamp must be non-negative")
         if len({p.symbol for p in self.positions}) != len(self.positions):
             raise ValueError("accounting state contains duplicate position symbols")
         for p in self.positions:
-            if not p.symbol.strip() or not math.isfinite(p.quantity) or not math.isfinite(p.average_cost_base):
-                raise ValueError("position values must be finite and symbol non-empty")
+            if (
+                not isinstance(p.symbol, str) or not p.symbol.strip()
+                or isinstance(p.quantity, bool) or not isinstance(p.quantity, (int, float))
+                or isinstance(p.average_cost_base, bool) or not isinstance(p.average_cost_base, (int, float))
+                or not math.isfinite(p.quantity) or not math.isfinite(p.average_cost_base)
+            ):
+                raise ValueError("position values must be finite numeric values and symbol non-empty")
             if p.quantity == 0 or p.average_cost_base <= 0:
                 raise ValueError("stored positions must have non-zero quantity and positive cost")
 
 
 def _finite_positive(name: str, value: float) -> None:
-    if not math.isfinite(float(value)) or value <= 0:
-        raise ValueError(f"{name} must be finite and positive")
+    if (
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        or not math.isfinite(float(value)) or value <= 0
+    ):
+        raise ValueError(f"{name} must be a finite positive number (boolean values are invalid)")
 
 
-def _validate_fill(fill: AccountingFill) -> None:
+def validate_accounting_fill(fill: AccountingFill) -> None:
     if not all(isinstance(v, str) and v.strip() for v in
                (fill.fill_id, fill.symbol, fill.currency)):
         raise ValueError("fill_id, symbol and currency are required")
@@ -71,15 +81,18 @@ def _validate_fill(fill: AccountingFill) -> None:
     _finite_positive("price", fill.price)
     _finite_positive("contract_multiplier", fill.contract_multiplier)
     _finite_positive("fx_to_base", fill.fx_to_base)
-    if not math.isfinite(float(fill.fee)) or fill.fee < 0:
-        raise ValueError("fee must be finite and non-negative")
+    if (
+        isinstance(fill.fee, bool) or not isinstance(fill.fee, (int, float))
+        or not math.isfinite(float(fill.fee)) or fill.fee < 0
+    ):
+        raise ValueError("fee must be a finite non-negative number (boolean values are invalid)")
     if isinstance(fill.timestamp, bool) or not isinstance(fill.timestamp, int) or fill.timestamp < 0:
         raise ValueError("timestamp must be a non-negative integer")
 
 
 def apply_accounting_fill(state: AccountingState, fill: AccountingFill) -> AccountingState:
     """Apply one fill exactly once; conflicting reuse of a fill ID is rejected."""
-    _validate_fill(fill)
+    validate_accounting_fill(fill)
     for previous in state.applied_fills:
         if previous.fill_id == fill.fill_id:
             if previous != fill:

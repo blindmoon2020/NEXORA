@@ -1,63 +1,59 @@
 # Phase 12 — Atomic Paper Execution and Accounting
 
-**Branch:** `phase12/atomic-paper-accounting`  
-**Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** implementation complete; all five GitHub Actions workflows passed on the exact reviewed head  
-**Execution safety:** paper-only; no broker connectivity or live trading.
+**Branch:** `phase12/close-engineering-gaps`  
+**Scope:** Local SQLite paper ledger only  
+**Execution safety:** Paper-only; no broker connectivity or live trading  
+**Certification:** Open — not certified at 100%
 
 ## Objective
 
-Close the P0 cross-phase gap recorded in the Phase 1–10 audit: the paper order/fill ledger and accounting ledger were separate persistence systems. A fill could therefore update order state without atomically updating cash, positions, fees and accounting evidence.
+Prevent a paper order fill from being persisted without its corresponding accounting effect. Order state, fill evidence, cash, positions, realized P&L, fees and audit evidence must commit or roll back together.
 
-## Implementation
+## Implemented controls
 
-- Extend `SQLitePaperLedger` with a unified paper-accounting state, applied-fill table and append-only accounting audit table in the same SQLite database.
-- Add `apply_fill_and_accounting(fill, accounting_fill)`, which validates that both representations describe the same economic event.
-- In one `BEGIN IMMEDIATE` transaction, update the order, persist the order fill, persist the accounting fill, update cash/positions/realized P&L/fees and append a SHA-256-linked audit event.
-- Reject conflicting duplicate fill IDs and inconsistent partial legacy records.
-- Add `PaperExecutionWorkflow.record_fill` as the workflow-facing atomic entry point.
-- Preserve the existing standalone accounting primitive for deterministic calculations and compatibility.
+- `SQLitePaperLedger.apply_fill_and_accounting` validates that order and accounting representations describe the same economic event.
+- A single `BEGIN IMMEDIATE` transaction persists order state, order fill, accounting fill, accounting state and audit evidence.
+- Identical duplicate fills are idempotent; conflicting or partial duplicates fail closed.
+- The legacy `apply_fill` entry point requires an `AccountingFill` and delegates to the atomic operation.
+- Accounting inputs reject invalid types, non-finite values and Boolean-as-number values.
+- Audit events use a SHA-256 event digest and a sequential hash chain.
+- SQLite triggers reject ordinary application-level UPDATE/DELETE attempts against audit rows.
+- Legacy audit schema migration validates the original event hashes before creating chain metadata.
+- Existing chain metadata that is erased, inconsistent or only partially present causes initialization to fail closed; it is not silently regenerated.
+- `PaperExecutionWorkflow.record_fill` is the workflow-facing atomic entry point.
 
-## Safety and failure behavior
+## Automated acceptance coverage
 
-- Invalid fill identity, side, quantity, price, fee, FX or timestamp fails closed.
-- A failure at any point in the write path rolls back order, fill, accounting state and audit changes together.
-- Duplicate identical fills are idempotent; reuse of a fill ID with different economics is rejected.
-- SQLite write serialization and busy timeout are used for local paper-mode concurrency.
-- Existing legacy fills without matching accounting evidence are not silently backfilled; they are rejected by the combined path and require a separately reviewed migration/reconciliation.
+- Atomic success across order, accounting and audit tables.
+- Duplicate idempotency and conflicting duplicate rejection.
+- Mismatched economic event rejection.
+- Injected audit-write failure rolls back every related table.
+- Unknown order and invalid accounting inputs fail closed.
+- Restart recovery and concurrent duplicate submission.
+- Legacy `apply_fill` bypass prevention and valid compatibility routing.
+- Ordinary audit UPDATE/DELETE rejection.
+- Privileged tampering detection.
+- Legacy fill without matching accounting evidence rejected without partial writes.
+- Valid pre-chain schema migration.
+- Erased chain metadata and partial chain schema rejected.
 
-## Automated acceptance tests
+## Exact-head CI evidence
 
-- Atomic order + accounting update.
-- Duplicate fill idempotency.
-- Conflicting duplicate and mismatched economic fill rejection.
-- Simulated audit-write failure rolls back every table.
-- Unknown order fails closed.
-- State and order survive ledger restart.
-- Concurrent duplicate submissions produce exactly one accounting effect.
+Latest code head at the time of this document: `e7923310e6aea1ae55ec193b79920c65c514ce55`.
 
-## Important scope limitation
+The exact-head results are authoritative only after all five push workflows and all five pull-request workflows complete successfully. The prior validated head `582d110c3ded7822391140efee788a6d76b4bad3` had 497 passing tests, 29 skipped tests, 6 optional optimizer tests passing, and successful PostgreSQL 16, Security, Browser E2E and OIDC/JWT workflows. Those results do not certify the newer audit-migration fix; it requires fresh exact-head runs.
 
-This phase closes the atomicity gap for the local SQLite paper ledger. It does **not** yet prove PostgreSQL production parity, multi-process deployment suitability, tenant-scoped accounting in PostgreSQL, broker settlement, tax-lot accounting, or production financial reconciliation. Those require separate PostgreSQL schema/store work and independent operational review.
+## Known scope limitations
 
-## Acceptance criteria
+- This is not PostgreSQL accounting parity, multi-process deployment validation, tenant-scoped accounting in PostgreSQL, broker settlement, tax-lot accounting or production financial reconciliation.
+- SQLite triggers and a local hash chain are not tamper-proof against an actor with direct privileged access to the database file.
+- External immutable/WORM audit storage, encrypted backups and witnessed restore drills are separate operational controls.
+- Legacy order fills without matching accounting evidence require a separately approved reconciliation/backfill procedure.
+- A current-worktree secret scan is not a historical Git-object scan. Because this repository is public, a full history-wide secret scan and manual review remain required.
+- Independent code review and operational acceptance are not yet recorded.
 
-- [x] Full unit suite passes on exact Phase 12 head: 485 passed, 29 skipped.
-- [x] PostgreSQL Integration (25 passed), Security, Browser E2E and OIDC/JWKS workflows pass on exact Phase 12 head.
-- [x] Failure injection proves rollback of order, fill, accounting and audit.
-- [x] Restart and concurrent duplicate tests pass.
-- [x] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
-- [ ] Independent code review confirms transaction boundaries and idempotency semantics.
+## Certification decision
 
-**Engineering foundation estimate: 98% for the scoped SQLite paper-accounting change.** The final 2% is reserved for independent code review and acceptance of the documented legacy-fill migration policy. This is not PostgreSQL production parity or production readiness.
+**Phase 12 is not yet certified at 100%.** Passing automated tests is necessary but insufficient. Certification requires exact-head CI, independent review of transaction and migration behavior, approved legacy-fill reconciliation, review of public-repository secret exposure, and documented acceptance of the local SQLite audit limitations.
 
-Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code unchanged after the earlier test run; documentation-only commits were revalidated):
-
-- [NEXORA CI #47813649390](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381716) — success; 485 passed, 29 skipped.
-- [Security #47813649461](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381713) — success.
-- [PostgreSQL Integration #47813649467](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381835) — success; 25 tests passed on PostgreSQL 16.
-- [Browser E2E #47813649623](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381639) — success.
-- [OIDC/JWKS #47813649482](https://github.com/blindmoon2020/NEXORA/actions/runs/47813381738) — success.
-- Optional portfolio optimizer — 6 passed.
-
-Passing CI does not authorize production deployment. Live execution remains disabled.
+Live execution remains disabled.

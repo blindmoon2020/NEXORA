@@ -2,6 +2,7 @@ import pytest
 from nexora.data import Candle, DataGateway, SQLiteCandleStore
 from nexora.risk import RiskState, SQLiteRiskStateStore
 from nexora.execution import Fill, Order, SQLitePaperLedger
+from nexora.execution.accounting import AccountingFill
 
 
 class FakeProvider:
@@ -50,33 +51,42 @@ def test_risk_state_store_is_durable_versioned_and_audited(tmp_path):
         store.save("acct", state, expected_version=0, event="stale_writer")
 
 
+def _paper_fill_pair(fill_id="f-1", quantity=2, price=1.1, timestamp=101):
+    fill = Fill(fill_id, "o-1", "EURUSD", "buy", quantity, price, timestamp)
+    accounting_fill = AccountingFill(
+        fill_id, "EURUSD", "buy", quantity, price, 0.0, "USD", 1.0, 1.0, timestamp
+    )
+    return fill, accounting_fill
+
+
 def test_paper_ledger_persists_and_replays_idempotent_fill(tmp_path):
     path = tmp_path / "paper.db"
     ledger = SQLitePaperLedger(path)
-    order = Order("o-1", "EURUSD", "buy", 5, 100)
-    ledger.create_order(order)
-    fill = Fill("f-1", "o-1", "EURUSD", "buy", 2, 1.1, 101)
-    assert ledger.apply_fill(fill).filled_quantity == 2
-    assert ledger.apply_fill(fill).filled_quantity == 2
+    ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
+    pair = _paper_fill_pair()
+    assert ledger.apply_fill_and_accounting(*pair)[0].filled_quantity == 2
+    assert ledger.apply_fill_and_accounting(*pair)[0].filled_quantity == 2
     restarted = SQLitePaperLedger(path)
     assert restarted.get_order("o-1").filled_quantity == 2
     assert restarted.fill_count("o-1") == 1
+    assert restarted.accounting_fill_count() == 1
+    assert restarted.accounting_audit_count() == 1
 
 
 def test_paper_ledger_rejects_overfill_atomically(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "paper.db")
     ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
     with pytest.raises(ValueError, match="overfill"):
-        ledger.apply_fill(Fill("f-1", "o-1", "EURUSD", "buy", 6, 1.1, 101))
+        ledger.apply_fill_and_accounting(*_paper_fill_pair(quantity=6))
     assert ledger.get_order("o-1").filled_quantity == 0
     assert ledger.fill_count("o-1") == 0
 
 def test_paper_ledger_rejects_conflicting_duplicate_fill(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "paper.db")
     ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
-    ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 2, 1.1, 101))
+    ledger.apply_fill_and_accounting(*_paper_fill_pair(fill_id="same-id", quantity=2))
     with pytest.raises(ValueError, match="conflicting duplicate"):
-        ledger.apply_fill(Fill("same-id", "o-1", "EURUSD", "buy", 3, 1.1, 101))
+        ledger.apply_fill_and_accounting(*_paper_fill_pair(fill_id="same-id", quantity=3))
     assert ledger.get_order("o-1").filled_quantity == 2
 
 
@@ -114,3 +124,14 @@ def test_gateway_rejects_provider_rows_with_wrong_types():
 def test_gateway_rejects_provider_without_fetch_contract():
     with pytest.raises(TypeError, match="fetch_candles"):
         DataGateway(object(), source="fixture", max_age_seconds=120)
+
+
+def test_paper_ledger_legacy_apply_fill_fails_closed_without_accounting(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.db")
+    ledger.create_order(Order("o-1", "EURUSD", "buy", 5, 100))
+    with pytest.raises(ValueError, match="accounting_fill is required"):
+        ledger.apply_fill(Fill("f-1", "o-1", "EURUSD", "buy", 2, 1.1, 101))
+    assert ledger.get_order("o-1").filled_quantity == 0
+    assert ledger.fill_count("o-1") == 0
+    assert ledger.accounting_fill_count() == 0
+    assert ledger.accounting_audit_count() == 0
