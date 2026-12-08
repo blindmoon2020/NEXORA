@@ -64,16 +64,26 @@ class PostgresOperationsStore:
                 raise PermissionError("independent clearance must be a SHA-256 evidence digest")
             audit_actor = actor if halted else actor + "|clearance:" + clearance_evidence
             row = db.execute(
-                """INSERT INTO nexora.tenant_control_state
+                """WITH requested AS (
+                       SELECT %s::uuid AS tenant_id
+                   )
+                   INSERT INTO nexora.tenant_control_state
                    (tenant_id, halted, halt_reason, generation, changed_by)
-                   SELECT %s,%s,%s,1,%s WHERE %s=0
+                   SELECT requested.tenant_id, %s, %s, 1, %s
+                   FROM requested
+                   WHERE %s = 0 OR EXISTS (
+                       SELECT 1 FROM nexora.tenant_control_state current
+                       WHERE current.tenant_id = requested.tenant_id
+                         AND current.generation = %s
+                   )
                    ON CONFLICT (tenant_id) DO UPDATE SET
                      halted=EXCLUDED.halted, halt_reason=EXCLUDED.halt_reason,
                      generation=nexora.tenant_control_state.generation + 1,
                      changed_by=EXCLUDED.changed_by, changed_at=clock_timestamp()
                    WHERE nexora.tenant_control_state.generation=%s
                    RETURNING halted, halt_reason, generation""",
-                (principal.tenant_id, halted, reason, audit_actor, expected_generation, expected_generation),
+                (principal.tenant_id, halted, reason, audit_actor,
+                 expected_generation, expected_generation, expected_generation),
             ).fetchone()
             if row is None:
                 raise RuntimeError("kill-switch generation conflict; re-read state")
