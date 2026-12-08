@@ -369,6 +369,10 @@ def compare_model_evaluation_reports(
     )
 
     reasons: list[str] = []
+    if not baseline.passed_gate:
+        reasons.append("baseline_evaluation_not_approved")
+    if not candidate.passed_gate:
+        reasons.append("candidate_evaluation_gate_failed")
     if pass_drop > policy.maximum_pass_rate_drop:
         reasons.append("pass_rate_regressed")
     if brier_increase is None or ece_increase is None:
