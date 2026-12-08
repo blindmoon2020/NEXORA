@@ -216,7 +216,8 @@ def run_multi_provider_benchmark(
         cost = costs_per_call[provider_id]
         if not isinstance(version, str) or not version.strip() or version != version.strip():
             raise ValueError(f"invalid model version for provider {provider_id}")
-        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < float("inf"):
+        if (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                or not __import__("math").isfinite(float(cost)) or cost < 0):
             raise ValueError(f"invalid per-call cost for provider {provider_id}")
         report = run_benchmark(
             cases_path, adapter, model_version=version,
