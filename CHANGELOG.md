@@ -85,3 +85,11 @@ This release is not production or regulatory certification. External identity/KY
 - Added append-only SQLite risk audit triggers and strict state/account/event/version validation.
 - Added regression coverage for fresh/stale/future state, workflow rejection, version conflicts and audit UPDATE/DELETE attempts.
 - These software controls do not establish independent risk-state sourcing or multi-asset risk sizing.
+
+## Unreleased — Phase 3 PostgreSQL migration lifecycle
+
+- Added a checksum-verified PostgreSQL migration runner with a session advisory lock, contiguous version checks, per-migration atomic transactions and drift rejection.
+- The runner requires an autocommit schema-owner connection and refuses to silently adopt an existing schema without a migration ledger; existing deployments require a separately reviewed baseline process.
+- Added real PostgreSQL 16 tests for clean installation, repeat application, checksum drift, untracked schema rejection, and fail-closed legacy backfills for entitlement retention and tenant territory.
+- Added a live RLS negative-write test for tenant rate-limit rows.
+- External staging role grants, vendor/legal backfills, TLS/CA verification, backup/restore and load/failover evidence remain open.
