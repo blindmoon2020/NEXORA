@@ -92,6 +92,10 @@ def test_pre_chain_audit_schema_is_migrated_and_verified(tmp_path):
         db.execute("""CREATE TABLE paper_accounting_audit (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT, fill_id TEXT NOT NULL UNIQUE,
             event_hash TEXT NOT NULL, payload TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE paper_accounting_fills (
+            fill_id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
+        db.execute("INSERT INTO paper_accounting_fills(fill_id,payload) VALUES(?,?)",
+                   ("old-1", event))
         db.execute("INSERT INTO paper_accounting_audit(fill_id,event_hash,payload) VALUES(?,?,?)",
                    ("old-1", digest, event))
     ledger = SQLitePaperLedger(database, initial_cash_base=0)
