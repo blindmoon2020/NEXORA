@@ -44,7 +44,8 @@ class FakeReplayStore:
 
 def state(**kw):
     values=dict(day_start_equity=100_000,peak_equity=100_000,realized_pnl_today=0,
-                unrealized_pnl=0,daily_trades=0,open_positions=0,kill_switch_reason=None)
+                unrealized_pnl=0,daily_trades=0,open_positions=0,kill_switch_reason=None,
+                as_of_ts=1000)
     values.update(kw); return RiskState(**values)
 
 
