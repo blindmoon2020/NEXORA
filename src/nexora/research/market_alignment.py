@@ -163,6 +163,9 @@ def validate_market_series(
     future = any(timestamp > as_of_timestamp for timestamp in actual)
     stale = as_of_timestamp - actual[-1] > max_age_seconds or future
 
+    if corporate_action_evidence is not None and not isinstance(corporate_action_evidence, CorporateActionEvidence):
+        raise TypeError("corporate_action_evidence must be CorporateActionEvidence")
+
     coverage_valid = True
     if require_corporate_action_adjustment:
         evidence = corporate_action_evidence
