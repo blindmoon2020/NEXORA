@@ -1,4 +1,4 @@
--- NEXORA migration 0008: tenant-isolated atomic PostgreSQL paper fill accounting.
+-- NEXORA migration 0009: tenant-isolated atomic PostgreSQL paper fill accounting.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $role$
