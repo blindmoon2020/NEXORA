@@ -108,20 +108,22 @@ def apply_migrations(
         connection.execute("SELECT pg_advisory_lock(%s)", (_LOCK_KEY,))
 
     try:
-        rows = connection.execute(
-            """SELECT version, filename, checksum_sha256
-               FROM nexora.schema_migrations ORDER BY version"""
-        ).fetchall()
+        with connection.transaction():
+            rows = connection.execute(
+                """SELECT version, filename, checksum_sha256
+                   FROM nexora.schema_migrations ORDER BY version"""
+            ).fetchall()
         applied = {str(version): (str(filename), str(checksum))
                    for version, filename, checksum in rows}
 
         if not applied:
-            existing = connection.execute(
-                """SELECT count(*) FROM pg_class c
-                   JOIN pg_namespace n ON n.oid=c.relnamespace
-                   WHERE n.nspname='nexora' AND c.relkind IN ('r','p','v','m')
-                     AND c.relname <> 'schema_migrations'"""
-            ).fetchone()[0]
+            with connection.transaction():
+                existing = connection.execute(
+                    """SELECT count(*) FROM pg_class c
+                       JOIN pg_namespace n ON n.oid=c.relnamespace
+                       WHERE n.nspname='nexora' AND c.relkind IN ('r','p','v','m')
+                         AND c.relname <> 'schema_migrations'"""
+                ).fetchone()[0]
             if existing:
                 raise UntrackedSchemaError(
                     "existing NEXORA objects have no migration ledger; "
