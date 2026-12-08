@@ -37,6 +37,8 @@ class RiskGate:
             return self._reject("entry, stop and equity must be positive")
         if not 0 < volatility_scalar <= 1:
             return self._reject("volatility_scalar must be in (0, 1]; risk may only be reduced")
+        if unit_value_multiplier <= 0 or quote_to_account_fx <= 0:
+            return self._reject("unit_value_multiplier and quote_to_account_fx must be positive")
         if state.day_start_equity is None or state.peak_equity is None:
             return self._reject("missing risk baseline; fail closed")
         if now_ts is not None:
