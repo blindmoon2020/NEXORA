@@ -1,4 +1,4 @@
-"""Market-data models, gateway, provider routing and quality controls."""
+"""Market-data models, gateway, provider routing, FX and quality controls."""
 from .models import Candle
 from .postgres_store import (
     MarketObservationCursor, MarketObservationPage,
@@ -16,6 +16,10 @@ from .providers import (
     MarketDataProvider as QuoteDataProvider,
     MarketQuote, MarketDataRouter, ProviderRegistry,
     ProviderAttempt, ProviderUnavailableError, RoutedQuote,
+)
+from .fx import (
+    FxQuote, FxRateProvider, FxConversionAttempt, FxConversionResult,
+    FxConversionError, FxProviderRegistry, FxConversionService,
 )
 from .instruments import (
     Instrument, Venue, InstrumentRegistry, UnknownInstrumentError,
@@ -36,7 +40,9 @@ __all__ = [
     "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
     "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
     "RoutedQuote", "Instrument", "Venue", "InstrumentRegistry",
-    "UnknownInstrumentError", "UnverifiedInstrumentError", "NewsItem",
+    "UnknownInstrumentError", "UnverifiedInstrumentError",
+    "FxQuote", "FxRateProvider", "FxConversionAttempt", "FxConversionResult",
+    "FxConversionError", "FxProviderRegistry", "FxConversionService", "NewsItem",
     "CalendarEvent", "CalendarSnapshot", "CalendarCoverage", "EventImpact",
     "EventRiskDecision", "parse_feed", "evaluate_event_risk",
 ]
