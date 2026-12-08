@@ -16,12 +16,18 @@ class PortfolioRiskReport:
 
 def validate_covariance_matrix(covariance: Mapping[str, Mapping[str, float]]) -> None:
     """Fail closed unless covariance is finite, square, symmetric and PSD."""
+    if not isinstance(covariance, Mapping) or not covariance:
+        raise ValueError("covariance must be a non-empty mapping")
     names = tuple(covariance)
-    if not names or any(not isinstance(name, str) or not name for name in names):
+    if any(not isinstance(name, str) or not name.strip() for name in names):
         raise ValueError("covariance must contain named assets")
     for name in names:
-        if set(covariance[name]) != set(names):
+        row = covariance[name]
+        if not isinstance(row, Mapping) or set(row) != set(names):
             raise ValueError("covariance matrix must be square with matching asset keys")
+    raw_values = [covariance[a][b] for a in names for b in names]
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in raw_values):
+        raise ValueError("covariance values must be numeric and not boolean")
     matrix = [[float(covariance[a][b]) for b in names] for a in names]
     if not all(math.isfinite(value) for row in matrix for value in row):
         raise ValueError("covariance values must be finite")
@@ -61,16 +67,20 @@ def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
     names = tuple(weights)
     if not names or set(names) != set(returns):
         raise ValueError("returns and weights must contain the same non-empty asset set")
-    if any(not math.isfinite(float(w)) or w < 0 for w in weights.values()):
-        raise ValueError("weights must be finite and non-negative")
+    if any(isinstance(w, bool) or not isinstance(w, (int, float))
+           or not math.isfinite(float(w)) or w < 0 for w in weights.values()):
+        raise ValueError("weights must be finite numeric values and non-negative")
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=1e-9, abs_tol=1e-9):
         raise ValueError("portfolio weights must sum to 1")
     lengths = {len(returns[name]) for name in names}
     if len(lengths) != 1 or next(iter(lengths)) < 3:
         raise ValueError("each asset requires the same number of at least three returns")
     for name in names:
-        if not all(math.isfinite(float(x)) for x in returns[name]):
-            raise ValueError(f"returns for {name} contain non-finite values")
+        if not isinstance(returns[name], Sequence) or isinstance(returns[name], (str, bytes)):
+            raise ValueError(f"returns for {name} must be a numeric sequence")
+        if any(isinstance(x, bool) or not isinstance(x, (int, float))
+               or not math.isfinite(float(x)) for x in returns[name]):
+            raise ValueError(f"returns for {name} contain invalid numeric values")
     n = len(returns[names[0]])
     means = {name: sum(returns[name]) / n for name in names}
     centered = {name: [x - means[name] for x in returns[name]] for name in names}
@@ -93,8 +103,11 @@ def assess_portfolio_risk(returns: Mapping[str, Sequence[float]],
 def stress_correlations(covariance: Mapping[str, Mapping[str, float]],
                         crisis_correlation: float = 0.85) -> dict[str, dict[str, float]]:
     """Blend pairwise correlations toward a crisis level; reject non-PSD results."""
-    if not math.isfinite(crisis_correlation) or not -1 <= crisis_correlation <= 1:
-        raise ValueError("crisis_correlation must be finite and in [-1, 1]")
+    if (isinstance(crisis_correlation, bool)
+            or not isinstance(crisis_correlation, (int, float))
+            or not math.isfinite(float(crisis_correlation))
+            or not -1 <= crisis_correlation <= 1):
+        raise ValueError("crisis_correlation must be finite numeric and in [-1, 1]")
     validate_covariance_matrix(covariance)
     names = tuple(covariance)
     vols = {a: math.sqrt(float(covariance[a][a])) for a in names}
