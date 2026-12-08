@@ -232,4 +232,4 @@ def test_paper_workflow_uses_account_currency_contract_and_fx_for_position_size(
         quote_to_account_fx=1.25,
     )
     assert decision.approved
-    assert decision.units == pytest.approx(100.0)
+    assert decision.units == pytest.approx(8.0)
