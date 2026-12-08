@@ -2,7 +2,7 @@
 
 **Branch:** `phase12/atomic-paper-accounting`  
 **Base:** `main` after PR #42 merge (`327ae792337839254a2ebd051f997fdc6d0588dd`)  
-**Status:** remediation branch in progress; exact-head CI and independent review are pending  
+**Status:** exact-head automated validation passed; independent review and external operational acceptance remain pending  
 **Execution safety:** paper-only; no broker connectivity or live trading.
 
 ## Objective
@@ -16,7 +16,7 @@ Close the P0 cross-phase gap recorded in the Phase 1–10 audit: the paper order
 - In one `BEGIN IMMEDIATE` transaction, update the order, persist the order fill, persist the accounting fill, update cash/positions/realized P&L/fees and append a SHA-256-linked audit event.
 - Reject conflicting duplicate fill IDs and inconsistent partial legacy records.
 - Add `PaperExecutionWorkflow.record_fill` as the workflow-facing atomic entry point.
-- Preserve the existing standalone accounting primitive for deterministic calculations and compatibility.
+- Preserve pure accounting primitives for deterministic calculations; they do not persist order state and are not an execution-ledger substitute.
 
 ## Safety and failure behavior
 
@@ -47,9 +47,9 @@ This phase closes the atomicity gap for the local SQLite paper ledger. It does *
 - [x] Failure injection proves rollback of order, fill, accounting and audit.
 - [x] Restart and concurrent duplicate tests pass.
 - [x] Documentation accurately describes SQLite-only scope and legacy-fill migration requirement.
-- [ ] Exact-head CI, including the full unit suite and PostgreSQL 16 integration suite, passes on this remediation branch.\n- [ ] Independent code review confirms transaction boundaries, compatibility behavior, migration safety and idempotency semantics.\n- [ ] Operational owner accepts the documented legacy-fill reconciliation policy and the limits of local SQLite audit immutability.
+- [x] Exact-head CI, including the full unit suite and PostgreSQL 16 integration suite, passes on remediation commit `72761c100d331174a3003cc309736dc2abeb0dc7`.\n- [ ] Independent reviewer confirms transaction boundaries, compatibility behavior, migration safety and idempotency semantics.\n- [ ] Operational owner accepts the documented legacy-fill reconciliation policy and the limits of local SQLite audit immutability.
 
-**Engineering status: not yet certified at 100%.** The remediation closes a confirmed accounting bypass and strengthens local audit integrity, but the phase remains open until exact-head CI, an independent review, migration acceptance and full regression evidence are recorded. This is not PostgreSQL production parity or production readiness.
+**Engineering status: not yet certified at 100%.** Exact-head automated tests pass, but the phase remains open pending independent code review, documented migration-policy acceptance, and review of the public-repository secret-scan findings. This is not PostgreSQL production parity or production readiness. This is not PostgreSQL production parity or production readiness.
 
 Exact final-head validation on `5dd92d5f88c9208ce86c689a7c77187dbab91f17` (code unchanged after the earlier test run; documentation-only commits were revalidated):
 
@@ -73,3 +73,28 @@ Branch: `phase12/close-engineering-gaps`
 - Added targeted regression tests for bypass rejection, compatibility routing, update/delete rejection, privileged tampering detection, legacy fill mismatch and pre-chain audit migration.
 
 No percentage is promoted until the branch's exact-head CI and independent review are complete.
+
+
+## Exact-head validation — 2026-12-08
+
+Commit: `72761c100d331174a3003cc309736dc2abeb0dc7`
+
+All five push workflows and all five pull-request workflows completed successfully on this exact commit:
+
+- NEXORA CI: 492 passed, 29 skipped; optional portfolio optimizer: 6 passed.
+- PostgreSQL 16 integration: passed.
+- Security: unit suite, Bandit SAST, pip-audit, detect-secrets scan, license inventory and CycloneDX SBOM generation all completed successfully.
+- Browser E2E: passed.
+- OIDC/JWT verification: passed.
+
+Security scan review note: detect-secrets emitted heuristic findings for GitHub checkout metadata, pytest cache metadata and hard-coded local-only PostgreSQL test credentials in the workflow. These are not verified production credentials; however, the scan is not a historical Git-object scan and must not be interpreted as proof that no secret was ever committed. A separate history-wide scan and manual review are required because the repository is public.
+
+CI evidence:
+- [Push CI #48007525519](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525519)
+- [Push Security #48007525528](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525528)
+- [Push PostgreSQL #48007525429](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525429)
+- [Push Browser E2E #48007525472](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525472)
+- [Push OIDC #48007525458](https://github.com/blindmoon2020/NEXORA/actions/runs/48007525458)
+- [PR checks on same head](https://github.com/blindmoon2020/NEXORA/pull/45)
+
+Automated validation is not a substitute for independent review. Phase 12 is not yet certified at 100%.
