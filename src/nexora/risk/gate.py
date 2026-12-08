@@ -19,7 +19,9 @@ class RiskGate:
     def evaluate(self, *, symbol: str, side: str, entry: float, stop: float, equity: float,
                  state: RiskState, volatility_scalar: float = 1.0,
                  now_ts: int | None = None,
-                 max_state_age_seconds: int = 30) -> RiskDecision:
+                 max_state_age_seconds: int = 30,
+                 unit_value_multiplier: float = 1.0,
+                 quote_to_account_fx: float = 1.0) -> RiskDecision:
         if not isinstance(symbol, str) or not symbol.strip():
             return self._reject("invalid symbol")
         if side not in ("long", "short"):
