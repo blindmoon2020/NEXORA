@@ -14,7 +14,8 @@ def valid_state(**changes):
         "unrealized_pnl": 0.0,
         "daily_trades": 0,
         "open_positions": 0,
-        "kill_switch_reason": None,\n        "as_of_ts": 100,
+        "kill_switch_reason": None,
+        "as_of_ts": 100,
     }
     values.update(changes)
     return RiskState(**values)
