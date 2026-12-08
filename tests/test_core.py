@@ -195,3 +195,35 @@ def test_quality_rejects_boolean_or_float_interval_and_invalid_rows():
 def test_quality_rejects_boolean_return_threshold():
     with pytest.raises(ValueError):
         inspect_candles([candle(1), candle(2)], max_return_multiple=True)
+
+
+
+def test_risk_gate_requires_fresh_timestamped_state_for_paper_workflow():
+    gate = RiskGate(RiskLimits())
+    base = dict(symbol="EURUSD", side="long", entry=100, stop=99,
+                equity=10_000, now_ts=1_000)
+    missing = gate.evaluate(**base, state=RiskState(10_000, 10_000))
+    stale = gate.evaluate(
+        **base, state=RiskState(10_000, 10_000, as_of_ts=900)
+    )
+    future = gate.evaluate(
+        **base, state=RiskState(10_000, 10_000, as_of_ts=1_001)
+    )
+    fresh = gate.evaluate(
+        **base, state=RiskState(10_000, 10_000, as_of_ts=990)
+    )
+    assert not missing.approved and "timestamp missing" in missing.reason
+    assert not stale.approved and "stale" in stale.reason
+    assert not future.approved and "future-dated" in future.reason
+    assert fresh.approved
+
+
+def test_risk_gate_rejects_invalid_freshness_controls():
+    gate = RiskGate(RiskLimits())
+    result = gate.evaluate(
+        symbol="EURUSD", side="long", entry=100, stop=99, equity=10_000,
+        state=RiskState(10_000, 10_000, as_of_ts=990),
+        now_ts=1_000, max_state_age_seconds=True,
+    )
+    assert not result.approved
+    assert "max_state_age_seconds" in result.reason

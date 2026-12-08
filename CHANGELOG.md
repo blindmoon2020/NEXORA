@@ -77,3 +77,11 @@
 ## Limitations
 
 This release is not production or regulatory certification. External identity/KYC, licensed market data, AI providers, broker services and production API infrastructure are not connected. The dashboard remains a prototype. Portfolio profiles and optimization are research/human-review foundations only; no investment edge or profitability is claimed. Live execution remains disabled.
+
+## Unreleased — Phase 1 risk-state freshness and audit integrity
+
+- Added a timestamp to RiskState snapshots and made PaperExecutionWorkflow reject missing, stale (>30 seconds) and future-dated risk state before approval or order creation.
+- Bound the risk-state timestamp into the approval decision digest and persisted it in the SQLite risk-state store.
+- Added append-only SQLite risk audit triggers and strict state/account/event/version validation.
+- Added regression coverage for fresh/stale/future state, workflow rejection, version conflicts and audit UPDATE/DELETE attempts.
+- These software controls do not establish independent risk-state sourcing or multi-asset risk sizing.
