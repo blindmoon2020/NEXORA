@@ -33,3 +33,41 @@ A model/provider remains advisory and cannot be promoted if any required gate fa
 - Real provider-specific telemetry and cost/latency measurement.
 - Scheduled drift evaluation, release gates, rollback and audit integration.
 - Customer-specific data processing and DPA/retention validation.
+
+
+## Phase 7 hardening — versioned, case-complete evaluation gates
+
+The evaluator now requires each report to represent exactly one provider, model, model version and evaluation-set version. Missing model/evaluation-set version metadata prevents promotion. The report carries the policy version and reports per-category pass rates and evidence coverage, without storing prompts or generated text.
+
+Additional promotion checks:
+- Every evaluation case must have its own evidence lineage when `require_evidence=True`; evidence on unrelated cases cannot compensate for a missing case source.
+- Each represented category must meet `minimum_category_pass_rate` and `minimum_cases_per_category`, so a weak security/risk category cannot be hidden by a strong aggregate pass rate.
+- Evidence reuse is capped by a stricter development default (0.50); thresholds remain configurable and must be approved/calibrated by model-risk owners.
+- Average cost is aggregated with overflow-resistant finite arithmetic.
+- Required category identifiers and policy/model/dataset version identifiers are normalized.
+
+The current default thresholds remain development controls, not production-approved thresholds. A passing deterministic gate verifies the evaluation metadata and measured labels supplied to it; it does not prove that labels are correct or that an LLM is factually accurate.
+
+
+## Phase 7 acceptance controls — 2026-12-08
+
+The evaluator now requires version metadata for provider, model, model version, evaluation-set version and policy version. A single report cannot mix provider/model/dataset versions.
+
+Default promotion coverage is intentionally strict and includes eight benchmark categories:
+`risk`, `data_quality`, `suitability`, `portfolio_reasoning`, `prompt_injection`, `data_leakage`, `hallucination`, and `numerical_accuracy`. The development default requires at least 40 cases, at least 5 cases per represented category, and at least 95% pass rate both overall and per category. Evidence must exist for every case; the evidence overlap ceiling defaults to 0.50.
+
+### Calibration
+
+Each case may carry the model's confidence that its output is correct. When calibration is required, missing confidence prevents promotion. The report computes:
+- **Brier score** — mean squared error between confidence and the observed pass/fail label.
+- **Expected Calibration Error (ECE)** — confidence/accuracy gap across configured confidence bins.
+
+The configured limits are development defaults and must be calibrated by the independent model-risk owner. These metrics evaluate labels supplied to the framework; they do not establish that labels are correct.
+
+### Version drift
+
+`compare_model_evaluation_reports` compares a baseline and candidate model version on the same provider, model identity, evaluation-set version and policy version. It rejects a candidate that fails any promotion gate and detects regression in pass rate, Brier score, ECE, p95 latency and average cost. It is a deterministic release-gate calculation, not a scheduled production monitoring or automatic rollback service.
+
+### Scope boundary
+
+The regression suite exercises the evaluator using deterministic labeled test observations and synthetic adapters. It does not call a live external LLM provider or prove model resistance to prompt injection. Actual provider behavior, independently reviewed benchmark labels, adversarial red-team, provider retention/DPA terms, scheduled monitoring and operational fallback/rollback remain separate acceptance gates.
