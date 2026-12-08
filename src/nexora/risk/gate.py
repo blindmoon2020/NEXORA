@@ -28,7 +28,7 @@ class RiskGate:
             return self._reject("side must be long or short")
         if not isinstance(state, RiskState):
             return self._reject("risk state must be a validated RiskState snapshot")
-        numeric = (entry, stop, equity, volatility_scalar)
+        numeric = (entry, stop, equity, volatility_scalar, unit_value_multiplier, quote_to_account_fx)
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in numeric):
             return self._reject("numeric inputs must be numbers, not booleans or coercible strings")
         if not all(math.isfinite(float(v)) for v in numeric):
