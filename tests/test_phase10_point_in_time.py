@@ -109,3 +109,37 @@ def test_liquidity_days_respects_adv_participation_and_rejects_bad_inputs():
     ) == pytest.approx(20)
     with pytest.raises(ValueError):
         estimate_liquidation_days(position_value=1, average_daily_value=0, participation_rate=.1)
+
+
+def test_corporate_action_uses_latest_known_revision_once():
+    revisions = (
+        CorporateAction("ABC", "split-1", "split", 10, 20, 11, 0.5, "vendor-a", "r1"),
+        CorporateAction("ABC", "split-1", "split", 10, 20, 15, 0.4, "vendor-a", "r2"),
+        CorporateAction("ABC", "split-1", "split", 10, 20, 30, 0.25, "vendor-a", "r3"),
+    )
+    # At t=18 the second revision is the latest known one; r3 is future-known.
+    assert adjust_historical_price(
+        instrument_id="ABC", price_ts=5, raw_price=100,
+        actions=revisions, as_of_ts=18,
+    ) == pytest.approx(40.0)
+
+
+def test_corporate_action_does_not_double_apply_revisions_or_future_actions():
+    revisions = (
+        CorporateAction("ABC", "div-1", "cash_dividend", 10, 20, 11, 0.98, "vendor-a", "r1"),
+        CorporateAction("ABC", "div-1", "cash_dividend", 10, 20, 12, 0.97, "vendor-a", "r2"),
+        CorporateAction("ABC", "div-future", "split", 30, 40, 31, 0.5, "vendor-a", "r1"),
+    )
+    assert adjust_historical_price(
+        instrument_id="ABC", price_ts=5, raw_price=100,
+        actions=revisions, as_of_ts=25,
+    ) == pytest.approx(97.0)
+
+
+def test_corporate_action_rejects_duplicate_revision_identity():
+    duplicate = CorporateAction("ABC", "split-1", "split", 10, 20, 11, 0.5, "vendor-a", "r1")
+    with pytest.raises(ValueError, match="duplicate corporate-action revision"):
+        adjust_historical_price(
+            instrument_id="ABC", price_ts=5, raw_price=100,
+            actions=(duplicate, duplicate), as_of_ts=25,
+        )
