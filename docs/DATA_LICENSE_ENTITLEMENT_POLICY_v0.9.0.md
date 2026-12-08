@@ -40,3 +40,7 @@ The Python policy is an enforceable service boundary when callers use `Entitleme
 - Existing tenants may have NULL territory after the migration. They remain unable to resolve entitlements until an authorized administrator provisions the tenant's actual legal/contract territory.
 - Entitlement territory must match the tenant registry territory exactly. A client-supplied territory is never trusted.
 - PostgreSQL integration tests exercise the migration, tenant-territory join, forced RLS context, and explicit retention deadlines.
+
+## Mandatory tenant territory — migration 0011
+
+Migration `0011_tenant_territory_required.sql` changes the tenant registry territory from fail-closed optional provisioning to a required database field. The migration stops if any existing tenant lacks a territory; operators must provision each value from approved legal/contract evidence before retrying. No territory is inferred or defaulted. Entitlement resolution still requires exact equality between tenant territory and licence territory.
