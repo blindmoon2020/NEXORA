@@ -242,7 +242,7 @@ def test_risk_gate_rejects_invalid_freshness_controls():
 def test_risk_gate_sizes_positions_in_account_currency(multiplier, fx, expected_units):
     result = RiskGate(RiskLimits()).evaluate(
         symbol="SYNTHETIC", side="long", entry=100, stop=99, equity=10_000,
-        state=state(), now_ts=1_000,
+        state=state(as_of_ts=990), now_ts=1_000,
         unit_value_multiplier=multiplier, quote_to_account_fx=fx,
     )
     assert result.approved
@@ -261,7 +261,7 @@ def test_risk_gate_sizes_positions_in_account_currency(multiplier, fx, expected_
 def test_risk_gate_rejects_invalid_contract_multiplier_or_fx(multiplier, fx):
     result = RiskGate(RiskLimits()).evaluate(
         symbol="SYNTHETIC", side="long", entry=100, stop=99, equity=10_000,
-        state=state(), unit_value_multiplier=multiplier,
+        state=state(as_of_ts=990), unit_value_multiplier=multiplier,
         quote_to_account_fx=fx,
     )
     assert not result.approved
@@ -271,7 +271,7 @@ def test_risk_gate_rejects_invalid_contract_multiplier_or_fx(multiplier, fx):
 def test_risk_gate_rejects_non_finite_account_currency_exposure():
     result = RiskGate(RiskLimits()).evaluate(
         symbol="SYNTHETIC", side="long", entry=1e308, stop=1e308 - 1e292,
-        equity=10_000, state=state(), unit_value_multiplier=1e308,
+        equity=10_000, state=state(as_of_ts=990), unit_value_multiplier=1e308,
         quote_to_account_fx=1e308,
     )
     assert not result.approved
