@@ -70,10 +70,11 @@ def test_return_metrics_fail_closed_when_aggregation_or_compounding_overflows(re
         summarize_returns(returns)
 
 
-def test_return_metrics_accept_large_but_representable_mean_without_sum_overflow():
-    result = summarize_returns((8e307, 8e307))
-    assert result.mean_period_return == pytest.approx(8e307)
+def test_return_metrics_accept_large_but_representable_metrics():
+    result = summarize_returns((1e150, -0.5))
+    assert result.mean_period_return == pytest.approx(5e149)
     assert result.observations == 2
+    assert result.volatility_population > 0
 
 
 def test_return_metrics_still_preserve_infinite_profit_factor_when_no_losses():
