@@ -20,6 +20,7 @@ APPEND_ONLY_TABLES = (
     "paper_fills",
     "paper_accounting_fills",
     "paper_accounting_audit",
+    "backup_restore_evidence",
     "dataset_snapshots",
     "point_in_time_universe",
     "corporate_action_revisions",
@@ -147,8 +148,8 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
     tenant_a, tenant_b = uuid4(), uuid4()
     runtime_db.execute(
         """
-        INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name)
-        VALUES (%s,%s,'Phase11 A'),(%s,%s,'Phase11 B')
+        INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name,territory_code)
+        VALUES (%s,%s,'Phase11 A','DE'),(%s,%s,'Phase11 B','DE')
         """,
         (tenant_a, f"phase11-{tenant_a}", tenant_b, f"phase11-{tenant_b}"),
     )

@@ -121,3 +121,15 @@ Verified evidence after PR #52:
 5. Independent security and operational review with findings and closure evidence.
 
 Passing automated tests does not establish production readiness or authorize live trading. Paper-only execution remains mandatory.
+
+## Database transition-guard audit — migration 0010
+
+The Phase 8–12 database/RLS audit found that Phase 9 recovery evidence was tenant-isolated but could still be updated or deleted by a sufficiently privileged database role. Kill-switch state, managed-key lifecycle and reconciliation-break terminal transitions also relied primarily on application-layer discipline.
+
+Migration `0010_phase9_operational_evidence_guards.sql` closes these database-boundary gaps:
+- backup/restore evidence is immutable after insertion;
+- kill-switch updates require exactly the next generation; resume requires an active halt and a separate SHA-256 clearance marker; delete is rejected;
+- managed keys can only transition from active to retired/revoked with a reason and timestamps; delete is rejected;
+- reconciliation breaks can only move from open/investigating to resolved/accepted_risk with a resolution-evidence digest; identity mutation and deletion are rejected.
+
+These controls supplement, not replace, authenticated tenant transactions and forced RLS. They do not prove an external backup provider, KMS/HSM or restore drill exists. `RecoveryEvidence` remains a structured attestation supplied by the caller and requires independent operational evidence.
