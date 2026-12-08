@@ -180,9 +180,10 @@ class CorporateAction:
     revision_ts: int
     adjustment_factor: float
     source_id: str
+    revision_id: str = "r1"
 
     def __post_init__(self) -> None:
-        for name in ("instrument_id", "action_id", "source_id"):
+        for name in ("instrument_id", "action_id", "source_id", "revision_id"):
             _text(name, getattr(self, name))
         if self.action_type not in {"split", "cash_dividend"}:
             raise ValueError("unsupported corporate action type")
@@ -211,12 +212,29 @@ def adjust_historical_price(*, instrument_id: str, price_ts: int, raw_price: flo
     if (isinstance(raw_price, bool) or not isinstance(raw_price, (int, float))
             or not math.isfinite(float(raw_price)) or raw_price <= 0):
         raise ValueError("raw_price must be finite and positive")
-    factor = 1.0
+    # Select exactly one latest knowable revision per action. Multiplying
+    # every revision would double-apply corrected split/dividend factors.
+    latest: dict[tuple[str, str], CorporateAction] = {}
+    seen_revisions: set[tuple[str, str, str]] = set()
     for action in actions:
         if not isinstance(action, CorporateAction):
             raise TypeError("actions must contain CorporateAction records")
-        if (action.instrument_id == instrument_id and price_ts < action.effective_ts <= as_of_ts
-                and action.announced_ts <= as_of_ts and action.revision_ts <= as_of_ts):
+        if action.instrument_id != instrument_id:
+            continue
+        if action.announced_ts > as_of_ts or action.revision_ts > as_of_ts:
+            continue
+        revision_key = (action.instrument_id, action.action_id, action.revision_id)
+        if revision_key in seen_revisions:
+            raise ValueError("duplicate corporate-action revision identity")
+        seen_revisions.add(revision_key)
+        key = (action.instrument_id, action.action_id)
+        old = latest.get(key)
+        if old is None or (action.revision_ts, action.revision_id) > (old.revision_ts, old.revision_id):
+            latest[key] = action
+
+    factor = 1.0
+    for action in latest.values():
+        if price_ts < action.effective_ts <= as_of_ts:
             factor *= action.adjustment_factor
     adjusted = float(raw_price) * factor
     if not math.isfinite(adjusted) or adjusted <= 0:
