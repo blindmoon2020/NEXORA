@@ -67,3 +67,7 @@ Exact-head validation on `7a44cd6de67adff258586faa22d729a9db16ec85`:
 - [OIDC/JWKS #47810646859](https://github.com/blindmoon2020/NEXORA/actions/runs/47810646859) — success.
 
 Passing CI does not authorize production deployment. Live execution remains disabled.
+
+## Expanded Phase 8–12 runtime-role audit
+
+The dynamic tenant-table inventory now includes the Phase 12 accounting tables and Phase 9 immutable backup evidence. The test suite also verifies that the dedicated `nexora_paper_execution_owner` role is NOLOGIN, NOSUPERUSER, NOBYPASSRLS and NOINHERIT; owns no tables; has no role memberships; cannot CREATE in the application schema; and owns only the pinned-search-path SECURITY DEFINER accounting functions. PUBLIC EXECUTE is revoked.
