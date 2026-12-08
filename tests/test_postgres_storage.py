@@ -150,6 +150,7 @@ def test_postgres_dsn_factory_rejects_unbounded_pool_waiters_before_connect(max_
 
 
 def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
+    pytest.importorskip("psycopg")
     with pytest.raises(ValueError, match="sslmode=verify-full"):
         PostgresTenantDatabase.from_dsn(
             "postgresql://nexora:secret@localhost/nexora?sslmode=prefer",
