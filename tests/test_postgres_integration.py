@@ -1769,6 +1769,6 @@ def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
             """INSERT INTO nexora.tenant_rate_limits
                (tenant_id, window_started_at, request_count, last_seen_at)
                VALUES (%s,%s,1,%s)""",
-            (tenant_b, now, 1, now),
+            (tenant_b, now, now),
         )
     connection.execute("ROLLBACK")
