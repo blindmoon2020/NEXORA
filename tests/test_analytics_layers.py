@@ -20,7 +20,7 @@ from nexora.research.analytics_layers import (
     [1.0, None],
     [1.0, float("nan")],
     [1.0, float("inf")],
-    [10**10000],
+    [10**4000],
 ])
 def test_indicator_series_rejects_non_numeric_or_unrepresentable_values(values):
     with pytest.raises((TypeError, ValueError)):
@@ -73,7 +73,7 @@ def test_indicators_accept_valid_numeric_sequences():
     assert len(line) == len(signal) == len(histogram) == len(values * 6)
 
 
-@pytest.mark.parametrize("value", [True, "12.5", object(), 10**10000, float("nan"), float("inf")])
+@pytest.mark.parametrize("value", [True, "12.5", object(), 10**4000, float("nan"), float("inf")])
 def test_fundamental_observation_rejects_invalid_values(value):
     with pytest.raises((TypeError, ValueError)):
         FundamentalObservation(
@@ -90,7 +90,7 @@ def test_fundamental_observation_rejects_invalid_values(value):
     (1, "2"),
     (float("nan"), 1),
     (1, float("inf")),
-    (10**10000, 1),
+    (10**4000, 1),
 ])
 def test_safe_ratio_rejects_invalid_numeric_inputs(pair):
     with pytest.raises((TypeError, ValueError)):
