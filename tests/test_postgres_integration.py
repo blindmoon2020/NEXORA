@@ -32,6 +32,19 @@ def postgres():
     connection.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
     )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.initialize_paper_account(uuid,character,numeric,text)
+           TO nexora_runtime_test"""
+    )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.verify_paper_accounting_audit(uuid)
+           TO nexora_runtime_test"""
+    )
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora.record_paper_fill_and_accounting(
+               uuid,uuid,numeric,numeric,numeric,character,timestamptz,numeric,numeric,numeric
+           ) TO nexora_runtime_test"""
+    )
     yield connection
     connection.close()
 
@@ -1306,3 +1319,314 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
                 store.prune_expired(tenant_a, retention_seconds=invalid)
     finally:
         raw_pool.close()
+
+
+# PostgreSQL atomic paper accounting acceptance (migration 0009).
+
+def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id = uuid4()
+    buy_order_id, sell_order_id = uuid4(), uuid4()
+    buy_fill_id, sell_fill_id = uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"p12-{tenant_id}", "Phase12 Accounting Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Phase12 paper portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"P12_{instrument_id.hex[:8].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','risk-officer',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (tenant_id, approval_id, "a" * 64, "b" * 64,
+         now - timedelta(seconds=5), now + timedelta(hours=1)),
+    )
+    for order_id, key, side, quantity in (
+        (buy_order_id, "p12-buy-order-0001", "buy", Decimal("2")),
+        (sell_order_id, "p12-sell-order-0001", "sell", Decimal("1")),
+    ):
+        connection.execute(
+            """INSERT INTO nexora.paper_orders
+               (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+                idempotency_key,decision_hash,side,quantity,order_status)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending')""",
+            (tenant_id, order_id, portfolio_id, instrument_id, approval_id,
+             key, "b" * 64, side, quantity),
+        )
+    connection.execute(
+        """INSERT INTO nexora.paper_accounting_accounts
+           (tenant_id,portfolio_id,base_currency,cash_base)
+           VALUES (%s,%s,'USD',10000)""",
+        (tenant_id, portfolio_id),
+    )
+
+    _tenant_transaction(connection, tenant_id)
+    first = (
+        buy_fill_id, buy_order_id, Decimal("100"), Decimal("2"),
+        Decimal("2"), "EUR", now + timedelta(seconds=1),
+        Decimal("1"), Decimal("1.2"), Decimal("1.2"),
+    )
+    created = connection.execute(
+        """SELECT nexora.record_paper_fill_and_accounting(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
+    ).fetchone()[0]
+    retry = connection.execute(
+        """SELECT nexora.record_paper_fill_and_accounting(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
+    ).fetchone()[0]
+    assert created == buy_fill_id and retry == buy_fill_id
+
+    second = (
+        sell_fill_id, sell_order_id, Decimal("130"), Decimal("1"),
+        Decimal("1"), "EUR", now + timedelta(seconds=2),
+        Decimal("1"), Decimal("1.2"), Decimal("1.2"),
+    )
+    connection.execute(
+        """SELECT nexora.record_paper_fill_and_accounting(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", second
+    )
+    assert connection.execute(
+        "SELECT nexora.verify_paper_accounting_audit(%s)", (portfolio_id,)
+    ).fetchone()[0] is True
+
+    account = connection.execute(
+        """SELECT cash_base,realized_pnl_base,fees_paid_base,audit_head_hash
+           FROM nexora.paper_accounting_accounts
+           WHERE tenant_id=%s AND portfolio_id=%s""",
+        (tenant_id, portfolio_id),
+    ).fetchone()
+    assert account[0] == Decimal("9912.4000000000")
+    assert account[1] == Decimal("36.0000000000")
+    assert account[2] == Decimal("3.6000000000")
+    assert account[3] != "0" * 64
+    position = connection.execute(
+        """SELECT quantity,average_cost_base
+           FROM nexora.paper_accounting_positions
+           WHERE tenant_id=%s AND portfolio_id=%s AND instrument_id=%s""",
+        (tenant_id, portfolio_id, instrument_id),
+    ).fetchone()
+    assert position == (Decimal("1.000000000000"), Decimal("120.0000000000"))
+    assert connection.execute(
+        "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, buy_order_id),
+    ).fetchone() == ("filled",)
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_accounting_audit WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == 2
+
+    # A rejected overfill must roll back every affected table and leave the order pending.
+    bad_order_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+            idempotency_key,decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,'pending')""",
+        (tenant_id, bad_order_id, portfolio_id, instrument_id, approval_id,
+         f"p12-overfill-{bad_order_id}", "c" * 64),
+    )
+    connection.execute("SAVEPOINT phase12_overfill")
+    with pytest.raises(Exception, match="overfill"):
+        connection.execute(
+            """SELECT nexora.record_paper_fill_and_accounting(
+                 %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (uuid4(), bad_order_id, Decimal("100"), Decimal("2"),
+             Decimal("0"), "EUR", now + timedelta(seconds=3),
+             Decimal("1"), Decimal("1.2"), Decimal("1.2")),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT phase12_overfill")
+    connection.execute("RELEASE SAVEPOINT phase12_overfill")
+    assert connection.execute(
+        "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, bad_order_id),
+    ).fetchone() == ("pending",)
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, bad_order_id),
+    ).fetchone()[0] == 0
+    connection.execute("COMMIT")
+
+
+def test_phase12_postgres_accounting_audit_is_append_only_and_detects_tampering(postgres):
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id, order_id, fill_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"p12-audit-{tenant_id}", "Phase12 Audit Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Phase12 audit portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"P12A_{instrument_id.hex[:8].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','risk-officer',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (tenant_id, approval_id, "d" * 64, "e" * 64,
+         now - timedelta(seconds=5), now + timedelta(hours=1)),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+            idempotency_key,decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,'pending')""",
+        (tenant_id, order_id, portfolio_id, instrument_id, approval_id,
+         f"p12-audit-order-{order_id}", "e" * 64),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_accounting_accounts
+           (tenant_id,portfolio_id,base_currency,cash_base)
+           VALUES (%s,%s,'USD',1000)""",
+        (tenant_id, portfolio_id),
+    )
+    _tenant_transaction(connection, tenant_id)
+    connection.execute(
+        """SELECT nexora.record_paper_fill_and_accounting(
+             %s,%s,100,1,0,'EUR',%s,1,1.2,1.2)""",
+        (fill_id, order_id, now + timedelta(seconds=1)),
+    )
+    assert connection.execute(
+        "SELECT nexora.verify_paper_accounting_audit(%s)", (portfolio_id,)
+    ).fetchone()[0] is True
+    connection.execute("SAVEPOINT phase12_audit_delete")
+    with pytest.raises(psycopg.errors.RaiseException):
+        connection.execute(
+            "DELETE FROM nexora.paper_accounting_audit WHERE tenant_id=%s AND fill_id=%s",
+            (tenant_id, fill_id),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT phase12_audit_delete")
+    connection.execute("RELEASE SAVEPOINT phase12_audit_delete")
+    connection.execute("COMMIT")
+
+    # Privileged tampering outside the runtime role must be detected on the next verification.
+    connection.execute(
+        "DROP TRIGGER paper_accounting_audit_immutable ON nexora.paper_accounting_audit"
+    )
+    connection.execute(
+        "UPDATE nexora.paper_accounting_audit SET payload='{}'::jsonb WHERE tenant_id=%s AND fill_id=%s",
+        (tenant_id, fill_id),
+    )
+    _tenant_transaction(connection, tenant_id)
+    assert connection.execute(
+        "SELECT nexora.verify_paper_accounting_audit(%s)", (portfolio_id,)
+    ).fetchone()[0] is False
+    connection.execute("ROLLBACK")
+
+
+def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    import threading
+    from psycopg_pool import ConnectionPool
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id, order_id, fill_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        (tenant_id, f"p12-concurrent-{tenant_id}", "Phase12 Concurrent Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Concurrent paper portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    connection.execute(
+        """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, f"P12C_{instrument_id.hex[:8].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','risk-officer',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (tenant_id, approval_id, "f" * 64, "a" * 64,
+         now - timedelta(seconds=5), now + timedelta(hours=1)),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+            idempotency_key,decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,'pending')""",
+        (tenant_id, order_id, portfolio_id, instrument_id, approval_id,
+         f"p12-concurrent-order-{order_id}", "a" * 64),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_accounting_accounts
+           (tenant_id,portfolio_id,base_currency,cash_base)
+           VALUES (%s,%s,'USD',1000)""",
+        (tenant_id, portfolio_id),
+    )
+
+    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
+    pool = ConnectionPool(conninfo=dsn, min_size=2, max_size=2, open=True)
+    barrier = threading.Barrier(2)
+    args = (
+        fill_id, order_id, Decimal("100"), Decimal("1"), Decimal("1"),
+        "EUR", now + timedelta(seconds=1), Decimal("1"),
+        Decimal("1.2"), Decimal("1.2"),
+    )
+
+    def submit_duplicate():
+        barrier.wait(timeout=10)
+        with pool.connection() as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL ROLE nexora_runtime_test")
+                conn.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+                )
+                return conn.execute(
+                    """SELECT nexora.record_paper_fill_and_accounting(
+                         %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    args,
+                ).fetchone()[0]
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: submit_duplicate(), range(2)))
+    finally:
+        pool.close()
+
+    assert results == [fill_id, fill_id]
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, order_id),
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_accounting_fills WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT cash_base FROM nexora.paper_accounting_accounts WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == Decimal("878.8000000000")
