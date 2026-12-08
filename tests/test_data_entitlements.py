@@ -209,3 +209,19 @@ def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
     assert result.provider_id == "licensed-provider"
     assert DataUsePurpose.RESEARCH in result.purpose_scope
     assert result.allow_storage is True
+
+
+def test_entitlement_requires_valid_territory_and_mandatory_retention():
+    with pytest.raises(ValueError, match="territory_code"):
+        entitlement(territory_code="de")
+    with pytest.raises(ValueError, match="retention_until_ts"):
+        entitlement(retention_until_ts=None)
+    with pytest.raises(ValueError, match="retention_until_ts"):
+        entitlement(retention_until_ts=0)
+
+
+def test_storage_is_denied_at_retention_deadline():
+    gateway, provider = make_gateway(entitlement(retention_until_ts=100))
+    with pytest.raises(DataEntitlementError, match="retention_window_expired"):
+        fetch(gateway, now_ts=100)
+    assert provider.calls == 0
