@@ -1,6 +1,6 @@
 # Phase 8 — API Security and Reliability
 
-**Implementation status:** Phase 8 engineering implementation complete; PR #39 was merged into `main` on 2026-12-07 (merge commit `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`). All four required GitHub Actions workflows passed on the reviewed PR head. Production deployment remains subject to environment-specific provisioning and independent operational approval.
+**Implementation status:** 99% repository engineering implementation verified after PR #54; original Phase 8 foundation PR #39 and quota hardening PR #54 are merged. Production deployment remains subject to environment-specific provisioning and independent operational approval.
 **Branch:** `phase8/api-security-reliability-main`
 **PR:** [#39](https://github.com/blindmoon2020/NEXORA/pull/39)
 **Baseline:** `main`; PR #39 merged.
@@ -107,3 +107,34 @@ A file-level re-audit identified two areas needing stronger executable evidence 
 2. PostgreSQL integration coverage is extended beyond concurrent quota enforcement to verify that the database clock—not a caller-supplied timestamp—controls fixed-window rollover, and that expired-counter pruning deletes only the requested tenant's row. A denied-but-active tenant request refreshes its activity timestamp while the quota row is locked, preventing cleanup from deleting a continuously throttled tenant's counter and resetting its quota. Invalid retention values fail closed.
 
 New tests are run in the PostgreSQL 16 integration workflow, not SQLite mocks. Final acceptance and score remain pending exact-head CI and review of the complete PR diff. Independent penetration testing, deployed reverse-proxy/TLS validation, production observability and staging least-privilege verification remain external gates. No production or live-trading authorization is implied.
+
+
+## Phase 8 final engineering acceptance — 99%
+
+**Verified main commit:** `43abf298c9ae98e93ab15030f80a7e14221646c7`
+
+PR #54 added the following validated corrections:
+- Strict process-local quota clock validation rejects booleans, non-numeric values, NaN and infinities.
+- PostgreSQL 16 tests prove fixed-window rollover is controlled by the database clock rather than caller-supplied time.
+- PostgreSQL 16 tests prove cleanup is tenant-scoped and cannot delete an actively throttled tenant's quota row: denied requests refresh `last_seen_at` while the row is locked.
+- Invalid pruning retention values fail closed.
+
+Exact-head PR #54 checks all succeeded:
+- NEXORA CI: **508 passed, 36 skipped**.
+- Portfolio Optimizer: **6 passed**.
+- PostgreSQL 16 integration + Phase 11 runtime-role suite: **32 tests passed**.
+- Security Checks: success; Bandit reported no issues, pip-audit reported no known vulnerabilities, secret scan/license inventory/SBOM checks passed.
+- Browser E2E: success.
+- OIDC/JWT verification: success.
+
+The same merged main commit's push CI, Security and OIDC workflows also completed successfully.
+
+**Engineering decision: 99%** for repository implementation and automated test acceptance. The remaining 1% is reserved for independent penetration/security review and closure of any findings.
+
+### Remaining production/deployment gates
+1. Independent penetration test and documented authorization/abuse-case review.
+2. Production reverse-proxy request-framing, TLS/HSTS/security-header verification.
+3. Staging verification of the actual identity provider, shared PostgreSQL pool, least-privilege runtime grants and quota alert thresholds.
+4. Production observability, SLO/alerting and load/abuse acceptance at agreed institutional traffic levels.
+
+Passing CI does not authorize production deployment. Portfolio mutation, broker connectivity and live trading remain disabled.
