@@ -57,6 +57,7 @@ def paper_decision_digest(
             "daily_trades": state.daily_trades,
             "open_positions": state.open_positions,
             "kill_switch_reason": state.kill_switch_reason,
+            "as_of_ts": state.as_of_ts,
         },
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -110,7 +111,7 @@ class PaperExecutionWorkflow:
 
         decision = self.risk_gate.evaluate(
             symbol=symbol, side=side, entry=entry, stop=stop, equity=equity,
-            state=state, volatility_scalar=volatility_scalar,
+            state=state, volatility_scalar=volatility_scalar, now_ts=now_ts,
         )
         if not decision.approved:
             return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK, decision.reason, None)
