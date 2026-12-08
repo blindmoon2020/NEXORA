@@ -37,7 +37,9 @@
 ## Unreleased — Phase 4 PostgreSQL runtime guardrails
 
 - Applied transaction-local statement, lock and idle-in-transaction timeouts after verified tenant RLS context.
-- Bounded PostgreSQL pool size and waiting clients; added application-name and TLS verify-full defaults to the DSN factory.
+- Bounded PostgreSQL pool size, configurable waiting-client capacity (1–1000), connection checkout timeout and application name; retained TLS verify-full as the default.
+- Added real PostgreSQL 16 runtime tests for tenant context, transaction-local statement/lock/idle timeouts, rollback isolation and pooled-connection reuse.
+- Exact PR #72 head passed NEXORA CI (663 passed/46 skipped), PostgreSQL Integration (41 passed), Security, Browser E2E, OIDC/JWT and optional optimizer; Phase 4 engineering foundation estimate is 99%, with independent review and actual staging validation still open.
 - Enforced fresh, timezone-aware MFA evidence on PostgreSQL paper-order creation, rejecting stale and future timestamps.
 - Added real PostgreSQL integration coverage for approval/order atomicity, idempotent retry and rollback after a forced insert failure.
 - Added accepted-only market-observation reads with bounded keyset pagination, Decimal precision preservation, active provider/instrument/purpose entitlement checks and a matching PostgreSQL composite index.

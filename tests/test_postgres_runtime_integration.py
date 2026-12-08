@@ -1,0 +1,133 @@
+"""Real PostgreSQL runtime-boundary acceptance tests.
+
+These tests use the ephemeral PostgreSQL 16 service in GitHub Actions. They
+exercise transaction-local tenant/resource settings on a real pooled connection,
+including rollback and connection reuse; they do not certify a production
+network, TLS endpoint, or managed database deployment.
+"""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from nexora.security.identity import (
+    AuthenticationBoundary,
+    TenantMembership,
+    VerifiedTokenClaims,
+)
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+class _Verifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        assert token == "runtime-test-token"
+        return VerifiedTokenClaims(
+            subject="runtime-test-user",
+            issuer=issuer,
+            audiences=(audience,),
+            issued_at=now_ts - 1,
+            not_before=now_ts - 1,
+            expires_at=now_ts + 300,
+            token_id="runtime-test-token-id",
+        )
+
+
+class _Memberships:
+    def get_membership(self, *, subject, tenant_id):
+        if subject != "runtime-test-user" or tenant_id != "runtime-tenant":
+            return None
+        return TenantMembership(
+            subject=subject,
+            tenant_id=tenant_id,
+            roles=frozenset({"analyst"}),
+            scopes=frozenset({"portfolio:read"}),
+            active=True,
+        )
+
+
+@pytest.fixture
+def real_postgres_tenant_database():
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    pool_module = pytest.importorskip("psycopg_pool")
+    # Keep one physical connection so the test proves that transaction-local
+    # state is cleared before the same pooled connection is checked out again.
+    pool = pool_module.ConnectionPool(
+        conninfo=dsn,
+        min_size=1,
+        max_size=1,
+        timeout=3.0,
+        max_waiting=1,
+        open=True,
+    )
+    pool.wait(timeout=10.0)
+    auth = AuthenticationBoundary(
+        verifier=_Verifier(),
+        memberships=_Memberships(),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=pool,
+        authentication=auth,
+        statement_timeout_ms=4321,
+        lock_timeout_ms=321,
+        idle_transaction_timeout_ms=2345,
+    )
+    try:
+        yield database
+    finally:
+        database.close()
+
+
+def test_real_postgres_applies_tenant_and_resource_limits_transaction_locally(
+    real_postgres_tenant_database,
+):
+    database = real_postgres_tenant_database
+    with database.tenant_transaction(
+        bearer_token="runtime-test-token",
+        requested_tenant_id="runtime-tenant",
+        now_ts=1_800_000_000,
+    ) as (connection, principal):
+        assert principal.tenant_id == "runtime-tenant"
+        row = connection.execute(
+            """
+            SELECT current_setting('nexora.tenant_id', true),
+                   current_setting('statement_timeout'),
+                   current_setting('lock_timeout'),
+                   current_setting('idle_in_transaction_session_timeout')
+            """
+        ).fetchone()
+        assert row == ("runtime-tenant", "4321ms", "321ms", "2345ms")
+
+
+def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reuse(
+    real_postgres_tenant_database,
+):
+    database = real_postgres_tenant_database
+    with pytest.raises(RuntimeError, match="force rollback"):
+        with database.tenant_transaction(
+            bearer_token="runtime-test-token",
+            requested_tenant_id="runtime-tenant",
+            now_ts=1_800_000_000,
+        ) as (connection, _):
+            connection.execute("SELECT 1")
+            raise RuntimeError("force rollback")
+
+    # Re-check the same physical pooled connection outside a transaction.
+    # SET LOCAL values must have been rolled back rather than leaking to the
+    # next borrower of that connection.
+    with database._pool.connection() as connection:
+        row = connection.execute(
+            """
+            SELECT current_setting('nexora.tenant_id', true),
+                   current_setting('statement_timeout'),
+                   current_setting('lock_timeout'),
+                   current_setting('idle_in_transaction_session_timeout')
+            """
+        ).fetchone()
+        assert row[0] != "runtime-tenant"
+        assert row[1:] == ("0", "0", "0")

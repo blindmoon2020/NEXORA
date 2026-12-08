@@ -136,3 +136,23 @@ def test_postgres_tenant_database_rejects_unsafe_transaction_limits(kwargs):
         PostgresTenantDatabase(
             pool=FakePool(), authentication=make_auth(), **kwargs
         )
+
+
+
+@pytest.mark.parametrize("max_waiting", [0, -1, 1001, True, 1.5])
+def test_postgres_dsn_factory_rejects_unbounded_pool_waiters_before_connect(max_waiting):
+    with pytest.raises(ValueError, match="max_waiting"):
+        PostgresTenantDatabase.from_dsn(
+            "postgresql://nexora:secret@localhost/nexora",
+            authentication=make_auth(),
+            max_waiting=max_waiting,
+        )
+
+
+def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
+    pytest.importorskip("psycopg")
+    with pytest.raises(ValueError, match="sslmode=verify-full"):
+        PostgresTenantDatabase.from_dsn(
+            "postgresql://nexora:secret@localhost/nexora?sslmode=prefer",
+            authentication=make_auth(),
+        )
