@@ -97,3 +97,13 @@ These are deployment approvals/configuration, not incomplete Phase 8 code:
 5. Verify production identity provider, quota policy and alert thresholds in staging before customer traffic.
 
 Passing CI does not authorize production deployment. Portfolio mutation, broker connectivity and live trading remain disabled.
+
+
+## Phase 8 engineering re-audit — additional acceptance coverage
+
+A file-level re-audit identified two areas needing stronger executable evidence despite the earlier Phase 8 acceptance record:
+
+1. The process-local rate-limit clock accepted booleans because Python treats `bool` as an integer. It now rejects booleans, non-numeric values, NaN and infinities, matching the strict PostgreSQL adapter contract.
+2. PostgreSQL integration coverage is extended beyond concurrent quota enforcement to verify that the database clock—not a caller-supplied timestamp—controls fixed-window rollover, and that expired-counter pruning deletes only the requested tenant's row. Invalid retention values fail closed.
+
+New tests are run in the PostgreSQL 16 integration workflow, not SQLite mocks. Final acceptance and score remain pending exact-head CI and review of the complete PR diff. Independent penetration testing, deployed reverse-proxy/TLS validation, production observability and staging least-privilege verification remain external gates. No production or live-trading authorization is implied.
