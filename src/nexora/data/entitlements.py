@@ -45,6 +45,8 @@ class DataEntitlement:
         for name, value in (("tenant_id", self.tenant_id), ("provider_id", self.provider_id)):
             if not isinstance(value, str) or not value.strip() or value != value.strip():
                 raise ValueError(f"{name} must be a non-empty normalized string")
+        if not isinstance(self.territory_code, str) or not re.fullmatch(r\"[A-Z]{2}\", self.territory_code):
+            raise ValueError(\"territory_code must be an uppercase ISO-3166 alpha-2 code\")
         if not isinstance(self.instrument_scope, frozenset) or not self.instrument_scope:
             raise ValueError("instrument_scope must be a non-empty frozenset")
         if any(not isinstance(item, str) or not item.strip() or item != item.strip()
@@ -140,7 +142,7 @@ def evaluate_data_entitlement(
         return DataEntitlementDecision(False, "external_ai_right_missing")
     if will_store and not entitlement.allow_storage:
         return DataEntitlementDecision(False, "storage_right_missing")
-    if will_store and entitlement.retention_until_ts is not None and now_ts >= entitlement.retention_until_ts:
+    if will_store and now_ts >= entitlement.retention_until_ts:
         return DataEntitlementDecision(False, "retention_window_expired")
     return DataEntitlementDecision(True, "licensed_use_authorized")
 
@@ -234,25 +236,28 @@ class PostgresDataEntitlementResolver:
             if "market_data:read" not in principal.scopes:
                 raise PermissionError("market_data:read scope is required")
             row = connection.execute(
-                """SELECT provider_id, instrument_scope, purpose_scope,
+                """SELECT e.provider_id, e.territory_code, e.instrument_scope, e.purpose_scope,
                           allow_storage, allow_display, allow_redistribution,
                           allow_external_ai, floor(EXTRACT(EPOCH FROM valid_from))::bigint,
                           floor(EXTRACT(EPOCH FROM valid_until))::bigint,
-                          floor(EXTRACT(EPOCH FROM retention_until))::bigint,
+                          floor(EXTRACT(EPOCH FROM e.retention_until))::bigint,
                           agreement_hash, status
-                   FROM nexora.data_entitlements
-                   WHERE tenant_id=%s AND provider_id=%s
-                     AND instrument_scope @> ARRAY[%s]::text[]
-                     AND purpose_scope @> ARRAY[%s]::text[]
-                     AND status='active'
-                     AND valid_from <= to_timestamp(%s)
-                     AND valid_until > to_timestamp(%s)
-                     AND (NOT %s OR allow_storage)
-                     AND (%s <> 'display' OR allow_display)
-                     AND (%s <> 'redistribution' OR allow_redistribution)
-                     AND (%s <> 'external_ai' OR allow_external_ai)
-                     AND (NOT %s OR retention_until IS NULL OR retention_until > to_timestamp(%s))
-                   ORDER BY valid_until DESC
+                   FROM nexora.data_entitlements e
+                   JOIN nexora.tenants t ON t.tenant_id=e.tenant_id
+                   WHERE e.tenant_id=%s AND e.provider_id=%s
+                     AND t.territory_code IS NOT NULL
+                     AND e.territory_code=t.territory_code
+                     AND e.instrument_scope @> ARRAY[%s]::text[]
+                     AND e.purpose_scope @> ARRAY[%s]::text[]
+                     AND e.status='active'
+                     AND e.valid_from <= to_timestamp(%s)
+                     AND e.valid_until > to_timestamp(%s)
+                     AND (NOT %s OR e.allow_storage)
+                     AND (%s <> 'display' OR e.allow_display)
+                     AND (%s <> 'redistribution' OR e.allow_redistribution)
+                     AND (%s <> 'external_ai' OR e.allow_external_ai)
+                     AND (NOT %s OR e.retention_until > to_timestamp(%s))
+                   ORDER BY e.valid_until DESC
                    LIMIT 1""",
                 (
                     principal.tenant_id, provider_id, instrument, purpose.value,
@@ -263,18 +268,19 @@ class PostgresDataEntitlementResolver:
             if row is None:
                 return None
             (
-                resolved_provider, instruments, purposes, allow_storage,
+                resolved_provider, territory_code, instruments, purposes, allow_storage,
                 allow_display, allow_redistribution, allow_external_ai,
                 valid_from, valid_until, retention_until, agreement_hash, status,
             ) = row
             return DataEntitlement(
                 tenant_id=principal.tenant_id,
                 provider_id=resolved_provider,
+                territory_code=territory_code,
                 instrument_scope=frozenset(instruments),
                 purpose_scope=frozenset(DataUsePurpose(item) for item in purposes),
                 valid_from_ts=int(valid_from),
                 valid_until_ts=int(valid_until),
-                retention_until_ts=None if retention_until is None else int(retention_until),
+                retention_until_ts=int(retention_until),
                 agreement_hash=str(agreement_hash).strip(),
                 status=EntitlementStatus(status),
                 allow_storage=allow_storage,
