@@ -35,6 +35,7 @@ class SQLiteRiskStateStore:
             "realized_pnl_today": state.realized_pnl_today, "unrealized_pnl": state.unrealized_pnl,
             "daily_trades": state.daily_trades, "open_positions": state.open_positions,
             "kill_switch_reason": state.kill_switch_reason,
+            "as_of_ts": state.as_of_ts,
         }, allow_nan=False, sort_keys=True)
 
     def save(self, account_id: str, state: RiskState, *, expected_version: int, event: str) -> int:
