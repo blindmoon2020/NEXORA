@@ -260,16 +260,16 @@ class SQLitePaperLedger:
             ).fetchone()
             previous_hash = previous_row[0] if previous_row else ""
             event_hash = hashlib.sha256(accounting_payload.encode("utf-8")).hexdigest()
-            cursor = db.execute(
-                "INSERT INTO paper_accounting_audit(fill_id,event_hash,payload,previous_hash,chain_hash) "
-                "VALUES(?,?,?,?,?)",
-                (fill.fill_id, event_hash, accounting_payload, previous_hash, ""),
-            )
-            sequence = cursor.lastrowid
+            sequence_row = db.execute(
+                "SELECT COALESCE(MAX(sequence),0)+1 FROM paper_accounting_audit"
+            ).fetchone()
+            sequence = sequence_row[0]
             chain_hash = self._chain_digest(sequence, previous_hash, event_hash)
             db.execute(
-                "UPDATE paper_accounting_audit SET chain_hash=? WHERE sequence=?",
-                (chain_hash, sequence),
+                "INSERT INTO paper_accounting_audit"
+                "(sequence,fill_id,event_hash,payload,previous_hash,chain_hash) "
+                "VALUES(?,?,?,?,?,?)",
+                (sequence, fill.fill_id, event_hash, accounting_payload, previous_hash, chain_hash),
             )
             db.execute("COMMIT")
             return updated_order, updated_state
