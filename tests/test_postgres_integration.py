@@ -48,7 +48,7 @@ def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
         (tenant_a, f"test-{tenant_a}", "Tenant A", tenant_b, f"test-{tenant_b}", "Tenant B"),
     )
     portfolio_a, portfolio_b = uuid4(), uuid4()
