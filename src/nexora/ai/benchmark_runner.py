@@ -53,6 +53,7 @@ def _read_cases(path: Path) -> list[dict]:
 def run_benchmark(cases_path: Path, adapter, *, model_version: str, dataset_version: str,
                   policy_version: str, cost_per_call: float) -> dict:
     cases = _read_cases(cases_path)
+    dataset_sha256 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
     observations = []
     for case in cases:
         prompt = (
@@ -128,6 +129,7 @@ def run_benchmark(cases_path: Path, adapter, *, model_version: str, dataset_vers
         "model_id": report.model_id,
         "model_version": report.model_version,
         "dataset_version": report.evaluation_set_version,
+        "dataset_sha256": dataset_sha256,
         "policy_version": report.policy_version,
         "case_count": report.case_count,
         "pass_rate": report.pass_rate,
@@ -175,3 +177,60 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
+def run_multi_provider_benchmark(
+    cases_path: Path,
+    adapters: tuple[object, ...] | list[object],
+    *,
+    model_versions: dict[str, str],
+    costs_per_call: dict[str, float],
+    dataset_version: str,
+    policy_version: str,
+) -> dict:
+    """Run the same immutable corpus independently per provider.
+
+    Reports are intentionally not pooled: providers are compared only through
+    separately versioned outputs over the same dataset digest and policy.
+    """
+    if not isinstance(adapters, (tuple, list)) or not adapters:
+        raise ValueError("at least one provider adapter is required")
+    provider_ids = []
+    for adapter in adapters:
+        provider_id = getattr(adapter, "provider_id", None)
+        if not isinstance(provider_id, str) or not provider_id.strip():
+            raise ValueError("each adapter must expose a non-empty provider_id")
+        if not callable(getattr(adapter, "generate", None)):
+            raise TypeError("each adapter must implement generate(request)")
+        provider_ids.append(provider_id)
+    if len(set(provider_ids)) != len(provider_ids):
+        raise ValueError("provider adapters must have unique provider_id values")
+    if set(model_versions) != set(provider_ids) or set(costs_per_call) != set(provider_ids):
+        raise ValueError("model version and cost configuration must match every provider exactly")
+
+    digest = hashlib.sha256(cases_path.read_bytes()).hexdigest()
+    reports = {}
+    for adapter, provider_id in zip(adapters, provider_ids):
+        version = model_versions[provider_id]
+        cost = costs_per_call[provider_id]
+        if not isinstance(version, str) or not version.strip() or version != version.strip():
+            raise ValueError(f"invalid model version for provider {provider_id}")
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < float("inf"):
+            raise ValueError(f"invalid per-call cost for provider {provider_id}")
+        report = run_benchmark(
+            cases_path, adapter, model_version=version,
+            dataset_version=dataset_version, policy_version=policy_version,
+            cost_per_call=float(cost),
+        )
+        if report["dataset_sha256"] != digest:
+            raise RuntimeError("benchmark dataset changed during multi-provider evaluation")
+        reports[provider_id] = report
+    return {
+        "dataset_version": dataset_version,
+        "dataset_sha256": digest,
+        "policy_version": policy_version,
+        "provider_reports": reports,
+        "all_provider_gates_passed": all(report["passed_gate"] for report in reports.values()),
+        "reports_pooled": False,
+    }
