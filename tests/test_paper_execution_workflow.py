@@ -44,7 +44,8 @@ class FakeReplayStore:
 
 def state(**kw):
     values=dict(day_start_equity=100_000,peak_equity=100_000,realized_pnl_today=0,
-                unrealized_pnl=0,daily_trades=0,open_positions=0,kill_switch_reason=None)
+                unrealized_pnl=0,daily_trades=0,open_positions=0,kill_switch_reason=None,
+                as_of_ts=100)
     values.update(kw); return RiskState(**values)
 
 
@@ -176,4 +177,18 @@ def test_kill_switch_storage_failure_fails_closed(tmp_path):
     )
     with pytest.raises(OSError):
         submit(wf, approval_evidence="valid")
+    assert wf.ledger.get_order("ord-1") is None
+
+
+
+def test_paper_workflow_rejects_stale_or_missing_risk_state_before_approval(tmp_path):
+    wf = workflow(tmp_path)
+    stale = submit(wf, state=state(as_of_ts=1), approval_evidence="valid")
+    assert stale.status == SubmissionStatus.REJECTED_BY_RISK
+    assert "stale" in stale.risk_reason
+    assert wf.ledger.get_order("ord-1") is None
+
+    missing = submit(wf, state=RiskState(100_000, 100_000), approval_evidence="valid")
+    assert missing.status == SubmissionStatus.REJECTED_BY_RISK
+    assert "timestamp missing" in missing.risk_reason
     assert wf.ledger.get_order("ord-1") is None
