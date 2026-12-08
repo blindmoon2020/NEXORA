@@ -1043,10 +1043,10 @@ def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres
     resumed = connection.execute(
         """UPDATE nexora.tenant_control_state
            SET halted=false,halt_reason=NULL,generation=generation+1,
-               changed_by='independent-operator',changed_at=clock_timestamp()
+               changed_by=%s,changed_at=clock_timestamp()
            WHERE tenant_id=%s AND generation=4
            RETURNING halted,halt_reason,generation""",
-        (tenant_id,),
+        ("independent-operator|clearance:" + "f" * 64, tenant_id),
     ).fetchone()
     assert resumed == (False, None, 5)
 
