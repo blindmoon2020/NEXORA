@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from nexora.execution.sqlite_ledger import SQLitePaperLedger
+from nexora.data.fx import FxConversionResult
 from nexora.execution.workflow import (
     PaperExecutionWorkflow, SubmissionStatus, paper_decision_digest,
 )
@@ -68,6 +69,7 @@ def approval_for(values, *, nonce="nonce-1", **changes):
             now_ts=values["now_ts"], decision_units=values["decision_units"],
             risk_amount=values["risk_amount"], risk_reason=values["risk_reason"],
             state=values["state"],
+            fx_conversion=values.get("fx_conversion"),
         ),
         action_scope="paper_order:create", reason="approved after independent risk review",
         issued_at=values["now_ts"]-10, expires_at=values["now_ts"]+100,
@@ -233,3 +235,67 @@ def test_paper_workflow_uses_account_currency_contract_and_fx_for_position_size(
     )
     assert decision.approved
     assert decision.units == pytest.approx(8.0)
+
+
+
+def test_cross_currency_paper_sizing_requires_fresh_fx_evidence(tmp_path):
+    wf = workflow(tmp_path)
+    missing = submit(
+        wf, order_id="ord-no-fx", quote_currency="EUR", account_currency="USD",
+        quote_to_account_fx=1.08,
+    )
+    assert missing.status == SubmissionStatus.REJECTED_BY_RISK
+    assert "FX conversion required" in missing.risk_reason
+    assert wf.ledger.get_order("ord-no-fx") is None
+
+    fx = FxConversionResult(
+        "EUR", "USD", 100.0, 108.1, 1.081, "licensed-provider",
+        95, 98, 4.0, (),
+    )
+    pending = submit(
+        wf, order_id="ord-fx-pending", quote_currency="EUR", account_currency="USD",
+        quote_to_account_fx=fx.rate, fx_conversion=fx,
+    )
+    assert pending.status == SubmissionStatus.PENDING_HUMAN_APPROVAL
+
+    stale = FxConversionResult(
+        "EUR", "USD", 100.0, 108.1, 1.081, "licensed-provider",
+        1, 98, 4.0, (),
+    )
+    rejected = submit(
+        wf, order_id="ord-fx-stale", quote_currency="EUR", account_currency="USD",
+        quote_to_account_fx=stale.rate, fx_conversion=stale,
+    )
+    assert rejected.status == SubmissionStatus.REJECTED_BY_RISK
+    assert "stale" in rejected.risk_reason
+
+
+def test_human_approval_binds_fx_provider_and_timestamp_provenance(tmp_path):
+    wf = workflow(tmp_path)
+    values = dict(
+        order_id="ord-fx-provenance", symbol="EURUSD", side="long",
+        entry=100, stop=95, equity=100_000, state=state(), now_ts=100,
+        tenant_id="tenant-a", initiator_subject="portfolio-manager",
+        quote_currency="EUR", account_currency="USD", quote_to_account_fx=1.081,
+        fx_conversion=FxConversionResult(
+            "EUR", "USD", 100.0, 108.1, 1.081, "provider-A", 95, 98, 4.0, ()
+        ),
+    )
+    decision = wf.risk_gate.evaluate(
+        symbol="EURUSD", side="long", entry=100, stop=95, equity=100_000,
+        state=state(), now_ts=100, quote_to_account_fx=1.081,
+    )
+    evidence = approval_for({
+        **values, "decision_units": decision.units,
+        "risk_amount": decision.risk_amount, "risk_reason": decision.reason,
+    })
+    altered_fx = FxConversionResult(
+        "EUR", "USD", 100.0, 108.1, 1.081, "provider-B", 95, 98, 4.0, ()
+    )
+    with pytest.raises(ApprovalDenied):
+        submit(
+            wf, order_id="ord-fx-provenance", quote_currency="EUR",
+            account_currency="USD", quote_to_account_fx=1.081,
+            fx_conversion=altered_fx, approval_evidence=evidence,
+        )
+    assert wf.ledger.get_order("ord-fx-provenance") is None
