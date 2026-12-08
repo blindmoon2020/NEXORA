@@ -48,7 +48,7 @@ def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
     connection = postgres
     tenant_a, tenant_b = uuid4(), uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id, tenant_key, display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s)",
         (tenant_a, f"test-{tenant_a}", "Tenant A", tenant_b, f"test-{tenant_b}", "Tenant B"),
     )
     portfolio_a, portfolio_b = uuid4(), uuid4()
@@ -110,7 +110,7 @@ def test_audit_events_are_append_only(postgres):
     connection = postgres
     tenant_id = uuid4()
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"audit-{tenant_id}", "Audit Tenant"),
     )
     _tenant_transaction(connection, tenant_id)
@@ -142,11 +142,11 @@ def test_data_entitlement_records_are_tenant_isolated(postgres):
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
-            territory_code,valid_from,valid_until,agreement_hash)
-           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s),
-                  (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
-        (tenant_a, now, now + timedelta(days=1), "a" * 64,
-         tenant_b, now, now + __import__("datetime").timedelta(days=1), "b" * 64),
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s),
+                  (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s)""",
+        (tenant_a, now, now + timedelta(days=1), now + timedelta(hours=12), "a" * 64,
+         tenant_b, now, now + __import__("datetime").timedelta(days=1), now + timedelta(hours=12), "b" * 64),
     )
     _tenant_transaction(connection, tenant_a)
     rows = connection.execute(
@@ -175,9 +175,9 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
-            territory_code,valid_from,valid_until,agreement_hash)
-           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s)""",
-        (tenant_id, now - timedelta(minutes=1), now + timedelta(hours=1), "c" * 64),
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'provider-a',ARRAY['EURUSD'],ARRAY['research'],true,'DE',%s,%s,%s,%s)""",
+        (tenant_id, now - timedelta(minutes=1), now + timedelta(hours=1), now + timedelta(minutes=30), "c" * 64),
     )
 
     class Verifier:
