@@ -45,6 +45,7 @@ class RiskState:
     daily_trades: int = 0
     open_positions: int = 0
     kill_switch_reason: str | None = None
+    as_of_ts: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("day_start_equity", "peak_equity"):
@@ -63,6 +64,11 @@ class RiskState:
             not isinstance(self.kill_switch_reason, str) or not self.kill_switch_reason.strip()
         ):
             raise ValueError("kill_switch_reason must be a non-empty string when supplied")
+        if self.as_of_ts is not None and (
+            isinstance(self.as_of_ts, bool) or not isinstance(self.as_of_ts, int)
+            or self.as_of_ts < 0
+        ):
+            raise ValueError("as_of_ts must be a non-negative integer or None")
 
 
 @dataclass(frozen=True, slots=True)
