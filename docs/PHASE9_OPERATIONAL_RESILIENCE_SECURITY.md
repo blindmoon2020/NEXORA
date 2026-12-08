@@ -1,7 +1,7 @@
 # Phase 9 — Operational Resilience and Security Controls
 
 **Branch:** `phase9/operational-resilience-security`  
-**Status:** 98% engineering foundation completion after PR #40 merge; staging verification and external provider/independent operational gates remain open.  
+**Status:** 99% repository engineering implementation verified after PRs #50 and #52; staging verification and external provider/independent operational gates remain open.  
 **Baseline:** Phase 8 squash merge `613eb3e077bbe7fcbb2c8efe734a8820dfc0a987`.
 
 ## Scope delivered in this branch
@@ -94,6 +94,30 @@ The adapter now reads the requested tenant/generation inside the authenticated t
 
 A PostgreSQL 16 integration test now exercises the actual application chain: KillSwitch -> PostgresOperationsStore -> PostgresTenantDatabase -> PostgreSQL. It verifies initial state, halt persistence, read-after-write, idempotent repeated halt, generation-checked resume, persisted state, and rejection of a read-only principal attempting a write.
 
-**Acceptance status:** this remediation is pending exact-head CI and merge. The previous PR #50 CAS tests passed, but they exercised raw SQL and did not cover this application adapter defect. This is precisely why the full adapter test was added.
+**Acceptance status:** PR #52 is merged as `d945ff507ae054e474905cc701df5adff06aae0c`. Its exact-head NEXORA CI, Security, PostgreSQL Integration, Browser E2E and OIDC/JWT workflows all completed successfully. The subsequent exact-main push CI and Security/OIDC workflows also passed.
 
 Paper-only operation remains mandatory. This code and CI do not establish provisioned KMS/HSM, immutable encrypted backups, witnessed restore drills, staging runtime identity, or authorization for live execution.
+
+
+## Final Phase 9 engineering audit — 99% verified
+
+**Main commit:** `d945ff507ae054e474905cc701df5adff06aae0c`
+
+Verified evidence after PR #52:
+- Main NEXORA CI: **504 passed, 34 skipped**.
+- Optional Portfolio Optimizer: **6 passed**.
+- Main Security Checks: success; Bandit reported no issues and pip-audit reported no known vulnerabilities; secret scan, license inventory and SBOM generation completed.
+- Main OIDC/JWT verification: success.
+- PR #52 exact-head PostgreSQL Integration, Browser E2E and all other required PR workflows: success.
+- PostgreSQL adapter regression now covers the actual authenticated application path, including persisted halt, idempotent halt, independent-clearance resume, generation increment and read-only scope denial.
+
+**Engineering decision: 99%** for repository implementation and automated acceptance. The final 1% is not assigned until the production-like staging interlock and non-owner runtime role are verified and independent operational/security review findings are closed.
+
+### Remaining blockers — not represented as completed
+1. Staging deployment using the actual non-owner `NOBYPASSRLS` runtime identity and least-privilege grants.
+2. End-to-end `PaperExecutionWorkflow` kill-switch interlock test against the deployed PostgreSQL adapter under database outage, stale generation, timeout and recovery conditions.
+3. Approved KMS/HSM provider, tenant IAM/key policies, non-exportable keys, rotation and revocation propagation.
+4. Encrypted immutable off-site backup provider and independently witnessed restore drills with measured RPO/RTO.
+5. Independent security and operational review with findings and closure evidence.
+
+Passing automated tests does not establish production readiness or authorize live trading. Paper-only execution remains mandatory.
