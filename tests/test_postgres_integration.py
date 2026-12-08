@@ -1334,7 +1334,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
     now = datetime.now(timezone.utc)
 
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"p12-{tenant_id}", "Phase12 Accounting Tenant"),
     )
     connection.execute(
@@ -1470,7 +1470,7 @@ def test_phase12_postgres_accounting_audit_is_append_only_and_detects_tampering(
     approval_id, order_id, fill_id = uuid4(), uuid4(), uuid4()
     now = datetime.now(timezone.utc)
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"p12-audit-{tenant_id}", "Phase12 Audit Tenant"),
     )
     connection.execute(
@@ -1551,7 +1551,7 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
     approval_id, order_id, fill_id = uuid4(), uuid4(), uuid4()
     now = datetime.now(timezone.utc)
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"p12-concurrent-{tenant_id}", "Phase12 Concurrent Tenant"),
     )
     connection.execute(
@@ -1639,7 +1639,7 @@ def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guar
     now = datetime.now(timezone.utc)
     key_id = f"phase9-key-{tenant_id}"
     connection.execute(
-        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name) VALUES (%s,%s,%s)",
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-{tenant_id}", "Phase 9 Guard Tenant"),
     )
     connection.execute(
