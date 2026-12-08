@@ -16,6 +16,12 @@ class SQLiteRiskStateStore:
             db.execute("""CREATE TABLE IF NOT EXISTS risk_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL,
                 version INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS risk_audit_no_update
+                BEFORE UPDATE ON risk_audit
+                BEGIN SELECT RAISE(ABORT, 'risk audit is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS risk_audit_no_delete
+                BEFORE DELETE ON risk_audit
+                BEGIN SELECT RAISE(ABORT, 'risk audit is append-only'); END""")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10, isolation_level="IMMEDIATE")
@@ -32,8 +38,14 @@ class SQLiteRiskStateStore:
         }, allow_nan=False, sort_keys=True)
 
     def save(self, account_id: str, state: RiskState, *, expected_version: int, event: str) -> int:
-        if not account_id.strip() or not event.strip() or expected_version < 0:
-            raise ValueError("account_id, event and non-negative expected_version are required")
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise ValueError("account_id is required")
+        if not isinstance(event, str) or not event.strip():
+            raise ValueError("event is required")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
+        if not isinstance(state, RiskState):
+            raise TypeError("state must be a validated RiskState")
         payload = self._payload(state)
         with self._connect() as db:
             row = db.execute("SELECT version FROM risk_state WHERE account_id=?", (account_id,)).fetchone()
