@@ -1,8 +1,7 @@
 """Verified instrument and venue metadata contracts.
 
-Adapted from the asset-master design in aurora-quant-platform. No source
-catalogue rows are imported: unverified market hours and contract assumptions
-must never become executable instrument facts.
+No source catalogue rows are embedded. Investment readiness requires explicit,
+time-bounded source provenance and executable order-size/calendar metadata.
 """
 from __future__ import annotations
 
@@ -19,6 +18,20 @@ _CURRENCY = re.compile(r"^[A-Z]{3}$")
 def _required_text(name: str, value: str) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
+
+
+def _optional_timestamp(name: str, value: int | None) -> None:
+    if value is not None and (
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+    ):
+        raise ValueError(f"{name} must be a non-negative integer or None")
+
+
+def _positive_number(name: str, value: float) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be numeric")
+    if not math.isfinite(float(value)) or value <= 0:
+        raise ValueError(f"{name} must be finite and positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +70,14 @@ class Instrument:
     settlement_cycle: str
     verified: bool
     active: bool = True
+    lot_size_increment: float | None = None
+    minimum_order_size: float | None = None
+    trading_calendar_id: str | None = None
+    source_id: str | None = None
+    source_reference: str | None = None
+    source_as_of_ts: int | None = None
+    effective_from_ts: int | None = None
+    expires_at_ts: int | None = None
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -71,10 +92,29 @@ class Instrument:
             ("contract_multiplier", self.contract_multiplier),
             ("tick_size", self.tick_size), ("tick_value", self.tick_value),
         ):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"{name} must be numeric")
-            if not math.isfinite(float(value)) or value <= 0:
-                raise ValueError(f"{name} must be finite and positive")
+            _positive_number(name, value)
+        for name, value in (
+            ("lot_size_increment", self.lot_size_increment),
+            ("minimum_order_size", self.minimum_order_size),
+        ):
+            if value is not None:
+                _positive_number(name, value)
+        for name, value in (
+            ("trading_calendar_id", self.trading_calendar_id),
+            ("source_id", self.source_id),
+            ("source_reference", self.source_reference),
+        ):
+            if value is not None:
+                _required_text(name, value)
+        for name, value in (
+            ("source_as_of_ts", self.source_as_of_ts),
+            ("effective_from_ts", self.effective_from_ts),
+            ("expires_at_ts", self.expires_at_ts),
+        ):
+            _optional_timestamp(name, value)
+        if (self.effective_from_ts is not None and self.expires_at_ts is not None
+                and self.expires_at_ts <= self.effective_from_ts):
+            raise ValueError("metadata expiry must be later than its effective start")
         if not isinstance(self.verified, bool) or not isinstance(self.active, bool):
             raise TypeError("verified and active flags must be boolean")
 
@@ -88,7 +128,7 @@ class UnverifiedInstrumentError(ValueError):
 
 
 class InstrumentRegistry:
-    """Explicit registry: unknown symbols and unverified metadata fail closed."""
+    """Explicit registry: unknown, stale or incomplete metadata fails closed."""
 
     def __init__(
         self,
@@ -137,13 +177,49 @@ class InstrumentRegistry:
             raise UnknownInstrumentError(f"{venue_id}:{symbol}") from exc
         return self.get(instrument_id)
 
-    def require_investment_ready(self, instrument_id: str) -> Instrument:
+    def require_investment_ready(
+        self, instrument_id: str, *, now_ts: int, max_age_seconds: int = 86_400
+    ) -> Instrument:
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        if (isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int)
+                or max_age_seconds < 1):
+            raise ValueError("max_age_seconds must be a positive integer")
         instrument = self.get(instrument_id)
         venue = self._venues[instrument.venue_id]
         if not instrument.active:
             raise UnverifiedInstrumentError("instrument is inactive")
         if not instrument.verified or not venue.verified:
             raise UnverifiedInstrumentError("instrument and venue metadata must both be verified")
+
+        required = (
+            instrument.lot_size_increment, instrument.minimum_order_size,
+            instrument.trading_calendar_id, instrument.source_id,
+            instrument.source_reference, instrument.source_as_of_ts,
+            instrument.effective_from_ts, instrument.expires_at_ts,
+        )
+        if any(value is None for value in required):
+            raise UnverifiedInstrumentError(
+                "instrument lacks lot sizing, calendar or source provenance metadata"
+            )
+        assert instrument.lot_size_increment is not None
+        assert instrument.minimum_order_size is not None
+        assert instrument.source_as_of_ts is not None
+        assert instrument.effective_from_ts is not None
+        assert instrument.expires_at_ts is not None
+        ratio = instrument.minimum_order_size / instrument.lot_size_increment
+        if not math.isfinite(ratio) or not math.isclose(ratio, round(ratio), rel_tol=1e-9, abs_tol=1e-9):
+            raise UnverifiedInstrumentError(
+                "minimum_order_size must be an integer multiple of lot_size_increment"
+            )
+        if instrument.source_as_of_ts > now_ts:
+            raise UnverifiedInstrumentError("instrument source timestamp is future-dated")
+        if now_ts - instrument.source_as_of_ts > max_age_seconds:
+            raise UnverifiedInstrumentError("instrument source metadata is stale")
+        if instrument.effective_from_ts > now_ts:
+            raise UnverifiedInstrumentError("instrument metadata is not yet effective")
+        if instrument.expires_at_ts <= now_ts:
+            raise UnverifiedInstrumentError("instrument metadata has expired")
         return instrument
 
     @property
