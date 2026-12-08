@@ -117,13 +117,10 @@ def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reus
             connection.execute("SELECT 1")
             raise RuntimeError("force rollback")
 
-    with database.tenant_transaction(
-        bearer_token="runtime-test-token",
-        requested_tenant_id="runtime-tenant",
-        now_ts=1_800_000_000,
-    ) as (connection, _):
-        # The second transaction receives a newly applied local context. No
-        # previous transaction-local value may leak through the pool.
+    # Re-check the same physical pooled connection outside a transaction.
+    # SET LOCAL values must have been rolled back rather than leaking to the
+    # next borrower of that connection.
+    with database._pool.connection() as connection:
         row = connection.execute(
             """
             SELECT current_setting('nexora.tenant_id', true),
@@ -132,4 +129,5 @@ def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reus
                    current_setting('idle_in_transaction_session_timeout')
             """
         ).fetchone()
-        assert row == ("runtime-tenant", "4321ms", "321ms", "2345ms")
+        assert row[0] != "runtime-tenant"
+        assert row[1:] == ("0", "0", "0")
