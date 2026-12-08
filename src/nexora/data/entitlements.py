@@ -29,6 +29,7 @@ class EntitlementStatus(str, Enum):
 class DataEntitlement:
     tenant_id: str
     provider_id: str
+    territory_code: str
     instrument_scope: frozenset[str]
     purpose_scope: frozenset[DataUsePurpose]
     valid_from_ts: int
