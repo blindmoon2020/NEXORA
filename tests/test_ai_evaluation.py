@@ -337,3 +337,18 @@ def test_model_drift_comparison_rejects_incompatible_baselines():
     )
     with pytest.raises(ValueError, match="same provider, model"):
         compare_model_evaluation_reports(baseline, changed_dataset, ModelEvaluationDriftPolicy())
+
+
+
+def test_model_drift_gate_rejects_candidate_that_fails_any_promotion_gate():
+    baseline = evaluate_model_observations(observations(), ModelEvaluationPolicy())
+    candidate_rows = list(observations(model_version="2026.12.09"))
+    candidate_rows[0] = replace(candidate_rows[0], evidence_ids=())
+    candidate = evaluate_model_observations(candidate_rows, ModelEvaluationPolicy())
+    assert not candidate.passed_gate
+
+    drift = compare_model_evaluation_reports(
+        baseline, candidate, ModelEvaluationDriftPolicy()
+    )
+    assert not drift.passed_gate
+    assert "candidate_evaluation_gate_failed" in drift.reasons
