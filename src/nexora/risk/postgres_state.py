@@ -1,7 +1,6 @@
 """Atomic PostgreSQL RiskState snapshots with versioned immutable audit history."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import asdict
 import hashlib
 import json
