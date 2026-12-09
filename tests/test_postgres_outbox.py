@@ -92,9 +92,9 @@ def test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_a
             enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"n":1},occurred_at=start)
     with db() as conn:
         with conn.transaction():
-            first=claim(conn,tenant_id=t,worker_id="crashed-worker",now=start,lease_seconds=5,limit=1)[0]
+            first=claim(conn,tenant_id=t,worker_id="crashed-worker",now=start+timedelta(seconds=1),lease_seconds=5,limit=1)[0]
     # Simulate process death: connection closes without acknowledgement.
-    restarted=start+timedelta(seconds=6)
+    restarted=start+timedelta(seconds=7)
     with db() as conn:
         with conn.transaction():
             second=claim(conn,tenant_id=t,worker_id="recovery-worker",now=restarted,lease_seconds=10,limit=1)[0]
@@ -116,12 +116,12 @@ def test_lease_renewal_expiry_and_audit_immutability():
             enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"n":2},occurred_at=start)
     with db() as conn:
         with conn.transaction():
-            lease=claim(conn,tenant_id=t,worker_id="worker",now=start,lease_seconds=5,limit=1)[0]
-            renewed=renew(conn,lease,now=start+timedelta(seconds=2),lease_seconds=20)
+            lease=claim(conn,tenant_id=t,worker_id="worker",now=start+timedelta(seconds=1),lease_seconds=5,limit=1)[0]
+            renewed=renew(conn,lease,now=start+timedelta(seconds=3),lease_seconds=20)
             assert renewed>lease.lease_until
     with db() as conn:
         with conn.transaction():
-            acknowledge(conn,lease,now=start+timedelta(seconds=3))
+            acknowledge(conn,lease,now=start+timedelta(seconds=4))
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
@@ -167,8 +167,8 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             enqueue(conn,tenant_id=t,event_id=event,topic="risk.changed",payload={"id":event},occurred_at=start)
     with db() as conn:
         with conn.transaction():
-            lease=claim(conn,tenant_id=t,worker_id="chain-worker",now=start,limit=1)[0]
-            acknowledge(conn,lease,now=start+timedelta(seconds=1))
+            lease=claim(conn,tenant_id=t,worker_id="chain-worker",now=start+timedelta(seconds=1),limit=1)[0]
+            acknowledge(conn,lease,now=start+timedelta(seconds=2))
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
