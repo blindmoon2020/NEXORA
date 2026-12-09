@@ -361,3 +361,14 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added independent-connection races: one winner for tenant kill-switch generation CAS; halt/order admission linearizability; one-time approval consumption for concurrent order attempts.
 - Priority 7 remains in progress. High-level workflow still uses SQLite; PostgreSQL approval issuance and signed-evidence binding, dual control, expiry/revocation and all-entry-point kill-switch enforcement remain.
 - No cryptographic trust-root, signature format or KMS/HSM behavior was changed. A reviewed implementation plan and explicit owner approval are required before modifying those sensitive paths.
+
+
+### 2026-12-09 — Priority 7 PostgreSQL approval backend and workflow service merged
+- PR #142 merged to `main`; merge commit `2ebbde3f8bfb91c3620a7623a0894df92bc09c87`; tested PR head `9c86206e6f53f81efbbfd34d72299feddc9df971`.
+- Added Migration 0016, `PostgresApprovalStore`, evidence digest binding, one-time revocation and immutable audit events. Signature verification continues to use the existing verifier; no signature format, cryptographic algorithm, trust root or KMS/HSM changes.
+- Active tenant `risk_officer`/`tenant_admin` membership is required for approver; initiator/approver separation is enforced. Signed evidence binds tenant, approval ID, initiator, approver, nonce hash, decision hash, action scope, MFA timestamp, issue time and expiry.
+- PostgreSQL order admission re-verifies signed evidence and checks all persisted bindings. Approval consumption and order insert remain atomic with durable kill-switch lock. Unsigned admission is disabled by default; legacy mode is explicit opt-in for legacy test fixtures only.
+- Added `PostgresPaperExecutionWorkflow`; the existing SQLite `PaperExecutionWorkflow` remains a legacy implementation. Current WSGI API has no trading routes; no HTTP execution route was added.
+- Added tests for expiry, unauthorized approver, invalid signature, nonce replay, one-time revocation, revoked order rejection and independent-connection revocation-vs-consumption race.
+- Exact-head six workflows passed: NEXORA CI, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT. NEXORA CI: 834 passed / 81 skipped.
+- Priority 7 remains in progress pending reviewed application composition, SQLite fallback isolation, broader entry-point/rollback tests and independent Security/Risk review. Priority 8 operational assurance remains open. Paper-only; no live trading.
