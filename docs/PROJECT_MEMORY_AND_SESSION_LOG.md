@@ -170,3 +170,14 @@ Where a verbatim transcript is required, export or provide the conversation text
 - New branch `priority4/quant-benchmark-integration` created from the PR #92 merge commit.
 - Added deterministic known-answer benchmark tests for two-asset sample covariance, portfolio volatility, component risk contributions and FX-adjusted base-currency return.
 - Added `docs/PRIORITY4_QUANTITATIVE_KNOWN_ANSWER_BENCHMARK.md`. These are internal synthetic known-answer tests, not independent external Quant validation or live-market evidence. Exact-head CI is pending.
+
+### 2026-12-09 — Quant benchmark merged; factor/look-through risk started
+- PR #93 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/93
+- Merge commit: `6c69eb7399e0723b37790aadcab58f09fc15290e`.
+- Exact tested PR head: `847722ea78bb372e8ff90077d3d05a3635339919`.
+- All five required workflows succeeded on the exact head: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI: 791 passed, 53 skipped.
+- New branch `priority4/factor-and-lookthrough-risk` created from the PR #93 merge commit.
+- Added `portfolio/factor_model.py` for systematic factor and asset-specific variance decomposition.
+- Added `portfolio/lookthrough.py` for fractional look-through exposure aggregation across fund/pooled holdings.
+- Added tests for known-answer factor variance, correlated factors, PSD rejection, fractional sector/country/currency exposure, missing look-through and concentration limits. Exact-head CI is pending.
