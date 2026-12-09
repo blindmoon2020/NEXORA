@@ -229,3 +229,12 @@ Where a verbatim transcript is required, export or provide the conversation text
 - NEXORA CI: 812 passed, 53 skipped.
 - Market-calendar alignment preserves source timestamps and normalizes only onto an explicitly supplied approved valuation grid; it does not invent exchange sessions or holidays.
 - Priority 4 still requires authorized calendar provider integration, real licensed market/FX data in Staging, independent Quant validation, approved policy/suitability integration and operational/security evidence before 99% acceptance.
+
+### 2026-12-09 — Session continuity and competitor refresh
+- PR #99 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/99
+- Merge commit: `3f20ec37939eb4b1666bcac3b15a67de9eb4b3c8`.
+- Exact tested docs PR head: `0d713bd81382c06693e378880edcc67adc83fdcf`; all five required workflows succeeded; CI 812 passed, 53 skipped.
+- PR #98 calendar alignment implementation is merged; exact tested head `097b02f061229462f0cc7dc590b7cf22bd5a507a`, CI 812 passed / 53 skipped, all five required workflows successful.
+- Refreshed official competitor review for BlackRock Aladdin Risk, MSCI BarraOne/Total Portfolio Solutions, Bloomberg PORT and SimCorp One in `docs/COMPETITIVE_INTELLIGENCE_BASELINE_2026-12-09.md`.
+- Competitive conclusion: multi-asset risk, factor models, stress testing, optimization and institutional reporting are already marketed by established platforms. NEXORA must prove its potential advantages through independent Risk Gate behavior, audit lineage, suitability propagation, security and controlled customer pilots.
+- Current Priority 4 remains below 99% engineering acceptance pending independent Quant validation, approved real-data/calendar Staging integration, Risk Policy approval and operational/security evidence.
