@@ -246,11 +246,16 @@ class PortfolioRiskGate:
                            or not math.isfinite(float(value)) or value < 0
                            for value in contributions):
                         raise ValueError("factor contributions are invalid")
-                    variance_scale = max(1.0, abs(float(factor_risk.total_variance)))
+                    variance_scale = max(
+                        abs(float(factor_risk.factor_variance)),
+                        abs(float(factor_risk.specific_variance)),
+                        abs(float(factor_risk.total_variance)),
+                    )
+                    variance_tolerance = max(variance_scale * 1e-10, math.ulp(variance_scale) * 8)
                     if not math.isclose(
                         float(factor_risk.factor_variance) + float(factor_risk.specific_variance),
                         float(factor_risk.total_variance),
-                        rel_tol=1e-8, abs_tol=1e-12 * variance_scale,
+                        rel_tol=1e-8, abs_tol=variance_tolerance,
                     ):
                         raise ValueError("factor and specific variance do not reconcile to total variance")
                     if factor_risk.total_variance > 0:
