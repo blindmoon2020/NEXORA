@@ -287,3 +287,11 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - The PostgreSQL 16.16 integration test now uses a separate spawned worker process. It commits a lease and terminates with `os._exit` without closing its database connection. A restarted worker reclaims the expired lease with a different token; stale acknowledgement is rejected.
 - PostgreSQL 16.16 integration suite remained 8/8 passing. This is stronger crash/restart evidence than merely closing a connection.
 - Priority 5 still requires outbox wiring into the actual PostgreSQL paper order/fill/accounting transaction path, backup/restore and measured RPO/RTO, worker supervision and independent deployed-role/security review.
+
+
+### 2026-12-09 — Priority 6 PostgreSQL paper-fill outbox integration merged
+- PR #124 merged as `bbbe138a614d7734ead33e1bc8a62b0fbad8d9e6`.
+- Added versioned migration `db/postgresql/0013_transactional_outbox.sql` after existing migrations 0010 and 0011 and existing migration 0012. Removed the earlier unversioned outbox migration artifact.
+- Added a constrained SECURITY DEFINER AFTER INSERT trigger on `nexora.paper_fills` that inserts `paper.fill.recorded` into the outbox in the same PostgreSQL transaction as the existing paper fill/accounting function. UUID tenant identity and forced RLS are used.
+- Added real PostgreSQL integration assertions: concurrent duplicate fill => one outbox event; conflicting outbox identity => transaction rollback. Exact-head PostgreSQL 16.16 suite 8/8 passed; NEXORA CI 833 passed / 54 skipped; six workflows green.
+- Priority 6 remains in progress for reconciliation breaks, partial/cancel/reject/reversal, late events and consumer idempotency. Paper-only; no broker/live dispatch.
