@@ -2356,11 +2356,15 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
 
     connection = postgres
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    connection.execute(
+        "UPDATE nexora.portfolios SET base_currency='USD' WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    )
     store = _make_real_postgres_order_store(connection, tenant_id)
     store.initialize_paper_account(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=1)).timestamp()),
-        portfolio_id=portfolio_id, base_currency="EUR",
+        portfolio_id=portfolio_id, base_currency="USD",
         initial_cash_base=Decimal("1000"),
     )
     buy_order = store.create_approved_order(
@@ -2380,8 +2384,8 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
             fill_id=uuid4(), order_id=buy_order, execution_price=price,
             executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
             fee_currency="EUR", executed_at=executed_at,
-            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
-            fee_fx_to_base=Decimal("1"),
+            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1.2"),
+            fee_fx_to_base=Decimal("1.2"),
         )
 
     sell_approval_id = uuid4()
@@ -2410,8 +2414,8 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
         fill_id=uuid4(), order_id=sell_order, execution_price=Decimal("15"),
         executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
         fee_currency="EUR", executed_at=now + timedelta(seconds=3),
-        contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
-        fee_fx_to_base=Decimal("1"),
+        contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1.2"),
+        fee_fx_to_base=Decimal("1.2"),
     )
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
@@ -2420,13 +2424,13 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
         portfolio_id=portfolio_id,
     )
     assert report.status == "matched"
-    assert report.expected_cash_base == Decimal("992.7000000000")
-    assert report.expected_realized_pnl_base == Decimal("4.0000000000")
-    assert report.expected_fees_paid_base == Decimal("0.3000000000")
+    assert report.expected_cash_base == Decimal("991.2400000000")
+    assert report.expected_realized_pnl_base == Decimal("4.8000000000")
+    assert report.expected_fees_paid_base == Decimal("0.3600000000")
     position = report.expected_positions[str(instrument_id)]
     assert position == {
         "quantity": "1.000000000000",
-        "average_cost_base": "11.0000000000",
+        "average_cost_base": "13.2000000000",
     }
 
 
