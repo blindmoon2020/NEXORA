@@ -313,3 +313,13 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added `outbox_audit` to append-only runtime-role DELETE-denial coverage.
 - Priority 8 source audit recorded: forced RLS, runtime role, API controls, managed signing contract and recovery-evidence model exist; external gates remain real Staging grants, TLS/edge, KMS/HSM, encrypted immutable backups, witnessed restore drills, measured RPO/RTO and independent penetration/operational review.
 - Priority 7 remaining: unify `PaperExecutionWorkflow` with PostgreSQL store, concurrent halt/order race tests, dual-control and approval revocation.
+
+
+### 2026-12-09 — Refreshed Priority 5 acceptance record and next engineering sequence
+- Rechecked repository access and current merged history through PR #130; current main base for this documentation branch is merge commit `c5df9f4d70b9c47cc5171064509f8f03e917d1c3`.
+- PR #118 remains open and has a merge conflict against the newer main history. This branch is a clean replacement documentation update; PR #118 is not force-merged.
+- Priority 5 is accepted only for its defined PostgreSQL concurrency/crash-recovery core (PR #114/#116, PostgreSQL 16.16 8/8 and six exact-head workflows). Backup/restore, measured RPO/RTO, worker supervision and independent runtime/Security review remain Priority 8 gates.
+- Priority 6: PR #124 merged migration 0013 and atomic paper-fill outbox integration. Remaining lifecycle/reconciliation gaps are independently sourced cash/position breaks, partial fills, cancel/reject, correction/reversal, late events, consumer idempotency, dead-letter/replay and interrupted-consumer recovery.
+- Priority 7: PR #127 merged durable PostgreSQL kill-switch order admission. Remaining gaps include application workflow unification, concurrent halt/order race tests, dual control, approval revocation/replacement and independent Security/Risk review.
+- Priority 4 remains not accepted at 99%; independent Quant/Security review, approved zero-cost data rights, controlled Staging and Risk Policy/Suitability approval are outstanding. Synthetic fixtures remain engineering-only.
+- Execution remains paper-only; no broker dispatch, live trading, or exactly-once external delivery is claimed.
