@@ -276,3 +276,7 @@ Where a verbatim transcript is required, export or provide the conversation text
 - No external licensed provider, Staging deployment, or real-data validation was verified. No independent external Quant or Security reviewer sign-off was obtained. Those are real blockers to 99% acceptance, not paperwork that can be assumed.
 - Updated Priority 4 engineering acceptance status with exact PR #105/#106 evidence and outstanding gates.
 - Next: verify post-merge push CI for #106; complete controlled Staging only after an approved licensed provider and authorized secret setup are supplied; obtain independent Quant and Security review; then issue a formal Priority 4 acceptance decision. Priority 5 remains gated until Priority 4 acceptance.
+
+
+### 2026-12-09 — PostgreSQL outbox implementation transfer to current main base
+The PostgreSQL 16 transactional outbox and worker lease implementation, tests, migration and dedicated workflow are included in PR #114 for validation against the latest main base. The first PostgreSQL 16.16 exact-head run completed successfully after correcting the clock fixture and savepoint handling; the suite reported eight passing tests by its eight progress dots. Full required workflow checks on the rebased PR head remain mandatory before merge. Delivery remains at-least-once, no broker dispatch, paper-only.
