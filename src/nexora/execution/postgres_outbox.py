@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import uuid
 from typing import Any, Iterable
 
 
@@ -113,13 +112,13 @@ def claim(
              LIMIT %s
            )
            UPDATE nexora.transactional_outbox AS o
-           SET state='leased',worker_id=%s,lease_token=%s,
+           SET state='leased',worker_id=%s,lease_token=gen_random_uuid(),
                lease_until=%s,attempts=o.attempts+1,updated_at=%s
            FROM candidates c
            WHERE o.tenant_id=c.tenant_id AND o.event_id=c.event_id
            RETURNING o.tenant_id,o.event_id,o.topic,o.payload,o.payload_sha256,
                      o.worker_id,o.lease_token,o.lease_until,o.attempts""",
-        (tenant_id, now, now, limit, worker_id, str(uuid.uuid4()), until, now),
+        (tenant_id, now, now, limit, worker_id, until, now),
     ).fetchall()
     return [
         OutboxLease(
