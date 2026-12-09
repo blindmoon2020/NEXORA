@@ -1772,3 +1772,198 @@ def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
             (tenant_b, now, now),
         )
     connection.execute("ROLLBACK")
+
+
+class _RiskTestPrincipal:
+    subject = "risk-store-integration-test"
+    scopes = frozenset({"risk_state:read", "risk_state:write"})
+
+    def __init__(self, tenant_id):
+        self.tenant_id = tenant_id
+
+
+class _RiskTestConnection:
+    def __init__(self, connection, *, fail_audit=False):
+        self._connection = connection
+        self._fail_audit = fail_audit
+
+    def execute(self, query, params=()):
+        if self._fail_audit and "INSERT INTO nexora.risk_state_audit" in query:
+            raise RuntimeError("injected audit insert failure")
+        return self._connection.execute(query, params)
+
+
+class _RiskTestDatabase:
+    def __init__(self, connection, tenant_id, *, fail_audit=False):
+        self.connection = connection
+        self.tenant_id = tenant_id
+        self.fail_audit = fail_audit
+
+    from contextlib import contextmanager as _contextmanager
+
+    @_contextmanager
+    def tenant_transaction(self, *, bearer_token, requested_tenant_id, now_ts):
+        assert bearer_token == "integration-test-token"
+        assert str(requested_tenant_id) == str(self.tenant_id)
+        assert isinstance(now_ts, int)
+        self.connection.execute("BEGIN")
+        try:
+            self.connection.execute("SET LOCAL ROLE nexora_runtime_test")
+            self.connection.execute(
+                "SELECT set_config('nexora.tenant_id', %s, true)", (str(self.tenant_id),)
+            )
+            yield _RiskTestConnection(self.connection, fail_audit=self.fail_audit), _RiskTestPrincipal(self.tenant_id)
+            self.connection.execute("COMMIT")
+        except BaseException:
+            self.connection.execute("ROLLBACK")
+            raise
+
+
+def _risk_test_state(as_of_ts=100, **changes):
+    from nexora.risk.models import RiskState
+    values = dict(
+        day_start_equity=100_000.0, peak_equity=105_000.0,
+        realized_pnl_today=-25.0, unrealized_pnl=10.0,
+        daily_trades=2, open_positions=3, kill_switch_reason=None,
+        as_of_ts=as_of_ts,
+    )
+    values.update(changes)
+    return RiskState(**values)
+
+
+def _risk_test_tenant(connection, label):
+    tenant_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.tenants
+           (tenant_id,tenant_key,display_name,territory_code)
+           VALUES (%s,%s,%s,'DE')""",
+        (tenant_id, f"risk-store-{label}-{tenant_id}", f"Risk Store {label}"),
+    )
+    return tenant_id
+
+
+def test_postgres_risk_state_store_versions_audit_and_tenant_isolation(postgres):
+    from nexora.risk.postgres_state import (
+        PostgresRiskStateStore, RiskStateVersionConflict,
+    )
+    connection = postgres
+    tenant_a = _risk_test_tenant(connection, "a")
+    tenant_b = _risk_test_tenant(connection, "b")
+    store_a = PostgresRiskStateStore(_RiskTestDatabase(connection, tenant_a))
+    store_b = PostgresRiskStateStore(_RiskTestDatabase(connection, tenant_b))
+    common = dict(
+        bearer_token="integration-test-token", tenant_id=str(tenant_a),
+        now_ts=1_000, account_id="account-001",
+    )
+
+    assert store_a.save(
+        **common, state=_risk_test_state(990), expected_version=0,
+        event="initialize", source_digest_sha256="a" * 64,
+    ) == 1
+    assert store_a.load(**common) == (_risk_test_state(990), 1)
+    assert store_a.audit_count(**common) == 1
+    assert store_a.verify_audit_chain(**common) is True
+
+    assert store_a.save(
+        **common, state=_risk_test_state(995, realized_pnl_today=-50.0),
+        expected_version=1, event="risk-update",
+    ) == 2
+    assert store_a.audit_count(**common) == 2
+    assert store_a.verify_audit_chain(**common) is True
+    with pytest.raises(RiskStateVersionConflict, match="version conflict"):
+        store_a.save(
+            **common, state=_risk_test_state(996), expected_version=1,
+            event="stale-writer",
+        )
+    with pytest.raises(ValueError, match="monotonic"):
+        store_a.save(
+            **common, state=_risk_test_state(994), expected_version=2,
+            event="older-state",
+        )
+
+    other_tenant = {**common, "tenant_id": str(tenant_b)}
+    assert store_b.load(**other_tenant) is None
+    assert store_b.audit_count(**other_tenant) == 0
+    assert store_b.verify_audit_chain(**other_tenant) is True
+
+
+def test_postgres_risk_state_snapshot_and_audit_are_append_only(postgres):
+    from nexora.risk.postgres_state import PostgresRiskStateStore
+    connection = postgres
+    tenant_id = _risk_test_tenant(connection, "immutable")
+    store = PostgresRiskStateStore(_RiskTestDatabase(connection, tenant_id))
+    args = dict(
+        bearer_token="integration-test-token", tenant_id=str(tenant_id),
+        now_ts=1_000, account_id="account-immutable",
+    )
+    store.save(**args, state=_risk_test_state(), expected_version=0, event="initialize")
+
+    import psycopg
+    for statement, params in (
+        ("UPDATE nexora.risk_snapshots SET state_hash=%s WHERE tenant_id=%s AND account_key=%s",
+         ("b" * 64, tenant_id, "account-immutable")),
+        ("DELETE FROM nexora.risk_snapshots WHERE tenant_id=%s AND account_key=%s",
+         (tenant_id, "account-immutable")),
+        ("UPDATE nexora.risk_state_audit SET event=%s WHERE tenant_id=%s AND account_key=%s",
+         ("tampered", tenant_id, "account-immutable")),
+        ("DELETE FROM nexora.risk_state_audit WHERE tenant_id=%s AND account_key=%s",
+         (tenant_id, "account-immutable")),
+    ):
+        with pytest.raises(psycopg.errors.RaiseException):
+            with _RiskTestDatabase(connection, tenant_id).tenant_transaction(
+                bearer_token="integration-test-token",
+                requested_tenant_id=str(tenant_id), now_ts=1_000,
+            ) as (db, _principal):
+                db.execute(statement, params)
+
+
+def test_postgres_risk_state_save_rolls_back_snapshot_head_and_audit_together(postgres):
+    from nexora.risk.postgres_state import PostgresRiskStateStore
+    connection = postgres
+    tenant_id = _risk_test_tenant(connection, "rollback")
+    failing = PostgresRiskStateStore(
+        _RiskTestDatabase(connection, tenant_id, fail_audit=True)
+    )
+    args = dict(
+        bearer_token="integration-test-token", tenant_id=str(tenant_id),
+        now_ts=1_000, account_id="account-rollback",
+    )
+    with pytest.raises(RuntimeError, match="injected audit insert failure"):
+        failing.save(
+            **args, state=_risk_test_state(), expected_version=0, event="must-rollback"
+        )
+
+    store = PostgresRiskStateStore(_RiskTestDatabase(connection, tenant_id))
+    assert store.load(**args) is None
+    assert store.audit_count(**args) == 0
+    assert store.verify_audit_chain(**args) is True
+    assert store.save(
+        **args, state=_risk_test_state(), expected_version=0, event="retry-after-rollback"
+    ) == 1
+
+
+def test_postgres_risk_state_store_serializes_concurrent_first_writes(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+    import psycopg
+    from nexora.risk.postgres_state import (
+        PostgresRiskStateStore, RiskStateVersionConflict,
+    )
+    connection = postgres
+    tenant_id = _risk_test_tenant(connection, "concurrent")
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    assert dsn
+    def attempt(event):
+        with psycopg.connect(dsn, autocommit=True) as worker_connection:
+            store = PostgresRiskStateStore(_RiskTestDatabase(worker_connection, tenant_id))
+            try:
+                return store.save(
+                    bearer_token="integration-test-token", tenant_id=str(tenant_id),
+                    now_ts=1_000, account_id="account-race",
+                    state=_risk_test_state(), expected_version=0, event=event,
+                )
+            except RiskStateVersionConflict:
+                return "conflict"
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(attempt, ("writer-a", "writer-b")))
+    assert sorted(map(str, results)) == ["1", "conflict"]
