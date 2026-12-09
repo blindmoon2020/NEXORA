@@ -219,6 +219,28 @@ class PostgresPaperOrderStore:
             return created[0]
 
 
+    def resolve_instrument_id(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int, symbol: str,
+    ) -> UUID:
+        """Resolve an active canonical instrument under the authenticated tenant request."""
+        if not isinstance(symbol, str) or not symbol.strip() or symbol != symbol.strip():
+            raise ValueError("canonical symbol is required without surrounding whitespace")
+        canonical = symbol.upper()
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        ) as (connection, principal):
+            if "paper_order:create" not in principal.scopes:
+                raise PermissionError("paper_order:create scope is required")
+            rows = connection.execute(
+                """SELECT instrument_id FROM nexora.instruments
+                   WHERE canonical_symbol=%s AND active=true""",
+                (canonical,),
+            ).fetchall()
+            if len(rows) != 1:
+                raise LookupError("active canonical instrument was not found uniquely")
+            return rows[0][0]
+
+
     def initialize_paper_account(
         self, *, bearer_token: str, tenant_id: str, now_ts: int,
         portfolio_id: UUID, base_currency: str, initial_cash_base: Decimal,
