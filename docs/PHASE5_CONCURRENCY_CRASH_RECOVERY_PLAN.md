@@ -133,7 +133,7 @@ The dedicated follow-up branch `phase5/postgres-outbox-lease-recovery` adds:
 - These changes are committed on the dedicated follow-up branch and await GitHub Actions execution on the exact PR head.
 - The current session has not run PostgreSQL locally; no test pass is claimed until the PostgreSQL 16 workflow completes successfully.
 - The module provides at-least-once delivery semantics. Consumers must be idempotent; exactly-once delivery to an external system is not claimed.
-- This implementation is an isolated outbox foundation. It is not yet wired into every order/fill/accounting domain write, and no broker dispatch is enabled.
+- This implementation is an isolated outbox foundation. The outbox is now wired to the PostgreSQL paper-fill/accounting transaction through the versioned 0013 trigger (PR #124). No broker dispatch is enabled.
 - Runtime grants, production migration ownership/rollback, external worker supervision, independent Security review and process-level kill/restore drills remain acceptance items.
 
 
