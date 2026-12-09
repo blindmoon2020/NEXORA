@@ -212,7 +212,7 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             row=rows[0]
             assert row[6]=="0"*64
             material=json.dumps({
-                "tenant_id":row[0],"event_id":row[1],"action":row[2],
+                "tenant_id":str(row[0]),"event_id":row[1],"action":row[2],
                 "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
                 "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
                 "previous_hash":row[6],
