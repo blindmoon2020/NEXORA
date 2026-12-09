@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import hashlib
 import json
@@ -73,7 +73,7 @@ class PostgresPaperReconciliation:
             raise ValueError("cutoff_at must be timezone-aware")
         cutoff_at = cutoff_at.astimezone(timezone.utc)
         trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
-        if cutoff_at > trusted_now + __import__("datetime").timedelta(seconds=30):
+        if cutoff_at > trusted_now + timedelta(seconds=30):
             raise ValueError("cutoff_at cannot be materially in the future")
 
         with self._database.tenant_transaction(
