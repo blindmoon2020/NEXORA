@@ -7,17 +7,17 @@
 
 ## Executive finding
 
-Priority 6 is **partially implemented, not accepted**. PR #124 correctly connects PostgreSQL paper-fill accounting to the transactional outbox in the same database transaction. The repository still lacks a complete PostgreSQL order lifecycle and a persisted, independently recomputed cash/position reconciliation process. The application-level `PaperExecutionWorkflow` still writes to `SQLitePaperLedger`, while the PostgreSQL order/fill store is a separate path. These paths must not be described as one end-to-end production workflow.
+Priority 6 has a substantially implemented and tested PostgreSQL backend core, but is **not fully accepted**. PR #124 connects paper-fill accounting to the transactional outbox; PR #133–#136 add durable accepted/cancel/reject lifecycle, consumer inbox, independent Decimal reconciliation, FX/fee and multi-fill known answers, missing-accounting-fill detection, tenant RLS, and fill/cancel race evidence. The application-level `PaperExecutionWorkflow` still writes to `SQLitePaperLedger`, and correction/reversal plus additional race cases remain. These paths must not be described as one end-to-end production workflow.
 
-**Audit snapshot note:** This table describes the pre-implementation `main` base above. PR #133 is the subsequent implementation candidate for PostgreSQL cancel/reject, lifecycle outbox, consumer inbox and independent reconciliation; its behavior remains unaccepted until exact-head PostgreSQL 16 and all required CI workflows pass.
+**Audit snapshot note:** The findings below describe the source baseline and are updated by the merged implementation evidence listed after the table. PR #133–#136 are now merged; their exact-head required workflows passed, but Priority 6 overall remains open for the blockers below.
 
 ## File-by-file findings
 
 | File | Verified responsibility | Finding / gap |
 |---|---|---|
 | `src/nexora/execution/workflow.py` | Risk Gate, FX evidence checks, signed human approval and submission; records fills through a ledger interface | Constructor requires `SQLitePaperLedger`; successful submission calls `ledger.create_order`. `record_fill` calls `ledger.apply_fill_and_accounting`. This remains a SQLite application path, not the PostgreSQL store. Do not silently swap implementations without an interface and transaction-boundary design. |
-| `src/nexora/execution/postgres_store.py` | Authenticated tenant transactions; approval consumption and PostgreSQL paper-order insertion; account initialization; atomic fill/accounting call; audit verification | No PostgreSQL methods for order acceptance, cancellation, rejection, replace/correction, or reconciliation run creation/inspection. The fill method validates numeric precision and timezone awareness but delegates core invariants to SQL. |
-| `src/nexora/execution/postgres_outbox.py` | Transactional enqueue, claim with `FOR UPDATE SKIP LOCKED`, lease renew/reclaim, acknowledge, retry/dead-letter and audit linkage | Delivery is explicitly at-least-once. A domain consumer/handler and its idempotency record are not present in the inspected execution path. Acknowledgement alone does not prove that the consumer's side effect is idempotent. |
+| `src/nexora/execution/postgres_store.py` | Authenticated tenant transactions; approval consumption; accepted/cancelled/rejected order lifecycle; account initialization; atomic fill/accounting; audit verification | Accept/cancel/reject are tenant-scoped, idempotent and row-locked; lifecycle events emit to outbox in the same transaction. Replace/correction/reversal commands remain absent. |
+| `src/nexora/execution/postgres_outbox.py` | Transactional enqueue, claim, lease renew/reclaim, acknowledge, retry/dead-letter, audit linkage and `consume_once` | `consume_once` validates a live lease and atomically commits DB-local handler effects with an immutable tenant-scoped inbox row. External effects are prohibited inside the handler; external delivery remains at-least-once. |
 | `src/nexora/execution/orders.py` | Immutable in-memory order state and fill transitions | Uses binary floats and process-local state. It models pending/partial/filled/cancelled/rejected but does not provide persisted cancel/reject commands or durable event identity. It is not the PostgreSQL lifecycle authority. |
 | `src/nexora/execution/accounting.py` | Deterministic in-memory weighted-average cash/position calculations | Uses floats and in-memory applied-fill tuples. Documentation explicitly says it is not a tax-lot or broker ledger. It can be a test/reference implementation, not the persisted accounting authority. |
 | `src/nexora/execution/sqlite_ledger.py` | SQLite-backed local paper ledger, order/fill/accounting and legacy reconciliation | The current high-level workflow still uses this store. SQLite tests are not PostgreSQL 16 acceptance evidence. |
@@ -57,9 +57,17 @@ Priority 6 is **partially implemented, not accepted**. PR #124 correctly connect
 
 ## Current decision and boundaries
 
-- Priority 6 remains **in progress and not accepted**.
-- PR #124's 8/8 PostgreSQL 16.16 integration result is limited to the tested atomic paper-fill/outbox scope; it is not evidence that the full lifecycle or reconciliation matrix passes.
+- Priority 6 remains **in progress and not accepted** despite the backend-core evidence above. The remaining blockers are SQLite-only high-level workflow integration, linked correction/reversal, fill/reject race and concurrent lifecycle-idempotency coverage, plus short-crossing and additional break cases.
 - No independent broker/custodian position source is connected. For the paper-only stage, reconciliation is against independently recomputed internal expected state and clearly labeled simulated records; it must not be represented as broker reconciliation.
 - Synthetic data may test correctness only. It is not real-market or operational evidence.
 - No paid data/API is required for this engineering work. Any external free data must have documented rights before use.
 - No broker dispatch, live trading, or exactly-once external delivery is claimed.
+
+
+## Post-merge evidence update — 2026-12-09
+
+- PR #133: migration 0014, accept/cancel/reject lifecycle evidence, lifecycle outbox, consumer inbox and Decimal reconciliation.
+- PR #134: multiple-fill known-answer and independent-connection fill/cancel race.
+- PR #135: non-identity FX/fees, missing accounting-fill detection, and tenant RLS for lifecycle/reconciliation records.
+- PR #136: accepted-order state and migration 0015.
+- All six required workflows passed on PR #136 exact head. PostgreSQL integration showed 62 passing dots; PostgreSQL 16 outbox tests showed 9 passing dots.
