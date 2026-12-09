@@ -343,3 +343,13 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - PR #136 exact-head six required workflows all succeeded. Full PostgreSQL integration displayed 62 passing dots; PostgreSQL 16 outbox suite displayed 9 passing dots.
 - Priority 6 remains unaccepted: the high-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; linked correction/reversal and additional fill/reject/lifecycle-idempotency races and short-crossing reconciliation cases remain.
 - Priority 7 must not begin until Priority 6 acceptance gates close. Priority 4 remains a parallel NOT ACCEPTED validation track. Priority 8 operational/security acceptance remains later. Paper-only; no broker dispatch or live trading.
+
+
+### 2026-12-09 — Priority 6 PostgreSQL backend core accepted; Priority 7 started
+- PR #138 merged after all six exact-head required workflows passed: NEXORA CI, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- Full PostgreSQL integration showed 67 passing test dots; PostgreSQL 16 outbox suite showed 9 passing test dots.
+- PR #138 adds short-to-long crossing reconciliation, position-only break detection, fill/reject race coverage, and concurrent lifecycle idempotency for same payload and conflicting payload.
+- Decision: accept Priority 6 **backend core** for paper execution/reconciliation. This is not full product readiness or live-trading approval.
+- High-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; signed approval persistence/consumption and application workflow integration move to Priority 7, now started.
+- Linked correction/reversal remains a separately gated accounting extension; immutable fills must never be edited or deleted. Any future correction must be an approved linked compensating event.
+- Priority 4 remains parallel and NOT ACCEPTED. Priority 8 operational/security acceptance remains later. Paper-only; no broker dispatch or live trading.
