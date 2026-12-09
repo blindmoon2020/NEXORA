@@ -3473,6 +3473,7 @@ def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postg
 
 
 def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgres):
+    from nexora.execution.postgres_approval import paper_order_subject_digest
     from nexora.security.approval import ApprovalDenied
     from nexora.execution.postgres_store import ApprovalRejected
     import psycopg
@@ -3734,6 +3735,7 @@ def test_postgres_signed_approval_is_bound_to_exact_portfolio_and_instrument(pos
         approval_pool.close()
 
 def test_postgres_approval_revocation_races_order_consumption_atomically(postgres):
+    from nexora.execution.postgres_approval import paper_order_subject_digest
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from nexora.execution.postgres_store import ApprovalRejected
