@@ -107,6 +107,11 @@ def normalize_calendar_aligned_returns(
         ids = {item.calendar_id for item in observations}
         if len(ids) != 1:
             raise ValueError(f"series {series_id} changes calendar_id within the valuation grid")
+        source_times = tuple(item.source_timestamp for item in observations)
+        if source_times != tuple(sorted(set(source_times))):
+            raise ValueError(
+                f"series {series_id} source timestamps must be unique and strictly increasing"
+            )
         for item in observations:
             if item.source_timestamp > now_ts:
                 raise ValueError(f"series {series_id} contains future source data")
