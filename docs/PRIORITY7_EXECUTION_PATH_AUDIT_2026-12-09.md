@@ -92,6 +92,70 @@ Priority 7 is **not yet accepted**. Required before closure:
 - Post-merge main workflows for NEXORA CI, Security Checks and OIDC/JWT also passed; post-merge test and security logs each reported 839 passed / 81 skipped.
 - This is GitHub CI evidence, not a substitute for external penetration testing or independent human Security/Risk sign-off.
 
-## 8. Repository enumeration limitation
+## 8. Repository-wide source and entry-point inventory — 2026-12-09 follow-up
 
-The inspected package manifest defines no CLI entry point or console script. The common deployment entry files checked (Dockerfile, compose file, Procfile, Python module entry point, CLI and worker module locations) were not present at those paths. However, a complete repository-wide source-tree enumeration and all worker/deployment composition roots have not yet been conclusively verified. Therefore, do not interpret the API and workflow inventory in this report as proof that no other internal caller exists. Complete this enumeration before declaring all execution paths audited.
+The GitHub recursive tree was retrieved successfully for the exact `main` commit following PR #145. GitHub reported 300 tree entries, `truncated=false`; the tree contained 272 file blobs. The Python package contains 80 Python source files under `src/`.
+
+A source-level scan of the 80 package files found:
+
+- The only `PaperExecutionWorkflow` implementation is in `src/nexora/execution/workflow.py`; it is the legacy SQLite workflow and requires explicit `legacy_mode=True`.
+- `PostgresPaperExecutionWorkflow` is defined in the same file. No other package source file constructs or calls either workflow.
+- `SQLitePaperLedger` is defined in `src/nexora/execution/sqlite_ledger.py`, imported by the legacy workflow, and re-exported from `src/nexora/execution/__init__.py`. No other package source file constructs it. This public re-export is a compatibility surface and is not, by itself, a production composition root.
+- `PostgresPaperExecutionWorkflow` requires `PostgresPaperOrderStore`, `PostgresApprovalStore`, and `PostgresOperationsStore`, and verifies that all three reference the exact same tenant database object.
+- `NexoraAPI` is the only discovered WSGI API composition boundary. Its dispatcher exposes health, session, market-data and portfolio-read routes only; non-GET methods are rejected globally and unknown GET routes return 404.
+- `src/nexora/execution/postgres_outbox.py` contains outbox primitives (`claim`, `renew`, `acknowledge`, `reject`, `consume_once`) and lease ownership checks. It does not define a long-running worker class, worker main function, process supervisor, queue consumer service, or broker/webhook dispatcher.
+- `tests/test_postgres_outbox.py` uses test-only multiprocessing to simulate a worker crash after a committed lease; this is test harness code, not a deployed worker.
+- `src/nexora/ai/benchmark_runner.py` contains a module main guard for the benchmark CLI only; no execution or trading CLI was found.
+
+The repository tree contains no `Dockerfile`, Compose file, `Procfile`, `main.py`, `cli.py`, `worker.py`, deployment manifest, or scheduled-job definition. `pyproject.toml` has no `[project.scripts]` or console entry point. The checked GitHub Actions workflows are CI/security/test workflows, not a deployed order or outbox worker.
+
+**Conclusion:** the source-tree and package-level entry-point inventory is complete for the retrieved tree and scanned Python source files. No production execution worker or application composition root is present in this repository snapshot. Therefore there is no deployed worker entry point to audit or probe; the outbox lease API is currently infrastructure only. Priority 7 cannot be accepted as an operationally complete execution service until an explicit production composition root and worker lifecycle are designed, tested and independently reviewed. Do not infer that no external deployment exists outside this repository.
+
+## 9. Additional constructor-boundary regression tests
+
+This follow-up adds independent negative/positive unit tests for the PostgreSQL workflow composition boundary:
+
+- A valid PostgreSQL order store, approval store and kill-switch adapter are accepted only when they share one database object.
+- Mixed tenant database objects are rejected.
+- A SQLite ledger cannot be substituted for the approval store or order store.
+- A non-PostgreSQL kill-switch object is rejected.
+
+These are constructor-boundary unit tests. They do not replace live PostgreSQL integration tests, deployed gateway probes, or review of external deployment configuration.
+
+## 10. Independent review status and unresolved risks
+
+This is an additional source-level review pass, not an independent third-party security assessment. The following require separate reviewers or a real deployed environment:
+
+1. Independent Security reviewer: approval signature verifier implementation, trust-root provisioning/rotation/revocation, key custody, signing authority, and evidence canonicalization.
+2. Independent Risk reviewer: decision digest completeness, Risk Gate policy assumptions, kill-switch ownership and recovery/clearance policy.
+3. Database/security reviewer: production role grants, RLS FORCE policies, owner/BYPASSRLS exposure, migration privileges, and immutable audit enforcement under the actual runtime role.
+4. Operations reviewer: worker lifecycle, lease renewal and shutdown, poison-event/dead-letter handling, observability, deployment identity, network egress, backup/restore and measured RPO/RTO.
+5. Deployment owner: reverse-proxy/gateway route probes and confirmation that no external service or private deployment exposes an alternate execution path.
+
+No Live Trading, broker dispatch or custodian connectivity is enabled. Paper Trading remains the only permitted mode.
+
+
+## 11. Independent source-review finding — approval does not bind the target portfolio
+
+**Finding ID:** P7-APPROVAL-001  
+**Status:** Open — security-significant; requires a dedicated remediation design and regression test.  
+**Preliminary severity:** High, pending independent Security/Risk validation.
+
+Evidence from the current source:
+
+- `paper_decision_digest()` in `src/nexora/execution/workflow.py` accepts and hashes order ID, symbol, side, entry, stop, equity, timestamp, sizing/risk values, FX evidence and the supplied risk-state fields. Its function signature and canonical payload do not include `portfolio_id`.
+- `PostgresPaperExecutionWorkflow.submit()` receives `portfolio_id` separately, resolves the instrument, issues the approval against the decision digest, then passes the separately supplied portfolio ID to `create_approved_order()`.
+- `PostgresPaperOrderStore.create_approved_order()` persists the supplied `portfolio_id` in `nexora.paper_orders`, but the signed approval evidence validation binds only the decision hash and action scope; it does not compare the requested portfolio to a portfolio identifier in the signed evidence.
+
+**Risk hypothesis:** an approval for a risk decision may be reusable for a different portfolio belonging to the same tenant if the remaining signed decision fields and idempotency constraints match. The same missing context may also prevent the approval from proving which portfolio's risk state was reviewed. This is a source-level authorization-binding gap; exploitability and impact must be confirmed with a controlled PostgreSQL integration test.
+
+**Required remediation before Priority 7 acceptance:**
+
+1. Define the complete approval subject: tenant, portfolio, instrument, order intent, decision digest, risk-state version/evidence, policy version and action scope.
+2. Ensure the trusted approver signs or cryptographically binds that exact subject; do not trust a caller-supplied portfolio ID after approval.
+3. Persist and compare the same binding at issuance and atomic order admission.
+4. Add a real PostgreSQL negative test: issue approval for portfolio A, attempt order admission for portfolio B under the same tenant, and require rejection with no approval consumption and no order insert.
+5. Add positive same-portfolio test, idempotent retry test and cross-tenant negative test.
+6. Review migration/backward-compatibility and signature verifier implications before changing the signed payload contract. No signature format, trust-root or KMS/HSM change is authorized by this audit alone.
+
+This finding is not fixed by the constructor-boundary tests in this PR. Do not describe Priority 7 as security-accepted until it is remediated and independently reviewed. Paper-only remains mandatory.
