@@ -313,3 +313,12 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added `outbox_audit` to append-only runtime-role DELETE-denial coverage.
 - Priority 8 source audit recorded: forced RLS, runtime role, API controls, managed signing contract and recovery-evidence model exist; external gates remain real Staging grants, TLS/edge, KMS/HSM, encrypted immutable backups, witnessed restore drills, measured RPO/RTO and independent penetration/operational review.
 - Priority 7 remaining: unify `PaperExecutionWorkflow` with PostgreSQL store, concurrent halt/order race tests, dual-control and approval revocation.
+
+
+### 2026-12-09 — Priority 6 file-level PostgreSQL execution audit
+- Created `docs/PRIORITY6_FILE_LEVEL_AUDIT_2026-12-09.md` on dedicated branch `phase6/postgres-reconciliation-lifecycle-audit`.
+- Confirmed `PaperExecutionWorkflow` still depends on `SQLitePaperLedger`; `PostgresPaperOrderStore` is separate and currently supports approved order creation, account initialization, fill/accounting and audit verification, but no persisted cancel/reject or independent reconciliation commands.
+- Confirmed PostgreSQL `paper_orders` transition guard supports a bounded status graph; partial fills can be cancelled but not rejected, and immutable fills cannot be updated/deleted. Corrections therefore require linked compensating events.
+- Confirmed PR #124 makes PostgreSQL fill/accounting/outbox insertion atomic. This does not yet prove consumer idempotency, dead-letter re-drive, full order lifecycle or reconciliation.
+- Added a concrete acceptance matrix for lifecycle, duplicate/conflicting fills, quantities, event times, corrections, independent cash/position recomputation, outbox consumer replay, RLS and crash recovery.
+- Priority 6 remains in progress; no full-cycle acceptance or broker reconciliation is claimed. Paper-only, no broker dispatch.
