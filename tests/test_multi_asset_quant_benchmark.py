@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from nexora.portfolio.risk_budget import validate_covariance_matrix
 from nexora.portfolio.multi_asset_risk import (
     ReturnObservation,
     assess_multi_asset_portfolio_risk,
@@ -67,3 +68,19 @@ def test_quant_benchmark_fx_adjusted_return_matches_cross_currency_identity():
     expected = (1 + local_return) * (1 + fx_return) - 1
     assert result.panel.returns["EU_ASSET"][0] == pytest.approx(0.0094, abs=1e-12)
     assert result.panel.returns["EU_ASSET"][0] == pytest.approx(expected, abs=1e-12)
+
+
+
+def test_covariance_psd_validation_is_scale_invariant_for_tiny_values():
+    validate_covariance_matrix({
+        "A": {"A": 1e-12, "B": 1e-12},
+        "B": {"A": 1e-12, "B": 1e-12},
+    })
+
+
+def test_covariance_psd_validation_rejects_tiny_scale_non_psd_matrix():
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        validate_covariance_matrix({
+            "A": {"A": 1e-12, "B": 5e-11},
+            "B": {"A": 5e-11, "B": 1e-12},
+        })
