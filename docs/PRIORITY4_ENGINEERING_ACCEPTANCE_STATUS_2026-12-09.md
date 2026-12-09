@@ -1,7 +1,7 @@
 # Priority 4 — Engineering Acceptance Status (2026-12-09)
 
 **Repository:** blindmoon2020/NEXORA  
-**Latest merged Priority 4 commit:** `78c3b26f887245d2694cb30fc1fbcffe22d23f6c`  
+**Latest merged repository commit after Priority 4 audit fixes:** `0f6b967260ae549c6483f1d23debf6219ef43c7e`  
 **Exact tested PR #96 head:** `09ce58046fa658ac5b14e5c48a05f208da0aec1b`  
 **Status:** Core implementation and internal CI evidence advanced; 99% engineering acceptance is **not yet awarded**. PR #98 added calendar-aware valuation-grid alignment.
 
