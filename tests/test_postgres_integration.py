@@ -1432,6 +1432,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
 
     # A rejected overfill must roll back every affected table and leave the order pending.
     bad_order_id = uuid4()
+    bad_fill_id = uuid4()
     connection.execute(
         """INSERT INTO nexora.paper_orders
            (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
@@ -1445,7 +1446,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
         connection.execute(
             """SELECT nexora.record_paper_fill_and_accounting(
                  %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (uuid4(), bad_order_id, Decimal("100"), Decimal("2"),
+            (bad_fill_id, bad_order_id, Decimal("100"), Decimal("2"),
              Decimal("0"), "EUR", now + timedelta(seconds=3),
              Decimal("1"), Decimal("1.2"), Decimal("1.2")),
         )
@@ -1461,7 +1462,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
     ).fetchone()[0] == 0
     assert connection.execute(
         "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
-        (tenant_id, str(uuid4())),
+        (tenant_id, str(bad_fill_id)),
     ).fetchone()[0] == 0
     connection.execute("COMMIT")
 
@@ -1641,7 +1642,10 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
            WHERE tenant_id=%s AND event_id=%s""",
         (tenant_id, str(fill_id)),
     ).fetchone()
-    assert outbox == ("paper.fill.recorded","pending",outbox[3],outbox[3])
+    assert outbox is not None
+    assert outbox[0:2] == ("paper.fill.recorded","pending")
+    assert len(outbox[2].strip()) == 64
+    assert outbox[2].strip() == outbox[3]
     assert connection.execute(
         "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND topic='paper.fill.recorded'",
         (tenant_id,),
