@@ -353,3 +353,11 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - High-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; signed approval persistence/consumption and application workflow integration move to Priority 7, now started.
 - Linked correction/reversal remains a separately gated accounting extension; immutable fills must never be edited or deleted. Any future correction must be an approved linked compensating event.
 - Priority 4 remains parallel and NOT ACCEPTED. Priority 8 operational/security acceptance remains later. Paper-only; no broker dispatch or live trading.
+
+
+### 2026-12-09 — Priority 7 concurrency gate passed
+- PR #140 merged after all six exact-head workflows succeeded: NEXORA CI, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- Full PostgreSQL integration displayed 70 passing dots.
+- Added independent-connection races: one winner for tenant kill-switch generation CAS; halt/order admission linearizability; one-time approval consumption for concurrent order attempts.
+- Priority 7 remains in progress. High-level workflow still uses SQLite; PostgreSQL approval issuance and signed-evidence binding, dual control, expiry/revocation and all-entry-point kill-switch enforcement remain.
+- No cryptographic trust-root, signature format or KMS/HSM behavior was changed. A reviewed implementation plan and explicit owner approval are required before modifying those sensitive paths.
