@@ -17,10 +17,10 @@ def observations(values, start=1_700_000_000, step=86_400):
     return tuple(ReturnObservation(start + i * step, value) for i, value in enumerate(values))
 
 
-def result(now_ts=1_700_172_800):
+def result(now_ts=1_700_172_800, start=1_700_000_000):
     local = {
-        "A": observations([0.01, -0.02, 0.03]),
-        "B": observations([-0.01, 0.02, -0.01]),
+        "A": observations([0.01, -0.02, 0.03], start=start),
+        "B": observations([-0.01, 0.02, -0.01], start=start),
     }
     return assess_multi_asset_portfolio_risk(
         local, {"A": "USD", "B": "USD"}, {}, {"A": 0.5, "B": 0.5},
@@ -64,12 +64,12 @@ def test_portfolio_risk_gate_accepts_valid_evidence_without_authorizing_executio
 def test_portfolio_risk_gate_rejects_stale_or_future_dated_data():
     stale = PortfolioRiskGate().evaluate(
         result=result(), exposures=exposures(), policy=policy(max_data_age_seconds=60),
-        now_ts=1_700_172_800,
+        now_ts=1_700_172_861,
     )
     assert not stale.accepted
     assert "portfolio_risk_data_is_stale" in stale.reasons
 
-    future_result = result(now_ts=1_700_259_200)
+    future_result = result(now_ts=1_700_259_200, start=1_700_086_400)
     future = PortfolioRiskGate().evaluate(
         result=future_result, exposures=exposures(), policy=policy(),
         now_ts=1_700_172_800,
