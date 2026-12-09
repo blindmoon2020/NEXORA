@@ -84,3 +84,22 @@ def test_covariance_psd_validation_rejects_tiny_scale_non_psd_matrix():
             "A": {"A": 1e-12, "B": 5e-11},
             "B": {"A": 5e-11, "B": 1e-12},
         })
+
+
+@pytest.mark.parametrize("epsilon", [1e-8, 1e-10, 1e-12])
+def test_covariance_validator_accepts_near_singular_psd_matrix(epsilon):
+    validate_covariance_matrix({
+        "A": {"A": 1.0, "B": 1.0, "C": 1.0},
+        "B": {"A": 1.0, "B": 1.0 + epsilon, "C": 1.0},
+        "C": {"A": 1.0, "B": 1.0, "C": 1.0 + epsilon},
+    })
+
+
+@pytest.mark.parametrize("epsilon", [1e-6, 1e-8])
+def test_covariance_validator_rejects_near_singular_indefinite_matrix(epsilon):
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        validate_covariance_matrix({
+            "A": {"A": 1.0, "B": 1.0, "C": 1.0},
+            "B": {"A": 1.0, "B": 1.0 - epsilon, "C": 1.0},
+            "C": {"A": 1.0, "B": 1.0, "C": 1.0 + epsilon},
+        })
