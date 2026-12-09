@@ -31,8 +31,8 @@ def validate_covariance_matrix(covariance: Mapping[str, Mapping[str, float]]) ->
     matrix = [[float(covariance[a][b]) for b in names] for a in names]
     if not all(math.isfinite(value) for row in matrix for value in row):
         raise ValueError("covariance values must be finite")
-    scale = max(1.0, *(abs(matrix[i][i]) for i in range(len(names))))
-    tolerance = scale * 1e-10
+    scale = max(abs(value) for row in matrix for value in row)
+    tolerance = max(scale * 1e-10, math.ulp(scale) * len(names) * 8)
     size = len(names)
     for i in range(size):
         if matrix[i][i] < -tolerance:
