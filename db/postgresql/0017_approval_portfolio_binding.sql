@@ -11,6 +11,12 @@ ALTER TABLE nexora.human_approvals
     CHECK ((portfolio_id IS NULL) = (instrument_id IS NULL));
 
 ALTER TABLE nexora.human_approvals
+    DROP CONSTRAINT IF EXISTS human_approvals_signed_target_required;
+ALTER TABLE nexora.human_approvals
+    ADD CONSTRAINT human_approvals_signed_target_required
+    CHECK (evidence_sha256 IS NULL OR (portfolio_id IS NOT NULL AND instrument_id IS NOT NULL));
+
+ALTER TABLE nexora.human_approvals
     DROP CONSTRAINT IF EXISTS human_approvals_portfolio_fk;
 ALTER TABLE nexora.human_approvals
     ADD CONSTRAINT human_approvals_portfolio_fk
