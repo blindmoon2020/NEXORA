@@ -22,6 +22,15 @@ MIGRATION = Path(__file__).parents[1] / "migrations" / "phase5_transactional_out
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        conn.execute("""DO $ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime') THEN
+                CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            END IF;
+        END $""")
+        conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_runtime")
+        conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
         conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
@@ -29,7 +38,9 @@ def schema():
 
 
 def db():
-    return psycopg.connect(DSN)
+    conn = psycopg.connect(DSN)
+    conn.execute("SET ROLE nexora_runtime")
+    return conn
 
 
 def now():
@@ -44,9 +55,8 @@ def test_enqueue_is_atomic_and_idempotent_with_conflict_detection():
     t, event = tenant(), "evt-" + uuid.uuid4().hex
     with db() as conn:
         with conn.transaction():
-            set_tenant(conn, t)
-            conn.execute("INSERT INTO nexora.risk_state_heads(tenant_id,account_key,current_version,as_of_ts,state_hash,audit_head_hash) VALUES (%s,%s,0,NULL,%s,%s) ON CONFLICT DO NOTHING",
-                         (t, "atomic-test", "0"*64, "0"*64))
+            conn.execute("CREATE TEMP TABLE domain_write_probe (tenant_id text NOT NULL, event_id text NOT NULL)")
+            conn.execute("INSERT INTO domain_write_probe VALUES (%s,%s)", (t,event))
             assert enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill", payload={"fill_id":"f-1"}, occurred_at=now())
         with conn.transaction():
             assert not enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill", payload={"fill_id":"f-1"}, occurred_at=now())
@@ -116,3 +126,18 @@ def test_lease_renewal_expiry_and_audit_immutability():
             with pytest.raises(psycopg.Error):
                 conn.execute("UPDATE nexora.outbox_audit SET action='dead'")
         conn.rollback()
+
+
+def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
+    tenant_a, tenant_b = tenant(), tenant()
+    event_a, event_b = "evt-"+uuid.uuid4().hex, "evt-"+uuid.uuid4().hex
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=tenant_a,event_id=event_a,topic="risk.changed",payload={"tenant": "a"},occurred_at=now())
+            enqueue(conn,tenant_id=tenant_b,event_id=event_b,topic="risk.changed",payload={"tenant": "b"},occurred_at=now())
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,tenant_a)
+            visible=conn.execute("SELECT event_id FROM nexora.transactional_outbox").fetchall()
+            assert [r[0] for r in visible]==[event_a]
+            assert conn.execute("SELECT COUNT(*) FROM nexora.outbox_audit").fetchone()[0]==0
