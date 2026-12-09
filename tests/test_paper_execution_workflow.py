@@ -56,6 +56,7 @@ def workflow(tmp_path):
         approval_verifier=FakeSignatureVerifier(),
         approval_replay_store=FakeReplayStore(),
         kill_switch=FakeKillSwitch(),
+        legacy_mode=True,
     )
 
 
@@ -299,3 +300,13 @@ def test_human_approval_binds_fx_provider_and_timestamp_provenance(tmp_path):
             fx_conversion=altered_fx, approval_evidence=evidence,
         )
     assert wf.ledger.get_order("ord-fx-provenance") is None
+
+
+def test_legacy_sqlite_workflow_is_disabled_without_explicit_opt_in(tmp_path):
+    with pytest.raises(RuntimeError, match="SQLite paper execution is legacy-only"):
+        PaperExecutionWorkflow(
+            RiskGate(RiskLimits()), SQLitePaperLedger(tmp_path / "blocked.db"),
+            approval_verifier=FakeSignatureVerifier(),
+            approval_replay_store=FakeReplayStore(),
+            kill_switch=FakeKillSwitch(),
+        )
