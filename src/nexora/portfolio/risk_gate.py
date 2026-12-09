@@ -5,12 +5,13 @@ portfolios, generate investment advice, approve orders or execute transactions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import Mapping, Sequence
 
 from .multi_asset_risk import BaseCurrencyReturnPanel, MultiAssetRiskResult
 from .risk_budget import PortfolioRiskReport, validate_covariance_matrix
+from .factor_model import FactorRiskReport
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,7 @@ class PortfolioRiskPolicy:
     minimum_observations: int
     required_exposure_dimensions: tuple[str, ...]
     max_concentration_by_dimension: Mapping[str, float]
+    max_abs_factor_exposure: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_id, str) or not self.policy_id.strip():
@@ -54,6 +56,13 @@ class PortfolioRiskPolicy:
                     or isinstance(limit, bool) or not isinstance(limit, (int, float))
                     or not math.isfinite(float(limit)) or not 0 < limit <= 1):
                 raise ValueError("concentration limits must be finite values in (0, 1]")
+        if not isinstance(self.max_abs_factor_exposure, Mapping):
+            raise ValueError("factor exposure limits must be a mapping")
+        for factor, limit in self.max_abs_factor_exposure.items():
+            if (not isinstance(factor, str) or not factor.strip()
+                    or isinstance(limit, bool) or not isinstance(limit, (int, float))
+                    or not math.isfinite(float(limit)) or limit < 0):
+                raise ValueError("absolute factor exposure limits must be finite and non-negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +77,7 @@ class PortfolioRiskDecision:
     base_currency: str | None
     requires_authorized_human_decision: bool = True
     execution_authorized: bool = False
+    factor_exposure: Mapping[str, float] = field(default_factory=dict)
 
 
 class PortfolioRiskGate:
@@ -80,6 +90,7 @@ class PortfolioRiskGate:
         exposures: Mapping[str, Mapping[str, float]],
         policy: PortfolioRiskPolicy,
         now_ts: int,
+        factor_risk: FactorRiskReport | None = None,
     ) -> PortfolioRiskDecision:
         if not isinstance(policy, PortfolioRiskPolicy):
             raise TypeError("policy must be a validated PortfolioRiskPolicy")
@@ -190,6 +201,51 @@ class PortfolioRiskGate:
             elif any(value > float(limit) + 1e-12 for value in values):
                 reasons.append(f"concentration_limit_exceeded:{dimension}")
 
+        factor_exposure: Mapping[str, float] = {}
+        if policy.max_abs_factor_exposure:
+            if not isinstance(factor_risk, FactorRiskReport):
+                reasons.append("factor_risk_evidence_missing_or_invalid")
+            else:
+                try:
+                    validate_covariance_matrix(factor_risk.factor_covariance)
+                    factors = set(factor_risk.factor_covariance)
+                    if (set(factor_risk.factor_exposure) != factors
+                            or set(factor_risk.factor_risk_contribution) != factors):
+                        raise ValueError("factor report keys do not match covariance")
+                    if not set(policy.max_abs_factor_exposure).issubset(factors):
+                        raise ValueError("policy references an unknown factor")
+                    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(float(value))
+                           for value in factor_risk.factor_exposure.values()):
+                        raise ValueError("factor exposure is invalid")
+                    variance_values = (
+                        factor_risk.factor_variance,
+                        factor_risk.specific_variance,
+                        factor_risk.total_variance,
+                    )
+                    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(float(value)) or value < 0
+                           for value in variance_values):
+                        raise ValueError("factor variances are invalid")
+                    contributions = (
+                        *factor_risk.factor_risk_contribution.values(),
+                        *factor_risk.specific_risk_contribution.values(),
+                    )
+                    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(float(value)) for value in contributions):
+                        raise ValueError("factor contributions are invalid")
+                    if factor_risk.total_variance > 0 and not math.isclose(
+                        sum(contributions), 1.0, rel_tol=1e-8, abs_tol=1e-8
+                    ):
+                        raise ValueError("factor risk contributions do not reconcile")
+                    factor_exposure = dict(factor_risk.factor_exposure)
+                except (TypeError, ValueError, KeyError):
+                    reasons.append("factor_risk_evidence_integrity_invalid")
+                else:
+                    for factor, limit in policy.max_abs_factor_exposure.items():
+                        if abs(float(factor_exposure[factor])) > float(limit) + 1e-12:
+                            reasons.append(f"factor_exposure_exceeds_policy_limit:{factor}")
+
         return PortfolioRiskDecision(
             accepted=not reasons,
             reasons=tuple(reasons),
@@ -199,6 +255,7 @@ class PortfolioRiskGate:
             observation_count=observation_count,
             latest_observation_ts=latest_ts,
             base_currency=base_currency,
+            factor_exposure=factor_exposure,
         )
 
     @staticmethod
