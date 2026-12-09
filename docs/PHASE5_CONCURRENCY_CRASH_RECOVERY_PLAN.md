@@ -135,3 +135,13 @@ The dedicated follow-up branch `phase5/postgres-outbox-lease-recovery` adds:
 - The module provides at-least-once delivery semantics. Consumers must be idempotent; exactly-once delivery to an external system is not claimed.
 - This implementation is an isolated outbox foundation. It is not yet wired into every order/fill/accounting domain write, and no broker dispatch is enabled.
 - Runtime grants, production migration ownership/rollback, external worker supervision, independent Security review and process-level kill/restore drills remain acceptance items.
+
+
+## 9. Abrupt process termination test — PR #116
+
+- PR #116 merged as `6e1f4a5f09e32c0683149716705beae2e0774a15`.
+- The PostgreSQL 16.16 integration test now starts an independent worker process, commits a lease, returns the lease evidence to the parent, then terminates via `os._exit` without closing the database connection.
+- A restarted worker reclaims the expired lease with a new token; the stale worker token cannot acknowledge the event.
+- Exact-head PostgreSQL 16.16 integration: 8/8 tests passed; all six required workflows succeeded on PR #116's exact head.
+
+This strengthens process-crash/restart evidence. It does not replace full backup/restore drills, measured RPO/RTO, a supervised worker service, or integration of the outbox into every production-domain transaction. Priority 5 remains in progress until those remaining items are closed.
