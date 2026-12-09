@@ -17,6 +17,10 @@ class IdempotencyConflict(ValueError):
     """An idempotency key was reused with different order parameters."""
 
 
+class ExecutionHalted(PermissionError):
+    """The durable tenant kill switch is active or its state is unavailable."""
+
+
 class PostgresPaperOrderStore:
     """Consume approval and create a paper order in one tenant-scoped transaction."""
 
@@ -81,6 +85,20 @@ class PostgresPaperOrderStore:
         ) as (connection, principal):
             if "paper_order:create" not in principal.scopes:
                 raise PermissionError("paper_order:create scope is required")
+
+            # Serialize order admission with durable halt/resume transitions.
+            # Missing state is not interpreted as "running": fail closed.
+            control = connection.execute(
+                """SELECT halted, generation
+                   FROM nexora.tenant_control_state
+                   WHERE tenant_id=%s
+                   FOR SHARE""",
+                (principal.tenant_id,),
+            ).fetchone()
+            if control is None:
+                raise ExecutionHalted("durable tenant kill-switch state is missing")
+            if control[0] is not False:
+                raise ExecutionHalted("durable tenant kill switch is active")
 
             approval = connection.execute(
                 """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
