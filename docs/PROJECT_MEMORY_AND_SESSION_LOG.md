@@ -291,3 +291,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 - No free provider has been activated and no real Staging data run is claimed. Provider terms vary by dataset and use case. Unapproved sources remain blocked. Synthetic data is test-only.
 - Priority 4 remains not accepted at 99% because licensed/approved Staging and independent Quant/Security/Operations sign-off remain open. Priority 5 has started with the first executable regression package; its CI has not yet been run/verified at this log point.
 - Paper-only remains enforced; no live broker connection or trading mode was enabled.
+
+
+### 2026-12-09 — Priority 5 execution review
+- Reconnected GitHub and re-verified PR #108: open, six commits ahead of main and zero behind at review time. The branch contains the roadmap, free-data policy, Priority 5 plan and three SQLite file-backed regression tests.
+- Reviewed the actual test source. It covers concurrent duplicate-fill handling across two SQLite ledger instances, injected audit-insert failure with transaction rollback and replay, and restart/conflicting duplicate rejection.
+- Explicitly recorded that these SQLite tests do not prove PostgreSQL 16 multi-connection behavior, process-kill recovery, transactional outbox, worker lease recovery, or backup/restore.
+- Updated the Priority 5 plan with verified status, open engineering deliverables and the required PostgreSQL 16 implementation/test sequence. Documentation commit: 2cd4e0540fd81db68eee6a46143fa03d483092fd.
+- Exact-head CI for PR #108 is not yet independently verified in this review. PR must remain unmerged until every required check is green on the latest head.
+- Phase 4 source review reconfirmed strong covariance input validation and fail-closed PSD checks, but the standalone scenario helper still models one exclusive group per asset and asset-only shocks; multi-dimensional overlap and FX shock validation must be assessed in the integrated portfolio risk/gate path. Priority 4 remains below 99% pending independent Quant/Security and approved Staging evidence.
+- No PostgreSQL outbox/lease implementation or real PostgreSQL Phase 5 race test was committed in this review. Paper-only boundary remains unchanged; no live/broker path enabled.
