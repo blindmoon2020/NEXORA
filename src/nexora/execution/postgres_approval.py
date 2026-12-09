@@ -14,6 +14,32 @@ from nexora.security.approval import ApprovalDenied, ApprovalEvidence, ApprovalS
 from nexora.storage.postgres import PostgresTenantDatabase
 
 
+def paper_order_subject_digest(
+    *, tenant_id: str, portfolio_id: UUID, instrument_id: UUID,
+    risk_decision_sha256: str, action_scope: str = "paper_order:create",
+) -> str:
+    """Bind a signed risk decision to its exact tenant, portfolio and instrument."""
+    if not isinstance(tenant_id, str) or not tenant_id.strip():
+        raise ValueError("tenant_id is required")
+    if not isinstance(portfolio_id, UUID) or not isinstance(instrument_id, UUID):
+        raise TypeError("portfolio_id and instrument_id must be UUID values")
+    if (not isinstance(risk_decision_sha256, str) or len(risk_decision_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in risk_decision_sha256)):
+        raise ValueError("risk_decision_sha256 must be a lowercase SHA-256 digest")
+    if not isinstance(action_scope, str) or not action_scope.strip():
+        raise ValueError("action_scope is required")
+    payload = {
+        "schema": "nexora.paper_order_approval_subject.v1",
+        "tenant_id": tenant_id,
+        "portfolio_id": str(portfolio_id),
+        "instrument_id": str(instrument_id),
+        "risk_decision_sha256": risk_decision_sha256,
+        "action_scope": action_scope,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _approval_evidence_digest(evidence: ApprovalEvidence) -> str:
     payload = {
         "approval_id": evidence.approval_id,
@@ -120,12 +146,20 @@ class PostgresApprovalStore:
         tenant_id: str,
         initiator_subject: str,
         decision_sha256: str,
+        portfolio_id: UUID,
+        instrument_id: UUID,
         action_scope: str,
         now_ts: int,
     ) -> UUID:
+        if not isinstance(portfolio_id, UUID) or not isinstance(instrument_id, UUID):
+            raise TypeError("portfolio_id and instrument_id must be UUID values")
+        approval_subject_sha256 = paper_order_subject_digest(
+            tenant_id=tenant_id, portfolio_id=portfolio_id, instrument_id=instrument_id,
+            risk_decision_sha256=decision_sha256, action_scope=action_scope,
+        )
         approval_id, nonce_hash, evidence_hash = _validate_signed_evidence(
             evidence, verifier=self._verifier, tenant_id=tenant_id,
-            initiator_subject=initiator_subject, decision_sha256=decision_sha256,
+            initiator_subject=initiator_subject, decision_sha256=approval_subject_sha256,
             action_scope=action_scope, now_ts=now_ts,
             maximum_mfa_age_seconds=self._maximum_mfa_age_seconds,
         )
@@ -148,13 +182,14 @@ class PostgresApprovalStore:
                     or approver_membership[0] not in ("risk_officer", "tenant_admin")):
                 raise ApprovalDenied("approver lacks an active risk_officer or tenant_admin membership")
             existing = connection.execute(
-                """SELECT evidence_sha256, consumed_at, revoked_at
+                """SELECT evidence_sha256, consumed_at, revoked_at, portfolio_id, instrument_id
                    FROM nexora.human_approvals
                    WHERE tenant_id=%s AND approval_id=%s FOR UPDATE""",
                 (principal.tenant_id, approval_id),
             ).fetchone()
             if existing is not None:
-                if existing[0] == evidence_hash and existing[2] is None:
+                if (existing[0] == evidence_hash and existing[1] is None and existing[2] is None
+                        and existing[3] == portfolio_id and existing[4] == instrument_id):
                     return approval_id
                 raise ApprovalDenied("approval ID is already bound, consumed or revoked")
             connection.execute(
@@ -162,18 +197,19 @@ class PostgresApprovalStore:
                    (tenant_id, approval_id, nonce_hash, initiator_subject,
                     approver_subject, decision_hash, action_scope,
                     authentication_strength, mfa_verified_at, expires_at,
-                    created_at, evidence_sha256)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,'mfa',%s,%s,%s,%s)""",
+                    created_at, evidence_sha256, portfolio_id, instrument_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,'mfa',%s,%s,%s,%s,%s,%s)""",
                 (
                     principal.tenant_id, approval_id, nonce_hash,
                     evidence.initiator_subject, evidence.approver_subject,
-                    evidence.decision_sha256, evidence.action_scope,
-                    mfa_at, expires_at, issued_at, evidence_hash,
+                    approval_subject_sha256, evidence.action_scope,
+                    mfa_at, expires_at, issued_at, evidence_hash, portfolio_id, instrument_id,
                 ),
             )
             audit_payload = {
                 "approval_id": str(approval_id), "evidence_sha256": evidence_hash,
-                "decision_sha256": decision_sha256, "action_scope": action_scope,
+                "decision_sha256": approval_subject_sha256, "action_scope": action_scope,
+                "portfolio_id": str(portfolio_id), "instrument_id": str(instrument_id),
                 "expires_at": evidence.expires_at,
             }
             canonical = json.dumps(audit_payload, sort_keys=True, separators=(",", ":"))
