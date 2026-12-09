@@ -138,12 +138,27 @@ def _owned_update(connection: Any, lease: OutboxLease, now: datetime, sql: str, 
                                              lease.worker_id, lease.lease_token, now)).fetchone()
     if row is None:
         raise LeaseLost("lease expired, was reclaimed, or belongs to another worker")
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lease.tenant_id,))
+    previous = connection.execute(
+        """SELECT entry_hash FROM nexora.outbox_audit
+           WHERE tenant_id=%s ORDER BY audit_id DESC LIMIT 1""",
+        (lease.tenant_id,),
+    ).fetchone()
+    previous_hash = previous[0] if previous else "0" * 64
+    material = _canonical({
+        "tenant_id": lease.tenant_id, "event_id": lease.event_id,
+        "action": row[0], "worker_id": lease.worker_id,
+        "lease_token": lease.lease_token, "payload_sha256": lease.payload_sha256,
+        "recorded_at": now.isoformat(), "previous_hash": previous_hash,
+    })
+    entry_hash = _digest(material)
     connection.execute(
         """INSERT INTO nexora.outbox_audit
-           (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,recorded_at)
-           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+           (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+            previous_hash,entry_hash,recorded_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (lease.tenant_id, lease.event_id, row[0], lease.worker_id,
-         lease.lease_token, lease.payload_sha256, now),
+         lease.lease_token, lease.payload_sha256, previous_hash, entry_hash, now),
     )
 
 
