@@ -262,7 +262,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     assert entitlement.allow_storage is True
 
 
-def _seed_paper_order_case(connection):
+def _seed_paper_order_case(connection, *, create_control_state=True):
     from datetime import datetime, timedelta, timezone
 
     tenant_id, portfolio_id, instrument_id, approval_id = (uuid4() for _ in range(4))
@@ -294,6 +294,13 @@ def _seed_paper_order_case(connection):
             "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5),
         ),
     )
+    if create_control_state:
+        connection.execute(
+            """INSERT INTO nexora.tenant_control_state
+               (tenant_id,halted,halt_reason,generation,changed_by)
+               VALUES (%s,false,NULL,0,NULL)""",
+            (tenant_id,),
+        )
     return tenant_id, portfolio_id, instrument_id, approval_id, now
 
 
@@ -416,6 +423,91 @@ def test_postgres_paper_order_insert_failure_rolls_back_approval_consumption(pos
         (tenant_id, "integration-paper-order-fail"),
     ).fetchall()
     assert orders == []
+
+
+def test_postgres_paper_order_store_fails_closed_when_kill_switch_is_active(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_store import ExecutionHalted
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=true,halt_reason='risk_breach',generation=1,changed_by='risk-officer'
+           WHERE tenant_id=%s""",
+        (tenant_id,),
+    )
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    with pytest.raises(ExecutionHalted, match="kill switch is active"):
+        store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), approval_id=approval_id,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
+            idempotency_key="halted-paper-order-1", decision_hash="d" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed == (None,)
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_orders WHERE tenant_id=%s",
+        (tenant_id,),
+    ).fetchone()[0] == 0
+
+
+def test_postgres_paper_order_store_fails_closed_when_kill_switch_state_is_missing(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_store import ExecutionHalted
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(
+        connection, create_control_state=False
+    )
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    with pytest.raises(ExecutionHalted, match="state is missing"):
+        store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), approval_id=approval_id,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
+            idempotency_key="missing-kill-state-order", decision_hash="d" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    consumed = connection.execute(
+        "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+        (tenant_id, approval_id),
+    ).fetchone()
+    assert consumed == (None,)
+
+
+def test_postgres_idempotent_order_retry_remains_readable_after_halt(postgres):
+    from decimal import Decimal
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="retry-after-halt-order", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1"),
+    )
+    connection.execute(
+        """UPDATE nexora.tenant_control_state
+           SET halted=true,halt_reason='operator_request',generation=1,changed_by='risk-officer'
+           WHERE tenant_id=%s""",
+        (tenant_id,),
+    )
+    retry = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="retry-after-halt-order", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1"),
+    )
+    assert retry == order_id
 
 
 def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
