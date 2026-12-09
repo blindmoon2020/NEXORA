@@ -280,3 +280,10 @@ Where a verbatim transcript is required, export or provide the conversation text
 
 ### 2026-12-09 — PostgreSQL outbox implementation transfer to current main base
 The PostgreSQL 16 transactional outbox and worker lease implementation, tests, migration and dedicated workflow are included in PR #114 for validation against the latest main base. The first PostgreSQL 16.16 exact-head run completed successfully after correcting the clock fixture and savepoint handling; the suite reported eight passing tests by its eight progress dots. Full required workflow checks on the rebased PR head remain mandatory before merge. Delivery remains at-least-once, no broker dispatch, paper-only.
+
+
+### 2026-12-09 — PostgreSQL worker abrupt-crash test merged
+- PR #116 merged as `6e1f4a5f09e32c0683149716705beae2e0774a15` after six exact-head workflows passed.
+- The PostgreSQL 16.16 integration test now uses a separate spawned worker process. It commits a lease and terminates with `os._exit` without closing its database connection. A restarted worker reclaims the expired lease with a different token; stale acknowledgement is rejected.
+- PostgreSQL 16.16 integration suite remained 8/8 passing. This is stronger crash/restart evidence than merely closing a connection.
+- Priority 5 still requires outbox wiring into the actual PostgreSQL paper order/fill/accounting transaction path, backup/restore and measured RPO/RTO, worker supervision and independent deployed-role/security review.

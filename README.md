@@ -53,7 +53,7 @@ These are product objectives to validate with customers and independent testing�
 NEXORA maintains two related but separate roadmaps: **eight product/operational stages** and **eight engineering priorities**. Engineering completion does not mean legal approval, licensed data rights, customer readiness or production certification.
 
 - [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md) — all eight product stages, all eight engineering priorities, acceptance criteria, remaining non-engineering work and governance.
-- [Priority 4 Engineering Acceptance Status](docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md) — current Multi-Asset Risk evidence and blockers; Priority 4 is not yet accepted at 99%.
+- [Priority 4 Source Re-audit](docs/PRIORITY4_REAUDIT_2026-12-09.md) — source findings, factor-evidence hardening and remaining independent/staging gates.\n- [Priority 4 Engineering Acceptance Status](docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md) — current Multi-Asset Risk evidence and blockers; Priority 4 is not yet accepted at 99%.
 - [Priority 5 Concurrency and Crash Recovery Plan](docs/PHASE5_CONCURRENCY_CRASH_RECOVERY_PLAN.md) — implementation sequence, crash/race tests and exit criteria.
 - [Free Data Access Policy](docs/FREE_DATA_ACCESS_POLICY.md) — zero-cost constraint, dataset entitlements and provider-neutral architecture.
 - [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [Eight-Stage Backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [Four-Source Transfer Audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [Seven-Workstream Delivery Plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
@@ -66,10 +66,16 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 | 2 | FX Conversion | Direct-pair foundations; inverse/cross-rate and independent benchmarks remain |
 | 3 | Independent Risk State | PostgreSQL versioned store merged; runtime/recovery validation remains |
 | 4 | Multi-Asset Portfolio Risk | Advanced internal tests merged; **not 99% accepted** pending free-data Staging and independent reviews |
-| 5 | Concurrency and Crash Recovery | **Started** on `phase5/concurrency-crash-recovery-foundation`; first file-backed SQLite race/crash tests added; CI pending |
+| 5 | Concurrency and Crash Recovery | PostgreSQL transactional outbox, unique worker leases, expiry recovery, forced tenant RLS and hash-linked immutable audit merged in PR #114; PostgreSQL 16.16 integration suite 8/8 passed, including an abrupt subprocess termination after lease commit and recovery by a new worker. Full acceptance still requires domain-write integration, process-kill/restore drills and independent runtime/security review |
 | 6 | Paper Execution and Reconciliation | Existing foundations; full lifecycle/recovery gates remain |
 | 7 | Kill Switch and Human Approval | Existing foundations; concurrent approval and independent bypass tests remain |
 | 8 | Runtime and Security | Foundations exist; production operations and independent security assurance remain |
+
+### Latest verified engineering evidence (2026-12-09)
+
+- PR #110 merged: factor-evidence integrity checks in the independent Portfolio Risk Gate; exact-head NEXORA CI **830 passed, 53 skipped**, with all five required workflows successful.
+- PR #114 merged: PostgreSQL transactional outbox and worker lease recovery foundation. Exact-head PostgreSQL 16.16 integration: **8 tests passed**; NEXORA CI: **833 passed, 54 skipped**; PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT also succeeded.
+- These results establish the tested engineering scope only. Priority 5 is not fully accepted until outbox is integrated into the domain transaction path and process-level crash/restore and independent reviews are completed.
 
 ### Free-data and production boundary
 
