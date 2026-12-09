@@ -148,6 +148,15 @@ class PortfolioRiskGate:
                 if any(isinstance(value, bool) or not isinstance(value, (int, float))
                        or not math.isfinite(float(value)) for value in metrics.values()):
                     raise ValueError("risk metrics contain invalid values")
+            if (isinstance(risk.volatility, (int, float))
+                    and not isinstance(risk.volatility, bool)
+                    and math.isfinite(float(risk.volatility))
+                    and risk.volatility > 0
+                    and not math.isclose(
+                        sum(float(value) for value in risk.risk_contribution.values()),
+                        1.0, rel_tol=1e-8, abs_tol=1e-8
+                    )):
+                raise ValueError("portfolio risk contributions do not reconcile to one")
             if not isinstance(risk.covariance, Mapping) or not covariance_assets:
                 raise ValueError("covariance matrix is empty")
         except (TypeError, ValueError, KeyError):
