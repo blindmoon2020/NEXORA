@@ -1,0 +1,140 @@
+# NEXORA — Project Memory, Conversation Summaries & Session Log
+
+> Durable engineering memory for continuity across ChatGPT sessions. This file records verified project decisions and actions; it is not a verbatim export of chat history.
+
+## Mission and business objective
+
+NEXORA (NEXORA — Institutional Portfolio Intelligence) is being built as the technology foundation for an institutional **investment management, risk management and wealth management company**. It must not drift into a generic AI toolkit or a standalone trading bot.
+
+The product must ultimately support the complete controlled investment-management lifecycle:
+1. Client onboarding, identity/mandate and investor suitability/behavioral risk profiling.
+2. Secure multi-source market, instrument, FX, portfolio and reference-data ingestion with provenance and quality controls.
+3. Research and multi-asset intelligence, with specialist AI agents acting as research assistants rather than autonomous authorities.
+4. Quantitative portfolio risk, allocation and construction.
+5. Independent Risk Gate with policy-based rejection authority.
+6. Human-approved decisions and paper execution, reconciliation and audit.
+7. Institutional reporting, monitoring, client servicing and wealth/risk oversight.
+
+Primary priorities: capital protection and security first; risk management before return optimization; no unsupported performance/profitability claims; no live trading before independent technical, quantitative, security and operational validation. Paper Trading is the default.
+
+## Governance and development rules
+
+- The independent GitHub repository `blindmoon2020/NEXORA` is the primary code source of truth.
+- Original repositories (`aurora-quant-platform`, `AURORA-CAPITAL-`, `AURORA_PROJECT`, `AURORA-CEO`) must not be deleted, overwritten or directly modified without explicit approval.
+- `AURORA-CEO` remains the education source of truth. Only approved/final educational documents may be mirrored.
+- Work on dedicated branches; inspect real source; write meaningful unit/integration/regression/security tests; run checks on exact code heads; update documentation; open PRs.
+- User has explicitly authorized automatic merging of NEXORA PRs **only when all required tests/checks are successful**. Do not ask again for that approval. Never merge if checks fail, are pending/unknown, or there are unresolved material security/integrity concerns. Verify merge result.
+- Never claim a file, test, workflow, branch or PR exists unless verified from GitHub/tool output.
+- Keep development within free GitHub capabilities where feasible; do not assume paid plan upgrades.
+- AI may recommend; the independent Risk Gate may reject; sensitive actions require authorized human approval. AI does not bypass policy.
+- No production/customer data or live broker connection is implied by disposable CI tests.
+
+## Architecture domains
+
+1. Data Gateway & Data Quality
+2. AI Intelligence & Specialist Agents
+3. Quantitative Research Engine
+4. Investor Suitability & Behavioral Profiling
+5. Portfolio Construction & Allocation
+6. Independent Risk Gate
+7. Execution, Paper Trading & Reconciliation
+8. Web, API & Mobile Interfaces
+9. Security, Audit & Governance
+
+## Current technical baseline
+
+- Prototype version: 0.1.0.
+- Initial scope: Data, Risk, Portfolio, Execution.
+- An earlier local test result of 47/47 was reported but must not be treated as official until independently reproduced in repository CI.
+- The repository's current CI baseline and stage-specific evidence must be tied to exact commit SHAs in their acceptance reports.
+- Public repository status was confirmed by user and repository inspection.
+
+## Recorded milestones (verified in project work)
+
+### PRs #82, #84, #85
+These were merged into the repository's main branch in the earlier session. They covered instrument metadata provenance, FX conversion foundations, and independent risk-state evidence. Exact merge SHAs previously recorded in the project session context.
+
+### Phase 3 — PostgreSQL Risk State Store
+- Dedicated branch: `phase3/postgres-risk-state-store`.
+- PR #86 was merged successfully after the user authorized automatic merge for PRs with successful required tests.
+- Merge commit: `f593c6248c1d8d41d58ead00ba0e4dca395c1a23`.
+- Implementation includes atomic snapshot/audit/head writes, optimistic version conflict, per-account row locking, monotonic timestamps, immutable snapshot/audit rows, append-only hash-chain verification, tenant RLS and PostgreSQL migration lifecycle.
+- The exact code head previously tested was `0e257106c6c7065c2c73a6f5eedc22341a83966e`; a docs-only follow-up commit was `9c65a0d573cdad8f00e49f5292ecf31e5a718c64`.
+- On the tested code head, recorded CI evidence: NEXORA CI 756 passed / 53 skipped; PostgreSQL 16.16 integration successful (48 successful integration indicators); Security Checks, Browser E2E Chromium, OIDC/JWT and optional portfolio optimizer workflows successful.
+- Acceptance was reported as 99% engineering implementation acceptance, not production readiness. Remaining gates include independent security/code review, runtime least-privilege role and deployed-identity RLS verification, approved real account/positions/fills adapters, custodian/broker provenance lineage in paper environment, Staging TLS/network/rotation/failure recovery, concurrency/load, failover, backup/restore and measured RPO/RTO.
+- Hash-chain/tamper evidence does not protect against a privileged DBA who can alter schema/triggers or rewrite the database.
+
+## Priority roadmap (current project ordering)
+
+1. Instrument Master
+2. FX Conversion
+3. Independent Risk State
+4. **Multi-Asset Portfolio Risk**
+5. Concurrency / Crash Recovery
+6. Paper Execution / Reconciliation
+7. Kill Switch / Human Approval
+8. Runtime / Security
+
+Priority 4 must cover timestamp-aligned multi-asset risk, correlations, shared and overlapping exposures, concentration, base-currency valuation, FX stress, crisis scenarios and independent portfolio-level risk rejection. The initial supported scope should be verified linear instruments. Nonlinear derivatives require separate validated pricing/revaluation models.
+
+## Priority 4 — current work
+
+- Independent branch created: `priority4/multi-asset-portfolio-risk`.
+- Branch base: merge commit `f593c6248c1d8d41d58ead00ba0e4dca395c1a23`.
+- Engineering plan committed: `docs/PRIORITY4_MULTI_ASSET_PORTFOLIO_RISK_PLAN.md`.
+- Plan commit: `090e52e9cc0c68108c5de8f783e9d494f731a1fc`.
+- Initial source audit identified foundations in `portfolio/risk_budget.py`, `risk_allocation.py`, `scenarios.py`, `optimizer.py`, `data/fx.py`, `data/instruments.py` and `risk/gate.py`.
+- Main gaps: timestamped return alignment, canonical positions/instrument/FX contract, multi-dimensional overlapping exposure, stronger correlation stress, cross-asset/FX/liquidity scenarios, portfolio-wide independent Risk Gate and independent Quant review.
+- Priority 4 implementation and acceptance tests are still pending; do not assign a completion percentage based on planning alone.
+
+## Competitive intelligence and differentiation
+
+Competitor monitoring is a standing product activity, not a one-off report. Track institutional platforms and wealth/risk/portfolio technology providers, including (but not limited to) BlackRock Aladdin, MSCI, Bloomberg, FactSet, State Street, JPMorgan, SimCorp and relevant specialist providers. Compare only verified capabilities and public evidence.
+
+Evaluate:
+- data coverage, provenance and quality;
+- multi-asset portfolio and factor risk;
+- stress testing and scenario analysis;
+- suitability, mandates and wealth workflows;
+- explainability, auditability and governance;
+- cybersecurity, tenant isolation and deployment choices;
+- execution controls, reconciliation and operational resilience;
+- integration/API ecosystem, usability, latency and total cost.
+
+Potential NEXORA differentiators to validate—not assume as proven:
+1. Independent Risk Gate separated from AI recommendation and execution.
+2. Evidence lineage, immutable audit and reproducible decisions.
+3. Integrated suitability-to-portfolio-to-risk workflow.
+4. Security-first hybrid deployment and tenant/data controls.
+5. Coordinated specialist research agents with measurable quality benchmarks.
+6. Transparent multi-asset exposure and crisis-risk reporting.
+
+For each competitor review, record date, sources, verified features, gaps, implications, NEXORA response, owner/priority and validation metric. Do not make unsupported superiority claims.
+
+## Conversation continuity policy
+
+This file is a structured project memory and session log, **not a verbatim transcript**. ChatGPT cannot guarantee automatic capture of every message in every chat. At the end of each substantial work session, append:
+- user decisions and new requirements;
+- files/branches/commits/PRs actually created or changed;
+- exact test commands/workflows, commit SHAs and outcomes;
+- defects, limitations, open risks and next actions;
+- competitor findings and resulting product decisions.
+
+Where a verbatim transcript is required, export or provide the conversation text and store it separately under `docs/conversation-archive/` (or another approved archive location). Do not fabricate missing historical messages.
+
+## Session log
+
+### 2026-12-09 — continuity, mission and Priority 4
+- User reaffirmed that the NEXORA end goal is an investment, risk and wealth management company foundation.
+- User requested durable summaries and, if possible, full conversation archives.
+- User reaffirmed continuation of Priority 4 on the independent branch.
+- User required continuous competitor monitoring and strengthening competitive advantages.
+- Branch and Priority 4 engineering plan are recorded above. Implementation work continues in that branch.
+
+### 2026-12-09 — Priority 4 implementation and competitor baseline
+- Added `src/nexora/portfolio/multi_asset_risk.py`: strict aligned return observations, base-currency return conversion using explicit FX-return semantics, multi-asset risk assessment and overlapping exposure aggregation.
+- Added `tests/test_multi_asset_risk.py` for FX compounding, missing/misaligned/stale/future data, portfolio risk, overlapping dimensions and concentration rejection.
+- Exported the new public portfolio primitives from `src/nexora/portfolio/__init__.py`.
+- Opened PR #87: https://github.com/blindmoon2020/NEXORA/pull/87 . Initial PR head was `77c67f905ef59c81e0be32e635ceed231ee517a6`; GitHub Actions were still running when recorded. A subsequent competitor documentation commit changed the branch head; always query the current PR head before accepting test results.
+- Added `docs/COMPETITIVE_INTELLIGENCE_BASELINE_2026-12-09.md` based on official BlackRock, MSCI, Bloomberg and SimCorp product sources. Key conclusion: multi-asset risk and integrated analytics are established category features; NEXORA must prove differentiation through independent Risk Gate, evidence lineage, suitability-linked workflow, security and operational resilience.
+- Priority 4 is in progress. Do not merge PR #87 until all required checks on its exact latest head are completed successfully and no material defects are found.
