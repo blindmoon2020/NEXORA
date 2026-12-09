@@ -61,6 +61,8 @@ This branch addresses both issues:
 Paper-only. No broker dispatch or live execution is enabled.
 
 
+See [Priority 6 File-Level Audit](PRIORITY6_FILE_LEVEL_AUDIT_2026-12-09.md) for the source-by-source baseline and acceptance matrix.
+
 ## Priority 6 implementation candidate — PR #133
 
 The dedicated implementation branch adds the following candidate scope, pending exact-head CI and PostgreSQL 16 verification:
