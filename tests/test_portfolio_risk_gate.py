@@ -233,3 +233,16 @@ def test_portfolio_risk_gate_accepts_fractional_lookthrough_exposure_evidence():
     )
     assert decision.accepted
     assert decision.reasons == ()
+
+
+
+def test_portfolio_risk_gate_rejects_non_reconciling_component_risk():
+    valid = result()
+    corrupted_risk = replace(valid.risk, risk_contribution={"A": 0.2, "B": 0.2})
+    corrupted = replace(valid, risk=corrupted_risk)
+    decision = PortfolioRiskGate().evaluate(
+        result=corrupted, exposures=exposures(), policy=policy(),
+        now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "portfolio_risk_evidence_integrity_invalid" in decision.reasons

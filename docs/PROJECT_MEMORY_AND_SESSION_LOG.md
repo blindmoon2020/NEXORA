@@ -191,3 +191,12 @@ Where a verbatim transcript is required, export or provide the conversation text
 - New branch `priority4/factor-gate-integration` created from the PR #94 merge commit.
 - Extending `PortfolioRiskPolicy` and `PortfolioRiskGate` to enforce maximum absolute factor exposures and validate factor-risk evidence integrity.
 - Added tests for factor-limit acceptance/rejection, missing/corrupt factor reports and look-through exposure evidence passed into the independent portfolio gate. Exact-head CI is pending.
+
+### 2026-12-09 — Factor-gate integration merged; multi-FX benchmark started
+- PR #95 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/95
+- Merge commit: `b0d52b5e75a5e11b8b6470ff3ea812def67710dc`.
+- Exact tested PR head: `935b6f79fbdb7555959eb6529145a90e6b067af0`.
+- All five required workflows succeeded on the exact head; NEXORA CI reported 803 passed, 53 skipped.
+- New branch `priority4/multifx-three-asset-benchmark` created from the PR #95 merge commit.
+- Portfolio Risk Gate now validates component risk contributions reconcile to 1 for positive-volatility portfolios.
+- Added a deterministic three-asset/two-FX-currency benchmark and an end-to-end multi-currency exposure-to-portfolio-gate test. Exact-head CI is pending.
