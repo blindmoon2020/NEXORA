@@ -3393,6 +3393,27 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             "SELECT count(*) FROM nexora.human_approvals WHERE tenant_id=%s",
             (tenant_id,),
         ).fetchone()[0] == 2  # one legacy fixture plus the one verified issuance
+
+        from dataclasses import replace
+        expired = replace(
+            evidence, approval_id=str(uuid4()), issued_at=now_ts - 20,
+            expires_at=now_ts - 1, mfa_authenticated_at=now_ts - 30,
+        )
+        with pytest.raises(ApprovalDenied, match="not currently valid"):
+            store.issue(
+                expired, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
+        unauthorized_approver = replace(
+            evidence, approval_id=str(uuid4()), approver_subject="unlisted-risk-approver",
+        )
+        with pytest.raises(ApprovalDenied, match="lacks an active"):
+            store.issue(
+                unauthorized_approver, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
     finally:
         pool.close()
 
