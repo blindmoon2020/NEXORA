@@ -123,7 +123,7 @@ def test_calendar_observation_rejects_future_source_and_invalid_returns():
 def test_calendar_alignment_rejects_non_monotonic_source_timestamps():
     out_of_order_sources = (
         CalendarReturnObservation(GRID[0], GRID[0] - 60, 0.01, "X-v1"),
-        CalendarReturnObservation(GRID[1], GRID[1] - 120, 0.02, "X-v1"),
+        CalendarReturnObservation(GRID[1], GRID[0] - 90, 0.02, "X-v1"),
         CalendarReturnObservation(GRID[2], GRID[2] - 60, 0.03, "X-v1"),
     )
     with pytest.raises(ValueError, match="source timestamps must be unique and strictly increasing"):
