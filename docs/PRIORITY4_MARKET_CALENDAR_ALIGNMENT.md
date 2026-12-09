@@ -21,6 +21,7 @@ The caller must provide an explicit, strictly increasing `expected_valuation_tim
 - Missing or extra valuation points are rejected.
 - Duplicate or unordered valuation timestamps are rejected.
 - Source timestamps later than valuation timestamps are rejected.
+- Source timestamps must also be unique and strictly increasing within each series; out-of-order or reused source observations are rejected.
 - Source observations older than the configured maximum age are rejected.
 - Stale latest valuation grids are rejected.
 - Calendar identifier changes within a series are rejected.
