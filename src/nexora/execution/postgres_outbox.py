@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from typing import Any
+from typing import Any, Callable
 
 
 class OutboxConflict(ValueError):
@@ -212,3 +212,63 @@ def reject(
         (state, retry_at, now),
     )
     return state
+
+
+
+def consume_once(
+    connection: Any, lease: OutboxLease, *, consumer_name: str,
+    now: datetime, handler: Callable[[Any, dict[str, Any]], Any],
+) -> tuple[bool, Any]:
+    """Apply one DB-local consumer side effect once, atomically with an inbox row.
+
+    The handler MUST perform only writes on this same PostgreSQL connection. Do not
+    call brokers, webhooks, or other external systems from the handler. If an external
+    effect is ever required, it needs its own outbox and independently idempotent API.
+    """
+    if not isinstance(lease, OutboxLease):
+        raise TypeError("lease must be an OutboxLease")
+    if not isinstance(consumer_name, str) or consumer_name != consumer_name.strip() or not 1 <= len(consumer_name) <= 120:
+        raise ValueError("consumer_name must contain 1 to 120 normalized characters")
+    if not callable(handler):
+        raise TypeError("handler must be callable")
+    now = _utc(now)
+
+    # A nested transaction is a savepoint when called inside a worker transaction.
+    # Handler writes and the inbox record commit or roll back together.
+    with connection.transaction():
+        set_tenant(connection, lease.tenant_id)
+        owned = connection.execute(
+            """SELECT payload_sha256
+               FROM nexora.transactional_outbox
+               WHERE tenant_id=%s AND event_id=%s AND state='leased'
+                 AND worker_id=%s AND lease_token=%s AND lease_until>%s
+               FOR UPDATE""",
+            (lease.tenant_id, lease.event_id, lease.worker_id, lease.lease_token, now),
+        ).fetchone()
+        if owned is None or owned[0] != lease.payload_sha256:
+            raise LeaseLost("consumer cannot process an expired, reclaimed or mismatched lease")
+
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))",
+            (f"{lease.tenant_id}:{consumer_name}:{lease.event_id}",),
+        )
+        existing = connection.execute(
+            """SELECT payload_sha256,result
+               FROM nexora.outbox_inbox
+               WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+            (lease.tenant_id, consumer_name, lease.event_id),
+        ).fetchone()
+        if existing is not None:
+            if existing[0] != lease.payload_sha256:
+                raise OutboxConflict("consumer event identity was replayed with different payload")
+            return False, existing[1]
+
+        result = handler(connection, lease.payload)
+        result_json = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        connection.execute(
+            """INSERT INTO nexora.outbox_inbox
+               (tenant_id,consumer_name,event_id,payload_sha256,result)
+               VALUES (%s,%s,%s,%s,%s::jsonb)""",
+            (lease.tenant_id, consumer_name, lease.event_id, lease.payload_sha256, result_json),
+        )
+        return True, result

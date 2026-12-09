@@ -59,3 +59,25 @@ This branch addresses both issues:
 5. Independent Quant, Security and Operations review before any production integration.
 
 Paper-only. No broker dispatch or live execution is enabled.
+
+
+See [Priority 6 File-Level Audit](PRIORITY6_FILE_LEVEL_AUDIT_2026-12-09.md) for the source-by-source baseline and acceptance matrix.
+
+## Priority 6 implementation candidate — PR #133
+
+The dedicated implementation branch adds the following candidate scope, pending exact-head CI and PostgreSQL 16 verification:
+
+1. Migration 0014 adds append-only tenant-scoped lifecycle events, immutable reconciliation runs and a tenant-scoped consumer inbox.
+2. PostgreSQL order-store methods add idempotent cancel/reject transitions. A partial fill may be cancelled only for its remaining quantity; rejection is limited to unfilled pending/accepted orders. Lifecycle events are emitted to the transactional outbox in the same transaction.
+3. `PostgresPaperReconciliation` independently replays immutable fill facts with Decimal arithmetic and compares expected cash, realized P&L, fees and positions to stored PostgreSQL accounting state. It persists a digest-bound immutable reconciliation run and explicit break codes.
+4. `consume_once` requires a live lease and serializes a tenant/consumer/event key. The handler's database-local writes and inbox record share one transaction, so replay after commit-before-ack does not repeat the database effect. External side effects are prohibited inside the handler.
+5. PostgreSQL integration tests cover partial-fill cancellation, reject, lifecycle idempotency, append-only evidence, reconciliation match/break and consumer replay after worker restart.
+
+### Remaining before Priority 6 acceptance
+
+- End-to-end `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; it must be moved behind a PostgreSQL-backed application service without silent fallback.
+- Correction/reversal and replacement events are not yet implemented. Immutable fills must remain unchanged; corrections require linked compensating events and separate approval.
+- Full independent-connection race coverage for fill vs cancel/reject and lifecycle idempotency remains required.
+- Multi-fill known-answer accounting cases (long/short crossing, weighted average, FX and fees), missing/extra event reconciliation, and runtime-role RLS/immutability tests must be completed.
+- The real PostgreSQL 16 suite and all required exact-head workflows must pass. No CI or test result is claimed until observed.
+- No broker/custodian integration, broker dispatch, or live trading is enabled.
