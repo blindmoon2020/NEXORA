@@ -114,3 +114,32 @@ NEXORA must not claim superiority merely for having multi-asset analytics, stres
 - measurable quality benchmarks for specialist AI research.
 
 Review competitors at least quarterly and after material product announcements. Every claimed advantage requires a test, customer pilot or independent evidence.
+
+
+## 8. Additional audit and fixes — 2026-12-09
+
+Latest merged repository commit after the audit fixes: `0f6b967260ae549c6483f1d23debf6219ef43c7e`.
+
+| PR | Finding / change | Exact tested head | Test result | Required workflows |
+|---:|---|---|---:|---|
+| #102 | Calendar normalization did not enforce unique, strictly increasing source timestamps; added fail-closed validation and two regression tests | `6cbb5cbe86a4921663eeb8cce7bfddaf8b3ab701` | 814 passed / 53 skipped | All five successful |
+| #103 | Covariance PSD validator used an absolute unit-scale tolerance that could accept a materially non-PSD matrix at very small covariance magnitudes; changed to scale-aware floating-point tolerance and added two regression tests | `6ef3280732c30557d123d781afbc8405c7b8fb33` | 814 passed / 53 skipped | All five successful |
+
+The PR #102 initial run failed because the newly authored out-of-order test fixture was not actually out of order. The CI log identified the issue; the fixture was corrected, all required workflows passed on the corrected exact head, and the PR was merged. The initial failed run is retained as a development failure, not counted as a pass.
+
+The #102 and #103 runs were tested on separate PR heads, each based on the then-current main. A post-merge combined-main CI run is still required to prove the merged combination. A green PR run is not an external independent Quant review.
+
+## 9. New audit findings and residual limitations
+
+- Calendar source timestamps now must be unique and strictly increasing within each series. This does not certify the upstream calendar provider or its holiday/session accuracy.
+- Covariance PSD tolerance is now relative to the magnitude of the matrix with a floating-point ULP floor. Broader ill-conditioned/near-singular multi-dimensional numerical testing and independent Quant review remain required.
+- The internal two-asset and three-asset/two-FX known-answer tests independently calculate selected expected values from small deterministic fixtures. They are internal engineering tests, not independent external Quant sign-off.
+- A controlled real-data Staging plan has been added at `docs/PRIORITY4_STAGING_DATA_VALIDATION_PLAN.md`. It is a readiness plan only; no provider license, API credentials, provider connection or deployed Staging environment has been verified.
+- Existing FX conversion supports allowlisted direct pairs. Inverse and synthetic cross-rate construction are not silently inferred and require separate approved engineering scope.
+
+## 10. Current next actions
+
+1. Verify the combined merged-main CI result for commit `0f6b967260ae549c6483f1d23debf6219ef43c7e`.
+2. Expand Quant tests for ill-conditioned covariance matrices, stress transformations and FX orientation/rounding; obtain independent reviewer evidence.
+3. Complete provider/license/security gates and run the Staging scenarios in the new plan when approved data entitlements and environment are available.
+4. Only after Priority 4 acceptance gates are closed, begin Priority 5 concurrency and crash recovery.
