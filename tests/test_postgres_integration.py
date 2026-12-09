@@ -3691,7 +3691,7 @@ def test_postgres_signed_approval_is_bound_to_exact_portfolio_and_instrument(pos
 
         # A different signed subject cannot substitute another portfolio for
         # an already-issued approval, even within the same tenant.
-        with pytest.raises(ApprovalRejected, match="stored approval"):
+        with pytest.raises(ApprovalRejected, match="different portfolio or instrument"):
             order_store.create_approved_order(
                 bearer_token="integration-token", tenant_id=str(tenant_id),
                 now_ts=now_ts, approval_id=approval_id,
