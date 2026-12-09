@@ -53,3 +53,14 @@ No broker adapter or live trading path is enabled.
 - PostgreSQL tests cover active halt, missing state, approval non-consumption on rejection and idempotent retry after halt.
 
 The full application workflow remains to be unified: `PaperExecutionWorkflow` still uses `SQLitePaperLedger`, while the PostgreSQL order store is a separate adapter. Concurrent halt/order race tests, dual-control and approval revocation semantics remain open.
+
+
+## Verified concurrency evidence — 2026-12-09
+
+PR #140 merged after all six exact-head workflows passed. The PostgreSQL integration command displayed 70 passing dots. Added tests use independent PostgreSQL connections and cover:
+
+1. Two writers racing the same tenant control-state generation; exactly one compare-and-set succeeds.
+2. Durable halt activation racing order admission; after halt commits, a fresh approval cannot create an order and remains unconsumed.
+3. Two order creations racing to consume the same approval ID; exactly one order is created.
+
+This closes the Priority 7 concurrency-test gate only. It does not complete Priority 7. The high-level workflow still uses SQLite, and the PostgreSQL approval-issuance/signed-evidence binding path is not yet implemented.
