@@ -84,13 +84,13 @@ See [FREE_DATA_ACCESS_POLICY.md](FREE_DATA_ACCESS_POLICY.md).
 
 ## 5. Immediate sequence
 
-1. Merge PR #107 after successful checks (completed in this session).
-2. Continue Priority 5 concurrency and crash recovery on its dedicated branch.
-3. Extend crash injection across all durable transaction boundaries and test PostgreSQL with real independent connections.
-4. Add outbox/replay semantics and worker lease recovery only after reviewing existing migration and transaction contracts.
-5. Complete Priority 5 independent regression and security review; open PR and merge only after all required checks pass.
-6. Continue Priorities 6–8 in order, preserving paper-only mode.
-7. Keep Priority 4 at NOT ACCEPTED until free-data legal terms, Staging evidence, independent Quant, Risk Policy/Suitability and Security/Operations gates are actually closed.
+1. **Priority 4 independent validation (parallel gate):** arrange independent Quant reproduction, approved free-data entitlement and Staging evidence, Risk Policy/Suitability owner approval, and independent Security review. PR #110 factor-evidence hardening and the source re-audit are merged; Priority 4 is still not 99% accepted.
+2. **Priority 5 core foundation:** accepted for its defined engineering scope after PR #114 and #116 merged; PostgreSQL 16.16 integration 8/8 passed, subprocess crash/restart is tested, and all six exact-head workflows passed.
+3. **Priority 6 — Paper Execution & Reconciliation:** integrate the accepted outbox/lease APIs into a PostgreSQL-backed paper order/fill/accounting transaction path; add duplicate, conflict, reconciliation, partial fill, cancel/reject and crash-window tests. Paper-only; no broker dispatch.
+4. **Priority 7 — Kill Switch & Human Approval:** implement independent kill-switch state, approval challenge/expiry/replay protection, role separation, dual control and tests proving AI/optimizer cannot bypass Risk Gate or human approval.
+5. **Priority 8 — Runtime & Security:** complete runtime-role/tenant boundary review, secret handling, TLS, observability, incident response, backup/restore, capacity, measured RPO/RTO and independent penetration/security review.
+6. **Close Priority 4 external gates:** do not claim 99% until real approved data rights, Staging evidence, independent Quant and Security reviews, and signed suitability/policy validation exist.
+7. Merge each PR only after exact-head required workflows are green; keep live execution disabled until separate legal, quantitative, security and operational authorization.
 
 ## 6. Governance
 
