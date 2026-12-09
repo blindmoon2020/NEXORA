@@ -3353,6 +3353,11 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
 
     connection = postgres
     tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
     now_ts = int(now.timestamp())
     evidence = _signed_approval_fixture(tenant_id, now_ts)
@@ -3395,6 +3400,11 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
 def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postgres):
     connection = postgres
     tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
     now_ts = int(now.timestamp())
     nonce = "single-use-approval-nonce"
@@ -3426,6 +3436,11 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
 
     connection = postgres
     tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
     now_ts = int(now.timestamp())
     evidence = _signed_approval_fixture(tenant_id, now_ts)
@@ -3478,6 +3493,11 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
 
     connection = postgres
     tenant_id, portfolio_id, instrument_id, _legacy_approval, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
     order_store, pool = _make_pooled_postgres_order_store(tenant_id)
 
     class SignatureVerifier:
