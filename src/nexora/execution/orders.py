@@ -8,6 +8,7 @@ import math
 
 class OrderStatus(str, Enum):
     PENDING = "pending"
+    ACCEPTED = "accepted"
     PARTIALLY_FILLED = "partially_filled"
     FILLED = "filled"
     CANCELLED = "cancelled"
