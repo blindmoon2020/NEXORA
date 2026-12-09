@@ -3471,6 +3471,12 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
         (tenant_id,),
     )
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
     now_ts = int(now.timestamp())
     evidence = _signed_approval_fixture(tenant_id, now_ts)
     try:
