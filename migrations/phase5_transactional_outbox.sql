@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS nexora.outbox_audit (
     worker_id text NOT NULL,
     lease_token uuid NOT NULL,
     payload_sha256 char(64) NOT NULL,
+    previous_hash char(64) NOT NULL,
+    entry_hash char(64) NOT NULL,
     recorded_at timestamptz NOT NULL,
     FOREIGN KEY (tenant_id,event_id)
       REFERENCES nexora.transactional_outbox(tenant_id,event_id)
