@@ -133,3 +133,29 @@ This is an additional source-level review pass, not an independent third-party s
 5. Deployment owner: reverse-proxy/gateway route probes and confirmation that no external service or private deployment exposes an alternate execution path.
 
 No Live Trading, broker dispatch or custodian connectivity is enabled. Paper Trading remains the only permitted mode.
+
+
+## 11. Independent source-review finding — approval does not bind the target portfolio
+
+**Finding ID:** P7-APPROVAL-001  
+**Status:** Open — security-significant; requires a dedicated remediation design and regression test.  
+**Preliminary severity:** High, pending independent Security/Risk validation.
+
+Evidence from the current source:
+
+- `paper_decision_digest()` in `src/nexora/execution/workflow.py` accepts and hashes order ID, symbol, side, entry, stop, equity, timestamp, sizing/risk values, FX evidence and the supplied risk-state fields. Its function signature and canonical payload do not include `portfolio_id`.
+- `PostgresPaperExecutionWorkflow.submit()` receives `portfolio_id` separately, resolves the instrument, issues the approval against the decision digest, then passes the separately supplied portfolio ID to `create_approved_order()`.
+- `PostgresPaperOrderStore.create_approved_order()` persists the supplied `portfolio_id` in `nexora.paper_orders`, but the signed approval evidence validation binds only the decision hash and action scope; it does not compare the requested portfolio to a portfolio identifier in the signed evidence.
+
+**Risk hypothesis:** an approval for a risk decision may be reusable for a different portfolio belonging to the same tenant if the remaining signed decision fields and idempotency constraints match. The same missing context may also prevent the approval from proving which portfolio's risk state was reviewed. This is a source-level authorization-binding gap; exploitability and impact must be confirmed with a controlled PostgreSQL integration test.
+
+**Required remediation before Priority 7 acceptance:**
+
+1. Define the complete approval subject: tenant, portfolio, instrument, order intent, decision digest, risk-state version/evidence, policy version and action scope.
+2. Ensure the trusted approver signs or cryptographically binds that exact subject; do not trust a caller-supplied portfolio ID after approval.
+3. Persist and compare the same binding at issuance and atomic order admission.
+4. Add a real PostgreSQL negative test: issue approval for portfolio A, attempt order admission for portfolio B under the same tenant, and require rejection with no approval consumption and no order insert.
+5. Add positive same-portfolio test, idempotent retry test and cross-tenant negative test.
+6. Review migration/backward-compatibility and signature verifier implications before changing the signed payload contract. No signature format, trust-root or KMS/HSM change is authorized by this audit alone.
+
+This finding is not fixed by the constructor-boundary tests in this PR. Do not describe Priority 7 as security-accepted until it is remediated and independently reviewed. Paper-only remains mandatory.
