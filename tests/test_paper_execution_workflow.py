@@ -178,6 +178,7 @@ def test_kill_switch_storage_failure_fails_closed(tmp_path):
         approval_verifier=FakeSignatureVerifier(),
         approval_replay_store=FakeReplayStore(),
         kill_switch=kill_switch,
+        legacy_mode=True,
     )
     with pytest.raises(OSError):
         submit(wf, approval_evidence="valid")
