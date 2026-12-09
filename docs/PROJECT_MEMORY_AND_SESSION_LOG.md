@@ -276,3 +276,18 @@ Where a verbatim transcript is required, export or provide the conversation text
 - No external licensed provider, Staging deployment, or real-data validation was verified. No independent external Quant or Security reviewer sign-off was obtained. Those are real blockers to 99% acceptance, not paperwork that can be assumed.
 - Updated Priority 4 engineering acceptance status with exact PR #105/#106 evidence and outstanding gates.
 - Next: verify post-merge push CI for #106; complete controlled Staging only after an approved licensed provider and authorized secret setup are supplied; obtain independent Quant and Security review; then issue a formal Priority 4 acceptance decision. Priority 5 remains gated until Priority 4 acceptance.
+
+
+### 2026-12-09 — Zero-cost data policy, master roadmap and Priority 5 start
+- Verified PR #107 on exact head `4fb1e1193bb1d44382e88cfedcc789208999cc37`: all five required GitHub workflows completed successfully. PR #107 squash-merged as `751177ac17e36503c8f6f458411fd201248b87b8`.
+- Reconciled the repository's existing roadmap sources. The authoritative product/operational roadmap contains eight stages (not twelve); the separate engineering sequence contains eight priorities. README now explicitly distinguishes both.
+- Added `docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md` with all eight product stages, eight engineering priorities, engineering done criteria, non-engineering work packages and governance.
+- Added `docs/FREE_DATA_ACCESS_POLICY.md`. Current development is zero-cost only. Official Alpha Vantage documentation reports a 25 requests/day free service and premium-only real-time/15-minute delayed US market data; commercial use is not presumed. FRED terms restrict general use to personal/non-commercial contexts and warn that series may have third-party rights; it is not approved for commercial customer workflows without permission. See official links in the document.
+- Created branch `phase5/concurrency-crash-recovery-foundation` from merged main commit `751177ac17e36503c8f6f458411fd201248b87b8`.
+- Audited current execution foundations: SQLite uses WAL and immediate transactions for atomic fill/accounting/audit; PostgreSQL order creation uses tenant transaction, row lock and idempotency; PostgreSQL Risk State uses row lock and optimistic version. These foundations do not yet prove all crash/race cases.
+- Added `tests/test_phase5_concurrency_crash_recovery.py` with file-backed independent-connection duplicate-fill race, injected failure before audit insert and full rollback/replay, and restart/conflicting-replay tests.
+- Added `docs/PHASE5_CONCURRENCY_CRASH_RECOVERY_PLAN.md` with remaining idempotency, outbox, lease recovery, PostgreSQL race, crash/restore and independent review gates.
+- Updated README with the master roadmap, priority status, free-data boundary and Priority 5 branch.
+- No free provider has been activated and no real Staging data run is claimed. Provider terms vary by dataset and use case. Unapproved sources remain blocked. Synthetic data is test-only.
+- Priority 4 remains not accepted at 99% because licensed/approved Staging and independent Quant/Security/Operations sign-off remain open. Priority 5 has started with the first executable regression package; its CI has not yet been run/verified at this log point.
+- Paper-only remains enforced; no live broker connection or trading mode was enabled.
