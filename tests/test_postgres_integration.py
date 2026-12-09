@@ -1459,6 +1459,10 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
         "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
         (tenant_id, bad_order_id),
     ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+        (tenant_id, str(uuid4())),
+    ).fetchone()[0] == 0
     connection.execute("COMMIT")
 
 
@@ -1630,6 +1634,18 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
         "SELECT cash_base FROM nexora.paper_accounting_accounts WHERE tenant_id=%s AND portfolio_id=%s",
         (tenant_id, portfolio_id),
     ).fetchone()[0] == Decimal("878.8000000000")
+    outbox = connection.execute(
+        """SELECT topic,state,payload_sha256,
+                  encode(public.digest(convert_to(payload::text,'UTF8'),'sha256'),'hex')
+           FROM nexora.transactional_outbox
+           WHERE tenant_id=%s AND event_id=%s""",
+        (tenant_id, str(fill_id)),
+    ).fetchone()
+    assert outbox == ("paper.fill.recorded","pending",outbox[3],outbox[3])
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND topic='paper.fill.recorded'",
+        (tenant_id,),
+    ).fetchone()[0] == 1
 
 
 def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guarded(postgres):
