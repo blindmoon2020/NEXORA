@@ -70,6 +70,8 @@ class ScriptedConnection:
                 datetime.now(timezone.utc) + timedelta(minutes=5),
                 self.action_scope, "mfa", self.mfa_verified_at or datetime.now(timezone.utc),
             )
+        elif "SELECT halted, generation" in query:
+            self.pending = (False, 0)
         elif "SELECT order_id, approval_id" in query:
             self.pending = self.existing_order
         elif "UPDATE nexora.human_approvals" in query:
