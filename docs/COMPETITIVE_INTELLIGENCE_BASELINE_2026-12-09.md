@@ -86,3 +86,49 @@ Do not infer competitor weaknesses from missing marketing copy. Mark unknowns ex
 - Define a canonical positions/holdings and reconciliation model before expanding execution.
 - Establish independent Quant model validation and competitor benchmark datasets.
 - Keep claims conservative: no superiority, risk reduction or return improvement claims without controlled evidence.
+
+## 6. Competitor refresh — official product pages reviewed 2026-12-09
+
+This refresh confirms that several capabilities now being implemented in NEXORA are already marketed by established institutional platforms. The descriptions below are vendor-published claims, not independent technical or performance validation.
+
+### BlackRock Aladdin Risk
+BlackRock describes portfolio-wide risk/return analysis, selectable risk factors and models, decomposition by portfolio/factor/sector/security, stress testing, what-if analysis, optimization, asset allocation, compliance/oversight and whole-portfolio public/private views.
+
+Official source: https://www.blackrock.com/aladdin/platforms/products/aladdin-risk
+
+**Implication:** Risk decomposition, scenario analysis and multi-asset views cannot be presented as NEXORA's unique differentiators. BlackRock's published legal wording also makes clear that platform calculations depend on assumptions and user inputs and should not be treated as guaranteed forecasts or investment advice. NEXORA must maintain the same discipline in its own claims and product disclosures.
+
+### MSCI BarraOne / Total Portfolio Solutions
+MSCI currently describes unified public/private holdings, a multi-asset factor framework, VaR, full-revaluation stress testing, fund/deal look-through, attribution, what-if analysis, liquidity and automated risk/performance reporting.
+
+Official sources:
+- https://www.msci.com/data-and-analytics/portfolio-management/barra-one
+- https://www.msci.com/data-and-analytics/total-portfolio-solutions
+
+**Implication:** NEXORA's factor model and look-through work are necessary foundations, not proof of parity. Important gaps remain in instrument-specific revaluation, private-asset models, calibrated factor data, VaR validation and full holdings transparency.
+
+### Bloomberg PORT / PORT Enterprise
+Bloomberg describes a unified view of positions, risk and performance, cross-asset coverage, data validation, integrated optimization, factor-based and full-valuation stress scenarios, and automated client/internal reporting.
+
+Official source: https://professional.bloomberg.com/products/bloomberg-terminal/portfolio-analytics/
+
+**Implication:** Data validation, portfolio-book consistency, stress breadth and reporting automation must be treated as core operating capabilities. NEXORA's calendar-alignment contract is only a first step until connected to approved calendars and real licensed feeds.
+
+### SimCorp One
+SimCorp describes integrated ex-ante risk and ex-post performance across asset classes, risk analytics including exposure, VaR and stress testing, factor-risk integration through Axioma, and connections to trading, compliance, operations and accounting through an IBOR-centered platform.
+
+Official source: https://www.simcorp.com/solutions/simcorp-one/risk-and-performance
+
+**Implication:** NEXORA must evolve beyond analytics into reliable front-to-back operations: durable positions/cash, reconciliation, compliance, accounting/IBOR integration and operational controls. This reinforces the Priority 5–8 roadmap.
+
+## 7. Competitive response — revised priority
+
+1. **Do not compete on feature-count claims.** Major providers already market multi-asset risk, factor models, stress tests, optimization and reporting.
+2. **Prove control independence.** Demonstrate that NEXORA's Risk Gate rejects unsafe or out-of-policy recommendations even when AI/optimizer outputs are positive.
+3. **Prove evidence integrity.** Demonstrate source-to-decision lineage, immutable audit, deterministic replay and reproducible risk calculations.
+4. **Prove suitability propagation.** Show that client mandate, loss capacity/tolerance, horizon and liquidity restrictions reach portfolio construction, risk, paper execution and monitoring without bypass.
+5. **Prove security and deployability.** Complete tenant isolation, least privilege, data residency/retention, threat testing and controlled hybrid deployment.
+6. **Choose a narrow initial market.** Validate with small investment firms and funds before attempting broad enterprise feature parity.
+7. **Measure rather than assert.** Use customer-approved pilot metrics, independent model benchmarks, operational incident rates, reconciliation breaks, stale-data rejection and decision-audit completeness.
+
+The competitive advantage remains a set of hypotheses until validated by independent evidence and controlled customer pilots.
