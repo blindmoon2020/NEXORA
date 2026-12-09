@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import multiprocessing
 import os
-import os
 import json
 from pathlib import Path
 import uuid
@@ -18,13 +17,14 @@ from nexora.execution.postgres_outbox import (
 
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
-MIGRATION = Path(__file__).parents[1] / "migrations" / "phase5_transactional_outbox.sql"
+MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
 
 @pytest.fixture(scope="module", autouse=True)
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
-        conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        for migration_file in sorted(MIGRATIONS.glob("*.sql")):
+            conn.execute(migration_file.read_text(encoding="utf-8"))
         role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
         if not role_exists:
             conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
@@ -49,7 +49,15 @@ def now():
 
 
 def tenant():
-    return "tenant-" + uuid.uuid4().hex
+    tenant_id = str(uuid.uuid4())
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_id,tenant_key,display_name,territory_code)
+               VALUES (%s,%s,%s,'DE')""",
+            (tenant_id, f"outbox-{tenant_id}", "Outbox Integration Tenant"),
+        )
+    return tenant_id
 
 
 def _crash_worker_after_lease(dsn, tenant_id, event_id, claimed_at, pipe):
@@ -204,7 +212,7 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             row=rows[0]
             assert row[6]=="0"*64
             material=json.dumps({
-                "tenant_id":row[0],"event_id":row[1],"action":row[2],
+                "tenant_id":str(row[0]),"event_id":row[1],"action":row[2],
                 "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
                 "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
                 "previous_hash":row[6],

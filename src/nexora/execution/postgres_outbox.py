@@ -122,7 +122,7 @@ def claim(
     ).fetchall()
     return [
         OutboxLease(
-            tenant_id=r[0], event_id=r[1], topic=r[2],
+            tenant_id=str(r[0]), event_id=r[1], topic=r[2],
             payload=r[3] if isinstance(r[3], dict) else json.loads(r[3]),
             payload_sha256=r[4], worker_id=r[5], lease_token=str(r[6]),
             lease_until=r[7], attempts=r[8],

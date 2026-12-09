@@ -1432,6 +1432,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
 
     # A rejected overfill must roll back every affected table and leave the order pending.
     bad_order_id = uuid4()
+    bad_fill_id = uuid4()
     connection.execute(
         """INSERT INTO nexora.paper_orders
            (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
@@ -1445,7 +1446,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
         connection.execute(
             """SELECT nexora.record_paper_fill_and_accounting(
                  %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (uuid4(), bad_order_id, Decimal("100"), Decimal("2"),
+            (bad_fill_id, bad_order_id, Decimal("100"), Decimal("2"),
              Decimal("0"), "EUR", now + timedelta(seconds=3),
              Decimal("1"), Decimal("1.2"), Decimal("1.2")),
         )
@@ -1458,6 +1459,10 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
     assert connection.execute(
         "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
         (tenant_id, bad_order_id),
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+        (tenant_id, str(bad_fill_id)),
     ).fetchone()[0] == 0
     connection.execute("COMMIT")
 
@@ -1630,6 +1635,58 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
         "SELECT cash_base FROM nexora.paper_accounting_accounts WHERE tenant_id=%s AND portfolio_id=%s",
         (tenant_id, portfolio_id),
     ).fetchone()[0] == Decimal("878.8000000000")
+    outbox = connection.execute(
+        """SELECT topic,state,payload_sha256,
+                  encode(public.digest(convert_to(payload::text,'UTF8'),'sha256'),'hex')
+           FROM nexora.transactional_outbox
+           WHERE tenant_id=%s AND event_id=%s""",
+        (tenant_id, str(fill_id)),
+    ).fetchone()
+    assert outbox is not None
+    assert outbox[0:2] == ("paper.fill.recorded","pending")
+    assert len(outbox[2].strip()) == 64
+    assert outbox[2].strip() == outbox[3]
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND topic='paper.fill.recorded'",
+        (tenant_id,),
+    ).fetchone()[0] == 1
+
+    # A conflicting pre-existing outbox identity must abort the fill/accounting transaction.
+    bad_order_id, bad_fill_id = uuid4(), uuid4()
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+            idempotency_key,decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,'pending')""",
+        (tenant_id,bad_order_id,portfolio_id,instrument_id,approval_id,
+         f"p12-outbox-conflict-{bad_order_id}","a"*64),
+    )
+    connection.execute(
+        """INSERT INTO nexora.transactional_outbox
+           (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+           VALUES (%s,%s,'paper.fill.recorded','{"conflict":true}'::jsonb,%s,%s,'pending')""",
+        (tenant_id,str(bad_fill_id),"f"*64,now+timedelta(seconds=2)),
+    )
+    _tenant_transaction(connection,tenant_id)
+    connection.execute("SAVEPOINT phase6_outbox_conflict")
+    psycopg = pytest.importorskip("psycopg")
+    with pytest.raises(psycopg.errors.RaiseException,match="outbox event identity conflicts"):
+        connection.execute(
+            """SELECT nexora.record_paper_fill_and_accounting(
+                 %s,%s,100,1,0,'EUR',%s,1,1.2,1.2)""",
+            (bad_fill_id,bad_order_id,now+timedelta(seconds=3)),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT phase6_outbox_conflict")
+    connection.execute("RELEASE SAVEPOINT phase6_outbox_conflict")
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND fill_id=%s",
+        (tenant_id,bad_fill_id),
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id,bad_order_id),
+    ).fetchone() == ("pending",)
+    connection.execute("COMMIT")
 
 
 def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guarded(postgres):
