@@ -9,6 +9,8 @@
 
 Priority 6 is **partially implemented, not accepted**. PR #124 correctly connects PostgreSQL paper-fill accounting to the transactional outbox in the same database transaction. The repository still lacks a complete PostgreSQL order lifecycle and a persisted, independently recomputed cash/position reconciliation process. The application-level `PaperExecutionWorkflow` still writes to `SQLitePaperLedger`, while the PostgreSQL order/fill store is a separate path. These paths must not be described as one end-to-end production workflow.
 
+**Audit snapshot note:** This table describes the pre-implementation `main` base above. PR #133 is the subsequent implementation candidate for PostgreSQL cancel/reject, lifecycle outbox, consumer inbox and independent reconciliation; its behavior remains unaccepted until exact-head PostgreSQL 16 and all required CI workflows pass.
+
 ## File-by-file findings
 
 | File | Verified responsibility | Finding / gap |
