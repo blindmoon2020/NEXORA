@@ -1,8 +1,8 @@
 # NEXORA — تکمیل ممیزی مهندسی فازهای ۱ تا ۳
 
-**تاریخ:** 2026-12-08  
+**تاریخ:** 2026-12-09  
 **مخزن:** `blindmoon2020/NEXORA`  
-**مبنای ممیزی:** `main` پس از ادغام PR #72 در Commit `c99c6279b9d43a87ca30ac1f72eb59a824859eb2`  
+**مبنای ممیزی:** `main` پس از ادغام PRهای #82، #84 و #85 در Commit `d9b0ad9650bffe4d424b0d4e6fb4595601574cf2`؛ Risk State Store در PR #86 روی شاخه مستقل بررسی شده است.  
 **روش:** بررسی فایل‌های اجرایی، SQL migrations، تست‌های unit/integration، workflowها و مستندات قبلی.  
 **محدودیت:** این گزارش ممیزی مهندسی مخزن است؛ جایگزین ممیزی مستقل شخص ثالث، آزمون نفوذ، Staging واقعی یا تأیید حقوقی نیست.
 
@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 1 | Data, Risk, Portfolio, Paper Execution | پایه نرم‌افزاری قوی؛ چند شکاف در provenance/freshness، sizing چنددارایی و atomic approval-to-order | ۹۹٪ تأیید نمی‌شود |
 | 2 | Identity, API, AI egress, approval, data policy | قراردادهای fail-closed و تست‌های امنیتی موجود؛ سرویس‌های واقعی و هویت عملیاتی متصل نیستند | ۹۹٪ تأیید نمی‌شود |
-| 3 | PostgreSQL schema, RLS, migrations, tenant stores | schema، RLS و integration test واقعی موجود؛ migration history/checksum runner، upgrade gate و نقش runtime عملیاتی هنوز ناقص | تا عبور PR #75 درصد ۹۹٪ تأیید نمی‌شود |
+| 3 | PostgreSQL schema, RLS, migrations, tenant stores, RiskState | PR #78 migration lifecycle و PR #86 migration 0012 + PostgreSQL RiskState اتمیک؛ PostgreSQL 16 exact-head tests موفق | ۹۹٪ مهندسی؛ بازبینی مستقل و operational Staging gates باقی است |
 | 4 | PostgreSQL runtime controls | PR #72 ادغام شده؛ CI دقیق همان PR و Push CI روی main موفق | ۹۹٪ مهندسی |
 
 درصد مهندسی به معنی Production Readiness، سودآوری، مجوز استفاده از داده یا اجازه Live Trading نیست.
@@ -74,13 +74,14 @@
 | `0002_data_entitlements.sql` | tenant entitlement با purpose/territory/retention/agreement hash و forced RLS | تست entitlement و PostgreSQL isolation؛ backfill قراردادمحور برای legacy لازم است |
 | `0003_market_keyset_indexes.sql` | indexهای pagination بازار | وجود index تست شده؛ EXPLAIN/ANALYZE با حجم نماینده انجام نشده |
 | `0004_portfolio_keyset_index.sql` | indexهای pagination سبد | وجود index تست شده؛ latency/plan و contention حجیم لازم است |
-| `0005_tenant_rate_limits.sql` | quota counter و RLS مبتنی بر tenant context | تا PR #75، negative write isolation واقعی برای این جدول به‌صورت مستقل اضافه می‌شود |
+| `0005_tenant_rate_limits.sql` | quota counter و RLS مبتنی بر tenant context | PR #78 تست واقعی cross-tenant write isolation این جدول را اضافه کرد |
 | `0006_operational_resilience.sql` | managed keys, halt state, reconciliation breaks, backup evidence, approval-to-paper-order function و RLS | تست‌های Phase 9/11؛ staging KMS و backup واقعی باقی است |
 | `0007_point_in_time_research.sql` | dataset snapshots، PIT universe، corporate-action revisions، experiment registration/evaluation و immutable triggers | تست‌های Phase 10 و PostgreSQL؛ vendor PIT evidence و full temporal source lineage باقی است |
-| `0008_entitlement_territory_retention.sql` | retention اجباری و territory nullable تا زمان backfill | مهاجرت fail-closed؛ آزمون legacy failure/transaction rollback در PR #75 اضافه شده |
+| `0008_entitlement_territory_retention.sql` | retention اجباری و territory nullable تا زمان backfill | مهاجرت fail-closed؛ آزمون legacy failure/transaction rollback در PR #78 اضافه شد |
 | `0009_paper_accounting.sql` | paper account/fill/accounting/audit schema و atomic DB function | تست‌های Phase 12؛ staging role grants و restore audit خارجی باقی است |
 | `0010_phase9_operational_evidence_guards.sql` | state transition guard برای backup, kill switch, managed keys و reconciliation breaks | تست‌های Phase 9/11 |
-| `0011_tenant_territory_required.sql` | tenant territory را پس از backfill اجباری می‌کند | مهاجرت fail-closed؛ آزمون null legacy و success پس از backfill در PR #75 اضافه شده |
+| `0011_tenant_territory_required.sql` | tenant territory را پس از backfill اجباری می‌کند | مهاجرت fail-closed؛ آزمون null legacy و success پس از backfill در PR #78 اضافه شد |
+| `0012_risk_state_store.sql` | per-tenant/account locked head، immutable snapshot history، append-only hash-chain audit، canonical payload و forced RLS | PR #86؛ real PostgreSQL 16 version/conflict/concurrency/rollback/tenant-isolation tests passed؛ operational source adapters and Staging grants remain |
 
 ### Runtime و Storeها
 
@@ -100,14 +101,14 @@
 - `tests/test_postgresql_schema_contract.py`: schema contract، indexes، forced RLS list، constraints و append-only functions.
 - `tests/test_postgres_market_store.py`, `tests/test_postgres_portfolio_store.py`, `tests/test_postgres_paper_order_store.py`, `tests/test_research_postgres_store.py`: store-level PostgreSQL behavior.
 
-**شکاف‌های اصلی قبل از PR #75:**
+**شکاف‌های اصلی قبل از PR #78:**
 1. Migration scripts بدون ledger مرکزی version/checksum اجرا می‌شدند؛ schema drift و اجرای دوباره نسخه تغییرکرده قابل شناسایی نبود.
 2. تست upgrade از legacy rows برای دو migration قراردادی 0008 و 0011 وجود نداشت.
 3. RLS جدول `tenant_rate_limits` به تست منفی cross-tenant write مستقل نیاز داشت.
 4. runtime-role test، role آزمایشی را می‌سازد؛ این نقش جایگزین grants و IAM واقعی Staging نیست.
 5. rollback/recovery واقعی در سرویس DB و migration deployment هنوز در Staging شاهددار نشده است.
 
-**اقدام در PR #75:**
+**اقدام در PR #78:**
 - Migration runner با advisory lock، version ledger، SHA-256 checksum، ترتیب contiguous، عدم پذیرش schema بدون ledger و تشخیص drift.
 - تست clean install روی دیتابیس کاملاً جدا و disposable، اجرای مجدد بدون تغییر، و رد checksum drift.
 - تست واقعی failure/rollback مهاجرت‌های 0008 و 0011 و موفقیت پس از backfill صریح.
@@ -119,7 +120,7 @@
 - PR #72 ادغام شد: Commit `c99c6279b9d43a87ca30ac1f72eb59a824859eb2`.
 - Push workflows روی همین commit: NEXORA CI، Security Checks و OIDC/JWT موفق.
 - PostgreSQL Integration و Browser E2E روی exact PR #72 head موفق بودند.
-- تست‌های PR #75 باید قبل از اعلام ۹۹٪ Phase 3 روی exact head تکمیل شوند.
+- PR #78 چرخه migration را روی PostgreSQL 16 پذیرفت؛ PR #86 افزونه Risk State Store را با 48 آزمون integration واقعی PostgreSQL 16 تکمیل کرد. همه پنج workflow الزامی روی exact head PR #86 موفق شدند.
 - تست‌های migration lifecycle فقط از دیتابیس PostgreSQL موقت و قابل حذف استفاده می‌کنند؛ هرگز نباید به DSN تولید یا داده مشتری متصل شوند.
 
 ## 6. موانع باقیمانده برای ۹۹٪ مهندسی و Production Gate
@@ -142,3 +143,18 @@
 - هیچ ادعای سودآوری یا performance از تست‌ها استخراج نمی‌شود.
 - داده مشتری، credential یا secret در مخزن عمومی قرار نمی‌گیرد.
 - هیچ مخزن اصلی AURORA در این ممیزی تغییر نکرده است.
+
+
+## 8. فاز ۳ — تکمیل PostgreSQL Risk State Store (PR #86)
+
+- Migration `0012_risk_state_store.sql` و `src/nexora/risk/postgres_state.py` اضافه شدند.
+- Snapshot، audit و head در یک transaction و tenant context احراز‌شده ذخیره می‌شوند؛ optimistic version و قفل ردیف head از write race جلوگیری می‌کند.
+- snapshot/audit غیرقابل UPDATE/DELETE هستند؛ hash chain و canonical payload برای تشخیص دستکاری/ناسازگاری بررسی می‌شود.
+- آزمون واقعی PostgreSQL 16.16: 48 integration tests موفق، شامل concurrent first writes، version conflict، timestamp monotonicity، RLS isolation، append-only و rollback اتمیک.
+- Exact-head workflows: NEXORA CI (756 passed, 53 skipped)، PostgreSQL Integration، Security، Browser E2E، OIDC/JWT و Optional Optimizer همگی موفق.
+- سند پذیرش: `docs/PHASE3_POSTGRES_RISK_STATE_STORE_ACCEPTANCE.md`.
+- محدودیت: source adapters واقعی custodian/broker، least-privilege Staging role، TLS/backup/restore drills و independent review هنوز operational gates هستند. Paper-only؛ live trading disabled.
+
+## 9. گام بعدی — Priority 4: Multi-Asset Portfolio Risk
+
+پس از پذیرش و ادغام PR #86، اولویت بعدی ساخت/تکمیل Multi-Asset Portfolio Risk است: correlation risk، shared factor exposure، concentration limits، cross-asset aggregation و آزمون‌های stress/correlation breakdown. این گام باید بر RiskState نسخه‌دار و source-backed متکی باشد و هیچ ادعای عملکرد/سودآوری از آزمون‌ها استخراج نشود.
