@@ -240,13 +240,30 @@ class PortfolioRiskGate:
                         *factor_risk.factor_risk_contribution.values(),
                         *factor_risk.specific_risk_contribution.values(),
                     )
+                    if set(factor_risk.specific_risk_contribution) != set(panel.returns):
+                        raise ValueError("specific-risk contribution assets do not match portfolio assets")
                     if any(isinstance(value, bool) or not isinstance(value, (int, float))
-                           or not math.isfinite(float(value)) for value in contributions):
+                           or not math.isfinite(float(value)) or value < 0
+                           for value in contributions):
                         raise ValueError("factor contributions are invalid")
-                    if factor_risk.total_variance > 0 and not math.isclose(
-                        sum(contributions), 1.0, rel_tol=1e-8, abs_tol=1e-8
+                    variance_scale = max(1.0, abs(float(factor_risk.total_variance)))
+                    if not math.isclose(
+                        float(factor_risk.factor_variance) + float(factor_risk.specific_variance),
+                        float(factor_risk.total_variance),
+                        rel_tol=1e-8, abs_tol=1e-12 * variance_scale,
                     ):
-                        raise ValueError("factor risk contributions do not reconcile")
+                        raise ValueError("factor and specific variance do not reconcile to total variance")
+                    if factor_risk.total_variance > 0:
+                        factor_share = sum(float(v) for v in factor_risk.factor_risk_contribution.values())
+                        specific_share = sum(float(v) for v in factor_risk.specific_risk_contribution.values())
+                        expected_factor_share = float(factor_risk.factor_variance) / float(factor_risk.total_variance)
+                        expected_specific_share = float(factor_risk.specific_variance) / float(factor_risk.total_variance)
+                        if (not math.isclose(factor_share, expected_factor_share, rel_tol=1e-8, abs_tol=1e-8)
+                                or not math.isclose(specific_share, expected_specific_share,
+                                                    rel_tol=1e-8, abs_tol=1e-8)
+                                or not math.isclose(factor_share + specific_share, 1.0,
+                                                    rel_tol=1e-8, abs_tol=1e-8)):
+                            raise ValueError("factor and specific risk contributions do not reconcile")
                     factor_exposure = dict(factor_risk.factor_exposure)
                 except (TypeError, ValueError, KeyError):
                     reasons.append("factor_risk_evidence_integrity_invalid")
