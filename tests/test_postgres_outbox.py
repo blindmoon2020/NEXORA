@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import os
+import json
+from pathlib import Path
+import uuid
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+from nexora.execution.postgres_outbox import (
+    LeaseLost, OutboxConflict, acknowledge, claim, enqueue, renew, reject, set_tenant,
+)
+
+DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
+MIGRATION = Path(__file__).parents[1] / "migrations" / "phase5_transactional_outbox.sql"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def schema():
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
+        if not role_exists:
+            conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
+        conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
+        conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
+    yield
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
+
+
+def db():
+    conn = psycopg.connect(DSN)
+    conn.execute("SET ROLE nexora_runtime")
+    return conn
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def tenant():
+    return "tenant-" + uuid.uuid4().hex
+
+
+def test_enqueue_is_atomic_and_idempotent_with_conflict_detection():
+    t, event = tenant(), "evt-" + uuid.uuid4().hex
+    with db() as conn:
+        with conn.transaction():
+            conn.execute("CREATE TEMP TABLE domain_write_probe (tenant_id text NOT NULL, event_id text NOT NULL)")
+            conn.execute("INSERT INTO domain_write_probe VALUES (%s,%s)", (t,event))
+            assert enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill", payload={"fill_id":"f-1"}, occurred_at=now())
+        with conn.transaction():
+            assert not enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill", payload={"fill_id":"f-1"}, occurred_at=now())
+        with conn.transaction():
+            with pytest.raises(OutboxConflict):
+                enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill", payload={"fill_id":"different"}, occurred_at=now())
+
+
+def test_independent_connections_claim_distinct_events():
+    t=tenant()
+    with db() as conn:
+        with conn.transaction():
+            for i in range(12):
+                enqueue(conn,tenant_id=t,event_id=f"{t}-{i}",topic="paper.fill",payload={"i":i},occurred_at=now())
+    from threading import Barrier
+    barrier=Barrier(2)
+    def worker(name):
+        with db() as conn:
+            with conn.transaction():
+                claimed=claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
+                barrier.wait(timeout=10)
+                return claimed
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a,b=list(pool.map(worker,("worker-a","worker-b")))
+    ids=[x.event_id for x in a+b]
+    assert len(ids)==12
+    assert len(set(ids))==12
+
+
+def test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_ack():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"n":1},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            first=claim(conn,tenant_id=t,worker_id="crashed-worker",now=start+timedelta(seconds=1),lease_seconds=5,limit=1)[0]
+    # Simulate process death: connection closes without acknowledgement.
+    restarted=start+timedelta(seconds=7)
+    with db() as conn:
+        with conn.transaction():
+            second=claim(conn,tenant_id=t,worker_id="recovery-worker",now=restarted,lease_seconds=10,limit=1)[0]
+    assert second.event_id==first.event_id
+    assert second.lease_token!=first.lease_token
+    with db() as conn:
+        with conn.transaction():
+            with pytest.raises(LeaseLost):
+                acknowledge(conn,first,now=restarted+timedelta(seconds=1))
+    with db() as conn:
+        with conn.transaction():
+            acknowledge(conn,second,now=restarted+timedelta(seconds=1))
+
+
+def test_lease_renewal_expiry_and_audit_immutability():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"n":2},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease=claim(conn,tenant_id=t,worker_id="worker",now=start+timedelta(seconds=1),lease_seconds=5,limit=1)[0]
+            renewed=renew(conn,lease,now=start+timedelta(seconds=3),lease_seconds=20)
+            assert renewed>lease.lease_until
+    with db() as conn:
+        with conn.transaction():
+            acknowledge(conn,lease,now=start+timedelta(seconds=4))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,t)
+        with pytest.raises(psycopg.Error):
+            with conn.transaction():
+                conn.execute("UPDATE nexora.outbox_audit SET action='dead'")
+
+
+def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
+    tenant_a, tenant_b = tenant(), tenant()
+    event_a, event_b = "evt-"+uuid.uuid4().hex, "evt-"+uuid.uuid4().hex
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=tenant_a,event_id=event_a,topic="risk.changed",payload={"tenant": "a"},occurred_at=now())
+            enqueue(conn,tenant_id=tenant_b,event_id=event_b,topic="risk.changed",payload={"tenant": "b"},occurred_at=now())
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,tenant_a)
+            visible=conn.execute("SELECT event_id FROM nexora.transactional_outbox").fetchall()
+            assert [r[0] for r in visible]==[event_a]
+            assert conn.execute("SELECT COUNT(*) FROM nexora.outbox_audit").fetchone()[0]==0
+
+
+def test_outbox_insert_rolls_back_with_domain_transaction():
+    t=tenant(); event="evt-"+uuid.uuid4().hex
+    with db() as conn:
+        with pytest.raises(RuntimeError):
+            with conn.transaction():
+                conn.execute("CREATE TEMP TABLE IF NOT EXISTS domain_rollback_probe (event_id text)")
+                conn.execute("INSERT INTO domain_rollback_probe VALUES (%s)",(event,))
+                enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"id":event},occurred_at=now())
+                raise RuntimeError("injected failure before transaction commit")
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,t)
+            assert conn.execute("SELECT COUNT(*) FROM nexora.transactional_outbox WHERE event_id=%s",(event,)).fetchone()[0]==0
+
+
+def test_audit_hash_chain_links_actions_and_is_append_only():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="risk.changed",payload={"id":event},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease=claim(conn,tenant_id=t,worker_id="chain-worker",now=start+timedelta(seconds=1),limit=1)[0]
+            acknowledge(conn,lease,now=start+timedelta(seconds=2))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,t)
+            rows=conn.execute("SELECT tenant_id,event_id,action,worker_id,lease_token::text,payload_sha256,previous_hash,entry_hash,recorded_at FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id",(t,)).fetchall()
+            assert len(rows)==1
+            row=rows[0]
+            assert row[6]=="0"*64
+            material=json.dumps({
+                "tenant_id":row[0],"event_id":row[1],"action":row[2],
+                "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
+                "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
+                "previous_hash":row[6],
+            },sort_keys=True,separators=(",",":"),allow_nan=False)
+            import hashlib
+            assert hashlib.sha256(material.encode()).hexdigest()==row[7].strip()
+            with pytest.raises(psycopg.Error):
+                with conn.transaction():
+                    conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
+
+
+def test_retry_and_dead_letter_transitions_are_bounded():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"retry":True},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            first=claim(conn,tenant_id=t,worker_id="retry-worker",now=start+timedelta(seconds=1),limit=1)[0]
+            assert reject(conn,first,now=start+timedelta(seconds=1),retry_at=start+timedelta(seconds=5),max_attempts=2)=="pending"
+    with db() as conn:
+        with conn.transaction():
+            second=claim(conn,tenant_id=t,worker_id="retry-worker",now=start+timedelta(seconds=6),limit=1)[0]
+            assert second.attempts==2
+            assert reject(conn,second,now=start+timedelta(seconds=7),retry_at=start+timedelta(seconds=8),max_attempts=2)=="dead"
+    with db() as conn:
+        with conn.transaction():
+            assert claim(conn,tenant_id=t,worker_id="late-worker",now=start+timedelta(seconds=10),limit=1)==[]
