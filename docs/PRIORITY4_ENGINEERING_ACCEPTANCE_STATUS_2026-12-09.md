@@ -1,7 +1,7 @@
 # Priority 4 — Engineering Acceptance Status (2026-12-09)
 
 **Repository:** blindmoon2020/NEXORA  
-**Latest merged repository commit after Priority 4 audit fixes:** `0f6b967260ae549c6483f1d23debf6219ef43c7e`  
+**Latest merged repository commit after Priority 4 audit fixes:** `027b69d81622714056dcf8d8580da75561b0fae4`  
 **Exact tested PR #96 head:** `09ce58046fa658ac5b14e5c48a05f208da0aec1b`  
 **Status:** Core implementation and internal CI evidence advanced; 99% engineering acceptance is **not yet awarded**. PR #98 added calendar-aware valuation-grid alignment.
 
@@ -144,3 +144,23 @@ The #102 and #103 runs were tested on separate PR heads, each based on the then-
 2. Expand Quant tests for ill-conditioned covariance matrices, stress transformations and FX orientation/rounding; obtain independent reviewer evidence.
 3. Complete provider/license/security gates and run the Staging scenarios in the new plan when approved data entitlements and environment are available.
 4. Only after Priority 4 acceptance gates are closed, begin Priority 5 concurrency and crash recovery.
+
+
+## 11. Latest numerical, stress and FX edge-case work
+
+- PR #105 merged as `c6b1f5dbe0b540bd8a0ea8c76033fd6536d171ea`. Its exact PR head had all five required workflows successful; NEXORA CI reported 816 passed / 53 skipped. This CI included the combined code changes from PRs #102 and #103.
+- PR #106 merged as `027b69d81622714056dcf8d8580da75561b0fae4`. Its exact PR head `ded25c5decccf1b8171e9c8322426e97ec664665` reported 829 passed / 53 skipped; all five required workflows (NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E, OIDC/JWT) completed successfully.
+- New tests cover near-singular PSD matrices at multiple epsilon scales, near-singular indefinite rejection, correlation-stress known answers, invalid crisis-correlation inputs, direct FX pair orientation, provider identity, stale/future quote rejection, spread rejection, ask-side risk conversion, provenance, overflow and identity conversion.
+- These tests are deterministic synthetic regression tests. They do not constitute independent external Quant validation or licensed real-data Staging.
+
+## 12. Staging and independent-review blockers
+
+The repository contains a controlled Staging validation plan, but no verified provider adapter deployment, licensed vendor entitlement, Staging environment, protected Staging secrets, or real-data run evidence has been established in this work session. The existing FX contract is direct-pair only; inverse/synthetic cross-rate routing must not be assumed.
+
+To execute Staging, the Data Owner must identify the approved market-data/FX provider and confirm the relevant product/license and supported instruments/currencies. Credentials must be entered by an authorized operator into GitHub Environment secrets or the approved secret manager, never pasted into chat or committed. A deployed read-only Staging identity and provider endpoint allowlist are required.
+
+Independent Quant and Security sign-off remain external review gates. No reviewer identity or approval is fabricated in this report.
+
+## 13. Current decision
+
+Priority 4 remains **not accepted at 99%**. The numerical and FX regression suite has expanded and all five CI workflows passed on PR #106. Remaining gates are licensed real-data Staging, independent Quant reproduction/review, approved Risk Policy/suitability integration, independent Security/Operations review, and explicit closure evidence. Priority 5 must not begin until the defined Priority 4 acceptance gates are closed.
