@@ -97,6 +97,9 @@ The independent portfolio gate is being extended to enforce policy limits on sys
 ### P4.6 extension — Multi-asset/multi-FX integration benchmark (implementation started)
 A three-asset, two-foreign-currency deterministic benchmark and end-to-end look-through-to-Risk-Gate test have been added. Exact-head CI and independent Quant review remain pending.
 
+### P4.2 extension — Market calendar and source-time alignment (implementation started)
+A canonical UTC valuation-grid contract now preserves source timestamps and rejects stale, missing, duplicate or misaligned observations. Official exchange calendars are not embedded; the expected grid must come from an approved, versioned provider. Exact-head tests and real-data validation are pending.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  
