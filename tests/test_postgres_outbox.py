@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
+import json
 from pathlib import Path
 import uuid
 
@@ -186,3 +187,22 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             with pytest.raises(psycopg.Error):
                 with conn.transaction():
                     conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
+
+
+def test_retry_and_dead_letter_transitions_are_bounded():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"retry":True},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            first=claim(conn,tenant_id=t,worker_id="retry-worker",now=start,limit=1)[0]
+            assert reject(conn,first,now=start+timedelta(seconds=1),retry_at=start+timedelta(seconds=5),max_attempts=2)=="pending"
+    with db() as conn:
+        with conn.transaction():
+            second=claim(conn,tenant_id=t,worker_id="retry-worker",now=start+timedelta(seconds=6),limit=1)[0]
+            assert second.attempts==2
+            assert reject(conn,second,now=start+timedelta(seconds=7),retry_at=start+timedelta(seconds=8),max_attempts=2)=="dead"
+    with db() as conn:
+        with conn.transaction():
+            assert claim(conn,tenant_id=t,worker_id="late-worker",now=start+timedelta(seconds=10),limit=1)==[]
