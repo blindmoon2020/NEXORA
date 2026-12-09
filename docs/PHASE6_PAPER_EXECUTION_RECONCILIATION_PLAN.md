@@ -59,3 +59,8 @@ This branch addresses both issues:
 5. Independent Quant, Security and Operations review before any production integration.
 
 Paper-only. No broker dispatch or live execution is enabled.
+
+
+## File-level audit — 2026-12-09
+
+See [Priority 6 File-Level Audit](PRIORITY6_FILE_LEVEL_AUDIT_2026-12-09.md) for verified source findings and the full acceptance matrix. Key additional finding: the application-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; the PostgreSQL order/fill store is a separate path. Priority 6 must close this persistence boundary before claiming end-to-end PostgreSQL paper execution. The PostgreSQL store still needs durable cancel/reject and independent reconciliation operations; immutable fill corrections must be represented as linked compensating events, never UPDATE/DELETE.
