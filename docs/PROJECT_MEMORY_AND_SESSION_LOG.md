@@ -200,3 +200,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 - New branch `priority4/multifx-three-asset-benchmark` created from the PR #95 merge commit.
 - Portfolio Risk Gate now validates component risk contributions reconcile to 1 for positive-volatility portfolios.
 - Added a deterministic three-asset/two-FX-currency benchmark and an end-to-end multi-currency exposure-to-portfolio-gate test. Exact-head CI is pending.
+
+### 2026-12-09 — Multi-FX benchmark merged; Priority 4 acceptance report
+- PR #96 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/96
+- Merge commit: `78c3b26f887245d2694cb30fc1fbcffe22d23f6c`.
+- Exact tested PR head: `09ce58046fa658ac5b14e5c48a05f208da0aec1b`.
+- All five required workflows succeeded on the exact head; NEXORA CI: 806 passed, 53 skipped.
+- Added a 3-asset / 2-FX known-answer benchmark and end-to-end multi-currency exposure-to-Risk-Gate test.
+- Strengthened PortfolioRiskGate to reject non-reconciling component risk contributions.
+- Added `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md` with verified merge/test evidence, capability matrix, remaining 99% gates, real-test boundary, next engineering priorities and competitive position.
+- Priority 4 is not yet 99% accepted: independent Quant review, authorized real-data Staging, approved Risk Policy/suitability integration and operational/security evidence remain.
