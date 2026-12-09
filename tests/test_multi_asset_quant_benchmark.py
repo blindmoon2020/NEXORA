@@ -84,3 +84,45 @@ def test_covariance_psd_validation_rejects_tiny_scale_non_psd_matrix():
             "A": {"A": 1e-12, "B": 5e-11},
             "B": {"A": 5e-11, "B": 1e-12},
         })
+
+
+@pytest.mark.parametrize("epsilon", [1e-8, 1e-10, 1e-12])
+def test_covariance_validator_accepts_near_singular_psd_matrix(epsilon):
+    validate_covariance_matrix({
+        "A": {"A": 1.0, "B": 1.0, "C": 1.0},
+        "B": {"A": 1.0, "B": 1.0 + epsilon, "C": 1.0},
+        "C": {"A": 1.0, "B": 1.0, "C": 1.0 + epsilon},
+    })
+
+
+@pytest.mark.parametrize("epsilon", [1e-6, 1e-8])
+def test_covariance_validator_rejects_near_singular_indefinite_matrix(epsilon):
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        validate_covariance_matrix({
+            "A": {"A": 1.0, "B": 1.0, "C": 1.0},
+            "B": {"A": 1.0, "B": 1.0 - epsilon, "C": 1.0},
+            "C": {"A": 1.0, "B": 1.0, "C": 1.0 + epsilon},
+        })
+
+
+def test_correlation_stress_preserves_known_covariance_scale_and_is_psd():
+    from nexora.portfolio.risk_budget import stress_correlations
+
+    stressed = stress_correlations({
+        "A": {"A": 0.04, "B": 0.01},
+        "B": {"A": 0.01, "B": 0.09},
+    }, crisis_correlation=0.8)
+    # Original correlation is 0.01 / (0.2 * 0.3) = 1/6.
+    expected_corr = 0.5 * (1.0 / 6.0) + 0.5 * 0.8
+    assert stressed["A"]["A"] == pytest.approx(0.04)
+    assert stressed["B"]["B"] == pytest.approx(0.09)
+    assert stressed["A"]["B"] == pytest.approx(0.2 * 0.3 * expected_corr)
+    validate_covariance_matrix(stressed)
+
+
+def test_correlation_stress_rejects_invalid_crisis_correlation():
+    from nexora.portfolio.risk_budget import stress_correlations
+
+    covariance = {"A": {"A": 0.04, "B": 0.0}, "B": {"A": 0.0, "B": 0.09}}
+    with pytest.raises(ValueError, match="crisis_correlation"):
+        stress_correlations(covariance, crisis_correlation=float("nan"))
