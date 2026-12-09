@@ -362,7 +362,7 @@ def _make_real_postgres_order_store(connection, tenant_id):
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
 def test_postgres_paper_order_consumption_is_atomic_and_idempotent(postgres):
@@ -2546,7 +2546,7 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
-    store = PostgresPaperOrderStore(database)
+    store = PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
     try:
         store.initialize_paper_account(
             bearer_token="integration-token", tenant_id=str(tenant_id),
@@ -2778,7 +2778,7 @@ def _make_pooled_postgres_order_store(tenant_id):
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
-    return PostgresPaperOrderStore(database), raw_pool
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True), raw_pool
 
 
 def test_postgres_short_to_long_crossing_reconciliation(postgres):
