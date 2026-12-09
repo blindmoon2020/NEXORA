@@ -1,7 +1,7 @@
 # Phase 3 — PostgreSQL Risk State Store Acceptance
 
 **PR:** #86 — Phase 3: add atomic PostgreSQL Risk State Store  
-**Validated code head before this report-only update:** `7fab5331d1ef0f61ff8f98c7f7ebf1c073d8e508`  
+**Exact code head validated by all required workflows:** `91209139b2f3853ef1096c21f35fb7f4c0e26c3b`  
 **Database:** GitHub Actions disposable PostgreSQL 16.16 service  
 **Execution mode:** Paper-only; no production/customer database or external broker/custodian connection
 
