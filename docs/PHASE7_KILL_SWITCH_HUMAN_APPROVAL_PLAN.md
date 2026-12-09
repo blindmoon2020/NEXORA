@@ -1,0 +1,42 @@
+# Priority 7 — Kill Switch & Human Approval
+
+**Status:** implementation hardening in progress on `phase7/postgres-kill-switch-order-interlock`.  
+**Execution mode:** paper-only. No broker/live execution is authorized.
+
+## Existing foundations verified
+
+- `security/approval.py` validates tenant, initiator, approver separation, action scope, decision SHA-256, issue/expiry timestamps, recent MFA, signature verification and one-time nonce consumption.
+- `security/signing.py` defines a managed KMS/HSM signer contract; it explicitly forbids home-grown production cryptography and local production fallback.
+- `operations/resilience.py` defines typed halt reasons, fail-closed kill-switch behavior, generation-based compare-and-set, independent clearance digest for resume and durable recovery-evidence contracts.
+- `operations/postgres.py` persists tenant-scoped kill-switch state through authenticated PostgreSQL transactions, checks action scopes, and requires independent clearance evidence on resume.
+- Migration 0010 adds database-level monotonic-generation and clearance guards for kill-switch transitions.
+- `PostgresPaperOrderStore` atomically consumes a one-time MFA-backed approval and creates a paper order in one PostgreSQL transaction.
+
+## Critical gap found and patched on this branch
+
+The PostgreSQL paper-order store previously consumed approval and created a paper order without checking the durable tenant kill-switch state. The higher-level `PaperExecutionWorkflow` did check a kill-switch protocol, but that workflow uses `SQLitePaperLedger`; the PostgreSQL order-store path was not protected by the same interlock.
+
+Changes on this branch:
+1. Add a `SELECT ... FOR SHARE` on `nexora.tenant_control_state` inside the same authenticated tenant transaction before approval consumption and order insertion.
+2. Reject a halted tenant with `ExecutionHalted`.
+3. Fail closed if the durable control-state row is missing.
+4. Preserve idempotent retries for an already-created order even if the tenant is subsequently halted; no new order is created by the retry.
+5. Seed explicit initial control-state rows in PostgreSQL paper-order integration fixtures.
+6. Add real PostgreSQL tests for active halt rejection, missing-state fail-closed behavior, no approval consumption on rejection, and idempotent retry after halt.
+7. Extend Phase 11 runtime-role tests so `outbox_audit` is included in append-only DELETE-denial coverage.
+
+## Remaining Priority 7 work
+
+- Integrate the risk-gated approval workflow, PostgreSQL paper order store and durable kill switch behind one application service; the current `PaperExecutionWorkflow` still uses `SQLitePaperLedger`.
+- Add dual-control and approval revocation/replacement semantics, approval policy versioning and explicit approver authority validation.
+- Test concurrent halt vs order admission and stale-generation races across independent PostgreSQL connections.
+- Ensure all execution entry points (including future API/mobile paths) call the same interlock; database direct function grants remain least-privilege.
+- Independent Security/Risk review of the approval trust boundary and deployed runtime identity.
+
+## External blockers
+
+- Production KMS/HSM provider, tenant IAM policy, non-exportable key configuration, rotation and revocation propagation.
+- Staging verification with actual identity provider, runtime grants and non-owner NOBYPASSRLS role.
+- Independent security review and penetration testing.
+
+No broker adapter or live trading path is enabled.

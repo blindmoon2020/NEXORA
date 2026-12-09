@@ -53,6 +53,7 @@ These are product objectives to validate with customers and independent testing�
 NEXORA maintains two related but separate roadmaps: **eight product/operational stages** and **eight engineering priorities**. Engineering completion does not mean legal approval, licensed data rights, customer readiness or production certification.
 
 - [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md) — all eight product stages, all eight engineering priorities, acceptance criteria, remaining non-engineering work and governance.
+- [Priority 7 Kill Switch & Human Approval](docs/PHASE7_KILL_SWITCH_HUMAN_APPROVAL_PLAN.md) — durable PostgreSQL order-admission interlock, approval controls and remaining dual-control gates.
 - [Priority 6 Paper Execution & Reconciliation](docs/PHASE6_PAPER_EXECUTION_RECONCILIATION_PLAN.md) — PostgreSQL fill/accounting/outbox integration plan and acceptance tests.
 - [Priority 4 Source Re-audit](docs/PRIORITY4_REAUDIT_2026-12-09.md) — source findings, factor-evidence hardening and remaining independent/staging gates.\n- [Priority 4 Engineering Acceptance Status](docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md) — current Multi-Asset Risk evidence and blockers; Priority 4 is not yet accepted at 99%.
 - [Priority 5 Concurrency and Crash Recovery Plan](docs/PHASE5_CONCURRENCY_CRASH_RECOVERY_PLAN.md) — implementation sequence, crash/race tests and exit criteria.
@@ -69,7 +70,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 | 4 | Multi-Asset Portfolio Risk | Advanced internal tests merged; **not 99% accepted** pending free-data Staging and independent reviews |
 | 5 | Concurrency and Crash Recovery | PostgreSQL transactional outbox, unique worker leases, expiry recovery, forced tenant RLS and hash-linked immutable audit merged in PR #114; PostgreSQL 16.16 integration suite 8/8 passed, including an abrupt subprocess termination after lease commit and recovery by a new worker. Full acceptance still requires domain-write integration, process-kill/restore drills and independent runtime/security review |
 | 6 | Paper Execution and Reconciliation | PostgreSQL paper order/accounting functions exist; PR #124 merged: versioned migration 0013 atomically emits paper-fill outbox events from the existing PostgreSQL accounting transaction. Exact-head PostgreSQL 16.16 suite 8/8 passed; NEXORA CI 833 passed / 54 skipped; all six workflows green. Remaining: reconciliation breaks, partial/cancel/reject/reversal and consumer idempotency |
-| 7 | Kill Switch and Human Approval | Existing foundations; concurrent approval and independent bypass tests remain |
+| 7 | Kill Switch and Human Approval | PostgreSQL paper-order store now checks the durable tenant kill switch under FOR SHARE in the same authenticated transaction; missing/active state fails closed. Real PostgreSQL regression tests cover active halt, missing state, approval non-consumption and idempotent retry after halt. End-to-end workflow integration and dual-control remain |
 | 8 | Runtime and Security | Foundations exist; production operations and independent security assurance remain |
 
 ### Latest verified engineering evidence (2026-12-09)
