@@ -102,5 +102,60 @@ CREATE TRIGGER outbox_inbox_immutable
 BEFORE UPDATE OR DELETE ON nexora.outbox_inbox
 FOR EACH ROW EXECUTE FUNCTION nexora.reject_immutable_event_mutation();
 
+
+CREATE OR REPLACE FUNCTION nexora.enqueue_paper_order_lifecycle_outbox()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, nexora
+AS $lifecycle_outbox$
+DECLARE
+    v_payload jsonb;
+    v_payload_hash text;
+    v_existing_hash text;
+BEGIN
+    IF NULLIF(current_setting('nexora.tenant_id',true),'') IS NULL
+       OR NULLIF(current_setting('nexora.tenant_id',true),'')::uuid <> NEW.tenant_id THEN
+        RAISE EXCEPTION 'trusted tenant context is required for paper-order lifecycle outbox';
+    END IF;
+    v_payload := jsonb_build_object(
+        'event_type','paper.order.' || NEW.event_type,
+        'tenant_id',NEW.tenant_id,
+        'lifecycle_event_id',NEW.lifecycle_event_id,
+        'order_id',NEW.order_id,
+        'actor_subject',NEW.actor_subject,
+        'reason',NEW.reason,
+        'occurred_at',NEW.occurred_at
+    );
+    v_payload_hash := encode(public.digest(convert_to(v_payload::text,'UTF8'),'sha256'),'hex');
+    INSERT INTO nexora.transactional_outbox(
+        tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state
+    ) VALUES (
+        NEW.tenant_id,NEW.lifecycle_event_id::text,
+        'paper.order.' || NEW.event_type,v_payload,v_payload_hash,NEW.occurred_at,'pending'
+    )
+    ON CONFLICT (tenant_id,event_id) DO NOTHING;
+    IF NOT FOUND THEN
+        SELECT payload_sha256 INTO v_existing_hash
+          FROM nexora.transactional_outbox
+         WHERE tenant_id=NEW.tenant_id AND event_id=NEW.lifecycle_event_id::text;
+        IF v_existing_hash IS DISTINCT FROM v_payload_hash THEN
+            RAISE EXCEPTION 'paper-order lifecycle outbox identity conflicts with existing payload';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$lifecycle_outbox$;
+
+ALTER FUNCTION nexora.enqueue_paper_order_lifecycle_outbox()
+    OWNER TO nexora_paper_execution_owner;
+REVOKE ALL ON FUNCTION nexora.enqueue_paper_order_lifecycle_outbox() FROM PUBLIC;
+
+DROP TRIGGER IF EXISTS paper_order_lifecycle_enqueue_outbox
+    ON nexora.paper_order_lifecycle_events;
+CREATE TRIGGER paper_order_lifecycle_enqueue_outbox
+AFTER INSERT ON nexora.paper_order_lifecycle_events
+FOR EACH ROW EXECUTE FUNCTION nexora.enqueue_paper_order_lifecycle_outbox();
+
 -- Runtime grants are provisioned by deployment/IaC. The authenticated application role
 -- needs SELECT/INSERT on the three new tables; no BYPASSRLS role is permitted.
