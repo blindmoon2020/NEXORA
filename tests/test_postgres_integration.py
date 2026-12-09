@@ -3361,7 +3361,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
     from nexora.security.approval import ApprovalDenied
 
     connection = postgres
-    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
     connection.execute(
         """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
            VALUES (%s,'risk-officer','risk_officer','active')""",
@@ -3393,7 +3393,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
         assert row == (
             "user-1", "risk-officer",
             hashlib.sha256(evidence.nonce.encode()).hexdigest(),
-            "d" * 64, "paper_order:create",
+            evidence.decision_sha256, "paper_order:create",
             __import__("nexora.execution.postgres_approval", fromlist=["_approval_evidence_digest"])._approval_evidence_digest(evidence),
             None,
         )
@@ -3420,6 +3420,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             store.issue(
                 expired, bearer_token="initiator-token", tenant_id=str(tenant_id),
                 initiator_subject="user-1", decision_sha256="d" * 64,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
                 action_scope="paper_order:create", now_ts=now_ts,
             )
         unauthorized_approver = replace(
@@ -3429,6 +3430,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             store.issue(
                 unauthorized_approver, bearer_token="initiator-token", tenant_id=str(tenant_id),
                 initiator_subject="user-1", decision_sha256="d" * 64,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
                 action_scope="paper_order:create", now_ts=now_ts,
             )
     finally:
@@ -3437,7 +3439,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
 
 def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postgres):
     connection = postgres
-    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
     connection.execute(
         """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
            VALUES (%s,'risk-officer','risk_officer','active')""",
@@ -3447,17 +3449,19 @@ def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postg
     now_ts = int(now.timestamp())
     nonce = "single-use-approval-nonce"
     first = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id, nonce=nonce)
-    second = _signed_approval_fixture(tenant_id, now_ts, nonce=nonce)
+    second = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id, nonce=nonce)
     try:
         store.issue(
             first, bearer_token="initiator-token", tenant_id=str(tenant_id),
             initiator_subject="user-1", decision_sha256="d" * 64,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
             action_scope="paper_order:create", now_ts=now_ts,
         )
         with pytest.raises(Exception):
             store.issue(
                 second, bearer_token="initiator-token", tenant_id=str(tenant_id),
                 initiator_subject="user-1", decision_sha256="d" * 64,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
                 action_scope="paper_order:create", now_ts=now_ts,
             )
         assert connection.execute(
@@ -3488,11 +3492,12 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
             return evidence.signature == b"verified-test-signature"
 
     now_ts = int(now.timestamp())
-    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    evidence = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id)
     try:
         approval_id = store.issue(
             evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
             initiator_subject="user-1", decision_sha256="d" * 64,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
             action_scope="paper_order:create", now_ts=now_ts,
         )
         store.revoke(
@@ -3651,7 +3656,7 @@ def test_postgres_approval_revocation_races_order_consumption_atomically(postgre
             return evidence.signature == b"verified-test-signature"
 
     now_ts = int(now.timestamp())
-    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    evidence = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id)
     approval_id = approval_store.issue(
         evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
         initiator_subject="user-1", decision_sha256="d" * 64,
