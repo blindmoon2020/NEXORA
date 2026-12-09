@@ -91,6 +91,9 @@ A deterministic two-asset known-answer benchmark and FX conversion identity test
 ### P4.3 extension — Factor risk and fractional look-through (implementation started)
 A factor covariance decomposition (systematic vs specific variance) and fractional look-through aggregation for pooled assets have been added on a dedicated branch. Exact-head tests and independent Quant review are pending.
 
+### P4.5 extension — Factor and look-through integration with Risk Gate (implementation started)
+The independent portfolio gate is being extended to enforce policy limits on systematic factor exposures and accept fractional look-through exposure evidence. Exact-head tests and independent Quant review are pending.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  
