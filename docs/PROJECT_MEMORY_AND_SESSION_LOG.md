@@ -323,3 +323,13 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Priority 7: PR #127 merged durable PostgreSQL kill-switch order admission. Remaining gaps include application workflow unification, concurrent halt/order race tests, dual control, approval revocation/replacement and independent Security/Risk review.
 - Priority 4 remains not accepted at 99%; independent Quant/Security review, approved zero-cost data rights, controlled Staging and Risk Policy/Suitability approval are outstanding. Synthetic fixtures remain engineering-only.
 - Execution remains paper-only; no broker dispatch, live trading, or exactly-once external delivery is claimed.
+
+
+### 2026-12-09 — Priority 6 lifecycle and reconciliation implementation candidate
+- Dedicated branch: `phase6/postgres-lifecycle-reconciliation`; PR #133 opened against current main.
+- Added migration 0014 for tenant-scoped append-only order lifecycle events, immutable reconciliation runs and an outbox consumer inbox.
+- Added PostgreSQL cancel/reject methods with tenant-scoped idempotency, row locking, fill-aware state validation and same-transaction lifecycle outbox events.
+- Added independent Decimal-based paper cash/position replay and immutable reconciliation run evidence with explicit break codes.
+- Added `consume_once` with live-lease validation and same-transaction DB-local handler/inbox semantics; external side effects are forbidden in this callback.
+- Added PostgreSQL integration tests for partial-fill cancellation, rejection, idempotency conflict, outbox event creation, reconciliation match/break, immutable lifecycle evidence and consumer replay after crash-before-ack.
+- CI is pending/unknown until exact-head workflow runs are returned. No tests are claimed as passed. Priority 6 remains unaccepted; end-to-end workflow still uses SQLite and correction/reversal plus broader concurrency cases remain.
