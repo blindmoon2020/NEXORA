@@ -1,4 +1,6 @@
-"""Atomic PostgreSQL RiskState snapshots with versioned immutable audit history."""
+"""Atomic tenant-scoped PostgreSQL RiskState snapshots with optimistic versions,
+immutable snapshot history, canonical hash-chained audit and RLS enforcement.
+"""
 from __future__ import annotations
 
 from dataclasses import asdict
