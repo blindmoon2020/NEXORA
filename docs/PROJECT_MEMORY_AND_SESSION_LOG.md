@@ -304,3 +304,12 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added PostgreSQL integration tests for active halt, missing state, no approval consumption on rejection, and idempotent retry after halt. Updated fake connection tests to recognize the control-state query.
 - Extended Phase 11 runtime-role append-only denial list to include `outbox_audit`.
 - Remaining: end-to-end unification of PaperExecutionWorkflow with PostgresPaperOrderStore, concurrent halt/order race tests, dual-control and approval revocation semantics; independent Security/Risk review remains mandatory.
+
+
+### 2026-12-09 — Priority 7 interlock merged; Priority 8 runtime-security audit
+- PR #127 merged as `4689a401a36b9ae793a5ec906fcbc4f35646b501` after all six exact-head workflows passed; NEXORA CI 833 passed / 58 skipped.
+- PostgreSQL paper-order creation now checks the durable tenant kill switch under FOR SHARE in the same authenticated tenant transaction; missing/active state fails closed before approval consumption. Idempotent retries remain read-only after halt.
+- Added real PostgreSQL integration tests for active halt, missing state, no approval consumption on rejection and idempotent retry after halt.
+- Added `outbox_audit` to append-only runtime-role DELETE-denial coverage.
+- Priority 8 source audit recorded: forced RLS, runtime role, API controls, managed signing contract and recovery-evidence model exist; external gates remain real Staging grants, TLS/edge, KMS/HSM, encrypted immutable backups, witnessed restore drills, measured RPO/RTO and independent penetration/operational review.
+- Priority 7 remaining: unify `PaperExecutionWorkflow` with PostgreSQL store, concurrent halt/order race tests, dual-control and approval revocation.
