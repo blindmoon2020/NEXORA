@@ -163,7 +163,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         migration_dir = Path("db/postgresql")
         first = apply_migrations(target, migration_dir)
-        expected = tuple(f"{number:04d}" for number in range(1, 13))
+        expected = tuple(f"{number:04d}" for number in range(1, 14))
         assert first.applied_versions == expected
         assert first.already_applied_versions == ()
 
