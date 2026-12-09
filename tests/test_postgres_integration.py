@@ -2148,6 +2148,13 @@ def test_postgres_partial_fill_can_be_cancelled_idempotently_and_is_audited(post
         contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
         fee_fx_to_base=Decimal("1"),
     )
+    with pytest.raises(ValueError, match="only an unfilled pending/accepted"):
+        store.reject_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int((now + timedelta(seconds=4)).timestamp()),
+            order_id=order_id, idempotency_key="phase6-reject-partial",
+            reason="reject must not discard an executed partial fill",
+        )
     event_id = store.cancel_order(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=4)).timestamp()),
@@ -2345,7 +2352,14 @@ def test_postgres_paper_order_lifecycle_evidence_is_append_only(postgres):
             (tenant_id, event_id),
         )
     connection.execute("ROLLBACK")
-
+    tenant_b, _, _, _, _ = _seed_paper_order_case(connection)
+    _tenant_transaction(connection, tenant_b)
+    visible = connection.execute(
+        "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND lifecycle_event_id=%s",
+        (tenant_id, event_id),
+    ).fetchone()[0]
+    connection.execute("ROLLBACK")
+    assert visible == 0
 
 
 def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(postgres):
@@ -2356,11 +2370,15 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
 
     connection = postgres
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    connection.execute(
+        "UPDATE nexora.portfolios SET base_currency='USD' WHERE tenant_id=%s AND portfolio_id=%s",
+        (tenant_id, portfolio_id),
+    )
     store = _make_real_postgres_order_store(connection, tenant_id)
     store.initialize_paper_account(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=1)).timestamp()),
-        portfolio_id=portfolio_id, base_currency="EUR",
+        portfolio_id=portfolio_id, base_currency="USD",
         initial_cash_base=Decimal("1000"),
     )
     buy_order = store.create_approved_order(
@@ -2380,8 +2398,8 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
             fill_id=uuid4(), order_id=buy_order, execution_price=price,
             executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
             fee_currency="EUR", executed_at=executed_at,
-            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
-            fee_fx_to_base=Decimal("1"),
+            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1.2"),
+            fee_fx_to_base=Decimal("1.2"),
         )
 
     sell_approval_id = uuid4()
@@ -2410,8 +2428,8 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
         fill_id=uuid4(), order_id=sell_order, execution_price=Decimal("15"),
         executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
         fee_currency="EUR", executed_at=now + timedelta(seconds=3),
-        contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
-        fee_fx_to_base=Decimal("1"),
+        contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1.2"),
+        fee_fx_to_base=Decimal("1.2"),
     )
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
@@ -2420,13 +2438,13 @@ def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(po
         portfolio_id=portfolio_id,
     )
     assert report.status == "matched"
-    assert report.expected_cash_base == Decimal("992.7000000000")
-    assert report.expected_realized_pnl_base == Decimal("4.0000000000")
-    assert report.expected_fees_paid_base == Decimal("0.3000000000")
+    assert report.expected_cash_base == Decimal("991.2400000000")
+    assert report.expected_realized_pnl_base == Decimal("4.8000000000")
+    assert report.expected_fees_paid_base == Decimal("0.3600000000")
     position = report.expected_positions[str(instrument_id)]
     assert position == {
         "quantity": "1.000000000000",
-        "average_cost_base": "11.0000000000",
+        "average_cost_base": "13.2000000000",
     }
 
 
@@ -2590,3 +2608,79 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         ).fetchone()[0] == fill_count
     finally:
         raw_pool.close()
+
+
+
+def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_reconciliation import PostgresPaperReconciliation
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    store.initialize_paper_account(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        portfolio_id=portfolio_id, base_currency="EUR",
+        initial_cash_base=Decimal("1000"),
+    )
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="phase6-unaccounted-order", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1"),
+    )
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id',%s,false)", (str(tenant_id),)
+    )
+    try:
+        # Simulate a privileged/manual data defect: a fill exists without the
+        # accounting transaction. Runtime roles cannot write this table directly.
+        connection.execute(
+            """INSERT INTO nexora.paper_fills
+               (tenant_id,fill_id,order_id,execution_price,executed_quantity,
+                fee_amount,fee_currency,executed_at,provider_execution_ref)
+               VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
+            (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
+        )
+    finally:
+        connection.execute("SELECT set_config('nexora.tenant_id','',false)")
+
+    report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=5)).timestamp()),
+        portfolio_id=portfolio_id,
+    )
+    assert report.status == "break"
+    assert "unaccounted_fill" in report.break_codes
+    assert "missing_accounting_audit_entry" in report.break_codes
+    assert "accounting_audit_invalid" in report.break_codes
+
+
+def test_postgres_reconciliation_runs_are_tenant_isolated(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_reconciliation import PostgresPaperReconciliation
+
+    connection = postgres
+    tenant_a, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_a)
+    store.initialize_paper_account(
+        bearer_token="integration-token", tenant_id=str(tenant_a),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        portfolio_id=portfolio_id, base_currency="EUR",
+        initial_cash_base=Decimal("1000"),
+    )
+    report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
+        bearer_token="integration-token", tenant_id=str(tenant_a),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()),
+        portfolio_id=portfolio_id,
+    )
+    tenant_b, _, _, _, _ = _seed_paper_order_case(connection)
+    _tenant_transaction(connection, tenant_b)
+    visible = connection.execute(
+        "SELECT count(*) FROM nexora.paper_reconciliation_runs WHERE tenant_id=%s AND run_id=%s",
+        (tenant_a, report.run_id),
+    ).fetchone()[0]
+    connection.execute("ROLLBACK")
+    assert visible == 0
