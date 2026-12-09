@@ -262,7 +262,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     assert entitlement.allow_storage is True
 
 
-def _seed_paper_order_case(connection):
+def _seed_paper_order_case(connection, *, create_control_state=True):
     from datetime import datetime, timedelta, timezone
 
     tenant_id, portfolio_id, instrument_id, approval_id = (uuid4() for _ in range(4))
@@ -294,6 +294,13 @@ def _seed_paper_order_case(connection):
             "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5),
         ),
     )
+    if create_control_state:
+        connection.execute(
+            """INSERT INTO nexora.tenant_control_state
+               (tenant_id,halted,halt_reason,generation,changed_by)
+               VALUES (%s,false,NULL,0,NULL)""",
+            (tenant_id,),
+        )
     return tenant_id, portfolio_id, instrument_id, approval_id, now
 
 
