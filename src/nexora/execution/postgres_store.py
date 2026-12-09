@@ -105,22 +105,36 @@ class PostgresPaperOrderStore:
             if "paper_order:create" not in principal.scopes:
                 raise PermissionError("paper_order:create scope is required")
 
+            if strict_binding is None:
+                approval_query = """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
+                                           action_scope, authentication_strength, mfa_verified_at
+                                    FROM nexora.human_approvals
+                                    WHERE tenant_id=%s AND approval_id=%s
+                                    FOR UPDATE"""
+            else:
+                approval_query = """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
+                                           action_scope, authentication_strength, mfa_verified_at,
+                                           approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at
+                                    FROM nexora.human_approvals
+                                    WHERE tenant_id=%s AND approval_id=%s
+                                    FOR UPDATE"""
             approval = connection.execute(
-                """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
-                          action_scope, authentication_strength, mfa_verified_at,
-                          approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at
-                   FROM nexora.human_approvals
-                   WHERE tenant_id=%s AND approval_id=%s
-                   FOR UPDATE""",
-                (principal.tenant_id, approval_id),
+                approval_query, (principal.tenant_id, approval_id)
             ).fetchone()
             if approval is None:
                 raise ApprovalRejected("approval evidence was not found")
-            (
-                initiator_subject, approved_hash, consumed_at, expires_at,
-                action_scope, authentication_strength, mfa_verified_at,
-                approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at,
-            ) = approval
+            if strict_binding is None:
+                (
+                    initiator_subject, approved_hash, consumed_at, expires_at,
+                    action_scope, authentication_strength, mfa_verified_at,
+                ) = approval
+                approver_subject = nonce_hash = evidence_sha256 = revoked_at = created_at = None
+            else:
+                (
+                    initiator_subject, approved_hash, consumed_at, expires_at,
+                    action_scope, authentication_strength, mfa_verified_at,
+                    approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at,
+                ) = approval
             if initiator_subject != principal.subject:
                 raise ApprovalRejected("authenticated initiator does not match approval")
             if approved_hash != decision_hash:
