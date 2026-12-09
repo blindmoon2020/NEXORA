@@ -79,6 +79,9 @@ Add deterministic unit, property, regression and integration tests; synthetic kn
 
 No percentage is awarded for planned work. Priority 4 remains in progress until implementation, exact-head tests, reproducible evidence, documentation and independent review are complete. A passing CI is necessary but does not establish production readiness, investment suitability or live-trading authorization.
 
+### P4.5 — Independent portfolio policy gate (implementation started)
+A separate policy evaluator is being added to validate portfolio risk evidence, observation freshness, minimum history, portfolio volatility, required exposure dimensions and concentration limits. It returns an auditable decision object and never authorizes execution. Exact-head tests and independent Quant review are required.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  
