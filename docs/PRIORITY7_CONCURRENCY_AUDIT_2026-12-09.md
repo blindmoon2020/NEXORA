@@ -20,13 +20,13 @@
 5. `ApprovalEvidence` verification and `authorize_sensitive_action` are separate from the PostgreSQL order transaction; the default replay store shown in the source is SQLite. The PostgreSQL order store currently reads initiator, decision hash, consumed time, expiry, action scope, authentication strength and MFA timestamp, but does not itself compare the stored approver subject or nonce hash to a signed evidence object.
 6. No PostgreSQL approval-issuance service was found in the inspected source. The application must not accept a client-created approval row as proof of a valid signature.
 
-## 3. Concurrency test candidate in this branch
+## 3. Merged concurrency evidence — PR #140
 
 - Two independent connections attempt the same kill-switch generation transition; exactly one may advance generation.
 - A halt transition races order admission; after halt commits, a fresh approval must not create an order and must remain unconsumed.
 - Two independent connections attempt to consume the same approval for different orders; exactly one order may be created.
 
-All tests use PostgreSQL runtime roles and tenant-scoped transactions. The candidate must pass the full six-workflow exact-head CI before merge.
+All tests use PostgreSQL runtime roles and tenant-scoped transactions. PR #140 merged after all six exact-head workflows passed. The full PostgreSQL integration command displayed 70 passing dots. These tests establish the concurrency gate only; they do not complete the application approval workflow.
 
 ## 4. Recommended implementation boundary
 
