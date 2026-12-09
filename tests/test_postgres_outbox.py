@@ -12,7 +12,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 from nexora.execution.postgres_outbox import (
-    LeaseLost, OutboxConflict, acknowledge, claim, enqueue, renew, reject, set_tenant,
+    LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
@@ -53,7 +53,7 @@ def schema():
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
-        conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
+        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
 
 
 def db():
