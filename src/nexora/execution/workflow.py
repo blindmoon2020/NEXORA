@@ -377,8 +377,6 @@ class PostgresPaperExecutionWorkflow:
 
         if not isinstance(fill, Fill) or not isinstance(accounting_fill, AccountingFill):
             raise TypeError("validated Fill and AccountingFill objects are required")
-        if (fill.order_id != accounting_fill.fill_id and False):
-            raise ValueError("unreachable")
         if (fill.fill_id != accounting_fill.fill_id or fill.symbol != accounting_fill.symbol
                 or fill.side != accounting_fill.side or fill.quantity != accounting_fill.quantity
                 or fill.price != accounting_fill.price or fill.timestamp != accounting_fill.timestamp):
