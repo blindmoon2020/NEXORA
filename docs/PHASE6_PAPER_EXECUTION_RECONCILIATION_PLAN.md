@@ -1,0 +1,40 @@
+# Priority 6 — Paper Execution & Reconciliation
+
+**Status:** implementation in progress on `phase6/postgres-paper-fill-outbox-integration`.  
+**Execution mode:** paper-only. No broker adapter or live order dispatch is enabled.
+
+## Existing verified foundations
+
+- `PostgresPaperOrderStore.create_approved_order()` consumes a one-time approval and inserts a paper order inside one authenticated tenant transaction.
+- `PostgresPaperOrderStore.record_paper_fill_and_accounting()` invokes `nexora.record_paper_fill_and_accounting`, a SECURITY DEFINER PostgreSQL function that updates the paper fill, positions, cash, realized P&L, fees, accounting audit chain and order status atomically.
+- PostgreSQL integration tests already cover atomic accounting, overfill rollback, immutable accounting audit and concurrent duplicate fill idempotency.
+- Priority 5 provides the worker outbox API, lease/renew/reclaim logic, tenant RLS and append-only outbox audit.
+
+## Gap identified and implementation in this branch
+
+The existing PostgreSQL paper fill/accounting function did not publish a durable outbox event. The previous outbox schema also lived outside the versioned migration directory and used a text tenant key, while NEXORA's PostgreSQL tenant identity is UUID-based.
+
+This branch addresses both issues:
+1. Adds versioned migration `db/postgresql/0010_transactional_outbox.sql`, consumed by the existing ordered migration runner and integration-test fixture.
+2. Uses UUID tenant identity with forced RLS policies matching the established `nexora.tenant_id` context.
+3. Adds an AFTER INSERT trigger on `nexora.paper_fills`. The trigger runs as the constrained `nexora_paper_execution_owner` and inserts `paper.fill.recorded` into the outbox in the same PostgreSQL transaction as the fill/accounting function.
+4. An outbox insert failure therefore aborts the same transaction and rolls back fill, accounting state, position, order status and accounting audit together.
+5. The integration regression asserts concurrent duplicate paper-fill submission produces one fill, one accounting effect and exactly one outbox event with a matching payload digest.
+6. Replaces the unversioned outbox SQL artifact with the versioned migration.
+
+## Required validation
+
+- Apply the complete ordered migration set through `db/postgresql/*.sql` on PostgreSQL 16.
+- Verify paper fill + accounting + outbox atomicity, including rollback on a conflicting outbox identity.
+- Verify concurrent duplicate fill creates one durable event.
+- Verify tenant RLS under `nexora_runtime_test` and constrained SECURITY DEFINER owner.
+- Verify outbox claim/lease/recovery, audit hash chain and process crash tests.
+- Run all six required workflows on the exact PR head.
+
+## Remaining Priority 6 scope
+
+- Reconciliation against independently sourced expected/observed positions and cash.
+- Partial fill, cancel, reject, correction/reversal and late execution event handling.
+- Durable consumer idempotency and dead-letter/replay operations.
+- End-to-end restart and reconciliation after worker interruption.
+- No live broker integration until separate approval and validation.
