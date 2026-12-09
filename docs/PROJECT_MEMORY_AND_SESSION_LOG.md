@@ -138,3 +138,14 @@ Where a verbatim transcript is required, export or provide the conversation text
 - Opened PR #87: https://github.com/blindmoon2020/NEXORA/pull/87 . Initial PR head was `77c67f905ef59c81e0be32e635ceed231ee517a6`; GitHub Actions were still running when recorded. A subsequent competitor documentation commit changed the branch head; always query the current PR head before accepting test results.
 - Added `docs/COMPETITIVE_INTELLIGENCE_BASELINE_2026-12-09.md` based on official BlackRock, MSCI, Bloomberg and SimCorp product sources. Key conclusion: multi-asset risk and integrated analytics are established category features; NEXORA must prove differentiation through independent Risk Gate, evidence lineage, suitability-linked workflow, security and operational resilience.
 - Priority 4 is in progress. Do not merge PR #87 until all required checks on its exact latest head are completed successfully and no material defects are found.
+
+### 2026-12-09 — Priority 4 first slice merged and portfolio gate started
+- PR #88 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/88
+- Merge commit: `25df435fa929afe5d34187d270d9d832e555a24b`.
+- Exact tested PR head: `80b288ee78c6c86a13f38ab42dec99ec725459fc`.
+- Required workflows on that exact head all succeeded: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E Chromium and OIDC/JWT.
+- NEXORA CI log: 773 passed, 53 skipped. The newly added tests for duplicate timestamps, unexpected FX and invalid currency were included in this run.
+- PR #87 was closed unmerged as superseded by PR #88; no unique code changes were lost.
+- Added `docs/NEXORA_BUSINESS_AND_ENGINEERING_ROADMAP.md`, defining engineering priorities 4–8, company capabilities, the 99% acceptance evidence standard, and legal/operational release gates.
+- New branch: `priority4/portfolio-risk-gate-and-business-roadmap`, based on merge commit `25df435fa929afe5d34187d270d9d832e555a24b`.
+- Began an independent portfolio policy gate in `portfolio/risk_gate.py` with integrity, freshness, observation, volatility and concentration checks. Tests are in `tests/test_portfolio_risk_gate.py`; exact-head CI evidence is pending.
