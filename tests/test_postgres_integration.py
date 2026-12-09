@@ -2313,17 +2313,30 @@ def test_postgres_paper_reconciliation_persists_cash_break(postgres):
     assert report.cash_delta_base == Decimal("1.0000000000")
 
 
-def test_postgres_lifecycle_and_reconciliation_evidence_are_append_only(postgres):
+def test_postgres_paper_order_lifecycle_evidence_is_append_only(postgres):
+    import psycopg
+
     connection = postgres
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="phase6-immutable-order", decision_hash="d" * 64,
+        side="buy", quantity=__import__("decimal").Decimal("1"),
+    )
+    event_id = store.cancel_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        order_id=order_id, idempotency_key="phase6-immutable-event",
+        reason="immutable event test",
+    )
     _tenant_transaction(connection, tenant_id)
-    with pytest.raises(Exception):
+    with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
         connection.execute(
-            """INSERT INTO nexora.paper_order_lifecycle_events
-               (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
-                actor_subject,reason,payload_sha256)
-               VALUES (%s,%s,%s,'cancelled','audit-event-key','operator',
-                       'test','%s')""",
-            (tenant_id, uuid4(), uuid4(), "a" * 64),
+            """UPDATE nexora.paper_order_lifecycle_events
+               SET reason='tampered' WHERE tenant_id=%s AND lifecycle_event_id=%s""",
+            (tenant_id, event_id),
         )
     connection.execute("ROLLBACK")
