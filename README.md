@@ -48,11 +48,34 @@ Our differentiation hypotheses are:
 
 These are product objectives to validate with customers and independent testing—not claims that NEXORA currently outperforms competitors. See [the competitive differentiation strategy](docs/COMPETITIVE_DIFFERENTIATION_STRATEGY_v0.5.9.md).
 
-## Production-readiness roadmap
+## Master roadmap and completion status
 
-The roadmap prioritizes security and compliance gates, then licensed data and validated suitability, research/AI and portfolio risk, paper operations, and finally controlled institutional pilots. A stage is not marked production-ready merely because code or a passing unit test exists.
+NEXORA maintains two related but separate roadmaps: **eight product/operational stages** and **eight engineering priorities**. Engineering completion does not mean legal approval, licensed data rights, customer readiness or production certification.
 
-See [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [the eight-stage backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [the four-source transfer audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [the seven-workstream delivery plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
+- [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md) — all eight product stages, all eight engineering priorities, acceptance criteria, remaining non-engineering work and governance.
+- [Priority 4 Engineering Acceptance Status](docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md) — current Multi-Asset Risk evidence and blockers; Priority 4 is not yet accepted at 99%.
+- [Priority 5 Concurrency and Crash Recovery Plan](docs/PHASE5_CONCURRENCY_CRASH_RECOVERY_PLAN.md) — implementation sequence, crash/race tests and exit criteria.
+- [Free Data Access Policy](docs/FREE_DATA_ACCESS_POLICY.md) — zero-cost constraint, dataset entitlements and provider-neutral architecture.
+- [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [Eight-Stage Backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [Four-Source Transfer Audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [Seven-Workstream Delivery Plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
+
+### Engineering priority status (2026-12-09)
+
+| Priority | Scope | Status |
+|---:|---|---|
+| 1 | Instrument Master | Foundation exists; final audit/acceptance remains |
+| 2 | FX Conversion | Direct-pair foundations; inverse/cross-rate and independent benchmarks remain |
+| 3 | Independent Risk State | PostgreSQL versioned store merged; runtime/recovery validation remains |
+| 4 | Multi-Asset Portfolio Risk | Advanced internal tests merged; **not 99% accepted** pending free-data Staging and independent reviews |
+| 5 | Concurrency and Crash Recovery | **Started** on `phase5/concurrency-crash-recovery-foundation`; first file-backed SQLite race/crash tests added; CI pending |
+| 6 | Paper Execution and Reconciliation | Existing foundations; full lifecycle/recovery gates remain |
+| 7 | Kill Switch and Human Approval | Existing foundations; concurrent approval and independent bypass tests remain |
+| 8 | Runtime and Security | Foundations exist; production operations and independent security assurance remain |
+
+### Free-data and production boundary
+
+Current development must use zero-cost data access only. Free access is not automatically permission for commercial use, customer display, redistribution, caching or AI processing. If dataset rights are unclear, mark it unapproved and use deterministic synthetic fixtures for engineering tests. Synthetic data must never be represented as real market evidence. No paid API or GitHub upgrade is assumed.
+
+Paper Trading remains the only execution mode. Live execution is disabled.
 
 ## Languages
 
