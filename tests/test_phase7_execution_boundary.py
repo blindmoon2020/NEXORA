@@ -92,3 +92,100 @@ def test_postgres_workflow_rejects_sqlite_ledger_as_order_store(tmp_path):
             approval_verifier=_Verifier(),
             kill_switch=object(),
         )
+
+
+def _postgres_workflow_parts(database):
+    from nexora.execution.postgres_approval import PostgresApprovalStore
+    from nexora.execution.postgres_store import PostgresPaperOrderStore
+    from nexora.operations.postgres import PostgresOperationsStore
+
+    order_store = object.__new__(PostgresPaperOrderStore)
+    approval_store = object.__new__(PostgresApprovalStore)
+    kill_switch = object.__new__(PostgresOperationsStore)
+    order_store._database = database
+    approval_store._database = database
+    kill_switch._database = database
+    return order_store, approval_store, kill_switch
+
+
+def test_postgres_workflow_accepts_only_one_shared_database_identity():
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    database = object()
+    order_store, approval_store, kill_switch = _postgres_workflow_parts(database)
+    workflow = PostgresPaperExecutionWorkflow(
+        object(),
+        order_store=order_store,
+        approval_store=approval_store,
+        approval_verifier=_Verifier(),
+        kill_switch=kill_switch,
+    )
+    assert workflow.order_store is order_store
+    assert workflow.approval_store is approval_store
+    assert workflow.kill_switch is kill_switch
+
+
+def test_postgres_workflow_rejects_mixed_database_objects():
+    import pytest
+
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    order_store, approval_store, kill_switch = _postgres_workflow_parts(object())
+    approval_store._database = object()
+    with pytest.raises(ValueError, match="must share one PostgreSQL tenant database"):
+        PostgresPaperExecutionWorkflow(
+            object(),
+            order_store=order_store,
+            approval_store=approval_store,
+            approval_verifier=_Verifier(),
+            kill_switch=kill_switch,
+        )
+
+
+def test_postgres_workflow_rejects_non_postgres_approval_store(tmp_path):
+    import pytest
+
+    from nexora.execution.sqlite_ledger import SQLitePaperLedger
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    order_store, _, kill_switch = _postgres_workflow_parts(object())
+    with pytest.raises(TypeError, match="PostgresApprovalStore is required"):
+        PostgresPaperExecutionWorkflow(
+            object(),
+            order_store=order_store,
+            approval_store=SQLitePaperLedger(tmp_path / "approval-is-not-a-store.db"),
+            approval_verifier=_Verifier(),
+            kill_switch=kill_switch,
+        )
+
+
+def test_postgres_workflow_rejects_non_postgres_kill_switch():
+    import pytest
+
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    order_store, approval_store, _ = _postgres_workflow_parts(object())
+    with pytest.raises(TypeError, match="PostgresOperationsStore is required"):
+        PostgresPaperExecutionWorkflow(
+            object(),
+            order_store=order_store,
+            approval_store=approval_store,
+            approval_verifier=_Verifier(),
+            kill_switch=object(),
+        )
