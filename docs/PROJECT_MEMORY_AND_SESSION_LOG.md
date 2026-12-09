@@ -149,3 +149,14 @@ Where a verbatim transcript is required, export or provide the conversation text
 - Added `docs/NEXORA_BUSINESS_AND_ENGINEERING_ROADMAP.md`, defining engineering priorities 4–8, company capabilities, the 99% acceptance evidence standard, and legal/operational release gates.
 - New branch: `priority4/portfolio-risk-gate-and-business-roadmap`, based on merge commit `25df435fa929afe5d34187d270d9d832e555a24b`.
 - Began an independent portfolio policy gate in `portfolio/risk_gate.py` with integrity, freshness, observation, volatility and concentration checks. Tests are in `tests/test_portfolio_risk_gate.py`; exact-head CI evidence is pending.
+
+### 2026-12-09 — Portfolio Risk Gate merged; stress engine started
+- PR #91 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/91
+- Merge commit: `fea87987067bd896313e301c028dfc9d87e93209`.
+- Exact tested PR head: `613966f6e203b1e69a36bcbe9eb01838015d5369`.
+- All five required workflows succeeded on that exact head: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI: 781 passed, 53 skipped. Security Checks, PostgreSQL integration and Browser E2E all completed successfully.
+- One earlier PR #90 CI run failed because the valid-case test fixture set a 90% currency cap while the portfolio held 100% in USD. The fixture was corrected to permit 100% in the valid case and a separate explicit test now confirms rejection at a 90% currency cap. PR #90 was closed unmerged; corrected PR #91 passed all required workflows and was merged.
+- New branch `priority4/correlation-and-fx-stress` created from the PR #91 merge commit.
+- Added `portfolio/stress_engine.py`: mathematically valid convex blending toward an equicorrelation matrix (PSD constraint enforced) and joint local-asset/FX shock stress in portfolio base currency.
+- Added `tests/test_stress_engine.py` for known-answer covariance, PSD bounds, zero-volatility asset, joint FX compounding, missing/extra shocks, duplicate scenarios and invalid policies. Exact-head tests pending.
