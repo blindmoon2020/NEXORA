@@ -57,7 +57,7 @@ Priority 6 has a substantially implemented and tested PostgreSQL backend core, b
 
 ## Current decision and boundaries
 
-- Priority 6 remains **in progress and not accepted** despite the backend-core evidence above. The remaining blockers are SQLite-only high-level workflow integration, linked correction/reversal, fill/reject race and concurrent lifecycle-idempotency coverage, plus short-crossing and additional break cases.
+- Priority 6 PostgreSQL backend core is **accepted** for the defined paper-execution and reconciliation scope after PR #138. Application workflow/approval/kill-switch integration is Priority 7. Linked correction/reversal remains a separately gated accounting extension and must use append-only compensating events.
 - No independent broker/custodian position source is connected. For the paper-only stage, reconciliation is against independently recomputed internal expected state and clearly labeled simulated records; it must not be represented as broker reconciliation.
 - Synthetic data may test correctness only. It is not real-market or operational evidence.
 - No paid data/API is required for this engineering work. Any external free data must have documented rights before use.
@@ -70,4 +70,5 @@ Priority 6 has a substantially implemented and tested PostgreSQL backend core, b
 - PR #134: multiple-fill known-answer and independent-connection fill/cancel race.
 - PR #135: non-identity FX/fees, missing accounting-fill detection, and tenant RLS for lifecycle/reconciliation records.
 - PR #136: accepted-order state and migration 0015.
-- All six required workflows passed on PR #136 exact head. PostgreSQL integration showed 62 passing dots; PostgreSQL 16 outbox tests showed 9 passing dots.
+- PR #138: short-to-long crossing, position-only break, fill/reject race and concurrent lifecycle idempotency/conflict tests.
+- All six required workflows passed on PR #138 exact head. PostgreSQL integration showed 67 passing dots; PostgreSQL 16 outbox tests showed 9 passing dots.
