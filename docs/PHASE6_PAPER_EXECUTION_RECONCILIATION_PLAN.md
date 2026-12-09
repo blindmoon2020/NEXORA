@@ -82,11 +82,21 @@ The dedicated implementation branch adds the following candidate scope, pending 
 - PR #136 exact-head CI: all six required workflows succeeded. The full PostgreSQL integration command displayed 62 passing dots; the PostgreSQL 16 outbox command displayed 9 passing dots.
 - The accepted event and cancellation/rejection events are emitted to the outbox in the same PostgreSQL transaction as the state transition. Outbox delivery remains at-least-once; database-local consumer effects are protected by the durable inbox.
 
-### Remaining before Priority 6 acceptance
+### Priority 6 backend-core acceptance decision — 2026-12-09
 
-- The high-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`. The PostgreSQL backend is separate; production orchestration must use a PostgreSQL-backed service without silent fallback. The approval and kill-switch integration belongs to Priority 7, which must not start before Priority 6's backend acceptance gates close.
-- Linked correction/reversal events are not implemented. Immutable fills must never be edited/deleted; any correction must be a new, approved, linked compensating event with a reproducible accounting effect.
-- Add independent-connection race coverage for fill vs reject and concurrent duplicate lifecycle idempotency (same key/same payload and same key/different payload).
-- Extend reconciliation known answers to short positions and long/short crossings; verify missing/extra/duplicate fills, late events and position-only breaks. Current coverage includes multi-fill weighted average, realized P&L, fees, non-identity FX, cash mismatch and a fill missing its accounting record.
-- Keep reconciliation and lifecycle RLS/immutability tests on real PostgreSQL 16 runtime roles. Do not treat SQLite as equivalent evidence.
+**ACCEPTED for the PostgreSQL paper-execution backend and reconciliation scope.** This is not a production-readiness or live-trading approval.
+
+- PR #133: durable accepted/cancel/reject lifecycle, same-transaction lifecycle outbox, consumer inbox and independent Decimal reconciliation.
+- PR #134: multi-fill weighted-average/realized-P&L known answer and independent-connection fill/cancel race.
+- PR #135: non-identity FX/fee reconciliation, missing accounting record detection and tenant RLS.
+- PR #136: explicit pending → accepted → partial/filled/cancelled/rejected lifecycle via migration 0015.
+- PR #138: short-to-long crossing, position-only break, fill/reject race, concurrent same-key/same-payload idempotency and conflicting-payload rejection.
+- PR #138 exact-head CI: all six required workflows succeeded. Full PostgreSQL integration displayed 67 passing dots; PostgreSQL 16 outbox suite displayed 9 passing dots.
+- Fill/accounting/outbox and lifecycle/outbox writes are atomic. Consumer database-local side effects are idempotent across crash-before-ack replay. External delivery remains at-least-once.
+
+### Boundaries and follow-up work
+
+- The high-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`. Its production application orchestration, signed approval persistence/consumption and durable kill-switch integration are Priority 7 work, now started after this backend-core acceptance.
+- Linked correction/reversal is not part of this accepted backend-core scope. Original fills remain immutable; any future correction must be a new, approved, linked compensating event with a reproducible accounting effect. No UPDATE/DELETE of fills.
 - No broker/custodian integration, broker dispatch, or live trading is enabled. No exactly-once external delivery is claimed.
+- Priority 4 remains a parallel NOT ACCEPTED validation track; Priority 8 operational/security acceptance remains later.
