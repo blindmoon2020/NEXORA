@@ -75,3 +75,8 @@ This closes the Priority 7 concurrency-test gate only. It does not complete Prio
 - Detailed scope, threat/control matrix and remaining acceptance gates: [Priority 7 Execution Path Audit](PRIORITY7_EXECUTION_PATH_AUDIT_2026-12-09.md).
 - PR #144 exact-head NEXORA CI: 839 passed / 81 skipped; PostgreSQL 16, PostgreSQL integration, Security Checks and OIDC/JWT passed; Browser E2E was pending at the time of this update.
 - Priority 7 remains open pending full exact-head checks, deployment/composition and worker entry-point audit, deployed gateway probes, and independent Security/Risk review.
+
+
+### PR #144 final verification
+
+PR #144 merged at `8c465966e7bf69af1c2a6a055a561088f436db8e`. All six exact-head workflows passed (NEXORA CI 839 passed / 81 skipped; PostgreSQL 16, PostgreSQL integration, Security Checks, Browser E2E and OIDC/JWT green). Post-merge main CI, Security and OIDC workflows also passed. Priority 7 remains open: repository-wide deployment/worker composition enumeration and independent Security/Risk sign-off are not complete.
