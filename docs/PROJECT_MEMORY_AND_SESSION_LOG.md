@@ -267,3 +267,12 @@ Where a verbatim transcript is required, export or provide the conversation text
 - The PR #104 CI run exercised the combined main code containing both PR #102 and PR #103 changes. All five workflows (NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E, OIDC/JWT) completed successfully. This confirms combined repository CI, not independent external Quant validation or licensed real-data Staging.
 - The controlled Staging plan and updated engineering acceptance record are now merged on main. Provider entitlements, vendor credentials, and Staging deployment remain unconfigured/unverified.
 - Priority 4 remains below 99%; no Priority 5 implementation has started. Continue independent Quant test expansion and arrange approved data/license/security prerequisites before real-data Staging execution.
+
+
+### 2026-12-09 — PR #105/#106 completion and Priority 4 acceleration
+- PR #105 passed all five required workflows on exact head `264753cc4bbfb2f4c22b1d9a7c50dee0da01b8d8` and was squash-merged as `c6b1f5dbe0b540bd8a0ea8c76033fd6536d171ea`.
+- PR #106 added 13 additional deterministic numerical/stress/FX edge-case tests. Exact head `ded25c5decccf1b8171e9c8322426e97ec664665`: NEXORA CI 829 passed / 53 skipped; all five required workflows succeeded. PR #106 was squash-merged as `027b69d81622714056dcf8d8580da75561b0fae4`.
+- Added near-singular PSD/indefinite matrix tests, correlation stress known-answer tests, FX pair orientation/provider identity/stale/future/wide-spread/overflow/provenance/identity tests.
+- No external licensed provider, Staging deployment, or real-data validation was verified. No independent external Quant or Security reviewer sign-off was obtained. Those are real blockers to 99% acceptance, not paperwork that can be assumed.
+- Updated Priority 4 engineering acceptance status with exact PR #105/#106 evidence and outstanding gates.
+- Next: verify post-merge push CI for #106; complete controlled Staging only after an approved licensed provider and authorized secret setup are supplied; obtain independent Quant and Security review; then issue a formal Priority 4 acceptance decision. Priority 5 remains gated until Priority 4 acceptance.
