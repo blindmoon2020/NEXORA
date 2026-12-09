@@ -2148,6 +2148,13 @@ def test_postgres_partial_fill_can_be_cancelled_idempotently_and_is_audited(post
         contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
         fee_fx_to_base=Decimal("1"),
     )
+    with pytest.raises(ValueError, match="only an unfilled pending/accepted"):
+        store.reject_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int((now + timedelta(seconds=4)).timestamp()),
+            order_id=order_id, idempotency_key="phase6-reject-partial",
+            reason="reject must not discard an executed partial fill",
+        )
     event_id = store.cancel_order(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=4)).timestamp()),
