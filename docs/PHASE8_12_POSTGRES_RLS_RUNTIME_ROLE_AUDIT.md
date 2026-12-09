@@ -83,7 +83,7 @@ The audit also found Phase 9 transition controls that were previously enforced m
 | 0012 | Existing tenant/control-state migration | Versioned schema prerequisite for current outbox migration |
 | 0013 | Transactional outbox and paper-fill event integration | Forced tenant RLS; append-only outbox audit; constrained SECURITY DEFINER trigger on paper_fills |
 
-### Priority 13 outbox controls
+### Migration 0013 outbox controls
 
 - `transactional_outbox` uses UUID tenant identity, a tenant/event composite primary key and forced RLS.
 - `outbox_audit` is tenant-scoped, hash-linked and protected against UPDATE/DELETE; Phase 11 runtime-role tests now include it in append-only privilege denial checks.
