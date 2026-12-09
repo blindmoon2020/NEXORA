@@ -125,9 +125,9 @@ def test_lease_renewal_expiry_and_audit_immutability():
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
-            with pytest.raises(psycopg.Error):
+        with pytest.raises(psycopg.Error):
+            with conn.transaction():
                 conn.execute("UPDATE nexora.outbox_audit SET action='dead'")
-        conn.rollback()
 
 
 def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
