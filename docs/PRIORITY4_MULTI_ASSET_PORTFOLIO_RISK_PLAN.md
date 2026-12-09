@@ -94,6 +94,9 @@ A factor covariance decomposition (systematic vs specific variance) and fraction
 ### P4.5 extension — Factor and look-through integration with Risk Gate (implementation started)
 The independent portfolio gate is being extended to enforce policy limits on systematic factor exposures and accept fractional look-through exposure evidence. Exact-head tests and independent Quant review are pending.
 
+### P4.6 extension — Multi-asset/multi-FX integration benchmark (implementation started)
+A three-asset, two-foreign-currency deterministic benchmark and end-to-end look-through-to-Risk-Gate test have been added. Exact-head CI and independent Quant review remain pending.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  
