@@ -3018,6 +3018,7 @@ def test_postgres_concurrent_same_lifecycle_key_different_payload_conflicts(post
     from concurrent.futures import ThreadPoolExecutor
     from decimal import Decimal
     import threading
+    from uuid import UUID
     from nexora.execution.postgres_store import IdempotencyConflict
 
     connection = postgres
