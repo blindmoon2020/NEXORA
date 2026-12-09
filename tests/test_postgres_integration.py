@@ -3664,7 +3664,9 @@ def test_postgres_approval_revocation_races_order_consumption_atomically(postgre
 
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
-            results = {executor.submit(revoke).result(), executor.submit(consume).result()}
+            revoke_future = executor.submit(revoke)
+            consume_future = executor.submit(consume)
+            results = {revoke_future.result(), consume_future.result()}
         assert results in (
             {"revoked", "order_rejected"},
             {"consumed", "revoke_rejected"},
