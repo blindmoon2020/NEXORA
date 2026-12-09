@@ -19,7 +19,7 @@ NEXORA tracks (A) eight product/operational stages and (B) eight engineering pri
 | 4 | Data Gateway and Data Quality | Provider entitlement matrix; raw/normalized separation; replaceable adapters; provenance; freshness; corporate actions/calendars; macro vintages; durable ingestion/replay; retry/backoff/circuit breaker; reconciliation and monitoring | Engineering foundations exist; zero-cost sources may be used only within their actual terms; broad licensed coverage and operational service levels remain |
 | 5 | Research and AI Intelligence | Approved model/news/event APIs; provider privacy/retention review; registry/routing; prompt-injection defenses; lineage; evaluation/drift; cost/latency budgets; safe fallback; independent quant validation | Orchestration foundations exist; live model/data providers and independent evaluations remain |
 | 6 | Portfolio Construction and Independent Risk | Multi-asset optimizer; liquidity/concentration/turnover/currency/fee/tax/access constraints; nonlinear repricing; stress scenarios; suitability coupling; independent model validation | Core portfolio and Priority 4 work exist; 99% Priority 4 acceptance remains open pending independent and staging evidence |
-| 7 | Decision, Paper Execution and Accounting | Authenticated approval; transactional order/fill/ledger/risk/audit; multi-account/currency; settlement/financing/fees/tax; partial fill/cancel/replace/reject/restart; reconciliation; disaster recovery; live mode denied | Paper foundations exist; Priority 5/6/7 engineering, full operational drills and independent review remain |
+| 7 | Decision, Paper Execution and Accounting | Authenticated approval; transactional order/fill/ledger/risk/audit; multi-account/currency; settlement/financing/fees/tax; partial fill/cancel/replace/reject/restart; reconciliation; disaster recovery; live mode denied | PostgreSQL paper order/fill/accounting and atomic outbox foundations exist; full lifecycle, reconciliation, recovery drills and independent reviews remain; live mode denied |
 | 8 | Web, API, Mobile and Localization | Production API/auth; tenant authorization; versioning; real backend; role-specific views; mobile; accessibility; privacy-safe telemetry; ten-language localization and expert review | Prototype and API foundations exist; production deployment, complete role workflows, mobile and localization acceptance remain |
 
 ### B. Eight engineering priorities
@@ -32,12 +32,12 @@ The engineering sequence is an implementation backlog. Current status is based o
 | 2 | FX Conversion | Direct-pair foundations and edge tests present | Inverse and synthetic cross-rate routing, triangulation consistency, spread/age/future quote, source conflicts and independent FX benchmarks remain |
 | 3 | Independent Risk State | PostgreSQL versioned store merged | Concurrency/version conflicts, restore/replay and runtime-role/RLS operational drills remain |
 | 4 | Multi-Asset Portfolio Risk | Advanced foundations and tests merged; NOT accepted at 99% | Independent Quant review, authorized free-data Staging, Risk Policy/Suitability integration and independent Security/Operations review remain |
-| 5 | Concurrency and Crash Recovery | **Started in branch** | Duplicate requests, row/transaction locking, idempotency, crash injection, recovery/replay, partial commit and multi-process PostgreSQL tests |
-| 6 | Paper Execution and Reconciliation | Existing paper execution foundations | Atomic lifecycle, partial fill/cancel/replace/reject, restart/replay, multi-account/currency, reconciliation breaks and recovery drills |
-| 7 | Kill Switch and Human Approval | Existing approval and halt foundations | Concurrent approval consumption, expiry/revocation, authenticated actor/MFA/scope, fail-closed control outage, independent bypass tests |
-| 8 | Runtime and Security | Foundations and CI exist | Production deployment model, secret/KMS, TLS, observability, backup/restore, failover, load, RPO/RTO, penetration test and operational sign-off |
+| 5 | Concurrency and Crash Recovery | **Core engineering scope accepted (PR #114/#116; decision recorded in PR #130)** | PostgreSQL 16.16 outbox/lease integration, independent connections, lease renew/reclaim, tenant RLS/audit, worker subprocess crash/restart and stale-token rejection tested. Priority 8 still owns backup/restore, measured RPO/RTO, worker supervision and independent runtime/Security review |
+| 6 | Paper Execution and Reconciliation | **In progress; PostgreSQL fill/accounting outbox integration merged in PR #124** | Finish independent cash/position reconciliation, partial fill/cancel/reject/correction/reversal/late events, consumer idempotency, dead-letter/replay and interrupted-consumer recovery; paper-only |
+| 7 | Kill Switch and Human Approval | **PostgreSQL order-admission interlock merged in PR #127; integration hardening remains** | Unify workflow and PostgreSQL store, test concurrent halt/order admission and generation races, dual control, approval revocation/replacement, all-entry-point enforcement and independent Security/Risk review |
+| 8 | Runtime and Security | **Foundations exist; operational acceptance remains open** | Production deployment model, managed KMS/HSM, TLS/edge, secret rotation, encrypted immutable backup, witnessed restore, measured RPO/RTO, worker supervision, observability, failover/load and independent penetration/operational sign-off |
 
-**Priority 5 PostgreSQL outbox/lease foundation merged in PR #114**. Exact-head PostgreSQL 16.16 integration passed 8 tests; NEXORA CI passed 833 tests with 54 skipped. Remaining: wire the outbox into real paper order/fill/accounting transactions, backup/restore drills and measured RPO/RTO, worker supervision and independent runtime/security review. This is not full Priority 5 acceptance.
+**Priority 5 core engineering acceptance decision (2026-12-09): ACCEPTED for the defined concurrency/crash-recovery foundation.** PRs #114 and #116 are merged. Evidence recorded in PR #130 includes PostgreSQL 16.16 integration 8/8, independent-connection claims, lease renewal/reclaim, tenant RLS and append-only audit, abrupt worker subprocess termination/restart, new-worker reclaim and stale-token rejection; exact-head required workflows passed. PR #124 subsequently integrated paper-fill outbox emission atomically with the PostgreSQL accounting transaction. This is not production certification: backup/restore, measured RPO/RTO, worker supervision and independent runtime/Security review remain Priority 8 gates. Delivery is at-least-once; consumers must be idempotent; no exactly-once external delivery is claimed.
 
 ## 2. What is required to call the engineering package complete?
 
@@ -82,15 +82,15 @@ These work packages remain separate from software engineering and must be planne
 
 See [FREE_DATA_ACCESS_POLICY.md](FREE_DATA_ACCESS_POLICY.md).
 
-## 5. Immediate sequence
+## 5. Immediate sequence — refreshed 2026-12-09
 
-1. Merge PR #107 after successful checks (completed in this session).
-2. Continue Priority 5 concurrency and crash recovery on its dedicated branch.
-3. Extend crash injection across all durable transaction boundaries and test PostgreSQL with real independent connections.
-4. Add outbox/replay semantics and worker lease recovery only after reviewing existing migration and transaction contracts.
-5. Complete Priority 5 independent regression and security review; open PR and merge only after all required checks pass.
-6. Continue Priorities 6–8 in order, preserving paper-only mode.
-7. Keep Priority 4 at NOT ACCEPTED until free-data legal terms, Staging evidence, independent Quant, Risk Policy/Suitability and Security/Operations gates are actually closed.
+1. **Priority 5:** the defined PostgreSQL concurrency/crash-recovery core is accepted (PR #114/#116; decision recorded in #130). Do not extend that acceptance to backup/restore or production operations.
+2. **Priority 6:** complete PostgreSQL paper-execution lifecycle and reconciliation: independent cash/position breaks, partial fills, cancel/reject, correction/reversal, late events, idempotent consumer, dead-letter/replay and crash/restart recovery. No broker dispatch.
+3. **Priority 7:** unify the application execution workflow with the PostgreSQL order store and durable kill switch; test halt/order races across independent PostgreSQL connections, dual control, approval revocation and bypass resistance.
+4. **Priority 8:** execute backup/restore and failover drills, measure RPO/RTO, supervise workers, validate runtime grants/RLS, KMS/HSM, TLS, secrets, monitoring, incident response and independent penetration/security review.
+5. **Priority 4 (parallel validation gate):** keep NOT ACCEPTED until an authorized zero-cost dataset with documented rights is used in controlled Staging, independent Quant reproduces the key calculations, Risk Policy/Suitability owners approve thresholds, and independent Security/Operations review is recorded. If no suitable free data is permitted, keep provider adapters and fixtures ready; do not substitute synthetic data for real-data acceptance.
+6. Open each implementation in a dedicated branch and PR. Merge only after all required workflows are green on the exact PR head; failed, pending or unknown checks block merge.
+7. Preserve paper-only mode. Engineering completion does not authorize live trading, regulated services or customer asset handling.
 
 ## 6. Governance
 
