@@ -49,7 +49,15 @@ def now():
 
 
 def tenant():
-    return str(uuid.uuid4())
+    tenant_id = str(uuid.uuid4())
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_id,tenant_key,display_name,territory_code)
+               VALUES (%s,%s,%s,'DE')""",
+            (tenant_id, f"outbox-{tenant_id}", "Outbox Integration Tenant"),
+        )
+    return tenant_id
 
 
 def _crash_worker_after_lease(dsn, tenant_id, event_id, claimed_at, pipe):
