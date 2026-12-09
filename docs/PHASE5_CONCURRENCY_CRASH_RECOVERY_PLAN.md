@@ -91,3 +91,29 @@ A successful SQLite test suite alone does not close Priority 5.
 - No broker credentials, broker adapter activation or live order path.
 - Risk Gate and kill switch remain mandatory.
 - Unknown or ambiguous recovery state is quarantined and halted, not guessed or automatically replayed.
+
+
+## 6. Execution review update — 2026-12-09
+
+### Verified from the repository
+- PR #108 is open and targets `main`; its branch is six commits ahead and zero commits behind the verified main base.
+- The added regression module contains three file-backed SQLite tests: concurrent duplicate fill, injected audit-insert failure with rollback/replay, and restart with conflicting duplicate rejection.
+- These tests exercise SQLite only. They do not constitute PostgreSQL 16 concurrency evidence, process-kill recovery, outbox delivery, lease reclamation, or backup/restore evidence.
+- PR #108's exact head workflow result has not been verified in this review. Do not merge until the exact PR head has all required checks green.
+
+### Implementation status — not yet delivered
+- PostgreSQL 16 multi-connection race/fault tests: **open**.
+- Transactional outbox schema, repository, dispatcher contract and idempotent consumer: **open**.
+- Worker lease claim/renew/expiry/reclaim and dead-worker recovery: **open**.
+- Process-level crash/restart and backup/restore drills: **open**.
+- Runtime-role RLS concurrency tests and independent Security sign-off: **open**.
+
+### Mandatory next sequence
+1. Inspect the existing PostgreSQL execution schema, transaction boundaries, migrations and CI service configuration before designing additions.
+2. Implement the outbox and lease state machine in a dedicated Priority 5 branch, with tenant isolation, immutable event identity, payload digest, bounded attempts and quarantine for ambiguous states.
+3. Add PostgreSQL 16 integration tests using separate connections/processes; include same-key/same-payload replay, same-key/different-payload conflict, rollback, deadlock/serialization handling, lease expiry/reclaim and worker crash windows.
+4. Run tests against PostgreSQL 16 in GitHub Actions on the exact branch head. SQLite tests remain useful regression tests but cannot substitute for PostgreSQL evidence.
+5. Close Priority 5 only after exact-head CI, restore evidence, RLS/runtime-role checks and independent Engineering/Security review.
+
+### Safety and reporting rule
+Paper execution only. Do not enable broker dispatch. Do not claim exactly-once delivery across external systems; use at-least-once delivery plus idempotent consumers. Do not report a percentage or acceptance state without recorded test and review evidence.
