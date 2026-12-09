@@ -138,10 +138,10 @@ No Live Trading, broker dispatch or custodian connectivity is enabled. Paper Tra
 ## 11. Independent source-review finding — approval does not bind the target portfolio
 
 **Finding ID:** P7-APPROVAL-001  
-**Status:** Remediation candidate implemented on `security/issue147-portfolio-bound-approval`; exact-head CI and independent review pending.  
+**Status:** Remediation implemented and merged in PR #148; exact-head PostgreSQL 16/Integration and all required CI checks passed. Independent Security/Risk/Database review remains pending.  
 **Preliminary severity:** High, pending independent Security/Risk validation.
 
-Evidence from the current source:
+Pre-remediation source evidence:
 
 - `paper_decision_digest()` in `src/nexora/execution/workflow.py` accepts and hashes order ID, symbol, side, entry, stop, equity, timestamp, sizing/risk values, FX evidence and the supplied risk-state fields. Its function signature and canonical payload do not include `portfolio_id`.
 - `PostgresPaperExecutionWorkflow.submit()` receives `portfolio_id` separately, resolves the instrument, issues the approval against the decision digest, then passes the separately supplied portfolio ID to `create_approved_order()`.
@@ -158,14 +158,14 @@ Evidence from the current source:
 5. Add positive same-portfolio test, idempotent retry test and cross-tenant negative test.
 6. Review migration/backward-compatibility and signature verifier implications before changing the signed payload contract. No signature format, trust-root or KMS/HSM change is authorized by this audit alone.
 
-This finding is not fixed by the constructor-boundary tests in this PR. Do not describe Priority 7 as security-accepted until it is remediated and independently reviewed. Paper-only remains mandatory.
+PR #148 implements the portfolio/instrument binding described below. Do not describe Priority 7 as independently security-accepted until Security, Risk and Database reviewers complete their reviews. Paper-only remains mandatory.
 
 
-## 12. Issue #147 remediation candidate — portfolio/instrument subject binding
+## 12. Issue #147 remediation — portfolio/instrument subject binding
 
-A dedicated candidate is recorded in `docs/ISSUE147_PORTFOLIO_BOUND_APPROVAL_REMEDIATION_PLAN.md`.
+The implementation and rollout plan are recorded in `docs/ISSUE147_PORTFOLIO_BOUND_APPROVAL_REMEDIATION_PLAN.md`. PR #148 is merged at `904340dcb3a918ad95b37f55c7624ea5928afe88`.
 
-The candidate:
+The merged implementation:
 - derives a versioned approval-subject SHA-256 digest from tenant, portfolio, instrument, base risk-decision digest and action scope;
 - carries that digest through the existing `ApprovalEvidence.decision_sha256` field without changing the signature envelope, verifier interface, cryptographic algorithm or trust roots;
 - stores target portfolio/instrument IDs on newly issued approval rows through migration `0017_approval_portfolio_binding.sql`;
@@ -174,4 +174,4 @@ The candidate:
 
 A PostgreSQL integration regression test now attempts to reuse a signed approval for portfolio B after issuance for portfolio A, verifies rejection with no consumption and no order, then verifies the exact portfolio A request can consume the approval once.
 
-**This is not yet an accepted fix.** The candidate has not passed exact-head PostgreSQL 16 CI or independent Security/Risk/Database review. Issue #147 and Priority 7 remain open until all acceptance gates pass. No Live Trading is enabled.
+**Engineering implementation and CI acceptance: passed. Independent security acceptance: pending.** Exact-head PR checks passed, including PostgreSQL 16, PostgreSQL Integration, Security, OIDC/JWT, Browser E2E, Test and Portfolio Optimizer. Post-merge main CI, Security, OIDC/JWT and Portfolio Optimizer also passed. Issue #147 remains open for independent Security/Risk/Database review and deployment verification. Priority 7 remains open. No Live Trading is enabled.

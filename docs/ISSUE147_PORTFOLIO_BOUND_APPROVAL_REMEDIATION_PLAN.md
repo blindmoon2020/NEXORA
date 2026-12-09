@@ -3,7 +3,7 @@
 **Date:** 2026-12-09  
 **Issue:** https://github.com/blindmoon2020/NEXORA/issues/147  
 **Branch:** `security/issue147-portfolio-bound-approval`  
-**Status:** Implementation candidate prepared; exact-head PostgreSQL 16 CI and independent review pending.
+**Status:** Implemented and merged in PR #148; exact-head CI and post-merge main CI passed. Independent Security/Risk/Database review remains pending.
 
 ## 1. Security objective
 
@@ -38,6 +38,7 @@ Migration `0017_approval_portfolio_binding.sql` adds `portfolio_id` and `instrum
 
 - New strict approvals must persist both IDs.
 - A pair-consistency check prevents one ID from being null while the other is present.
+- A signed-evidence constraint requires both target IDs whenever `evidence_sha256` is present.
 - Composite tenant/portfolio FK and instrument FK prevent dangling or cross-tenant portfolio references.
 - Historical rows remain NULL and are not silently backfilled or promoted into the strict signed path.
 
@@ -88,7 +89,7 @@ Before closing Issue #147 or accepting Priority 7:
 - Rejected mismatch leaves approval unconsumed and creates no order.
 - Existing revocation/replay/concurrency and tenant isolation tests pass.
 - Migration clean-install, repeat and checksum-drift tests pass with version 0017.
-- All exact-head CI checks pass.
+- All exact-head CI checks pass. PR #148 exact-head Test, PostgreSQL Integration, PostgreSQL 16, Security, OIDC/JWT, Browser E2E and Portfolio Optimizer checks passed; main CI, Security, OIDC/JWT and Portfolio Optimizer checks also passed after merge.
 - Independent Security and Risk review is recorded.
 
 Paper Trading only. No broker dispatch, custodian connectivity or Live Trading is introduced by this remediation.
