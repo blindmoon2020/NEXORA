@@ -333,3 +333,13 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added `consume_once` with live-lease validation and same-transaction DB-local handler/inbox semantics; external side effects are forbidden in this callback.
 - Added PostgreSQL integration tests for partial-fill cancellation, rejection, idempotency conflict, outbox event creation, reconciliation match/break, immutable lifecycle evidence and consumer replay after crash-before-ack.
 - CI is pending/unknown until exact-head workflow runs are returned. No tests are claimed as passed. Priority 6 remains unaccepted; end-to-end workflow still uses SQLite and correction/reversal plus broader concurrency cases remain.
+
+
+### 2026-12-09 — Priority 6 backend evidence refreshed after PR #133–#136
+- PR #133 merged migration 0014, accepted/cancelled/rejected lifecycle events, transactional lifecycle outbox, durable consumer inbox and independent Decimal reconciliation.
+- PR #134 merged known-answer multi-fill weighted-average/realized-P&L coverage and independent PostgreSQL connection fill/cancel race coverage.
+- PR #135 merged non-identity FX/fee reconciliation, missing-accounting-fill detection, and lifecycle/reconciliation tenant-RLS tests.
+- PR #136 merged migration 0015 and explicit pending → accepted → partial/filled/cancelled/rejected transitions. The accepted event is idempotent and emits `paper.order.accepted` to the outbox.
+- PR #136 exact-head six required workflows all succeeded. Full PostgreSQL integration displayed 62 passing dots; PostgreSQL 16 outbox suite displayed 9 passing dots.
+- Priority 6 remains unaccepted: the high-level `PaperExecutionWorkflow` still uses `SQLitePaperLedger`; linked correction/reversal and additional fill/reject/lifecycle-idempotency races and short-crossing reconciliation cases remain.
+- Priority 7 must not begin until Priority 6 acceptance gates close. Priority 4 remains a parallel NOT ACCEPTED validation track. Priority 8 operational/security acceptance remains later. Paper-only; no broker dispatch or live trading.
