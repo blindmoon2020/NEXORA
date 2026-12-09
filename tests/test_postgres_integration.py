@@ -286,12 +286,13 @@ def _seed_paper_order_case(connection, *, create_control_state=True):
     connection.execute(
         """INSERT INTO nexora.human_approvals
            (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
-            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at,
+            portfolio_id,instrument_id)
            VALUES (%s,%s,%s,'user-1','independent-approver',%s,'paper_order:create',
-                   'mfa',%s,%s)""",
+                   'mfa',%s,%s,%s,%s)""",
         (
             tenant_id, approval_id, uuid4().hex + "0" * 32,
-            "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5),
+            "d" * 64, now - timedelta(seconds=10), now + timedelta(minutes=5), portfolio_id, instrument_id,
         ),
     )
     if create_control_state:
@@ -3067,7 +3068,7 @@ def test_postgres_concurrent_kill_switch_generation_cas_has_one_winner(postgres)
     from nexora.operations.postgres import PostgresOperationsStore
 
     connection = postgres
-    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
     paper_store, pool = _make_pooled_postgres_order_store(tenant_id)
     operations = PostgresOperationsStore(paper_store._database)
     try:
@@ -3328,16 +3329,23 @@ def _make_pooled_postgres_approval_store(tenant_id):
     return PostgresApprovalStore(database, verifier=SignatureVerifier()), raw_pool
 
 
-def _signed_approval_fixture(tenant_id, now_ts, *, approval_id=None, nonce=None, signature=b"verified-test-signature"):
+def _signed_approval_fixture(tenant_id, now_ts, *, portfolio_id, instrument_id,
+                             approval_id=None, nonce=None, signature=b"verified-test-signature"):
     from uuid import uuid4
+    from nexora.execution.postgres_approval import paper_order_subject_digest
     from nexora.security.approval import ApprovalEvidence
 
+    risk_decision_sha256 = "d" * 64
+    bound_decision_sha256 = paper_order_subject_digest(
+        tenant_id=str(tenant_id), portfolio_id=portfolio_id, instrument_id=instrument_id,
+        risk_decision_sha256=risk_decision_sha256,
+    )
     return ApprovalEvidence(
         approval_id=str(approval_id or uuid4()),
         tenant_id=str(tenant_id),
         approver_subject="risk-officer",
         initiator_subject="user-1",
-        decision_sha256="d" * 64,
+        decision_sha256=bound_decision_sha256,
         action_scope="paper_order:create",
         reason="independent risk approval",
         issued_at=now_ts - 10,
@@ -3367,11 +3375,12 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             return evidence.signature == b"verified-test-signature"
 
     now_ts = int(now.timestamp())
-    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    evidence = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id)
     try:
         approval_id = store.issue(
             evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
             initiator_subject="user-1", decision_sha256="d" * 64,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
             action_scope="paper_order:create", now_ts=now_ts,
         )
         row = connection.execute(
@@ -3389,11 +3398,12 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             None,
         )
 
-        invalid = _signed_approval_fixture(tenant_id, now_ts, signature=b"invalid")
+        invalid = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id, signature=b"invalid")
         with pytest.raises(ApprovalDenied, match="signature is invalid"):
             store.issue(
                 invalid, bearer_token="initiator-token", tenant_id=str(tenant_id),
                 initiator_subject="user-1", decision_sha256="d" * 64,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
                 action_scope="paper_order:create", now_ts=now_ts,
             )
         assert connection.execute(
@@ -3436,7 +3446,7 @@ def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postg
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
     now_ts = int(now.timestamp())
     nonce = "single-use-approval-nonce"
-    first = _signed_approval_fixture(tenant_id, now_ts, nonce=nonce)
+    first = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id, nonce=nonce)
     second = _signed_approval_fixture(tenant_id, now_ts, nonce=nonce)
     try:
         store.issue(
@@ -3500,7 +3510,10 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
                 bearer_token="integration-token", tenant_id=str(tenant_id),
                 now_ts=now_ts + 1, approval_id=approval_id,
                 portfolio_id=portfolio_id, instrument_id=instrument_id,
-                idempotency_key="revoked-approval-order-1", decision_hash="d" * 64,
+                idempotency_key="revoked-approval-order-1", decision_hash=paper_order_subject_digest(
+                    tenant_id=str(tenant_id), portfolio_id=portfolio_id, instrument_id=instrument_id,
+                    risk_decision_sha256="d" * 64,
+                ), risk_decision_sha256="d" * 64,
                 side="buy", quantity=__import__("decimal").Decimal("1"),
                 approval_evidence=evidence, approval_verifier=SignatureVerifier(),
             )
@@ -3578,10 +3591,15 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
         risk_amount=decision.risk_amount, risk_reason=decision.reason,
         state=risk_state,
     )
+    from nexora.execution.postgres_approval import paper_order_subject_digest
+    bound_digest = paper_order_subject_digest(
+        tenant_id=str(tenant_id), portfolio_id=portfolio_id, instrument_id=instrument_id,
+        risk_decision_sha256=digest,
+    )
     evidence = ApprovalEvidence(
         approval_id=str(approval_id), tenant_id=str(tenant_id),
         approver_subject="risk-officer", initiator_subject="user-1",
-        decision_sha256=digest, action_scope="paper_order:create",
+        decision_sha256=bound_digest, action_scope="paper_order:create",
         reason="approved after independent risk review",
         issued_at=now_ts - 5, expires_at=now_ts + 300,
         mfa_authenticated_at=now_ts - 10, nonce=f"workflow-{uuid4()}",
@@ -3602,7 +3620,7 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
             "SELECT order_status, approval_id, decision_hash FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
             (tenant_id, UUID(result.order_id)),
         ).fetchone()
-        assert stored == ("pending", approval_id, digest)
+        assert stored == ("pending", approval_id, bound_digest)
         consumed = connection.execute(
             "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
             (tenant_id, approval_id),
@@ -3660,7 +3678,11 @@ def test_postgres_approval_revocation_races_order_consumption_atomically(postgre
                 bearer_token="integration-token", tenant_id=str(tenant_id),
                 now_ts=now_ts + 1, approval_id=approval_id,
                 portfolio_id=portfolio_id, instrument_id=instrument_id,
-                idempotency_key="concurrent-revoke-consume-1", decision_hash="d" * 64,
+                idempotency_key="concurrent-revoke-consume-1",
+                decision_hash=paper_order_subject_digest(
+                    tenant_id=str(tenant_id), portfolio_id=portfolio_id, instrument_id=instrument_id,
+                    risk_decision_sha256="d" * 64,
+                ), risk_decision_sha256="d" * 64,
                 side="buy", quantity=__import__("decimal").Decimal("1"),
                 approval_evidence=evidence, approval_verifier=SignatureVerifier(),
             )
