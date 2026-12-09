@@ -139,11 +139,11 @@ class PostgresRiskStateStore:
             connection.execute(
                 """INSERT INTO nexora.risk_state_audit
                    (tenant_id,account_key,version,actor_subject,event,state_hash,
-                    source_digest_sha256,previous_event_hash,event_hash,payload)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+                    source_digest_sha256,previous_event_hash,event_hash,payload,payload_canonical)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
                 (
                     principal.tenant_id, account_id, version, actor, event, state_hash,
-                    source_digest_sha256, previous_audit_hash, event_hash, payload_json,
+                    source_digest_sha256, previous_audit_hash, event_hash, payload_json, payload_json,
                 ),
             )
             updated = connection.execute(
@@ -210,7 +210,7 @@ class PostgresRiskStateStore:
                 raise PermissionError("risk_state:read scope is required")
             rows = connection.execute(
                 """SELECT a.version,a.actor_subject,a.event,a.state_hash,a.source_digest_sha256,
-                          a.previous_event_hash,a.event_hash,a.payload,s.state,s.state_hash
+                          a.previous_event_hash,a.event_hash,a.payload,a.payload_canonical,s.state,s.state_hash
                    FROM nexora.risk_state_audit a
                    JOIN nexora.risk_snapshots s
                      ON s.tenant_id=a.tenant_id AND s.account_key=a.account_key
@@ -220,11 +220,15 @@ class PostgresRiskStateStore:
             ).fetchall()
             previous = _ZERO_HASH
             for expected_version, row in enumerate(rows, start=1):
-                version, actor, event, state_hash, source_digest, previous_hash, event_hash, payload, snapshot, snapshot_hash = row
+                version, actor, event, state_hash, source_digest, previous_hash, event_hash, payload, payload_canonical, snapshot, snapshot_hash = row
                 payload = _json_value(payload)
+                canonical_payload = json.loads(payload_canonical)
                 snapshot = _json_value(snapshot)
                 if (version != expected_version or previous_hash != previous
-                        or state_hash != snapshot_hash or _canonical(payload) != _canonical(snapshot)):
+                        or state_hash != snapshot_hash
+                        or _digest(payload_canonical) != state_hash
+                        or _canonical(canonical_payload) != _canonical(snapshot)
+                        or _canonical(payload) != _canonical(canonical_payload)):
                     return False
                 material = {
                     "tenant_id": str(principal.tenant_id),
