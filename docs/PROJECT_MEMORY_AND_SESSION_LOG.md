@@ -295,3 +295,12 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - Added a constrained SECURITY DEFINER AFTER INSERT trigger on `nexora.paper_fills` that inserts `paper.fill.recorded` into the outbox in the same PostgreSQL transaction as the existing paper fill/accounting function. UUID tenant identity and forced RLS are used.
 - Added real PostgreSQL integration assertions: concurrent duplicate fill => one outbox event; conflicting outbox identity => transaction rollback. Exact-head PostgreSQL 16.16 suite 8/8 passed; NEXORA CI 833 passed / 54 skipped; six workflows green.
 - Priority 6 remains in progress for reconciliation breaks, partial/cancel/reject/reversal, late events and consumer idempotency. Paper-only; no broker/live dispatch.
+
+
+### 2026-12-09 — Priority 7 PostgreSQL order-admission interlock
+- Source audit found `PaperExecutionWorkflow` checks a kill-switch protocol but still uses `SQLitePaperLedger`; the separate `PostgresPaperOrderStore` consumed approval and created PostgreSQL orders without reading durable `tenant_control_state`.
+- Added fail-closed `ExecutionHalted` check in `PostgresPaperOrderStore.create_approved_order`: a new order requires an existing unhalted tenant control row locked `FOR SHARE` in the same authenticated tenant transaction. Missing state or active halt rejects before approval consumption.
+- Existing idempotent retry for an already-created order remains readable after halt; no new order is created by the retry.
+- Added PostgreSQL integration tests for active halt, missing state, no approval consumption on rejection, and idempotent retry after halt. Updated fake connection tests to recognize the control-state query.
+- Extended Phase 11 runtime-role append-only denial list to include `outbox_audit`.
+- Remaining: end-to-end unification of PaperExecutionWorkflow with PostgresPaperOrderStore, concurrent halt/order race tests, dual-control and approval revocation semantics; independent Security/Risk review remains mandatory.
