@@ -125,3 +125,42 @@ def test_return_observation_rejects_invalid_returns(value):
 def test_return_observation_rejects_boolean_timestamp():
     with pytest.raises(ValueError):
         ReturnObservation(True, 0.01)
+
+
+def test_base_currency_identity_conversion_requires_no_fx_provider():
+    local = {"A": series([0.01, -0.02, 0.03])}
+    panel = build_base_currency_return_panel(
+        local, {"A": "USD"}, {}, base_currency="USD",
+        now_ts=1_700_172_800, min_observations=3,
+    )
+    assert panel.returns["A"] == pytest.approx((0.01, -0.02, 0.03))
+
+
+def test_base_currency_panel_rejects_duplicate_timestamps():
+    duplicate = (
+        ReturnObservation(1_700_000_000, 0.01),
+        ReturnObservation(1_700_000_000, 0.02),
+        ReturnObservation(1_700_172_800, 0.03),
+    )
+    with pytest.raises(ValueError, match="unique and strictly increasing"):
+        build_base_currency_return_panel(
+            {"A": duplicate}, {"A": "USD"}, {}, base_currency="USD",
+            now_ts=1_700_172_800, min_observations=3,
+        )
+
+
+def test_base_currency_panel_rejects_unexpected_fx_currency():
+    with pytest.raises(ValueError, match="FX return series"):
+        build_base_currency_return_panel(
+            {"A": series([0.01, 0.02, 0.03])}, {"A": "USD"},
+            {"EUR": series([0.01, 0.02, 0.03])},
+            base_currency="USD", now_ts=1_700_172_800, min_observations=3,
+        )
+
+
+def test_base_currency_panel_rejects_invalid_currency_codes():
+    with pytest.raises(ValueError, match="quote currency"):
+        build_base_currency_return_panel(
+            {"A": series([0.01, 0.02, 0.03])}, {"A": "usd"}, {},
+            base_currency="USD", now_ts=1_700_172_800, min_observations=3,
+        )
