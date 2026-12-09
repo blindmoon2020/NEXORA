@@ -98,13 +98,15 @@ class Pool:
         pass
 
 
-def make_store(connection):
+def make_store(connection, *, allow_legacy_unsigned_approval_rows=True):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(
+        database, allow_legacy_unsigned_approval_rows=allow_legacy_unsigned_approval_rows
+    )
 
 
 def test_paper_order_consumes_approval_and_inserts_inside_same_transaction():
@@ -323,7 +325,7 @@ def make_accounting_store(connection, scopes):
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
 def test_postgres_paper_accounting_store_uses_authenticated_scopes_and_atomic_function():
@@ -384,3 +386,16 @@ def test_postgres_paper_accounting_store_rejects_missing_scope_and_invalid_decim
             fee_fx_to_base=Decimal("1"),
         )
     assert not any("nexora.record_paper_fill_and_accounting" in query for query, _ in connection.queries)
+
+
+def test_unsigned_approval_rows_are_rejected_by_default():
+    connection = ScriptedConnection(approved_hash="a" * 64)
+    store = make_store(connection, allow_legacy_unsigned_approval_rows=False)
+    with pytest.raises(ApprovalRejected, match="verified signed approval evidence is required"):
+        store.create_approved_order(
+            bearer_token="valid", tenant_id="tenant-1", now_ts=1000,
+            approval_id=uuid4(), portfolio_id=uuid4(), instrument_id=uuid4(),
+            idempotency_key="idempotency-no-unsigned", decision_hash="a" * 64,
+            side="buy", quantity=Decimal("1"),
+        )
+    assert connection.queries == []

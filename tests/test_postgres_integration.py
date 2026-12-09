@@ -362,7 +362,7 @@ def _make_real_postgres_order_store(connection, tenant_id):
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
 def test_postgres_paper_order_consumption_is_atomic_and_idempotent(postgres):
@@ -2546,7 +2546,7 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
-    store = PostgresPaperOrderStore(database)
+    store = PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
     try:
         store.initialize_paper_account(
             bearer_token="integration-token", tenant_id=str(tenant_id),
@@ -2742,7 +2742,7 @@ def _make_pooled_postgres_order_store(tenant_id):
                 frozenset({
                     "paper_order:create", "paper_order:accept", "paper_order:cancel",
                     "paper_order:reject", "paper_account:initialize", "paper_order:fill",
-                    "paper_accounting:audit:read", "paper_reconciliation:run", "risk:control:read", "risk:control:write",
+                    "paper_accounting:audit:read", "paper_reconciliation:run", "risk:control:read", "risk:control:write", "paper_approval:issue",
                 }), True,
             )
 
@@ -2778,7 +2778,7 @@ def _make_pooled_postgres_order_store(tenant_id):
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
-    return PostgresPaperOrderStore(database), raw_pool
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True), raw_pool
 
 
 def test_postgres_short_to_long_crossing_reconciliation(postgres):
@@ -3243,3 +3243,445 @@ def test_postgres_concurrent_approval_consumption_allows_only_one_order(postgres
         ).fetchone()[0] is not None
     finally:
         pool.close()
+
+
+
+def _make_pooled_postgres_approval_store(tenant_id):
+    import os
+    from contextlib import contextmanager
+    from psycopg_pool import ConnectionPool
+    from nexora.execution.postgres_approval import PostgresApprovalStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    raw_pool = ConnectionPool(
+        conninfo=os.environ["NEXORA_TEST_POSTGRES_DSN"],
+        min_size=1, max_size=3, open=True,
+    )
+
+    class TokenVerifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            subject = {"initiator-token": "user-1", "risk-token": "risk-officer"}.get(token)
+            if subject is None:
+                raise PermissionError("unknown integration token")
+            return VerifiedTokenClaims(
+                subject=subject, issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id=f"approval-{subject}",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if tenant_id != str(expected_tenant):
+                return None
+            if subject == "user-1":
+                return TenantMembership(
+                    subject, tenant_id, frozenset({"portfolio_manager"}),
+                    frozenset({"paper_approval:issue"}), True,
+                )
+            if subject == "risk-officer":
+                return TenantMembership(
+                    subject, tenant_id, frozenset({"risk_officer"}),
+                    frozenset({"paper_approval:revoke"}), True,
+                )
+            return None
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            with raw_pool.connection() as raw:
+                yield RuntimeConnection(raw)
+
+        def close(self):
+            raw_pool.close()
+
+    expected_tenant = tenant_id
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(),
+        authentication=AuthenticationBoundary(
+            verifier=TokenVerifier(), memberships=Memberships(),
+            issuer="https://issuer.example", audience="nexora-api",
+        ),
+        statement_timeout_ms=5000, lock_timeout_ms=2000,
+        idle_transaction_timeout_ms=5000,
+    )
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    return PostgresApprovalStore(database, verifier=SignatureVerifier()), raw_pool
+
+
+def _signed_approval_fixture(tenant_id, now_ts, *, approval_id=None, nonce=None, signature=b"verified-test-signature"):
+    from uuid import uuid4
+    from nexora.security.approval import ApprovalEvidence
+
+    return ApprovalEvidence(
+        approval_id=str(approval_id or uuid4()),
+        tenant_id=str(tenant_id),
+        approver_subject="risk-officer",
+        initiator_subject="user-1",
+        decision_sha256="d" * 64,
+        action_scope="paper_order:create",
+        reason="independent risk approval",
+        issued_at=now_ts - 10,
+        expires_at=now_ts + 300,
+        mfa_authenticated_at=now_ts - 20,
+        nonce=nonce or f"nonce-{uuid4()}",
+        signature=signature,
+    )
+
+
+def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
+    from uuid import uuid4
+    from nexora.security.approval import ApprovalDenied
+
+    connection = postgres
+    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    store, pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    now_ts = int(now.timestamp())
+    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    try:
+        approval_id = store.issue(
+            evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
+            initiator_subject="user-1", decision_sha256="d" * 64,
+            action_scope="paper_order:create", now_ts=now_ts,
+        )
+        row = connection.execute(
+            """SELECT initiator_subject, approver_subject, nonce_hash, decision_hash,
+                      action_scope, evidence_sha256, revoked_at
+               FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s""",
+            (tenant_id, approval_id),
+        ).fetchone()
+        import hashlib
+        assert row == (
+            "user-1", "risk-officer",
+            hashlib.sha256(evidence.nonce.encode()).hexdigest(),
+            "d" * 64, "paper_order:create",
+            __import__("nexora.execution.postgres_approval", fromlist=["_approval_evidence_digest"])._approval_evidence_digest(evidence),
+            None,
+        )
+
+        invalid = _signed_approval_fixture(tenant_id, now_ts, signature=b"invalid")
+        with pytest.raises(ApprovalDenied, match="signature is invalid"):
+            store.issue(
+                invalid, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.human_approvals WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 2  # one legacy fixture plus the one verified issuance
+
+        from dataclasses import replace
+        expired = replace(
+            evidence, approval_id=str(uuid4()), issued_at=now_ts - 20,
+            expires_at=now_ts - 1, mfa_authenticated_at=now_ts - 30,
+        )
+        with pytest.raises(ApprovalDenied, match="not currently valid"):
+            store.issue(
+                expired, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
+        unauthorized_approver = replace(
+            evidence, approval_id=str(uuid4()), approver_subject="unlisted-risk-approver",
+        )
+        with pytest.raises(ApprovalDenied, match="lacks an active"):
+            store.issue(
+                unauthorized_approver, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
+    finally:
+        pool.close()
+
+
+def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postgres):
+    connection = postgres
+    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    store, pool = _make_pooled_postgres_approval_store(tenant_id)
+    now_ts = int(now.timestamp())
+    nonce = "single-use-approval-nonce"
+    first = _signed_approval_fixture(tenant_id, now_ts, nonce=nonce)
+    second = _signed_approval_fixture(tenant_id, now_ts, nonce=nonce)
+    try:
+        store.issue(
+            first, bearer_token="initiator-token", tenant_id=str(tenant_id),
+            initiator_subject="user-1", decision_sha256="d" * 64,
+            action_scope="paper_order:create", now_ts=now_ts,
+        )
+        with pytest.raises(Exception):
+            store.issue(
+                second, bearer_token="initiator-token", tenant_id=str(tenant_id),
+                initiator_subject="user-1", decision_sha256="d" * 64,
+                action_scope="paper_order:create", now_ts=now_ts,
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.human_approvals WHERE tenant_id=%s AND nonce_hash=%s",
+            (tenant_id, __import__("hashlib").sha256(nonce.encode()).hexdigest()),
+        ).fetchone()[0] == 1
+    finally:
+        pool.close()
+
+
+def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgres):
+    from nexora.security.approval import ApprovalDenied
+    from nexora.execution.postgres_store import ApprovalRejected
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    store, pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    now_ts = int(now.timestamp())
+    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    try:
+        approval_id = store.issue(
+            evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
+            initiator_subject="user-1", decision_sha256="d" * 64,
+            action_scope="paper_order:create", now_ts=now_ts,
+        )
+        store.revoke(
+            bearer_token="risk-token", tenant_id=str(tenant_id),
+            approval_id=approval_id, reason="risk policy changed", now_ts=now_ts + 1,
+        )
+        row = connection.execute(
+            "SELECT revoked_by, revocation_reason, revoked_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert row[0:2] == ("risk-officer", "risk policy changed")
+        assert row[2] is not None
+        with pytest.raises(ApprovalRejected, match="revoked"):
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts + 1, approval_id=approval_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key="revoked-approval-order-1", decision_hash="d" * 64,
+                side="buy", quantity=__import__("decimal").Decimal("1"),
+                approval_evidence=evidence, approval_verifier=SignatureVerifier(),
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.audit_events WHERE tenant_id=%s AND event_type='paper_approval.revoked' AND correlation_id=%s",
+            (tenant_id, str(approval_id)),
+        ).fetchone()[0] == 1
+        with pytest.raises(ApprovalDenied, match="already revoked"):
+            store.revoke(
+                bearer_token="risk-token", tenant_id=str(tenant_id),
+                approval_id=approval_id, reason="duplicate revoke", now_ts=now_ts + 2,
+            )
+        _tenant_transaction(connection, tenant_id)
+        with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+            connection.execute(
+                "UPDATE nexora.audit_events SET event_type='tampered' WHERE tenant_id=%s AND correlation_id=%s AND event_type='paper_approval.revoked'",
+                (tenant_id, str(approval_id)),
+            )
+        connection.execute("ROLLBACK")
+    finally:
+        order_pool.close()
+        pool.close()
+
+
+def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order_store(postgres):
+    from uuid import UUID, uuid4
+    from nexora.execution.postgres_approval import PostgresApprovalStore
+    from nexora.execution.workflow import (
+        PostgresPaperExecutionWorkflow, paper_decision_digest,
+    )
+    from nexora.operations.postgres import PostgresOperationsStore
+    from nexora.risk import RiskGate, RiskLimits
+    from nexora.risk.models import RiskState
+    from nexora.security.approval import ApprovalEvidence
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _legacy_approval, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    order_store, pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    approval_store = PostgresApprovalStore(order_store._database, verifier=SignatureVerifier())
+    operations = PostgresOperationsStore(order_store._database)
+    workflow = PostgresPaperExecutionWorkflow(
+        RiskGate(RiskLimits()), order_store=order_store,
+        approval_store=approval_store, approval_verifier=SignatureVerifier(),
+        kill_switch=operations,
+    )
+    now_ts = int(now.timestamp())
+    symbol = connection.execute(
+        "SELECT canonical_symbol FROM nexora.instruments WHERE instrument_id=%s",
+        (instrument_id,),
+    ).fetchone()[0]
+    risk_state = RiskState(
+        day_start_equity=100_000, peak_equity=100_000,
+        realized_pnl_today=0, unrealized_pnl=0, daily_trades=0,
+        open_positions=0, kill_switch_reason=None, as_of_ts=now_ts,
+    )
+    decision = workflow.risk_gate.evaluate(
+        symbol=symbol, side="long", entry=100, stop=95,
+        equity=100_000, state=risk_state, now_ts=now_ts,
+    )
+    order_key = str(uuid4())
+    approval_id = uuid4()
+    digest = paper_decision_digest(
+        order_id=order_key, symbol=symbol, side="long", entry=100, stop=95,
+        equity=100_000, now_ts=now_ts, decision_units=decision.units,
+        risk_amount=decision.risk_amount, risk_reason=decision.reason,
+        state=risk_state,
+    )
+    evidence = ApprovalEvidence(
+        approval_id=str(approval_id), tenant_id=str(tenant_id),
+        approver_subject="risk-officer", initiator_subject="user-1",
+        decision_sha256=digest, action_scope="paper_order:create",
+        reason="approved after independent risk review",
+        issued_at=now_ts - 5, expires_at=now_ts + 300,
+        mfa_authenticated_at=now_ts - 10, nonce=f"workflow-{uuid4()}",
+        signature=b"verified-test-signature",
+    )
+    try:
+        result = workflow.submit(
+            order_id=order_key, symbol=symbol, side="long", entry=100, stop=95,
+            equity=100_000, state=risk_state, now_ts=now_ts,
+            tenant_id=str(tenant_id), initiator_subject="user-1",
+            bearer_token="integration-token", approval_evidence=evidence,
+            portfolio_id=portfolio_id,
+        )
+        assert result.status.value == "accepted_for_paper"
+        assert result.order is not None
+        assert result.order.order_id == result.order_id
+        stored = connection.execute(
+            "SELECT order_status, approval_id, decision_hash FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+            (tenant_id, UUID(result.order_id)),
+        ).fetchone()
+        assert stored == ("pending", approval_id, digest)
+        consumed = connection.execute(
+            "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert consumed is not None and consumed[0] is not None
+    finally:
+        pool.close()
+
+
+def test_postgres_approval_revocation_races_order_consumption_atomically(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from nexora.execution.postgres_store import ApprovalRejected
+    from nexora.security.approval import ApprovalDenied
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    approval_store, approval_pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    now_ts = int(now.timestamp())
+    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    approval_id = approval_store.issue(
+        evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
+        initiator_subject="user-1", decision_sha256="d" * 64,
+        action_scope="paper_order:create", now_ts=now_ts,
+    )
+    barrier = Barrier(2)
+
+    def revoke():
+        barrier.wait()
+        try:
+            approval_store.revoke(
+                bearer_token="risk-token", tenant_id=str(tenant_id),
+                approval_id=approval_id, reason="concurrent risk revocation",
+                now_ts=now_ts + 1,
+            )
+            return "revoked"
+        except ApprovalDenied:
+            return "revoke_rejected"
+
+    def consume():
+        barrier.wait()
+        try:
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts + 1, approval_id=approval_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key="concurrent-revoke-consume-1", decision_hash="d" * 64,
+                side="buy", quantity=__import__("decimal").Decimal("1"),
+                approval_evidence=evidence, approval_verifier=SignatureVerifier(),
+            )
+            return "consumed"
+        except ApprovalRejected:
+            return "order_rejected"
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            revoke_future = executor.submit(revoke)
+            consume_future = executor.submit(consume)
+            results = {revoke_future.result(), consume_future.result()}
+        assert results in (
+            {"revoked", "order_rejected"},
+            {"consumed", "revoke_rejected"},
+        )
+        row = connection.execute(
+            "SELECT consumed_at, revoked_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert (row[0] is not None) != (row[1] is not None)
+    finally:
+        order_pool.close()
+        approval_pool.close()

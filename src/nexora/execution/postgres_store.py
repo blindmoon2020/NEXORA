@@ -32,6 +32,7 @@ class PostgresPaperOrderStore:
         *,
         maximum_mfa_age_seconds: int = 300,
         clock_skew_seconds: int = 30,
+        allow_legacy_unsigned_approval_rows: bool = False,
     ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
@@ -45,7 +46,10 @@ class PostgresPaperOrderStore:
             raise ValueError("maximum_mfa_age_seconds must be positive")
         self._database = database
         self._maximum_mfa_age_seconds = maximum_mfa_age_seconds
+        if type(allow_legacy_unsigned_approval_rows) is not bool:
+            raise TypeError("allow_legacy_unsigned_approval_rows must be a strict boolean")
         self._clock_skew_seconds = clock_skew_seconds
+        self._allow_legacy_unsigned_approval_rows = allow_legacy_unsigned_approval_rows
 
     def create_approved_order(
         self,
@@ -60,6 +64,8 @@ class PostgresPaperOrderStore:
         decision_hash: str,
         side: str,
         quantity: Decimal,
+        approval_evidence=None,
+        approval_verifier=None,
     ) -> UUID:
         if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
             raise ValueError("now_ts must be a non-negative integer")
@@ -80,6 +86,23 @@ class PostgresPaperOrderStore:
         if quantity.adjusted() >= 20 or quantity.normalize().as_tuple().exponent < -12:
             raise ValueError("quantity exceeds PostgreSQL numeric(32, 12) precision")
 
+        strict_binding = None
+        if approval_evidence is not None or approval_verifier is not None:
+            if approval_evidence is None or approval_verifier is None:
+                raise ValueError("approval evidence and trusted signature verifier must be supplied together")
+            from nexora.execution.postgres_approval import _validate_signed_evidence
+            evidence_approval_id, nonce_hash, evidence_hash = _validate_signed_evidence(
+                approval_evidence, verifier=approval_verifier,
+                tenant_id=tenant_id, initiator_subject=approval_evidence.initiator_subject,
+                decision_sha256=decision_hash, action_scope="paper_order:create",
+                now_ts=now_ts, maximum_mfa_age_seconds=self._maximum_mfa_age_seconds,
+            )
+            if evidence_approval_id != approval_id:
+                raise ValueError("approval ID does not match signed approval evidence")
+            strict_binding = (approval_evidence, nonce_hash, evidence_hash)
+        elif not self._allow_legacy_unsigned_approval_rows:
+            raise ApprovalRejected("verified signed approval evidence is required")
+
         with self._database.tenant_transaction(
             bearer_token=bearer_token,
             requested_tenant_id=tenant_id,
@@ -88,20 +111,36 @@ class PostgresPaperOrderStore:
             if "paper_order:create" not in principal.scopes:
                 raise PermissionError("paper_order:create scope is required")
 
+            if strict_binding is None:
+                approval_query = """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
+                                           action_scope, authentication_strength, mfa_verified_at
+                                    FROM nexora.human_approvals
+                                    WHERE tenant_id=%s AND approval_id=%s
+                                    FOR UPDATE"""
+            else:
+                approval_query = """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
+                                           action_scope, authentication_strength, mfa_verified_at,
+                                           approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at
+                                    FROM nexora.human_approvals
+                                    WHERE tenant_id=%s AND approval_id=%s
+                                    FOR UPDATE"""
             approval = connection.execute(
-                """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
-                          action_scope, authentication_strength, mfa_verified_at
-                   FROM nexora.human_approvals
-                   WHERE tenant_id=%s AND approval_id=%s
-                   FOR UPDATE""",
-                (principal.tenant_id, approval_id),
+                approval_query, (principal.tenant_id, approval_id)
             ).fetchone()
             if approval is None:
                 raise ApprovalRejected("approval evidence was not found")
-            (
-                initiator_subject, approved_hash, consumed_at, expires_at,
-                action_scope, authentication_strength, mfa_verified_at,
-            ) = approval
+            if strict_binding is None:
+                (
+                    initiator_subject, approved_hash, consumed_at, expires_at,
+                    action_scope, authentication_strength, mfa_verified_at,
+                ) = approval
+                approver_subject = nonce_hash = evidence_sha256 = revoked_at = created_at = None
+            else:
+                (
+                    initiator_subject, approved_hash, consumed_at, expires_at,
+                    action_scope, authentication_strength, mfa_verified_at,
+                    approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at,
+                ) = approval
             if initiator_subject != principal.subject:
                 raise ApprovalRejected("authenticated initiator does not match approval")
             if approved_hash != decision_hash:
@@ -110,6 +149,22 @@ class PostgresPaperOrderStore:
                 raise ApprovalRejected("approval action scope does not authorize paper order creation")
             if authentication_strength not in ("mfa", "hardware_key", "qualified_signature") or mfa_verified_at is None:
                 raise ApprovalRejected("approval lacks acceptable strong-authentication evidence")
+            if strict_binding is not None:
+                evidence, expected_nonce_hash, expected_evidence_hash = strict_binding
+                if principal.subject != evidence.initiator_subject:
+                    raise ApprovalRejected("authenticated initiator does not match signed evidence")
+                if (approver_subject != evidence.approver_subject
+                        or nonce_hash != expected_nonce_hash
+                        or evidence_sha256 != expected_evidence_hash):
+                    raise ApprovalRejected("stored approval does not match signed evidence")
+                if revoked_at is not None:
+                    raise ApprovalRejected("approval has been revoked")
+                expected_mfa = datetime.fromtimestamp(evidence.mfa_authenticated_at, tz=timezone.utc)
+                expected_expiry = datetime.fromtimestamp(evidence.expires_at, tz=timezone.utc)
+                expected_issued = datetime.fromtimestamp(evidence.issued_at, tz=timezone.utc)
+                if (mfa_verified_at != expected_mfa or expires_at != expected_expiry
+                        or created_at != expected_issued):
+                    raise ApprovalRejected("stored approval timestamps do not match signed evidence")
 
             existing = connection.execute(
                 """SELECT order_id, approval_id, portfolio_id, instrument_id,
@@ -181,6 +236,28 @@ class PostgresPaperOrderStore:
             if created is None:
                 raise RuntimeError("paper order insert returned no identifier")
             return created[0]
+
+
+    def resolve_instrument_id(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int, symbol: str,
+    ) -> UUID:
+        """Resolve an active canonical instrument under the authenticated tenant request."""
+        if not isinstance(symbol, str) or not symbol.strip() or symbol != symbol.strip():
+            raise ValueError("canonical symbol is required without surrounding whitespace")
+        canonical = symbol.upper()
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        ) as (connection, principal):
+            if "paper_order:create" not in principal.scopes:
+                raise PermissionError("paper_order:create scope is required")
+            rows = connection.execute(
+                """SELECT instrument_id FROM nexora.instruments
+                   WHERE canonical_symbol=%s AND active=true""",
+                (canonical,),
+            ).fetchall()
+            if len(rows) != 1:
+                raise LookupError("active canonical instrument was not found uniquely")
+            return rows[0][0]
 
 
     def initialize_paper_account(
