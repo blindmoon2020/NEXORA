@@ -255,8 +255,7 @@ def consume_once(
         existing = connection.execute(
             """SELECT payload_sha256,result
                FROM nexora.outbox_inbox
-               WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s
-               FOR SHARE""",
+               WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
             (lease.tenant_id, consumer_name, lease.event_id),
         ).fetchone()
         if existing is not None:
