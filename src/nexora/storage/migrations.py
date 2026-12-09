@@ -70,7 +70,7 @@ def _load_migrations(directory: str | Path) -> tuple[Migration, ...]:
     versions = [item.version for item in migrations]
     expected = [f"{number:04d}" for number in range(1, len(versions) + 1)]
     if versions != expected:
-        raise MigrationError("migration versions must be unique and contiguous from 0001")
+        raise MigrationError(f"migration versions must be unique and contiguous from 0001; found {versions}")
     return tuple(migrations)
 
 
