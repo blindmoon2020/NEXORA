@@ -37,7 +37,7 @@ The engineering sequence is an implementation backlog. Current status is based o
 | 7 | Kill Switch and Human Approval | Existing approval and halt foundations | Concurrent approval consumption, expiry/revocation, authenticated actor/MFA/scope, fail-closed control outage, independent bypass tests |
 | 8 | Runtime and Security | Foundations and CI exist | Production deployment model, secret/KMS, TLS, observability, backup/restore, failover, load, RPO/RTO, penetration test and operational sign-off |
 
-**Priority 5 has begun on branch** `phase5/concurrency-crash-recovery-foundation`. The first deliverable adds real SQLite multi-connection concurrency and crash-injection regression tests for atomic paper fill + accounting + audit behavior. It remains unmerged until exact-head CI succeeds.
+**Priority 5 PostgreSQL outbox/lease foundation merged in PR #114**. Exact-head PostgreSQL 16.16 integration passed 8 tests; NEXORA CI passed 833 tests with 54 skipped. Remaining: wire the outbox into real paper order/fill/accounting transactions, backup/restore drills and measured RPO/RTO, worker supervision and independent runtime/security review. This is not full Priority 5 acceptance.
 
 ## 2. What is required to call the engineering package complete?
 
