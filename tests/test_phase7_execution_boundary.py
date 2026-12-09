@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import json
+
+from nexora.api.app import NexoraAPI
+from nexora.security.identity import AuthenticationBoundary
+
+
+class _UnusedVerifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        raise AssertionError("unknown execution routes must not authenticate or dispatch")
+
+
+class _UnusedMemberships:
+    def get_membership(self, *, subject, tenant_id):
+        raise AssertionError("unknown execution routes must not resolve memberships")
+
+
+def _app():
+    auth = AuthenticationBoundary(
+        verifier=_UnusedVerifier(),
+        memberships=_UnusedMemberships(),
+        issuer="https://issuer.invalid",
+        audience="nexora-test",
+    )
+    return NexoraAPI(auth, clock=lambda: 1)
+
+
+def _request(app, method: str, path: str):
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = headers
+
+    body = b"".join(app({
+        "REQUEST_METHOD": method,
+        "PATH_INFO": path,
+        "QUERY_STRING": "",
+        "CONTENT_LENGTH": "0",
+        "wsgi.input": __import__("io").BytesIO(b""),
+        "SERVER_NAME": "localhost",
+        "SERVER_PORT": "80",
+        "wsgi.url_scheme": "http",
+    }, start_response))
+    return captured, json.loads(body)
+
+
+def test_wsgi_exposes_no_order_or_execution_route():
+    app = _app()
+    for path in (
+        "/v1/orders",
+        "/v1/paper-orders",
+        "/v1/execution/orders",
+        "/v1/trading/orders",
+    ):
+        response, payload = _request(app, "GET", path)
+        assert response["status"] == "404 Not Found"
+        assert payload == {"error": "not_found"}
+
+
+def test_wsgi_rejects_order_submission_methods_globally():
+    app = _app()
+    for path in ("/v1/orders", "/v1/paper-orders", "/v1/execution/orders"):
+        response, payload = _request(app, "POST", path)
+        assert response["status"] == "405 Method Not Allowed"
+        assert payload == {"error": "method_not_allowed"}
+
+
+def test_health_endpoint_explicitly_reports_live_execution_disabled():
+    response, payload = _request(_app(), "GET", "/health")
+    assert response["status"] == "200 OK"
+    assert payload["live_execution"] is False
+
+
+def test_postgres_workflow_rejects_sqlite_ledger_as_order_store(tmp_path):
+    import pytest
+
+    from nexora.execution.sqlite_ledger import SQLitePaperLedger
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+    from nexora.risk import RiskGate, RiskLimits
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    with pytest.raises(TypeError, match="PostgresPaperOrderStore is required"):
+        PostgresPaperExecutionWorkflow(
+            RiskGate(RiskLimits()),
+            order_store=SQLitePaperLedger(tmp_path / "not-postgres.db"),
+            approval_store=object(),
+            approval_verifier=_Verifier(),
+            kill_switch=object(),
+        )

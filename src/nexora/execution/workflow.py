@@ -81,12 +81,24 @@ def paper_decision_digest(
 
 
 class PaperExecutionWorkflow:
+    """Legacy SQLite-only workflow; explicit opt-in is mandatory.
+
+    Production composition must use PostgresPaperExecutionWorkflow. This class
+    remains solely for compatibility tests and local, non-production exercises.
+    """
+
     def __init__(
         self, risk_gate: RiskGate, ledger: SQLitePaperLedger, *,
         approval_verifier: ApprovalSignatureVerifier,
         approval_replay_store: ApprovalReplayStore,
         kill_switch: ExecutionHaltCheck,
+        legacy_mode: bool = False,
     ):
+        if legacy_mode is not True:
+            raise RuntimeError(
+                "SQLite paper execution is legacy-only; pass legacy_mode=True "
+                "only for isolated tests/local exercises or use PostgresPaperExecutionWorkflow"
+            )
         if approval_verifier is None or approval_replay_store is None or kill_switch is None:
             raise TypeError("trusted approval verifier, replay store and durable kill switch are mandatory")
         self.risk_gate = risk_gate
