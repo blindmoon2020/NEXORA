@@ -72,6 +72,9 @@ class PostgresPaperReconciliation:
         if not isinstance(cutoff_at, datetime) or cutoff_at.tzinfo is None or cutoff_at.utcoffset() is None:
             raise ValueError("cutoff_at must be timezone-aware")
         cutoff_at = cutoff_at.astimezone(timezone.utc)
+        trusted_now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+        if cutoff_at > trusted_now + __import__("datetime").timedelta(seconds=30):
+            raise ValueError("cutoff_at cannot be materially in the future")
 
         with self._database.tenant_transaction(
             bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
@@ -177,7 +180,7 @@ class PostgresPaperReconciliation:
                     old_quantity, old_cost = positions.get(instrument_id, (_ZERO, _ZERO))
                     new_quantity = _quantity(old_quantity + signed_quantity)
                     realized_delta = _ZERO
-                    if old_quantity == 0:
+                    if abs(old_quantity) <= _QTY_QUANTUM:
                         average_cost = unit_cost
                     elif old_quantity * signed_quantity > 0:
                         average_cost = _cash(
@@ -190,14 +193,15 @@ class PostgresPaperReconciliation:
                             closed_quantity * (unit_cost - old_cost)
                             * (Decimal(1) if old_quantity > 0 else Decimal(-1))
                         )
-                        if new_quantity == 0:
+                        if abs(new_quantity) <= _QTY_QUANTUM:
+                            new_quantity = _ZERO
                             average_cost = _ZERO
                         elif old_quantity * new_quantity < 0:
                             average_cost = unit_cost
                         else:
                             average_cost = old_cost
                     expected_realized = _cash(expected_realized + realized_delta)
-                    if new_quantity == 0:
+                    if abs(new_quantity) <= _QTY_QUANTUM:
                         positions.pop(instrument_id, None)
                     else:
                         positions[instrument_id] = (new_quantity, average_cost)
