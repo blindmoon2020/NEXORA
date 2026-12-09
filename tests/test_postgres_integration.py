@@ -2742,7 +2742,7 @@ def _make_pooled_postgres_order_store(tenant_id):
                 frozenset({
                     "paper_order:create", "paper_order:accept", "paper_order:cancel",
                     "paper_order:reject", "paper_account:initialize", "paper_order:fill",
-                    "paper_accounting:audit:read", "paper_reconciliation:run",
+                    "paper_accounting:audit:read", "paper_reconciliation:run", "risk:control:read", "risk:control:write",
                 }), True,
             )
 
@@ -3055,5 +3055,191 @@ def test_postgres_concurrent_same_lifecycle_key_different_payload_conflicts(post
             "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND order_id=%s",
             (tenant_id, order_id),
         ).fetchone()[0] == 1
+    finally:
+        pool.close()
+
+
+
+def test_postgres_concurrent_kill_switch_generation_cas_has_one_winner(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    from nexora.operations.postgres import PostgresOperationsStore
+
+    connection = postgres
+    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    paper_store, pool = _make_pooled_postgres_order_store(tenant_id)
+    operations = PostgresOperationsStore(paper_store._database)
+    try:
+        initial = operations.read(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()),
+        )
+        assert initial.halted is False
+        assert initial.generation == 0
+        barrier = threading.Barrier(2)
+
+        def halt(reason):
+            barrier.wait(timeout=10)
+            try:
+                return operations.compare_and_set(
+                    bearer_token="integration-token", tenant_id=str(tenant_id),
+                    now_ts=int(now.timestamp()), expected_generation=initial.generation,
+                    halted=True, reason=reason, actor="user-1",
+                )
+            except RuntimeError as exc:
+                return ("generation_conflict", str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(halt, ("risk_breach", "security_incident")))
+        winners = [item for item in results if not isinstance(item, tuple)]
+        conflicts = [item for item in results if isinstance(item, tuple)]
+        assert len(winners) == 1
+        assert len(conflicts) == 1
+        final = operations.read(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()),
+        )
+        assert final.halted is True
+        assert final.generation == 1
+    finally:
+        pool.close()
+
+
+def test_postgres_concurrent_halt_and_order_admission_is_linearizable(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    import hashlib
+    import threading
+    from uuid import UUID
+
+    from nexora.execution.postgres_store import ExecutionHalted
+    from nexora.operations.postgres import PostgresOperationsStore
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store, pool = _make_pooled_postgres_order_store(tenant_id)
+    operations = PostgresOperationsStore(store._database)
+    try:
+        state = operations.read(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()),
+        )
+        barrier = threading.Barrier(2)
+
+        def create_order():
+            barrier.wait(timeout=10)
+            try:
+                return store.create_approved_order(
+                    bearer_token="integration-token", tenant_id=str(tenant_id),
+                    now_ts=int(now.timestamp()), approval_id=approval_id,
+                    portfolio_id=portfolio_id, instrument_id=instrument_id,
+                    idempotency_key="phase7-halt-race-order",
+                    decision_hash="d" * 64, side="buy", quantity=Decimal("1"),
+                )
+            except ExecutionHalted:
+                return "blocked_by_halt"
+
+        def activate_halt():
+            barrier.wait(timeout=10)
+            return operations.compare_and_set(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=int(now.timestamp()), expected_generation=state.generation,
+                halted=True, reason="risk_breach", actor="user-1",
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            order_result, halt_result = list(executor.map(
+                lambda fn: fn(), (create_order, activate_halt)
+            ))
+        assert halt_result.halted is True
+        assert halt_result.generation == state.generation + 1
+        existing_orders = connection.execute(
+            "SELECT count(*) FROM nexora.paper_orders WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0]
+        assert existing_orders in (0, 1)
+        if order_result == "blocked_by_halt":
+            assert existing_orders == 0
+            assert connection.execute(
+                "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+                (tenant_id, approval_id),
+            ).fetchone() == (None,)
+        else:
+            assert isinstance(order_result, UUID)
+            assert existing_orders == 1
+
+        # A fresh approval cannot create a new order after the halt has committed.
+        fresh_approval = uuid4()
+        connection.execute(
+            """INSERT INTO nexora.human_approvals
+               (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+                decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+               VALUES (%s,%s,%s,'user-1','independent-approver',%s,'paper_order:create',
+                       'mfa',%s,%s)""",
+            (
+                tenant_id, fresh_approval, hashlib.sha256(uuid4().bytes).hexdigest(),
+                "e" * 64, now - timedelta(seconds=5), now + timedelta(minutes=5),
+            ),
+        )
+        with pytest.raises(ExecutionHalted, match="kill switch is active"):
+            store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=int(now.timestamp()), approval_id=fresh_approval,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key="phase7-after-halt-order",
+                decision_hash="e" * 64, side="buy", quantity=Decimal("1"),
+            )
+        assert connection.execute(
+            "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, fresh_approval),
+        ).fetchone() == (None,)
+    finally:
+        pool.close()
+
+
+def test_postgres_concurrent_approval_consumption_allows_only_one_order(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    import threading
+    from uuid import UUID
+
+    from nexora.execution.postgres_store import ApprovalRejected
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store, pool = _make_pooled_postgres_order_store(tenant_id)
+    try:
+        barrier = threading.Barrier(2)
+
+        def create_order(idempotency_key):
+            barrier.wait(timeout=10)
+            try:
+                return store.create_approved_order(
+                    bearer_token="integration-token", tenant_id=str(tenant_id),
+                    now_ts=int(now.timestamp()), approval_id=approval_id,
+                    portfolio_id=portfolio_id, instrument_id=instrument_id,
+                    idempotency_key=idempotency_key, decision_hash="d" * 64,
+                    side="buy", quantity=Decimal("1"),
+                )
+            except ApprovalRejected as exc:
+                return ("approval_rejected", str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                create_order, ("phase7-approval-race-a", "phase7-approval-race-b")
+            ))
+        successes = [item for item in results if isinstance(item, UUID)]
+        rejected = [item for item in results if isinstance(item, tuple)]
+        assert len(successes) == 1
+        assert len(rejected) == 1
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.paper_orders WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()[0] is not None
     finally:
         pool.close()
