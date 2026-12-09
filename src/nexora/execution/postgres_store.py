@@ -32,6 +32,7 @@ class PostgresPaperOrderStore:
         *,
         maximum_mfa_age_seconds: int = 300,
         clock_skew_seconds: int = 30,
+        allow_legacy_unsigned_approval_rows: bool = False,
     ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
@@ -45,7 +46,10 @@ class PostgresPaperOrderStore:
             raise ValueError("maximum_mfa_age_seconds must be positive")
         self._database = database
         self._maximum_mfa_age_seconds = maximum_mfa_age_seconds
+        if type(allow_legacy_unsigned_approval_rows) is not bool:
+            raise TypeError("allow_legacy_unsigned_approval_rows must be a strict boolean")
         self._clock_skew_seconds = clock_skew_seconds
+        self._allow_legacy_unsigned_approval_rows = allow_legacy_unsigned_approval_rows
 
     def create_approved_order(
         self,
@@ -96,6 +100,8 @@ class PostgresPaperOrderStore:
             if evidence_approval_id != approval_id:
                 raise ValueError("approval ID does not match signed approval evidence")
             strict_binding = (approval_evidence, nonce_hash, evidence_hash)
+        elif not self._allow_legacy_unsigned_approval_rows:
+            raise ApprovalRejected("verified signed approval evidence is required")
 
         with self._database.tenant_transaction(
             bearer_token=bearer_token,
