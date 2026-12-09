@@ -64,6 +64,7 @@ class PostgresPaperOrderStore:
         decision_hash: str,
         side: str,
         quantity: Decimal,
+        risk_decision_sha256: str | None = None,
         approval_evidence=None,
         approval_verifier=None,
     ) -> UUID:
@@ -90,11 +91,21 @@ class PostgresPaperOrderStore:
         if approval_evidence is not None or approval_verifier is not None:
             if approval_evidence is None or approval_verifier is None:
                 raise ValueError("approval evidence and trusted signature verifier must be supplied together")
-            from nexora.execution.postgres_approval import _validate_signed_evidence
+            from nexora.execution.postgres_approval import (
+                _validate_signed_evidence, paper_order_subject_digest,
+            )
+            if risk_decision_sha256 is None:
+                raise ApprovalRejected("risk decision hash is required for portfolio-bound signed approval")
+            expected_subject_hash = paper_order_subject_digest(
+                tenant_id=tenant_id, portfolio_id=portfolio_id, instrument_id=instrument_id,
+                risk_decision_sha256=risk_decision_sha256, action_scope="paper_order:create",
+            )
+            if decision_hash != expected_subject_hash:
+                raise ApprovalRejected("order decision hash does not bind this portfolio and instrument")
             evidence_approval_id, nonce_hash, evidence_hash = _validate_signed_evidence(
                 approval_evidence, verifier=approval_verifier,
                 tenant_id=tenant_id, initiator_subject=approval_evidence.initiator_subject,
-                decision_sha256=decision_hash, action_scope="paper_order:create",
+                decision_sha256=expected_subject_hash, action_scope="paper_order:create",
                 now_ts=now_ts, maximum_mfa_age_seconds=self._maximum_mfa_age_seconds,
             )
             if evidence_approval_id != approval_id:
@@ -120,7 +131,8 @@ class PostgresPaperOrderStore:
             else:
                 approval_query = """SELECT initiator_subject, decision_hash, consumed_at, expires_at,
                                            action_scope, authentication_strength, mfa_verified_at,
-                                           approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at
+                                           approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at,
+                                           portfolio_id, instrument_id
                                     FROM nexora.human_approvals
                                     WHERE tenant_id=%s AND approval_id=%s
                                     FOR UPDATE"""
@@ -140,9 +152,14 @@ class PostgresPaperOrderStore:
                     initiator_subject, approved_hash, consumed_at, expires_at,
                     action_scope, authentication_strength, mfa_verified_at,
                     approver_subject, nonce_hash, evidence_sha256, revoked_at, created_at,
+                    approved_portfolio_id, approved_instrument_id,
                 ) = approval
             if initiator_subject != principal.subject:
                 raise ApprovalRejected("authenticated initiator does not match approval")
+            if strict_binding is not None and (
+                approved_portfolio_id != portfolio_id or approved_instrument_id != instrument_id
+            ):
+                raise ApprovalRejected("approval is bound to a different portfolio or instrument")
             if approved_hash != decision_hash:
                 raise ApprovalRejected("approval does not bind the submitted decision")
             if action_scope != "paper_order:create":
@@ -155,8 +172,10 @@ class PostgresPaperOrderStore:
                     raise ApprovalRejected("authenticated initiator does not match signed evidence")
                 if (approver_subject != evidence.approver_subject
                         or nonce_hash != expected_nonce_hash
-                        or evidence_sha256 != expected_evidence_hash):
-                    raise ApprovalRejected("stored approval does not match signed evidence")
+                        or evidence_sha256 != expected_evidence_hash
+                        or approved_portfolio_id != portfolio_id
+                        or approved_instrument_id != instrument_id):
+                    raise ApprovalRejected("stored approval does not match signed evidence or target portfolio/instrument")
                 if revoked_at is not None:
                     raise ApprovalRejected("approval has been revoked")
                 expected_mfa = datetime.fromtimestamp(evidence.mfa_authenticated_at, tz=timezone.utc)

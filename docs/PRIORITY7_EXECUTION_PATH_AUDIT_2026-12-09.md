@@ -138,7 +138,7 @@ No Live Trading, broker dispatch or custodian connectivity is enabled. Paper Tra
 ## 11. Independent source-review finding — approval does not bind the target portfolio
 
 **Finding ID:** P7-APPROVAL-001  
-**Status:** Open — security-significant; requires a dedicated remediation design and regression test.  
+**Status:** Remediation candidate implemented on `security/issue147-portfolio-bound-approval`; exact-head CI and independent review pending.  
 **Preliminary severity:** High, pending independent Security/Risk validation.
 
 Evidence from the current source:
@@ -159,3 +159,19 @@ Evidence from the current source:
 6. Review migration/backward-compatibility and signature verifier implications before changing the signed payload contract. No signature format, trust-root or KMS/HSM change is authorized by this audit alone.
 
 This finding is not fixed by the constructor-boundary tests in this PR. Do not describe Priority 7 as security-accepted until it is remediated and independently reviewed. Paper-only remains mandatory.
+
+
+## 12. Issue #147 remediation candidate — portfolio/instrument subject binding
+
+A dedicated candidate is recorded in `docs/ISSUE147_PORTFOLIO_BOUND_APPROVAL_REMEDIATION_PLAN.md`.
+
+The candidate:
+- derives a versioned approval-subject SHA-256 digest from tenant, portfolio, instrument, base risk-decision digest and action scope;
+- carries that digest through the existing `ApprovalEvidence.decision_sha256` field without changing the signature envelope, verifier interface, cryptographic algorithm or trust roots;
+- stores target portfolio/instrument IDs on newly issued approval rows through migration `0017_approval_portfolio_binding.sql`;
+- enforces tenant/portfolio and instrument foreign keys while leaving historical target-less approvals NULL and outside the strict signed path;
+- independently recomputes the subject digest and compares stored target IDs before atomic approval consumption and order insertion.
+
+A PostgreSQL integration regression test now attempts to reuse a signed approval for portfolio B after issuance for portfolio A, verifies rejection with no consumption and no order, then verifies the exact portfolio A request can consume the approval once.
+
+**This is not yet an accepted fix.** The candidate has not passed exact-head PostgreSQL 16 CI or independent Security/Risk/Database review. Issue #147 and Priority 7 remain open until all acceptance gates pass. No Live Trading is enabled.

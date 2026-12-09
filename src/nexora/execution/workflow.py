@@ -346,7 +346,7 @@ class PostgresPaperExecutionWorkflow:
                 "authenticated signed human approval required before paper order creation", None,
             )
 
-        decision_hash = paper_decision_digest(
+        risk_decision_hash = paper_decision_digest(
             order_id=order_id, symbol=symbol, side=side, entry=entry, stop=stop,
             equity=equity, now_ts=now_ts, decision_units=decision.units,
             risk_amount=decision.risk_amount, risk_reason=decision.reason, state=state,
@@ -356,9 +356,15 @@ class PostgresPaperExecutionWorkflow:
         instrument_id = self.order_store.resolve_instrument_id(
             bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts, symbol=symbol,
         )
+        from nexora.execution.postgres_approval import paper_order_subject_digest
+        decision_hash = paper_order_subject_digest(
+            tenant_id=tenant_id, portfolio_id=portfolio_id, instrument_id=instrument_id,
+            risk_decision_sha256=risk_decision_hash, action_scope="paper_order:create",
+        )
         self.approval_store.issue(
             approval_evidence, bearer_token=bearer_token, tenant_id=tenant_id,
-            initiator_subject=initiator_subject, decision_sha256=decision_hash,
+            initiator_subject=initiator_subject, decision_sha256=risk_decision_hash,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
             action_scope="paper_order:create", now_ts=now_ts,
         )
         created_order_id = self.order_store.create_approved_order(
@@ -366,6 +372,7 @@ class PostgresPaperExecutionWorkflow:
             approval_id=UUID(approval_evidence.approval_id),
             portfolio_id=portfolio_id, instrument_id=instrument_id,
             idempotency_key=str(stable_order_id), decision_hash=decision_hash,
+            risk_decision_sha256=risk_decision_hash,
             side="buy" if side == "long" else "sell",
             quantity=Decimal(str(decision.units)),
             approval_evidence=approval_evidence, approval_verifier=self.approval_verifier,
