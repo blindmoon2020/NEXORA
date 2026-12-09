@@ -3111,6 +3111,7 @@ def test_postgres_concurrent_halt_and_order_admission_is_linearizable(postgres):
     from decimal import Decimal
     import hashlib
     import threading
+    from uuid import UUID
 
     from nexora.execution.postgres_store import ExecutionHalted
     from nexora.operations.postgres import PostgresOperationsStore
@@ -3201,6 +3202,7 @@ def test_postgres_concurrent_approval_consumption_allows_only_one_order(postgres
     from concurrent.futures import ThreadPoolExecutor
     from decimal import Decimal
     import threading
+    from uuid import UUID
 
     from nexora.execution.postgres_store import ApprovalRejected
 
