@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from enum import Enum
 import hashlib
 import json
+import math
 from typing import Protocol
+
+from nexora.data.fx import FxConversionResult
 
 from nexora.risk import RiskGate
 from nexora.risk.models import RiskState
@@ -43,6 +46,7 @@ def paper_decision_digest(
     equity: float, now_ts: int, decision_units: float, risk_amount: float,
     risk_reason: str, state: RiskState,
     unit_value_multiplier: float = 1.0, quote_to_account_fx: float = 1.0,
+    fx_conversion: FxConversionResult | None = None,
 ) -> str:
     """Canonical hash binding approval to the complete risk/order snapshot."""
     payload = {
@@ -52,6 +56,15 @@ def paper_decision_digest(
         "risk_reason": risk_reason,
         "unit_value_multiplier": unit_value_multiplier,
         "quote_to_account_fx": quote_to_account_fx,
+        "fx_conversion": None if fx_conversion is None else {
+            "from_currency": fx_conversion.from_currency,
+            "to_currency": fx_conversion.to_currency,
+            "rate": fx_conversion.rate,
+            "provider_id": fx_conversion.provider_id,
+            "event_ts": fx_conversion.event_ts,
+            "received_ts": fx_conversion.received_ts,
+            "spread_bps": fx_conversion.spread_bps,
+        },
         "risk_state": {
             "day_start_equity": state.day_start_equity,
             "peak_equity": state.peak_equity,
@@ -89,6 +102,11 @@ class PaperExecutionWorkflow:
         volatility_scalar: float = 1.0,
         unit_value_multiplier: float = 1.0,
         quote_to_account_fx: float = 1.0,
+        quote_currency: str | None = None,
+        account_currency: str | None = None,
+        fx_conversion: FxConversionResult | None = None,
+        fx_max_age_seconds: int = 30,
+        fx_max_spread_bps: float = 25.0,
         mode: ExecutionMode = ExecutionMode.PAPER,
     ) -> PaperSubmission:
         validate_execution_mode(mode)
@@ -104,6 +122,44 @@ class PaperExecutionWorkflow:
             raise ValueError("initiator_subject is required")
         if not isinstance(bearer_token, str) or not bearer_token.strip():
             raise ValueError("authenticated bearer_token is required")
+
+        # When currency context is supplied, cross-currency sizing requires
+        # a fresh, source-backed FX result; a caller-supplied float alone is not evidence.
+        if (quote_currency is None) != (account_currency is None):
+            raise ValueError("quote_currency and account_currency must be supplied together")
+        if quote_currency is not None:
+            for name, value in (("quote_currency", quote_currency), ("account_currency", account_currency)):
+                if not isinstance(value, str) or len(value) != 3 or not value.isalpha() or value.upper() != value:
+                    raise ValueError(f"{name} must be a three-letter uppercase currency code")
+            if isinstance(fx_max_age_seconds, bool) or not isinstance(fx_max_age_seconds, int) or fx_max_age_seconds < 1:
+                raise ValueError("fx_max_age_seconds must be a positive integer")
+            if isinstance(fx_max_spread_bps, bool) or not isinstance(fx_max_spread_bps, (int, float)) or not math.isfinite(float(fx_max_spread_bps)) or fx_max_spread_bps < 0:
+                raise ValueError("fx_max_spread_bps must be finite and non-negative")
+            if quote_currency == account_currency:
+                if fx_conversion is not None or quote_to_account_fx != 1.0:
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "same-currency sizing must use identity FX rate 1.0", None)
+            else:
+                if not isinstance(fx_conversion, FxConversionResult):
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "verified timestamped FX conversion required", None)
+                if (fx_conversion.from_currency, fx_conversion.to_currency) != (quote_currency, account_currency):
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX conversion currency pair mismatch", None)
+                if fx_conversion.provider_id == "identity" or fx_conversion.event_ts > now_ts or fx_conversion.received_ts > now_ts:
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX conversion source or timestamp is invalid", None)
+                if now_ts - fx_conversion.event_ts > fx_max_age_seconds:
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX conversion is stale", None)
+                if fx_conversion.spread_bps > fx_max_spread_bps:
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX conversion spread exceeds configured limit", None)
+                if not math.isclose(float(quote_to_account_fx), float(fx_conversion.rate), rel_tol=1e-12, abs_tol=1e-12):
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX rate does not match the approved conversion evidence", None)
+        elif fx_conversion is not None:
+            raise ValueError("FX conversion evidence requires explicit quote and account currencies")
 
         # A failed durable-state read propagates and prevents order creation.
         if self.kill_switch.is_halted(
@@ -134,6 +190,7 @@ class PaperExecutionWorkflow:
             risk_amount=decision.risk_amount, risk_reason=decision.reason, state=state,
             unit_value_multiplier=unit_value_multiplier,
             quote_to_account_fx=quote_to_account_fx,
+            fx_conversion=fx_conversion,
         )
         authorize_sensitive_action(
             approval_evidence, verifier=self.approval_verifier,
