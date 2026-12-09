@@ -10,6 +10,7 @@ import math
 from typing import Mapping, Sequence
 
 from .multi_asset_risk import MultiAssetRiskResult
+from .risk_budget import PortfolioRiskReport, validate_covariance_matrix
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,22 +94,51 @@ class PortfolioRiskGate:
         risk = result.risk
         reasons: list[str] = []
         timestamps = panel.timestamps
-        observation_count = len(timestamps)
-        latest_ts = timestamps[-1] if timestamps else None
+        observation_count = len(timestamps) if isinstance(timestamps, tuple) else 0
+        latest_ts = timestamps[-1] if observation_count else None
         base_currency = panel.base_currency
 
         if observation_count < policy.minimum_observations:
             reasons.append("insufficient_portfolio_risk_observations")
-        if not timestamps or any(
+        if not isinstance(timestamps, tuple) or not timestamps or any(
             isinstance(ts, bool) or not isinstance(ts, int) or ts < 0 for ts in timestamps
         ):
             reasons.append("portfolio_risk_timestamps_missing_or_invalid")
-        elif tuple(sorted(set(timestamps))) != tuple(timestamps):
+        elif tuple(sorted(set(timestamps))) != timestamps:
             reasons.append("portfolio_risk_timestamps_not_strictly_increasing")
         elif latest_ts is not None and latest_ts > now_ts:
             reasons.append("portfolio_risk_data_is_future_dated")
         elif latest_ts is not None and now_ts - latest_ts > policy.max_data_age_seconds:
             reasons.append("portfolio_risk_data_is_stale")
+
+        if (not isinstance(base_currency, str) or len(base_currency) != 3
+                or not base_currency.isascii() or not base_currency.isalpha()
+                or base_currency.upper() != base_currency):
+            reasons.append("portfolio_base_currency_invalid")
+
+        if not isinstance(risk, PortfolioRiskReport):
+            return self._reject(policy, ("portfolio_risk_metrics_missing_or_invalid",))
+        try:
+            validate_covariance_matrix(risk.covariance)
+            covariance_assets = set(risk.covariance)
+            if set(panel.returns) != covariance_assets:
+                raise ValueError("return panel and covariance asset sets differ")
+            if set(risk.marginal_risk) != covariance_assets or set(risk.risk_contribution) != covariance_assets:
+                raise ValueError("risk metric asset sets differ")
+            for asset, series in panel.returns.items():
+                if (not isinstance(series, tuple) or len(series) != observation_count
+                        or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(float(value)) or value <= -1.0
+                               for value in series)):
+                    raise ValueError("return series is invalid")
+            for metrics in (risk.marginal_risk, risk.risk_contribution):
+                if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(float(value)) for value in metrics.values()):
+                    raise ValueError("risk metrics contain invalid values")
+            if not isinstance(risk.covariance, Mapping) or not covariance_assets:
+                raise ValueError("covariance matrix is empty")
+        except (TypeError, ValueError, KeyError):
+            reasons.append("portfolio_risk_evidence_integrity_invalid")
 
         volatility = risk.volatility
         if (isinstance(volatility, bool) or not isinstance(volatility, (int, float))
@@ -121,8 +151,23 @@ class PortfolioRiskGate:
                 reasons.append("portfolio_volatility_exceeds_policy_limit")
 
         for dimension in policy.required_exposure_dimensions:
-            if dimension not in exposures:
+            buckets = exposures.get(dimension)
+            if not isinstance(buckets, Mapping) or not buckets:
                 reasons.append(f"required_exposure_dimension_missing:{dimension}")
+                continue
+            dimension_values = []
+            valid_dimension = True
+            for category, weight in buckets.items():
+                if (not isinstance(category, str) or not category.strip()
+                        or isinstance(weight, bool) or not isinstance(weight, (int, float))
+                        or not math.isfinite(float(weight)) or weight < 0):
+                    valid_dimension = False
+                    break
+                dimension_values.append(float(weight))
+            if not valid_dimension or not math.isclose(
+                sum(dimension_values), 1.0, rel_tol=1e-9, abs_tol=1e-9
+            ):
+                reasons.append(f"required_exposure_dimension_invalid:{dimension}")
 
         for dimension, limit in policy.max_concentration_by_dimension.items():
             buckets = exposures.get(dimension)
