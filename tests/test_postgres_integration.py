@@ -2765,6 +2765,9 @@ def _make_pooled_postgres_order_store(tenant_id):
             with raw_pool.connection() as raw:
                 yield RuntimeConnection(raw)
 
+        def close(self):
+            raw_pool.close()
+
     expected_tenant = tenant_id
     database = PostgresTenantDatabase(
         pool=RuntimePool(),
