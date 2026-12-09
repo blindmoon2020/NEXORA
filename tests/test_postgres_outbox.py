@@ -18,13 +18,14 @@ from nexora.execution.postgres_outbox import (
 
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
-MIGRATION = Path(__file__).parents[1] / "migrations" / "phase5_transactional_outbox.sql"
+MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
 
 @pytest.fixture(scope="module", autouse=True)
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
-        conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        for migration_file in sorted(MIGRATIONS.glob("*.sql")):
+            conn.execute(migration_file.read_text(encoding="utf-8"))
         role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
         if not role_exists:
             conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
@@ -49,7 +50,7 @@ def now():
 
 
 def tenant():
-    return "tenant-" + uuid.uuid4().hex
+    return str(uuid.uuid4())
 
 
 def _crash_worker_after_lease(dsn, tenant_id, event_id, claimed_at, pipe):
