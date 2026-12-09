@@ -15,7 +15,8 @@
 | #93 | Two-asset known-answer covariance and FX benchmark | 791 passed / 53 skipped | Merged |
 | #94 | Factor risk decomposition and fractional look-through exposure | 799 passed / 53 skipped | Merged |
 | #95 | Factor exposure policy enforcement in independent Risk Gate; component-risk reconciliation | 803 passed / 53 skipped | Merged |
-| #96 | Three-asset, two-FX benchmark and end-to-end multi-currency Risk Gate integration | 806 passed / 53 skipped | Merged |\n| #98 | Market-calendar valuation-grid alignment and source timestamp provenance | 812 passed / 53 skipped | Merged |
+| #96 | Three-asset, two-FX benchmark and end-to-end multi-currency Risk Gate integration | 806 passed / 53 skipped | Merged |
+| #98 | Market-calendar valuation-grid alignment and source timestamp provenance | 812 passed / 53 skipped | Merged |
 
 At the exact tested head for PR #98, all five required GitHub workflows completed successfully:
 - NEXORA CI;
