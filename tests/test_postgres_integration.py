@@ -3385,7 +3385,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
         )
         row = connection.execute(
             """SELECT initiator_subject, approver_subject, nonce_hash, decision_hash,
-                      action_scope, evidence_sha256, revoked_at
+                      action_scope, evidence_sha256, revoked_at, portfolio_id, instrument_id
                FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s""",
             (tenant_id, approval_id),
         ).fetchone()
@@ -3395,7 +3395,7 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
             hashlib.sha256(evidence.nonce.encode()).hexdigest(),
             evidence.decision_sha256, "paper_order:create",
             __import__("nexora.execution.postgres_approval", fromlist=["_approval_evidence_digest"])._approval_evidence_digest(evidence),
-            None,
+            None, portfolio_id, instrument_id,
         )
 
         invalid = _signed_approval_fixture(tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id, signature=b"invalid")
