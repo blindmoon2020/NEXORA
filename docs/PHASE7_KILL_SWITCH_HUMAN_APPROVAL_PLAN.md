@@ -64,3 +64,14 @@ PR #140 merged after all six exact-head workflows passed. The PostgreSQL integra
 3. Two order creations racing to consume the same approval ID; exactly one order is created.
 
 This closes the Priority 7 concurrency-test gate only. It does not complete Priority 7. The high-level workflow still uses SQLite, and the PostgreSQL approval-issuance/signed-evidence binding path is not yet implemented.
+
+
+## Execution-path audit follow-up — PR #144
+
+- The current WSGI dispatcher exposes health, session introspection, market-data reads and portfolio reads only. It rejects non-GET methods and returns 404 for unknown GET routes. No order/trading endpoint is present.
+- The PostgreSQL workflow requires PostgreSQL order/approval/operations stores sharing the same tenant database. It does not accept a SQLite ledger.
+- The legacy SQLite workflow constructor now fails closed unless `legacy_mode=True` is explicitly supplied. This is a compatibility isolation guard, not deletion of the legacy module.
+- New independent regression tests cover absence of common order/execution API paths, POST rejection, health live-execution flag and SQLite-ledger rejection by PostgreSQL workflow composition.
+- Detailed scope, threat/control matrix and remaining acceptance gates: [Priority 7 Execution Path Audit](PRIORITY7_EXECUTION_PATH_AUDIT_2026-12-09.md).
+- PR #144 exact-head NEXORA CI: 839 passed / 81 skipped; PostgreSQL 16, PostgreSQL integration, Security Checks and OIDC/JWT passed; Browser E2E was pending at the time of this update.
+- Priority 7 remains open pending full exact-head checks, deployment/composition and worker entry-point audit, deployed gateway probes, and independent Security/Risk review.
