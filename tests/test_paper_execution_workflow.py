@@ -163,6 +163,7 @@ def test_durable_kill_switch_rejects_order_before_risk_or_approval(tmp_path):
         approval_verifier=FakeSignatureVerifier(),
         approval_replay_store=FakeReplayStore(),
         kill_switch=kill_switch,
+        legacy_mode=True,
     )
     result = submit(wf, approval_evidence="valid")
     assert result.status == SubmissionStatus.REJECTED_BY_RISK
