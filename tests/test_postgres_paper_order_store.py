@@ -104,7 +104,7 @@ def make_store(connection):
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
 def test_paper_order_consumes_approval_and_inserts_inside_same_transaction():
@@ -323,7 +323,7 @@ def make_accounting_store(connection, scopes):
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
-    return PostgresPaperOrderStore(database)
+    return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
 def test_postgres_paper_accounting_store_uses_authenticated_scopes_and_atomic_function():
