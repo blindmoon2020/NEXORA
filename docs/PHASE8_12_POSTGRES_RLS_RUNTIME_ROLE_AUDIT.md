@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-08  
 **Audit base:** `main` after PR #69  
 **Audit branch:** `phase9/operational-evidence-guards`  
-**Scope:** PostgreSQL migrations 0001–0011, tenant Row-Level Security (RLS), database roles, immutable evidence and application persistence boundaries.  
+**Scope:** PostgreSQL migrations 0001–0013, tenant Row-Level Security (RLS), database roles, immutable evidence and application persistence boundaries.  
 **Execution safety:** paper-only; no broker/live-trading permissions are introduced.
 
 ## Executive result
@@ -79,6 +79,16 @@ The audit also found Phase 9 transition controls that were previously enforced m
 | 0009 | PostgreSQL paper accounting | Forced tenant RLS; constrained SECURITY DEFINER owner; PUBLIC execute revoked |
 | 0010 | Phase 9 transition hardening | Immutable backup evidence; kill-switch, key lifecycle and reconciliation transition guards |
 | 0011 | Tenant territory provisioning | NOT NULL territory; migration fails if authoritative territory is missing |
+
+| 0012 | Existing tenant/control-state migration | Versioned schema prerequisite for current outbox migration |
+| 0013 | Transactional outbox and paper-fill event integration | Forced tenant RLS; append-only outbox audit; constrained SECURITY DEFINER trigger on paper_fills |
+
+### Priority 13 outbox controls
+
+- `transactional_outbox` uses UUID tenant identity, a tenant/event composite primary key and forced RLS.
+- `outbox_audit` is tenant-scoped, hash-linked and protected against UPDATE/DELETE; Phase 11 runtime-role tests now include it in append-only privilege denial checks.
+- Migration 0013 adds a SECURITY DEFINER trigger owned by the constrained `nexora_paper_execution_owner` role. It emits `paper.fill.recorded` inside the same transaction as the existing paper fill/accounting function.
+- PostgreSQL 16 integration tests verify one event for concurrent duplicate fills and rollback on conflicting event identity.
 
 ## Findings and closure
 
