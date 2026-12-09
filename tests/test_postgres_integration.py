@@ -2170,6 +2170,11 @@ def test_postgres_partial_fill_can_be_cancelled_idempotently_and_is_audited(post
         "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND order_id=%s",
         (tenant_id, order_id),
     ).fetchone()[0] == 1
+    outbox = connection.execute(
+        "SELECT topic,payload->>'event_type' FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+        (tenant_id, str(event_id)),
+    ).fetchone()
+    assert outbox == ("paper.order.cancelled", "paper.order.cancelled")
     with pytest.raises(Exception, match="terminal paper order"):
         store.record_paper_fill_and_accounting(
             bearer_token="integration-token", tenant_id=str(tenant_id),
