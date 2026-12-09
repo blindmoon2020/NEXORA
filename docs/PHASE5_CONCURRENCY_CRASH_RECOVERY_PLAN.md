@@ -145,3 +145,27 @@ The dedicated follow-up branch `phase5/postgres-outbox-lease-recovery` adds:
 - Exact-head PostgreSQL 16.16 integration: 8/8 tests passed; all six required workflows succeeded on PR #116's exact head.
 
 This strengthens process-crash/restart evidence. It does not replace full backup/restore drills, measured RPO/RTO, a supervised worker service, or integration of the outbox into every production-domain transaction. Priority 5 remains in progress until those remaining items are closed.
+
+
+## 10. Core engineering acceptance decision — 2026-12-09
+
+**Decision: ACCEPTED for the defined Priority 5 concurrency/crash-recovery foundation.** This is an engineering-scope decision, not production certification.
+
+The following acceptance controls have direct PostgreSQL 16.16 evidence on merged code:
+1. Caller-owned atomic transaction for domain-write probe + outbox insert; rollback leaves no outbox event.
+2. Idempotent same-key/same-payload replay and conflicting-payload rejection.
+3. Independent PostgreSQL connections concurrently claim disjoint event sets with `FOR UPDATE SKIP LOCKED`.
+4. Unique per-event lease tokens; renewal and stale-token acknowledgement rejection.
+5. Expired lease reclamation by a new worker.
+6. Retry and explicit dead-letter transitions bounded by configured attempts.
+7. Abrupt worker subprocess termination after lease commit; restart/reclaim and stale worker rejection.
+8. Tenant isolation under a non-superuser, non-BYPASSRLS runtime role.
+9. Append-only audit trigger and per-tenant SHA-256 hash linkage.
+10. Exact-head PostgreSQL 16.16 integration workflow: 8/8 passed; six required workflows succeeded on PR #116 head. PR #114 also passed NEXORA CI 833 passed / 54 skipped and six workflows.
+
+### Work intentionally assigned to adjacent priorities
+- Wiring the outbox into the full PostgreSQL paper order/fill/accounting lifecycle is part of Priority 6 (Paper Execution & Reconciliation); the current repository's production execution ledger is still SQLite-backed.
+- Backup/restore, measured RPO/RTO, worker supervision, monitoring, migration operations and production runtime hardening are Priority 8 (Runtime & Security).
+- Independent Security/Operations approval remains required before Staging/production use.
+
+No exactly-once external delivery is claimed. Delivery is at-least-once and consumers must be idempotent. No broker dispatch or live trading is enabled.
