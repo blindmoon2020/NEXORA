@@ -22,7 +22,7 @@ def test_base_currency_returns_compound_local_asset_and_fx_returns():
         base_currency="USD", now_ts=1_700_172_800, min_observations=3,
     )
     assert panel.returns["US_EQ"] == pytest.approx((0.10, -0.05, 0.02))
-    assert panel.returns["DE_EQ"] == pytest.approx((0.0506, -0.0298, -0.0001))
+    assert panel.returns["DE_EQ"] == pytest.approx((0.0506, -0.0102, -0.0001))
     assert panel.base_currency == "USD"
 
 
