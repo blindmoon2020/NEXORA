@@ -1778,6 +1778,9 @@ class _RiskTestPrincipal:
     subject = "risk-store-integration-test"
     scopes = frozenset({"risk_state:read", "risk_state:write"})
 
+    def __init__(self, tenant_id):
+        self.tenant_id = tenant_id
+
 
 class _RiskTestConnection:
     def __init__(self, connection, *, fail_audit=False):
@@ -1809,7 +1812,7 @@ class _RiskTestDatabase:
             self.connection.execute(
                 "SELECT set_config('nexora.tenant_id', %s, true)", (str(self.tenant_id),)
             )
-            yield _RiskTestConnection(self.connection, fail_audit=self.fail_audit), _RiskTestPrincipal()
+            yield _RiskTestConnection(self.connection, fail_audit=self.fail_audit), _RiskTestPrincipal(self.tenant_id)
             self.connection.execute("COMMIT")
         except BaseException:
             self.connection.execute("ROLLBACK")
