@@ -220,3 +220,12 @@ Where a verbatim transcript is required, export or provide the conversation text
 - New branch `priority4/market-calendar-alignment` created from the PR #97 merge commit.
 - Added `portfolio/market_calendar.py`: canonical valuation-grid contract, source timestamp provenance, maximum source-age and valuation-age checks, and fail-closed calendar-id/session alignment.
 - Added tests for different exchange source lags, exact valuation grid, stale/future/missing observations, duplicate sessions and calendar version drift. This does not invent exchange calendars; an approved calendar provider must supply the grid. Exact-head CI is pending.
+
+### 2026-12-09 — Market calendar alignment merged
+- PR #98 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/98
+- Merge commit: `2b933b3c0ace013672066395db85b89ade0f898f`.
+- Exact tested PR head: `097b02f061229462f0cc7dc590b7cf22bd5a507a`.
+- All five required workflows succeeded: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI: 812 passed, 53 skipped.
+- Market-calendar alignment preserves source timestamps and normalizes only onto an explicitly supplied approved valuation grid; it does not invent exchange sessions or holidays.
+- Priority 4 still requires authorized calendar provider integration, real licensed market/FX data in Staging, independent Quant validation, approved policy/suitability integration and operational/security evidence before 99% acceptance.
