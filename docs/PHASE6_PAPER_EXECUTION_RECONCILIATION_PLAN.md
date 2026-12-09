@@ -38,3 +38,24 @@ This branch addresses both issues:
 - Durable consumer idempotency and dead-letter/replay operations.
 - End-to-end restart and reconciliation after worker interruption.
 - No live broker integration until separate approval and validation.
+
+
+## 7. Merged atomic outbox integration — PR #124
+
+- Merge commit: `bbbe138a614d7734ead33e1bc8a62b0fbad8d9e6`.
+- Exact tested head: `274fbba6f542c8902354389c79ec92ed645c17a9`.
+- Versioned migration: `db/postgresql/0013_transactional_outbox.sql`; the previous unversioned migration artifact was removed.
+- PostgreSQL 16.16 outbox integration suite: **8 tests passed**.
+- NEXORA CI: **833 passed, 54 skipped**.
+- NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT Verification all succeeded on the exact PR head.
+- Existing `nexora.record_paper_fill_and_accounting` inserts into `nexora.paper_fills`; the new constrained SECURITY DEFINER trigger creates `paper.fill.recorded` in the same transaction. The tenant key is UUID and the outbox/audit tables use forced RLS.
+- Regression evidence: concurrent duplicate paper fill produces one outbox event; a conflicting pre-existing outbox event aborts and rolls back the fill transaction.
+
+### Remaining Priority 6 acceptance
+1. Reconciliation against independently sourced expected cash/positions and break handling.
+2. Partial fills, cancel/reject, correction/reversal and late event behavior.
+3. Consumer-side idempotency, retry/dead-letter replay and operational monitoring.
+4. Recovery/reconciliation drills across interrupted consumer processing.
+5. Independent Quant, Security and Operations review before any production integration.
+
+Paper-only. No broker dispatch or live execution is enabled.
