@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09  
 **Branch:** `priority7/sqlite-isolation-security-audit`  
-**Status:** implementation and regression-test candidate; do not mark Priority 7 accepted until exact-head CI, independent Security/Risk review and remaining gates pass.  
+**Status:** PR #144 merged; implementation and regression tests passed exact-head CI. Priority 7 is not accepted until deployment/composition enumeration, independent Security/Risk review and remaining gates pass.  
 **Execution mode:** Paper Trading only. No broker dispatch or Live Trading.
 
 ## 1. Scope inspected
@@ -81,3 +81,17 @@ Priority 7 is **not yet accepted**. Required before closure:
 - No changes to signature format, cryptographic algorithms, trust roots, trusted key material, KMS or HSM.
 - No claim of production readiness, external penetration testing, or independent third-party approval.
 - Priority 8 still owns deployed KMS/HSM, secrets rotation, TLS, backup/restore, measured RPO/RTO, worker supervision, observability and penetration testing.
+
+
+## 7. Verified merge and CI evidence
+
+- PR #144 merged to `main` at merge commit `8c465966e7bf69af1c2a6a055a561088f436db8e`.
+- Tested PR head: `cb8b81f745f426bcba0602ed7488551e31ad0be9`.
+- All six exact-head workflows passed: NEXORA CI, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI and Security Checks each reported 839 passed / 81 skipped.
+- Post-merge main workflows for NEXORA CI, Security Checks and OIDC/JWT also passed; post-merge test and security logs each reported 839 passed / 81 skipped.
+- This is GitHub CI evidence, not a substitute for external penetration testing or independent human Security/Risk sign-off.
+
+## 8. Repository enumeration limitation
+
+The inspected package manifest defines no CLI entry point or console script. The common deployment entry files checked (Dockerfile, compose file, Procfile, Python module entry point, CLI and worker module locations) were not present at those paths. However, a complete repository-wide source-tree enumeration and all worker/deployment composition roots have not yet been conclusively verified. Therefore, do not interpret the API and workflow inventory in this report as proof that no other internal caller exists. Complete this enumeration before declaring all execution paths audited.
