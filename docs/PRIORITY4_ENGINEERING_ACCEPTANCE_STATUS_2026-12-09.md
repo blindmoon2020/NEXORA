@@ -3,7 +3,7 @@
 **Repository:** blindmoon2020/NEXORA  
 **Latest merged Priority 4 commit:** `78c3b26f887245d2694cb30fc1fbcffe22d23f6c`  
 **Exact tested PR #96 head:** `09ce58046fa658ac5b14e5c48a05f208da0aec1b`  
-**Status:** Core implementation and internal CI evidence advanced; 99% engineering acceptance is **not yet awarded**.
+**Status:** Core implementation and internal CI evidence advanced; 99% engineering acceptance is **not yet awarded**. PR #98 added calendar-aware valuation-grid alignment.
 
 ## 1. Verified implementation and merge evidence
 
@@ -15,7 +15,7 @@
 | #93 | Two-asset known-answer covariance and FX benchmark | 791 passed / 53 skipped | Merged |
 | #94 | Factor risk decomposition and fractional look-through exposure | 799 passed / 53 skipped | Merged |
 | #95 | Factor exposure policy enforcement in independent Risk Gate; component-risk reconciliation | 803 passed / 53 skipped | Merged |
-| #96 | Three-asset, two-FX benchmark and end-to-end multi-currency Risk Gate integration | 806 passed / 53 skipped | Merged |
+| #96 | Three-asset, two-FX benchmark and end-to-end multi-currency Risk Gate integration | 806 passed / 53 skipped | Merged |\n| #98 | Market-calendar valuation-grid alignment and source timestamp provenance | 812 passed / 53 skipped | Merged |
 
 At the exact tested head for PR #96, all five required GitHub workflows completed successfully:
 - NEXORA CI;
@@ -88,7 +88,7 @@ No calendar date is promised. The milestone is evidence-driven. It depends espec
 
 **Already demonstrated:** executed repository unit/regression suites, PostgreSQL integration against a real disposable PostgreSQL service, Security Checks including SAST/dependency/secret/license/SBOM steps, Chromium E2E, and OIDC/JWT verification.
 
-**Not yet demonstrated:** validation against a licensed real market-data feed, real custodian/broker positions, a production-like Staging deployment, live operational scale/recovery, or live trading.
+**Not yet demonstrated:** connection to an approved exchange-calendar provider, validation against a licensed real market-data feed, real custodian/broker positions, a production-like Staging deployment, live operational scale/recovery, or live trading.
 
 Live trading remains disabled. Paper Trading remains the only permitted execution mode.
 
