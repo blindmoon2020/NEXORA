@@ -287,3 +287,11 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - The PostgreSQL 16.16 integration test now uses a separate spawned worker process. It commits a lease and terminates with `os._exit` without closing its database connection. A restarted worker reclaims the expired lease with a different token; stale acknowledgement is rejected.
 - PostgreSQL 16.16 integration suite remained 8/8 passing. This is stronger crash/restart evidence than merely closing a connection.
 - Priority 5 still requires outbox wiring into the actual PostgreSQL paper order/fill/accounting transaction path, backup/restore and measured RPO/RTO, worker supervision and independent deployed-role/security review.
+
+
+### 2026-12-09 — Priority 5 core engineering acceptance and next-phase decision
+- Accepted the defined Priority 5 concurrency/crash-recovery foundation after PR #114 (PostgreSQL transactional outbox/leases) and PR #116 (abrupt worker process crash/restart) were merged.
+- Exact-head evidence: PostgreSQL 16.16 integration 8/8 passed; NEXORA CI 833 passed / 54 skipped; six workflows passed on PR #114. PR #116 exact-head six workflows passed and PostgreSQL 16.16 process-crash test passed.
+- Acceptance is limited to the defined concurrency/crash-recovery foundation. Full PostgreSQL paper order/fill/accounting integration moves to Priority 6; backup/restore, RPO/RTO, worker supervision and production runtime hardening move to Priority 8.
+- Priority 4 remains not 99% accepted pending independent Quant/Security and approved real-data Staging; source audit and factor-evidence code hardening are merged.
+- Next engineering work: start Priority 6 paper execution/reconciliation; then Priority 7 kill switch/human approval; then Priority 8 runtime/security. Paper-only, no broker/live dispatch.
