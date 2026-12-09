@@ -3463,3 +3463,85 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
         connection.execute("ROLLBACK")
     finally:
         pool.close()
+
+
+def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order_store(postgres):
+    from uuid import uuid4
+    from nexora.execution.postgres_approval import PostgresApprovalStore
+    from nexora.execution.workflow import (
+        PostgresPaperExecutionWorkflow, paper_decision_digest,
+    )
+    from nexora.operations.postgres import PostgresOperationsStore
+    from nexora.risk import RiskGate, RiskLimits
+    from nexora.risk.models import RiskState
+    from nexora.security.approval import ApprovalEvidence
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _legacy_approval, now = _seed_paper_order_case(connection)
+    order_store, pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    approval_store = PostgresApprovalStore(order_store._database, verifier=SignatureVerifier())
+    operations = PostgresOperationsStore(order_store._database)
+    workflow = PostgresPaperExecutionWorkflow(
+        RiskGate(RiskLimits()), order_store=order_store,
+        approval_store=approval_store, approval_verifier=SignatureVerifier(),
+        kill_switch=operations,
+    )
+    now_ts = int(now.timestamp())
+    symbol = connection.execute(
+        "SELECT canonical_symbol FROM nexora.instruments WHERE instrument_id=%s",
+        (instrument_id,),
+    ).fetchone()[0]
+    risk_state = RiskState(
+        day_start_equity=100_000, peak_equity=100_000,
+        realized_pnl_today=0, unrealized_pnl=0, daily_trades=0,
+        open_positions=0, kill_switch_reason=None, as_of_ts=now_ts,
+    )
+    decision = workflow.risk_gate.evaluate(
+        symbol=symbol, side="long", entry=100, stop=95,
+        equity=100_000, state=risk_state, now_ts=now_ts,
+    )
+    order_key = str(uuid4())
+    approval_id = uuid4()
+    digest = paper_decision_digest(
+        order_id=order_key, symbol=symbol, side="long", entry=100, stop=95,
+        equity=100_000, now_ts=now_ts, decision_units=decision.units,
+        risk_amount=decision.risk_amount, risk_reason=decision.reason,
+        state=risk_state,
+    )
+    evidence = ApprovalEvidence(
+        approval_id=str(approval_id), tenant_id=str(tenant_id),
+        approver_subject="independent-risk-officer", initiator_subject="user-1",
+        decision_sha256=digest, action_scope="paper_order:create",
+        reason="approved after independent risk review",
+        issued_at=now_ts - 5, expires_at=now_ts + 300,
+        mfa_authenticated_at=now_ts - 10, nonce=f"workflow-{uuid4()}",
+        signature=b"verified-test-signature",
+    )
+    try:
+        result = workflow.submit(
+            order_id=order_key, symbol=symbol, side="long", entry=100, stop=95,
+            equity=100_000, state=risk_state, now_ts=now_ts,
+            tenant_id=str(tenant_id), initiator_subject="user-1",
+            bearer_token="integration-token", approval_evidence=evidence,
+            portfolio_id=portfolio_id,
+        )
+        assert result.status.value == "accepted_for_paper"
+        assert result.order is not None
+        assert result.order.order_id == result.order_id
+        stored = connection.execute(
+            "SELECT order_status, approval_id, decision_hash FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+            (tenant_id, UUID(result.order_id)),
+        ).fetchone()
+        assert stored == ("pending", approval_id, digest)
+        consumed = connection.execute(
+            "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert consumed is not None and consumed[0] is not None
+    finally:
+        pool.close()
