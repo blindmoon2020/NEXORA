@@ -2601,3 +2601,79 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         ).fetchone()[0] == fill_count
     finally:
         raw_pool.close()
+
+
+
+def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_reconciliation import PostgresPaperReconciliation
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    store.initialize_paper_account(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        portfolio_id=portfolio_id, base_currency="EUR",
+        initial_cash_base=Decimal("1000"),
+    )
+    order_id = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="phase6-unaccounted-order", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("1"),
+    )
+    connection.execute(
+        "SELECT set_config('nexora.tenant_id',%s,false)", (str(tenant_id),)
+    )
+    try:
+        # Simulate a privileged/manual data defect: a fill exists without the
+        # accounting transaction. Runtime roles cannot write this table directly.
+        connection.execute(
+            """INSERT INTO nexora.paper_fills
+               (tenant_id,fill_id,order_id,execution_price,executed_quantity,
+                fee_amount,fee_currency,executed_at,provider_execution_ref)
+               VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
+            (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
+        )
+    finally:
+        connection.execute("SELECT set_config('nexora.tenant_id','',false)")
+
+    report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=5)).timestamp()),
+        portfolio_id=portfolio_id,
+    )
+    assert report.status == "break"
+    assert "unaccounted_fill" in report.break_codes
+    assert "missing_accounting_audit_entry" in report.break_codes
+    assert "accounting_audit_invalid" in report.break_codes
+
+
+def test_postgres_reconciliation_runs_are_tenant_isolated(postgres):
+    from decimal import Decimal
+    from nexora.execution.postgres_reconciliation import PostgresPaperReconciliation
+
+    connection = postgres
+    tenant_a, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_a)
+    store.initialize_paper_account(
+        bearer_token="integration-token", tenant_id=str(tenant_a),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        portfolio_id=portfolio_id, base_currency="EUR",
+        initial_cash_base=Decimal("1000"),
+    )
+    report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
+        bearer_token="integration-token", tenant_id=str(tenant_a),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()),
+        portfolio_id=portfolio_id,
+    )
+    tenant_b, _, _, _, _ = _seed_paper_order_case(connection)
+    _tenant_transaction(connection, tenant_b)
+    visible = connection.execute(
+        "SELECT count(*) FROM nexora.paper_reconciliation_runs WHERE tenant_id=%s AND run_id=%s",
+        (tenant_a, report.run_id),
+    ).fetchone()[0]
+    connection.execute("ROLLBACK")
+    assert visible == 0
