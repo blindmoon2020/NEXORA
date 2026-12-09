@@ -130,3 +130,11 @@ Where a verbatim transcript is required, export or provide the conversation text
 - User reaffirmed continuation of Priority 4 on the independent branch.
 - User required continuous competitor monitoring and strengthening competitive advantages.
 - Branch and Priority 4 engineering plan are recorded above. Implementation work continues in that branch.
+
+### 2026-12-09 — Priority 4 implementation and competitor baseline
+- Added `src/nexora/portfolio/multi_asset_risk.py`: strict aligned return observations, base-currency return conversion using explicit FX-return semantics, multi-asset risk assessment and overlapping exposure aggregation.
+- Added `tests/test_multi_asset_risk.py` for FX compounding, missing/misaligned/stale/future data, portfolio risk, overlapping dimensions and concentration rejection.
+- Exported the new public portfolio primitives from `src/nexora/portfolio/__init__.py`.
+- Opened PR #87: https://github.com/blindmoon2020/NEXORA/pull/87 . Initial PR head was `77c67f905ef59c81e0be32e635ceed231ee517a6`; GitHub Actions were still running when recorded. A subsequent competitor documentation commit changed the branch head; always query the current PR head before accepting test results.
+- Added `docs/COMPETITIVE_INTELLIGENCE_BASELINE_2026-12-09.md` based on official BlackRock, MSCI, Bloomberg and SimCorp product sources. Key conclusion: multi-asset risk and integrated analytics are established category features; NEXORA must prove differentiation through independent Risk Gate, evidence lineage, suitability-linked workflow, security and operational resilience.
+- Priority 4 is in progress. Do not merge PR #87 until all required checks on its exact latest head are completed successfully and no material defects are found.
