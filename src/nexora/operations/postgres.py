@@ -33,6 +33,20 @@ class PostgresOperationsStore:
         if scope not in principal.scopes:
             raise PermissionError(f"{scope} scope is required")
 
+    def is_halted(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> bool:
+        """ExecutionHaltCheck adapter; missing control state is fail-closed."""
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "risk:control:read")
+            row = db.execute(
+                """SELECT halted FROM nexora.tenant_control_state
+                   WHERE tenant_id=%s""",
+                (principal.tenant_id,),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("durable tenant kill-switch state is missing")
+            return row[0] is not False
+
     def read(self, *, bearer_token: str, tenant_id: str, now_ts: int) -> ControlState:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
