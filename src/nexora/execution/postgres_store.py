@@ -144,8 +144,7 @@ class PostgresPaperOrderStore:
             if authentication_strength not in ("mfa", "hardware_key", "qualified_signature") or mfa_verified_at is None:
                 raise ApprovalRejected("approval lacks acceptable strong-authentication evidence")
             if strict_binding is not None:
-                from datetime import datetime, timezone
-                evidence, expected_nonce_hash, expected_evidence_hash = strict_binding
+evidence, expected_nonce_hash, expected_evidence_hash = strict_binding
                 if principal.subject != evidence.initiator_subject:
                     raise ApprovalRejected("authenticated initiator does not match signed evidence")
                 if (approver_subject != evidence.approver_subject
