@@ -196,7 +196,7 @@ def test_retry_and_dead_letter_transitions_are_bounded():
             enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"retry":True},occurred_at=start)
     with db() as conn:
         with conn.transaction():
-            first=claim(conn,tenant_id=t,worker_id="retry-worker",now=start,limit=1)[0]
+            first=claim(conn,tenant_id=t,worker_id="retry-worker",now=start+timedelta(seconds=1),limit=1)[0]
             assert reject(conn,first,now=start+timedelta(seconds=1),retry_at=start+timedelta(seconds=5),max_attempts=2)=="pending"
     with db() as conn:
         with conn.transaction():
