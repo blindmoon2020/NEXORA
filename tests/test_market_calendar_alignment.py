@@ -118,3 +118,35 @@ def test_calendar_observation_rejects_future_source_and_invalid_returns():
         CalendarReturnObservation(GRID[0], GRID[0] + 1, 0.01, "X-v1")
     with pytest.raises(ValueError, match="greater than -100%"):
         CalendarReturnObservation(GRID[0], GRID[0], -1.0, "X-v1")
+
+
+def test_calendar_alignment_rejects_non_monotonic_source_timestamps():
+    out_of_order_sources = (
+        CalendarReturnObservation(GRID[0], GRID[0] - 60, 0.01, "X-v1"),
+        CalendarReturnObservation(GRID[1], GRID[1] - 120, 0.02, "X-v1"),
+        CalendarReturnObservation(GRID[2], GRID[2] - 60, 0.03, "X-v1"),
+    )
+    with pytest.raises(ValueError, match="source timestamps must be unique and strictly increasing"):
+        normalize_calendar_aligned_returns(
+            {"A": out_of_order_sources},
+            expected_valuation_timestamps=GRID,
+            now_ts=GRID[-1],
+            max_source_age_seconds=300,
+            max_valuation_age_seconds=60,
+        )
+
+
+def test_calendar_alignment_rejects_reused_source_timestamp():
+    repeated_source = (
+        CalendarReturnObservation(GRID[0], GRID[0] - 60, 0.01, "X-v1"),
+        CalendarReturnObservation(GRID[1], GRID[0] - 60, 0.02, "X-v1"),
+        CalendarReturnObservation(GRID[2], GRID[2] - 60, 0.03, "X-v1"),
+    )
+    with pytest.raises(ValueError, match="source timestamps must be unique and strictly increasing"):
+        normalize_calendar_aligned_returns(
+            {"A": repeated_source},
+            expected_valuation_timestamps=GRID,
+            now_ts=GRID[-1],
+            max_source_age_seconds=300,
+            max_valuation_age_seconds=60,
+        )
