@@ -135,3 +135,23 @@ The dedicated follow-up branch `phase5/postgres-outbox-lease-recovery` adds:
 - The module provides at-least-once delivery semantics. Consumers must be idempotent; exactly-once delivery to an external system is not claimed.
 - This implementation is an isolated outbox foundation. It is not yet wired into every order/fill/accounting domain write, and no broker dispatch is enabled.
 - Runtime grants, production migration ownership/rollback, external worker supervision, independent Security review and process-level kill/restore drills remain acceptance items.
+
+
+## 8. Merged implementation and exact-head evidence — PR #114
+
+- PR #114 merged to main as `2b49c6744061151c9a3f7a7b070e8ef06a1c2aff`.
+- Exact tested head: `d64c70197d00eeeca3ae5140849d5606d577c812`.
+- PostgreSQL 16.16 integration workflow: **8 tests passed** on a real disposable PostgreSQL 16.16 service.
+- NEXORA CI: **833 passed, 54 skipped**.
+- NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT Verification: successful on the exact PR head.
+- The first two PostgreSQL test attempts exposed three clock-fixture failures and one savepoint exception-handling failure; fixes were applied and the final exact-head run passed. Earlier failures are retained as development evidence and are not counted as passes.
+
+### Still open before Priority 5 acceptance
+1. Integrate `enqueue()` into each actual paper order/fill/accounting domain transaction; current repository has no PostgreSQL execution ledger path wired to it.
+2. Add process-level kill tests around durable commit boundaries and verify restart/replay against persisted state, not only connection-close simulation.
+3. Add backup/restore and measured RPO/RTO evidence.
+4. Add a worker supervisor/runbook, bounded crash-attempt reaper, monitoring and dead-letter operational procedure.
+5. Validate grants and RLS under the intended deployed runtime role, including independent Security review.
+6. Run full exact-head regression after integration and independent Engineering/Security review.
+
+The current result is a merged, CI-tested PostgreSQL outbox/lease foundation, **not full Phase 5 acceptance**. Delivery semantics remain at-least-once; consumers must be idempotent. No broker or live trading path is enabled.
