@@ -30,9 +30,27 @@ def schema():
             conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
+                tenant_id uuid NOT NULL,
+                event_id text NOT NULL,
+                applied_count integer NOT NULL,
+                PRIMARY KEY (tenant_id,event_id)
+            )
+        """)
+        conn.execute("ALTER TABLE nexora.outbox_consumer_probe ENABLE ROW LEVEL SECURITY")
+        conn.execute("ALTER TABLE nexora.outbox_consumer_probe FORCE ROW LEVEL SECURITY")
+        conn.execute("DROP POLICY IF EXISTS tenant_isolation ON nexora.outbox_consumer_probe")
+        conn.execute("""
+            CREATE POLICY tenant_isolation ON nexora.outbox_consumer_probe
+            USING (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
+        """)
+        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_consumer_probe TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
         conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
-        conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
+        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
@@ -241,3 +259,64 @@ def test_retry_and_dead_letter_transitions_are_bounded():
     with db() as conn:
         with conn.transaction():
             assert claim(conn,tenant_id=t,worker_id="late-worker",now=start+timedelta(seconds=10),limit=1)==[]
+
+
+
+def test_consumer_inbox_makes_crash_before_ack_replay_idempotent():
+    t = tenant()
+    event = "consumer-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"fill_id": event, "quantity": "1"}, occurred_at=start)
+
+    with db() as conn:
+        with conn.transaction():
+            first_lease = claim(conn, tenant_id=t, worker_id="consumer-worker-1",
+                                now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
+
+    def handler(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+               VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id)
+               DO UPDATE SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (t, payload["fill_id"]),
+        )
+        return {"applied": True, "fill_id": payload["fill_id"]}
+
+    with db() as conn:
+        with conn.transaction():
+            applied, result = consume_once(
+                conn, first_lease, consumer_name="paper-accounting",
+                now=start + timedelta(seconds=2), handler=handler,
+            )
+    assert applied is True
+    assert result["applied"] is True
+
+    # Simulate the worker dying after its database side effect/inbox commit but
+    # before it acknowledges the outbox lease. A new worker reclaims the event.
+    restarted = start + timedelta(seconds=7)
+    with db() as conn:
+        with conn.transaction():
+            second_lease = claim(conn, tenant_id=t, worker_id="consumer-worker-2",
+                                 now=restarted, lease_seconds=10, limit=1)[0]
+    with db() as conn:
+        with conn.transaction():
+            applied_again, replay_result = consume_once(
+                conn, second_lease, consumer_name="paper-accounting",
+                now=restarted + timedelta(seconds=1), handler=handler,
+            )
+            acknowledge(conn, second_lease, now=restarted + timedelta(seconds=2))
+    assert applied_again is False
+    assert replay_result == result
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            count = conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()[0]
+            assert count == 1
