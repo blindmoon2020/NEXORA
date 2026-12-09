@@ -3360,6 +3360,12 @@ def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
         (tenant_id,),
     )
     store, pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
     now_ts = int(now.timestamp())
     evidence = _signed_approval_fixture(tenant_id, now_ts)
     try:
@@ -3454,10 +3460,11 @@ def test_postgres_approval_store_rejects_replay_and_tenant_nonce_collision(postg
 
 def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgres):
     from nexora.security.approval import ApprovalDenied
+    from nexora.execution.postgres_store import ApprovalRejected
     import psycopg
 
     connection = postgres
-    tenant_id, _, _, _, now = _seed_paper_order_case(connection)
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
     connection.execute(
         """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
            VALUES (%s,'risk-officer','risk_officer','active')""",
@@ -3482,6 +3489,15 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
         ).fetchone()
         assert row[0:2] == ("risk-officer", "risk policy changed")
         assert row[2] is not None
+        with pytest.raises(ApprovalRejected, match="revoked"):
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts + 1, approval_id=approval_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key="revoked-approval-order-1", decision_hash="d" * 64,
+                side="buy", quantity=__import__("decimal").Decimal("1"),
+                approval_evidence=evidence, approval_verifier=SignatureVerifier(),
+            )
         assert connection.execute(
             "SELECT count(*) FROM nexora.audit_events WHERE tenant_id=%s AND event_type='paper_approval.revoked' AND correlation_id=%s",
             (tenant_id, str(approval_id)),
@@ -3499,6 +3515,7 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
             )
         connection.execute("ROLLBACK")
     finally:
+        order_pool.close()
         pool.close()
 
 
