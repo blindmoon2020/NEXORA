@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import math
 from typing import Mapping, Sequence
 
-from .multi_asset_risk import MultiAssetRiskResult
+from .multi_asset_risk import BaseCurrencyReturnPanel, MultiAssetRiskResult
 from .risk_budget import PortfolioRiskReport, validate_covariance_matrix
 
 
@@ -92,6 +92,8 @@ class PortfolioRiskGate:
 
         panel = result.panel
         risk = result.risk
+        if not isinstance(panel, BaseCurrencyReturnPanel):
+            return self._reject(policy, ("portfolio_return_panel_missing_or_invalid",))
         reasons: list[str] = []
         timestamps = panel.timestamps
         observation_count = len(timestamps) if isinstance(timestamps, tuple) else 0
