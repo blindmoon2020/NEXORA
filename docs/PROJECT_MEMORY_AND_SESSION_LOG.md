@@ -181,3 +181,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 - Added `portfolio/factor_model.py` for systematic factor and asset-specific variance decomposition.
 - Added `portfolio/lookthrough.py` for fractional look-through exposure aggregation across fund/pooled holdings.
 - Added tests for known-answer factor variance, correlated factors, PSD rejection, fractional sector/country/currency exposure, missing look-through and concentration limits. Exact-head CI is pending.
+
+### 2026-12-09 — Factor and look-through risk merged; gate integration started
+- PR #94 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/94
+- Merge commit: `b750c74d8230788689f33045a9f0cbe010e5969d`.
+- Exact tested PR head: `cdea686c1bb205a78a8256dad59fde1d0487d9e2`.
+- All five required workflows succeeded on the exact head: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI: 799 passed, 53 skipped.
+- New branch `priority4/factor-gate-integration` created from the PR #94 merge commit.
+- Extending `PortfolioRiskPolicy` and `PortfolioRiskGate` to enforce maximum absolute factor exposures and validate factor-risk evidence integrity.
+- Added tests for factor-limit acceptance/rejection, missing/corrupt factor reports and look-through exposure evidence passed into the independent portfolio gate. Exact-head CI is pending.
