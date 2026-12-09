@@ -113,14 +113,17 @@ class PostgresPaperReconciliation:
                 """SELECT f.fill_id::text,f.order_id::text,f.execution_price,
                           f.executed_quantity,f.fee_amount,f.fee_currency,f.executed_at,
                           o.side,o.instrument_id::text,
-                          af.contract_multiplier,af.price_fx_to_base,af.fee_fx_to_base
+                          af.contract_multiplier,af.price_fx_to_base,af.fee_fx_to_base,
+                          aa.audit_sequence
                    FROM nexora.paper_fills f
                    JOIN nexora.paper_orders o
                      ON o.tenant_id=f.tenant_id AND o.order_id=f.order_id
                    LEFT JOIN nexora.paper_accounting_fills af
                      ON af.tenant_id=f.tenant_id AND af.fill_id=f.fill_id
+                   LEFT JOIN nexora.paper_accounting_audit aa
+                     ON aa.tenant_id=f.tenant_id AND aa.fill_id=f.fill_id
                    WHERE f.tenant_id=%s AND o.portfolio_id=%s
-                   ORDER BY f.executed_at,f.fill_id""",
+                   ORDER BY aa.audit_sequence NULLS LAST,f.executed_at,f.fill_id""",
                 (principal.tenant_id, portfolio_id),
             ).fetchall()
 
@@ -141,7 +144,7 @@ class PostgresPaperReconciliation:
                     (
                         fill_id, order_id, price_raw, quantity_raw, fee_raw,
                         fee_currency, executed_at, side, instrument_id,
-                        multiplier_raw, price_fx_raw, fee_fx_raw,
+                        multiplier_raw, price_fx_raw, fee_fx_raw, audit_sequence,
                     ) = row
                     canonical_fills.append({
                         "fill_id": fill_id, "order_id": order_id,
@@ -156,6 +159,8 @@ class PostgresPaperReconciliation:
                     })
                     if executed_at > cutoff_at:
                         break_codes.append("fill_after_reconciliation_cutoff")
+                    if audit_sequence is None:
+                        break_codes.append("missing_accounting_audit_entry")
                     if multiplier_raw is None or price_fx_raw is None or fee_fx_raw is None:
                         break_codes.append("unaccounted_fill")
                         continue
