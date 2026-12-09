@@ -3535,7 +3535,7 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
     )
     evidence = ApprovalEvidence(
         approval_id=str(approval_id), tenant_id=str(tenant_id),
-        approver_subject="independent-risk-officer", initiator_subject="user-1",
+        approver_subject="risk-officer", initiator_subject="user-1",
         decision_sha256=digest, action_scope="paper_order:create",
         reason="approved after independent risk review",
         issued_at=now_ts - 5, expires_at=now_ts + 300,
