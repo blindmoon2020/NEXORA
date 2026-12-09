@@ -287,3 +287,12 @@ The PostgreSQL 16 transactional outbox and worker lease implementation, tests, m
 - The PostgreSQL 16.16 integration test now uses a separate spawned worker process. It commits a lease and terminates with `os._exit` without closing its database connection. A restarted worker reclaims the expired lease with a different token; stale acknowledgement is rejected.
 - PostgreSQL 16.16 integration suite remained 8/8 passing. This is stronger crash/restart evidence than merely closing a connection.
 - Priority 5 still requires outbox wiring into the actual PostgreSQL paper order/fill/accounting transaction path, backup/restore and measured RPO/RTO, worker supervision and independent deployed-role/security review.
+
+
+### 2026-12-09 — Priority 7 PostgreSQL order-admission interlock audit
+- Source audit found `PaperExecutionWorkflow` checks a kill-switch protocol but still uses `SQLitePaperLedger`; the separate `PostgresPaperOrderStore` consumed approval and created PostgreSQL orders without reading durable `tenant_control_state`.
+- Added a fail-closed `ExecutionHalted` check in `PostgresPaperOrderStore.create_approved_order`: a new order requires an existing unhalted tenant control row locked `FOR SHARE` in the same authenticated tenant transaction. Missing state or active halt rejects before approval consumption.
+- Existing idempotent retry for an already-created order remains readable after halt; it cannot create a new order.
+- Added PostgreSQL integration tests for active halt, missing state, no approval consumption on rejection, and idempotent retry after halt.
+- Extended Phase 11 runtime-role append-only denial list to include `outbox_audit`.
+- Remaining: end-to-end unification of PaperExecutionWorkflow with PostgresPaperOrderStore, concurrent halt/order race tests, dual-control and approval revocation semantics; independent Security/Risk review remains mandatory.
