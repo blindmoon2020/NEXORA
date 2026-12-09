@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS nexora.risk_state_audit (
     previous_event_hash char(64) NOT NULL CHECK (previous_event_hash ~ '^[0-9a-f]{64}$'),
     event_hash char(64) NOT NULL CHECK (event_hash ~ '^[0-9a-f]{64}$'),
     payload jsonb NOT NULL,
+    payload_canonical text NOT NULL CHECK (payload_canonical::jsonb = payload),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, account_key, version),
     FOREIGN KEY (tenant_id, account_key, version)
