@@ -1,0 +1,214 @@
+"""Tenant-scoped PostgreSQL transactional outbox with recoverable worker leases.
+
+Call enqueue() with the same connection/transaction as the domain write. Delivery is
+at-least-once; consumers MUST be idempotent. This module never dispatches to brokers.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from typing import Any
+
+
+class OutboxConflict(ValueError):
+    """An event ID was reused with a different canonical payload."""
+
+
+class LeaseLost(RuntimeError):
+    """The worker no longer owns a live lease for this event."""
+
+
+def _utc(value: datetime) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamps must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+def _canonical(payload: Any) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(payload_json: str) -> str:
+    return hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+
+
+def set_tenant(connection: Any, tenant_id: str) -> None:
+    if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
+        raise ValueError("tenant_id must be a normalized non-empty string")
+    connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
+
+
+def enqueue(
+    connection: Any, *, tenant_id: str, event_id: str, topic: str,
+    payload: Any, occurred_at: datetime,
+) -> bool:
+    """Insert an outbox event in the caller's current transaction.
+
+    Returns True for a new event and False for an exact idempotent replay.
+    """
+    if not all(isinstance(v, str) and v.strip() and v == v.strip()
+               for v in (tenant_id, event_id, topic)):
+        raise ValueError("tenant_id, event_id and topic must be normalized non-empty strings")
+    occurred_at = _utc(occurred_at)
+    body = _canonical(payload)
+    digest = _digest(body)
+    set_tenant(connection, tenant_id)
+    row = connection.execute(
+        """INSERT INTO nexora.transactional_outbox
+           (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+           VALUES (%s,%s,%s,%s::jsonb,%s,%s,'pending')
+           ON CONFLICT (tenant_id,event_id) DO NOTHING
+           RETURNING event_id""",
+        (tenant_id, event_id, topic, body, digest, occurred_at),
+    ).fetchone()
+    if row:
+        return True
+    existing = connection.execute(
+        """SELECT topic,payload_sha256 FROM nexora.transactional_outbox
+           WHERE tenant_id=%s AND event_id=%s""", (tenant_id, event_id)
+    ).fetchone()
+    if existing is None or existing[0] != topic or existing[1] != digest:
+        raise OutboxConflict("event identity was replayed with different content")
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxLease:
+    tenant_id: str
+    event_id: str
+    topic: str
+    payload: dict[str, Any]
+    payload_sha256: str
+    worker_id: str
+    lease_token: str
+    lease_until: datetime
+    attempts: int
+
+
+def claim(
+    connection: Any, *, tenant_id: str, worker_id: str, now: datetime,
+    lease_seconds: int = 30, limit: int = 10,
+) -> list[OutboxLease]:
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("worker_id is required")
+    if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
+        raise ValueError("lease_seconds must be a positive integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("limit must be between 1 and 500")
+    now = _utc(now)
+    until = now + timedelta(seconds=lease_seconds)
+    set_tenant(connection, tenant_id)
+    rows = connection.execute(
+        """WITH candidates AS (
+             SELECT tenant_id,event_id
+             FROM nexora.transactional_outbox
+             WHERE tenant_id=%s
+               AND (state='pending' OR (state='leased' AND lease_until <= %s))
+               AND available_at <= %s
+             ORDER BY occurred_at,event_id
+             FOR UPDATE SKIP LOCKED
+             LIMIT %s
+           )
+           UPDATE nexora.transactional_outbox AS o
+           SET state='leased',worker_id=%s,lease_token=gen_random_uuid(),
+               lease_until=%s,attempts=o.attempts+1,updated_at=%s
+           FROM candidates c
+           WHERE o.tenant_id=c.tenant_id AND o.event_id=c.event_id
+           RETURNING o.tenant_id,o.event_id,o.topic,o.payload,o.payload_sha256,
+                     o.worker_id,o.lease_token,o.lease_until,o.attempts""",
+        (tenant_id, now, now, limit, worker_id, until, now),
+    ).fetchall()
+    return [
+        OutboxLease(
+            tenant_id=r[0], event_id=r[1], topic=r[2],
+            payload=r[3] if isinstance(r[3], dict) else json.loads(r[3]),
+            payload_sha256=r[4], worker_id=r[5], lease_token=str(r[6]),
+            lease_until=r[7], attempts=r[8],
+        ) for r in rows
+    ]
+
+
+def _owned_update(connection: Any, lease: OutboxLease, now: datetime, sql: str, params: tuple) -> None:
+    now = _utc(now)
+    set_tenant(connection, lease.tenant_id)
+    row = connection.execute(sql, params + (lease.tenant_id, lease.event_id,
+                                             lease.worker_id, lease.lease_token, now)).fetchone()
+    if row is None:
+        raise LeaseLost("lease expired, was reclaimed, or belongs to another worker")
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lease.tenant_id,))
+    previous = connection.execute(
+        """SELECT entry_hash FROM nexora.outbox_audit
+           WHERE tenant_id=%s ORDER BY audit_id DESC LIMIT 1""",
+        (lease.tenant_id,),
+    ).fetchone()
+    previous_hash = previous[0] if previous else "0" * 64
+    material = _canonical({
+        "tenant_id": lease.tenant_id, "event_id": lease.event_id,
+        "action": row[0], "worker_id": lease.worker_id,
+        "lease_token": lease.lease_token, "payload_sha256": lease.payload_sha256,
+        "recorded_at": now.isoformat(), "previous_hash": previous_hash,
+    })
+    entry_hash = _digest(material)
+    connection.execute(
+        """INSERT INTO nexora.outbox_audit
+           (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+            previous_hash,entry_hash,recorded_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (lease.tenant_id, lease.event_id, row[0], lease.worker_id,
+         lease.lease_token, lease.payload_sha256, previous_hash, entry_hash, now),
+    )
+
+
+def renew(connection: Any, lease: OutboxLease, *, now: datetime, lease_seconds: int = 30) -> datetime:
+    if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
+        raise ValueError("lease_seconds must be a positive integer")
+    now = _utc(now)
+    until = now + timedelta(seconds=lease_seconds)
+    _owned_update(
+        connection, lease, now,
+        """UPDATE nexora.transactional_outbox
+           SET lease_until=%s,updated_at=%s
+           WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
+             AND state='leased' AND lease_until>%s
+           RETURNING 'renewed'""",
+        (until, now),
+    )
+    return until
+
+
+def acknowledge(connection: Any, lease: OutboxLease, *, now: datetime) -> None:
+    _owned_update(
+        connection, lease, now,
+        """UPDATE nexora.transactional_outbox
+           SET state='delivered',delivered_at=%s,updated_at=%s,
+               worker_id=NULL,lease_token=NULL,lease_until=NULL
+           WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
+             AND state='leased' AND lease_until>%s
+           RETURNING 'delivered'""",
+        (_utc(now), _utc(now)),
+    )
+
+
+def reject(
+    connection: Any, lease: OutboxLease, *, now: datetime,
+    retry_at: datetime, max_attempts: int = 8,
+) -> str:
+    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
+    now, retry_at = _utc(now), _utc(retry_at)
+    if retry_at < now:
+        raise ValueError("retry_at cannot precede now")
+    state = "dead" if lease.attempts >= max_attempts else "pending"
+    _owned_update(
+        connection, lease, now,
+        """UPDATE nexora.transactional_outbox
+           SET state=%s,available_at=%s,updated_at=%s,
+               worker_id=NULL,lease_token=NULL,lease_until=NULL
+           WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
+             AND state='leased' AND lease_until>%s
+           RETURNING state""",
+        (state, retry_at, now),
+    )
+    return state
