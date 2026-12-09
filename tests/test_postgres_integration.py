@@ -2742,7 +2742,7 @@ def _make_pooled_postgres_order_store(tenant_id):
                 frozenset({
                     "paper_order:create", "paper_order:accept", "paper_order:cancel",
                     "paper_order:reject", "paper_account:initialize", "paper_order:fill",
-                    "paper_accounting:audit:read", "paper_reconciliation:run", "risk:control:read", "risk:control:write",
+                    "paper_accounting:audit:read", "paper_reconciliation:run", "risk:control:read", "risk:control:write", "paper_approval:issue",
                 }), True,
             )
 
