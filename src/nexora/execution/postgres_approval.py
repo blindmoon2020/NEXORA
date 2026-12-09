@@ -146,7 +146,7 @@ class PostgresApprovalStore:
                 (principal.tenant_id, approval_id),
             ).fetchone()
             if existing is not None:
-                if existing[0] == evidence_hash and existing[1] is None and existing[2] is None:
+                if existing[0] == evidence_hash and existing[2] is None:
                     return approval_id
                 raise ApprovalDenied("approval ID is already bound, consumed or revoked")
             connection.execute(
