@@ -36,7 +36,7 @@ def policy(**overrides):
         max_data_age_seconds=86_400,
         minimum_observations=3,
         required_exposure_dimensions=("asset_class", "currency"),
-        max_concentration_by_dimension={"asset_class": 0.8, "currency": 0.9},
+        max_concentration_by_dimension={"asset_class": 0.8, "currency": 1.0},
     )
     values.update(overrides)
     return PortfolioRiskPolicy(**values)
@@ -124,6 +124,14 @@ def test_portfolio_risk_gate_rejects_concentration_limit_breach():
     )
     assert not decision.accepted
     assert "concentration_limit_exceeded:asset_class" in decision.reasons
+
+    currency_breach = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_concentration_by_dimension={"asset_class": 0.8, "currency": 0.9}),
+        now_ts=1_700_172_800,
+    )
+    assert not currency_breach.accepted
+    assert "concentration_limit_exceeded:currency" in currency_breach.reasons
 
 
 def test_portfolio_risk_gate_rejects_corrupted_risk_evidence():
