@@ -3,7 +3,7 @@
 **Date:** 2026-12-09  
 **Branch:** `priority7/postgres-approval-workflow`  
 **Base:** current `main` at `4acfaaa7f3735e3899a6d331dc466207a0f13b5b`  
-**Status:** source audit complete; implementation plan recorded; code acceptance not claimed.
+**Status:** implementation merged in PR #142; Priority 7 remains in progress pending application composition, broader entry-point tests and independent Security/Risk review.
 
 ## 1. Source files inspected
 
