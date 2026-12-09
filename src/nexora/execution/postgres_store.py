@@ -156,6 +156,10 @@ class PostgresPaperOrderStore:
                 ) = approval
             if initiator_subject != principal.subject:
                 raise ApprovalRejected("authenticated initiator does not match approval")
+            if strict_binding is not None and (
+                approved_portfolio_id != portfolio_id or approved_instrument_id != instrument_id
+            ):
+                raise ApprovalRejected("approval is bound to a different portfolio or instrument")
             if approved_hash != decision_hash:
                 raise ApprovalRejected("approval does not bind the submitted decision")
             if action_scope != "paper_order:create":
