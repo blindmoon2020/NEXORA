@@ -156,6 +156,7 @@ class PostgresPaperReconciliation:
                         "contract_multiplier": str(multiplier_raw),
                         "price_fx_to_base": str(price_fx_raw),
                         "fee_fx_to_base": str(fee_fx_raw),
+                        "audit_sequence": str(audit_sequence),
                     })
                     if executed_at > cutoff_at:
                         break_codes.append("fill_after_reconciliation_cutoff")
