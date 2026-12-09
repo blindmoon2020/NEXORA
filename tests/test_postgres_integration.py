@@ -2222,12 +2222,19 @@ def test_postgres_reject_is_only_allowed_before_any_fill(postgres):
         idempotency_key="phase6-reject-order-1", decision_hash="d" * 64,
         side="buy", quantity=Decimal("1"),
     )
-    event_id = store.reject_order(
+    accepted_event = store.accept_order(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        order_id=order_id, idempotency_key="phase6-reject-accept-event",
+        reason="accepted before paper validation",
+    )
+    event_id = store.reject_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()),
         order_id=order_id, idempotency_key="phase6-reject-event-1",
         reason="paper simulation rejected",
     )
+    assert accepted_event is not None
     assert event_id is not None
     assert connection.execute(
         "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
