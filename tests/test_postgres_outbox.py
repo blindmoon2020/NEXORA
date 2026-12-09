@@ -22,11 +22,9 @@ MIGRATION = Path(__file__).parents[1] / "migrations" / "phase5_transactional_out
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute(MIGRATION.read_text(encoding="utf-8"))
-        conn.execute("""DO $ BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime') THEN
-                CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS;
-            END IF;
-        END $""")
+        role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
+        if not role_exists:
+            conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
