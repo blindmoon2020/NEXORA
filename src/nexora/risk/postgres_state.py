@@ -77,7 +77,10 @@ class PostgresRiskStateStore:
         if (not isinstance(event, str) or event != event.strip()
                 or not 1 <= len(event) <= 200):
             raise ValueError("event must be a normalized non-empty string")
-        if source_digest_sha256 is not None and not _SHA256.fullmatch(source_digest_sha256):
+        if source_digest_sha256 is not None and (
+            not isinstance(source_digest_sha256, str)
+            or not _SHA256.fullmatch(source_digest_sha256)
+        ):
             raise ValueError("source_digest_sha256 must be a lowercase SHA-256 digest")
         payload = _state_payload(state)
         payload_json = _canonical(payload)
@@ -206,17 +209,22 @@ class PostgresRiskStateStore:
             if "risk_state:read" not in principal.scopes:
                 raise PermissionError("risk_state:read scope is required")
             rows = connection.execute(
-                """SELECT version,actor_subject,event,state_hash,source_digest_sha256,
-                          previous_event_hash,event_hash,payload
-                   FROM nexora.risk_state_audit
-                   WHERE tenant_id=%s AND account_key=%s ORDER BY version""",
+                """SELECT a.version,a.actor_subject,a.event,a.state_hash,a.source_digest_sha256,
+                          a.previous_event_hash,a.event_hash,a.payload,s.state,s.state_hash
+                   FROM nexora.risk_state_audit a
+                   JOIN nexora.risk_snapshots s
+                     ON s.tenant_id=a.tenant_id AND s.account_key=a.account_key
+                    AND s.version=a.version
+                   WHERE a.tenant_id=%s AND a.account_key=%s ORDER BY a.version""",
                 (principal.tenant_id, account_id),
             ).fetchall()
             previous = _ZERO_HASH
             for expected_version, row in enumerate(rows, start=1):
-                version, actor, event, state_hash, source_digest, previous_hash, event_hash, payload = row
+                version, actor, event, state_hash, source_digest, previous_hash, event_hash, payload, snapshot, snapshot_hash = row
                 payload = _json_value(payload)
-                if version != expected_version or previous_hash != previous:
+                snapshot = _json_value(snapshot)
+                if (version != expected_version or previous_hash != previous
+                        or state_hash != snapshot_hash or _canonical(payload) != _canonical(snapshot)):
                     return False
                 material = {
                     "tenant_id": str(principal.tenant_id),
