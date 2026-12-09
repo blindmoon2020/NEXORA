@@ -139,6 +139,16 @@ class PostgresApprovalStore:
                 raise ApprovalDenied("authenticated initiator does not match approval")
             if "paper_approval:issue" not in principal.scopes:
                 raise PermissionError("paper_approval:issue scope is required")
+            existing = connection.execute(
+                """SELECT evidence_sha256, consumed_at, revoked_at
+                   FROM nexora.human_approvals
+                   WHERE tenant_id=%s AND approval_id=%s FOR UPDATE""",
+                (principal.tenant_id, approval_id),
+            ).fetchone()
+            if existing is not None:
+                if existing[0] == evidence_hash and existing[1] is None and existing[2] is None:
+                    return approval_id
+                raise ApprovalDenied("approval ID is already bound, consumed or revoked")
             connection.execute(
                 """INSERT INTO nexora.human_approvals
                    (tenant_id, approval_id, nonce_hash, initiator_subject,
