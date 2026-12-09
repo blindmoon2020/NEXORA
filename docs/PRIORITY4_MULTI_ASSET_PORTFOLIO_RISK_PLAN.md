@@ -85,6 +85,9 @@ A mathematically constrained equicorrelation stress transform and a joint local-
 ### P4.5 — Independent portfolio policy gate (implementation started)
 A separate policy evaluator is being added to validate portfolio risk evidence, observation freshness, minimum history, portfolio volatility, required exposure dimensions and concentration limits. It returns an auditable decision object and never authorizes execution. Exact-head tests and independent Quant review are required.
 
+### P4.6 — Quantitative benchmark (internal baseline added)
+A deterministic two-asset known-answer benchmark and FX conversion identity test have been added. Independent external Quant reproduction, broader multi-asset/near-singular benchmark coverage and exact final-head verification remain open.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  

@@ -160,3 +160,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 - New branch `priority4/correlation-and-fx-stress` created from the PR #91 merge commit.
 - Added `portfolio/stress_engine.py`: mathematically valid convex blending toward an equicorrelation matrix (PSD constraint enforced) and joint local-asset/FX shock stress in portfolio base currency.
 - Added `tests/test_stress_engine.py` for known-answer covariance, PSD bounds, zero-volatility asset, joint FX compounding, missing/extra shocks, duplicate scenarios and invalid policies. Exact-head tests pending.
+
+### 2026-12-09 — Correlation/FX stress engine merged; Quant benchmark added
+- PR #92 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/92
+- Merge commit: `993fc5277268d724d3999438067d86fdefd4b024`.
+- Exact tested PR head: `f997cc9958af3137890aff2d64ac5aeade1ef16c`.
+- All five required workflows succeeded on the exact head: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+- NEXORA CI: 789 passed, 53 skipped.
+- New branch `priority4/quant-benchmark-integration` created from the PR #92 merge commit.
+- Added deterministic known-answer benchmark tests for two-asset sample covariance, portfolio volatility, component risk contributions and FX-adjusted base-currency return.
+- Added `docs/PRIORITY4_QUANTITATIVE_KNOWN_ANSWER_BENCHMARK.md`. These are internal synthetic known-answer tests, not independent external Quant validation or live-market evidence. Exact-head CI is pending.
