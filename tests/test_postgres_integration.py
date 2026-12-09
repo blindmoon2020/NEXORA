@@ -328,7 +328,7 @@ def _make_real_postgres_order_store(connection, tenant_id):
                 return None
             return TenantMembership(
                 subject, tenant_id, frozenset({"portfolio_manager"}),
-                frozenset({"paper_order:create", "paper_order:cancel", "paper_order:reject", "paper_account:initialize", "paper_order:fill", "paper_accounting:audit:read", "paper_reconciliation:run"}), True,
+                frozenset({"paper_order:create", "paper_order:accept", "paper_order:cancel", "paper_order:reject", "paper_account:initialize", "paper_order:fill", "paper_accounting:audit:read", "paper_reconciliation:run"}), True,
             )
 
     class RuntimeConnection:
@@ -2133,6 +2133,21 @@ def test_postgres_partial_fill_can_be_cancelled_idempotently_and_is_audited(post
         idempotency_key="phase6-cancel-order-1", decision_hash="d" * 64,
         side="buy", quantity=Decimal("2"),
     )
+    accepted_event = store.accept_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        order_id=order_id, idempotency_key="phase6-accept-event-1",
+        reason="approved for paper execution",
+    )
+    assert connection.execute(
+        "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+        (tenant_id, order_id),
+    ).fetchone() == ("accepted",)
+    accepted_outbox = connection.execute(
+        "SELECT topic FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+        (tenant_id, str(accepted_event)),
+    ).fetchone()
+    assert accepted_outbox == ("paper.order.accepted",)
     store.initialize_paper_account(
         bearer_token="integration-token", tenant_id=str(tenant_id),
         now_ts=int((now + timedelta(seconds=2)).timestamp()),
@@ -2176,7 +2191,7 @@ def test_postgres_partial_fill_can_be_cancelled_idempotently_and_is_audited(post
     assert connection.execute(
         "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND order_id=%s",
         (tenant_id, order_id),
-    ).fetchone()[0] == 1
+    ).fetchone()[0] == 2
     outbox = connection.execute(
         "SELECT topic,payload->>'event_type' FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
         (tenant_id, str(event_id)),
