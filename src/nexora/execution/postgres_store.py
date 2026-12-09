@@ -298,6 +298,17 @@ class PostgresPaperOrderStore:
             return bool(row[0])
 
 
+    def accept_order(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int,
+        order_id: UUID, idempotency_key: str, reason: str,
+    ) -> UUID:
+        """Accept a pending paper order into the paper-execution queue."""
+        return self._transition_order(
+            bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts,
+            order_id=order_id, idempotency_key=idempotency_key, reason=reason,
+            event_type="accepted", required_scope="paper_order:accept",
+        )
+
     def cancel_order(
         self, *, bearer_token: str, tenant_id: str, now_ts: int,
         order_id: UUID, idempotency_key: str, reason: str,
@@ -329,7 +340,7 @@ class PostgresPaperOrderStore:
             raise ValueError("now_ts must be a non-negative integer")
         if not isinstance(order_id, UUID):
             raise TypeError("order_id must be a UUID")
-        if event_type not in ("cancelled", "rejected"):
+        if event_type not in ("accepted", "cancelled", "rejected"):
             raise ValueError("unsupported paper-order lifecycle event")
         if (
             not isinstance(idempotency_key, str)
@@ -389,7 +400,10 @@ class PostgresPaperOrderStore:
                 (principal.tenant_id, order_id),
             ).fetchone()
             filled_quantity = filled_row[0]
-            if event_type == "cancelled":
+            if event_type == "accepted":
+                if status != "pending" or filled_quantity != 0:
+                    raise ValueError("only an unfilled pending paper order can be accepted")
+            elif event_type == "cancelled":
                 if status not in ("pending", "accepted", "partially_filled"):
                     raise ValueError("only an open paper order can be cancelled")
                 if filled_quantity >= ordered_quantity:
