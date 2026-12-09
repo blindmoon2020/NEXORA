@@ -117,3 +117,37 @@ $rls$;
 
 -- Runtime table grants are provisioned explicitly by deployment/IaC.
 -- Never grant BYPASSRLS. No live broker or execution permissions are introduced.
+
+
+CREATE OR REPLACE FUNCTION nexora.guard_risk_state_audit_insert()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, nexora AS $$
+DECLARE
+    v_head_version bigint;
+    v_head_hash char(64);
+    v_snapshot jsonb;
+    v_snapshot_hash char(64);
+BEGIN
+    SELECT current_version,audit_head_hash
+      INTO v_head_version,v_head_hash
+      FROM nexora.risk_state_heads
+     WHERE tenant_id=NEW.tenant_id AND account_key=NEW.account_key
+     FOR UPDATE;
+    IF NOT FOUND OR NEW.version <> v_head_version + 1
+       OR NEW.previous_event_hash <> v_head_hash THEN
+        RAISE EXCEPTION 'risk-state audit must extend the locked account hash chain by one version';
+    END IF;
+    SELECT state,state_hash INTO v_snapshot,v_snapshot_hash
+      FROM nexora.risk_snapshots
+     WHERE tenant_id=NEW.tenant_id AND account_key=NEW.account_key
+       AND version=NEW.version;
+    IF NOT FOUND OR v_snapshot <> NEW.payload OR v_snapshot_hash <> NEW.state_hash THEN
+        RAISE EXCEPTION 'risk-state audit payload must exactly match its immutable snapshot';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS risk_state_audit_insert_guard ON nexora.risk_state_audit;
+CREATE TRIGGER risk_state_audit_insert_guard
+BEFORE INSERT ON nexora.risk_state_audit
+FOR EACH ROW EXECUTE FUNCTION nexora.guard_risk_state_audit_insert();
