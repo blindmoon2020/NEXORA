@@ -117,3 +117,21 @@ A successful SQLite test suite alone does not close Priority 5.
 
 ### Safety and reporting rule
 Paper execution only. Do not enable broker dispatch. Do not claim exactly-once delivery across external systems; use at-least-once delivery plus idempotent consumers. Do not report a percentage or acceptance state without recorded test and review evidence.
+
+
+## 7. PostgreSQL outbox/lease implementation — submitted for exact-head CI
+
+The dedicated follow-up branch `phase5/postgres-outbox-lease-recovery` adds:
+- A tenant-scoped transactional outbox API. `enqueue()` must use the same caller-owned PostgreSQL transaction as the domain write; event IDs are idempotent and conflicting payload reuse is rejected.
+- Worker claims use `FOR UPDATE SKIP LOCKED`, bounded leases, unique lease tokens, expiry-based reclamation and attempt counters.
+- Lease renewal, acknowledgement and retry/dead-letter transitions require the current worker/token and an unexpired lease; stale workers are rejected.
+- Append-only outbox audit with a per-tenant serialized SHA-256 hash chain.
+- RLS policies on outbox and audit tables; the integration tests execute under a non-superuser, non-BYPASSRLS runtime role.
+- A PostgreSQL 16 GitHub Actions service workflow and integration tests for independent-connection claims, atomic rollback, idempotent replay/conflict, lease recovery after worker restart, stale-worker rejection, tenant isolation and audit immutability/hash linkage.
+
+### Evidence boundary
+- These changes are committed on the dedicated follow-up branch and await GitHub Actions execution on the exact PR head.
+- The current session has not run PostgreSQL locally; no test pass is claimed until the PostgreSQL 16 workflow completes successfully.
+- The module provides at-least-once delivery semantics. Consumers must be idempotent; exactly-once delivery to an external system is not claimed.
+- This implementation is an isolated outbox foundation. It is not yet wired into every order/fill/accounting domain write, and no broker dispatch is enabled.
+- Runtime grants, production migration ownership/rollback, external worker supervision, independent Security review and process-level kill/restore drills remain acceptance items.
