@@ -40,3 +40,16 @@ Changes on this branch:
 - Independent security review and penetration testing.
 
 No broker adapter or live trading path is enabled.
+
+
+## 8. Merged PostgreSQL order-admission interlock — PR #127
+
+- Merge commit: `4689a401a36b9ae793a5ec906fcbc4f35646b501`.
+- Exact tested head: `644d3c836d70d204f03058444d1c38487e45d4f6`.
+- NEXORA CI: **833 passed, 58 skipped**.
+- All six required workflows succeeded: NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security Checks, Browser E2E and OIDC/JWT.
+- `PostgresPaperOrderStore.create_approved_order` now requires an existing unhalted tenant control row locked `FOR SHARE` before consuming a new approval or inserting a new order. Missing or active state fails closed.
+- Idempotent retry for an already-created order remains read-only and succeeds after halt; it cannot create a new order.
+- PostgreSQL tests cover active halt, missing state, approval non-consumption on rejection and idempotent retry after halt.
+
+The full application workflow remains to be unified: `PaperExecutionWorkflow` still uses `SQLitePaperLedger`, while the PostgreSQL order store is a separate adapter. Concurrent halt/order race tests, dual-control and approval revocation semantics remain open.
