@@ -70,15 +70,20 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 | 3 | Independent Risk State | PostgreSQL versioned store merged; runtime/recovery validation remains |
 | 4 | Multi-Asset Portfolio Risk | Advanced internal tests merged; **not 99% accepted** pending free-data Staging and independent reviews |
 | 5 | Concurrency and Crash Recovery | **Core engineering scope accepted** by merged PRs #114/#116 and recorded in PR #130: PostgreSQL 16.16 integration 8/8, abrupt worker-process crash/restart, lease reclaim and stale-token rejection; exact-head workflows passed. Remaining operational hardening is tracked under Priority 8: backup/restore, measured RPO/RTO, worker supervision and independent runtime/Security review |
-| 6 | Paper Execution and Reconciliation | **In progress.** PR #124 merged versioned migration 0013 and atomic `paper.fill.recorded` outbox event in the PostgreSQL fill/accounting transaction. Exact-head PostgreSQL 16.16 suite 8/8 and six workflows passed. Remaining: independent reconciliation, partial fills, cancel/reject, correction/reversal, late events, consumer idempotency and recovery/replay |
+| 6 | Paper Execution and Reconciliation | **PostgreSQL backend core implemented; full Priority 6 not yet accepted.** PRs #124, #133–#136 add atomic fill/outbox, accepted/cancelled/rejected lifecycle events, idempotent consumer inbox, independent Decimal cash/position reconciliation, FX/fee/weighted-average known-answer tests, missing-accounting-fill detection, tenant RLS, and independent-connection fill/cancel race coverage. Six exact-head workflows passed on PR #136; PostgreSQL integration showed 62 passing test dots and PostgreSQL 16 outbox suite 9. Remaining: move the high-level workflow off `SQLitePaperLedger`, correction/reversal events, fill/reject race and concurrent lifecycle-idempotency tests |
 | 7 | Kill Switch and Human Approval | PostgreSQL paper-order admission now checks durable tenant halt state under `FOR SHARE` in the authenticated transaction; missing/active state fails closed. PostgreSQL tests cover halt, missing state, approval non-consumption and idempotent retry. Remaining: unify application workflow with PostgreSQL store, concurrent halt/order races, dual control, revocation and independent Security/Risk review |
 | 8 | Runtime and Security | Foundations exist; production operations and independent security assurance remain |
 
 ### Latest verified engineering evidence (2026-12-09)
 
 - PR #110 merged: factor-evidence integrity checks in the independent Portfolio Risk Gate; exact-head NEXORA CI **830 passed, 53 skipped**, with all five required workflows successful.
-- PR #114 merged: PostgreSQL transactional outbox and worker lease recovery foundation. Exact-head PostgreSQL 16.16 integration: **8 tests passed**; NEXORA CI: **833 passed, 54 skipped**; PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT also succeeded.
-- These results establish the tested engineering scope only. Priority 5 is not fully accepted until outbox is integrated into the domain transaction path and process-level crash/restore and independent reviews are completed.
+- PR #114/#116 and PR #130: Priority 5 defined PostgreSQL concurrency/crash-recovery core accepted; backup/restore, measured RPO/RTO and independent runtime/Security review remain Priority 8 gates.
+- PR #124: PostgreSQL paper-fill/accounting transaction emits its outbox event atomically.
+- PR #133: migration 0014, append-only accepted/cancel/reject lifecycle, lifecycle outbox, consumer inbox and Decimal reconciliation.
+- PR #134: multi-fill weighted-average/realized-P&L known answer and independent-connection fill/cancel race.
+- PR #135: non-identity FX/fee reconciliation, missing-accounting-fill detection and tenant RLS evidence.
+- PR #136: explicit pending → accepted → partial/filled/cancelled/rejected lifecycle coverage and migration 0015.
+- On PR #136 exact head, all six required workflows succeeded: NEXORA CI, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT. PostgreSQL integration emitted 62 passing dots; the PostgreSQL 16 outbox suite emitted 9 passing dots. These are engineering test results, not production certification.
 
 ### Free-data and production boundary
 
