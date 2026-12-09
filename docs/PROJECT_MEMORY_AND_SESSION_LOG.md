@@ -280,3 +280,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 
 ### 2026-12-09 — PostgreSQL outbox implementation transfer to current main base
 The PostgreSQL 16 transactional outbox and worker lease implementation, tests, migration and dedicated workflow are included in PR #114 for validation against the latest main base. The first PostgreSQL 16.16 exact-head run completed successfully after correcting the clock fixture and savepoint handling; the suite reported eight passing tests by its eight progress dots. Full required workflow checks on the rebased PR head remain mandatory before merge. Delivery remains at-least-once, no broker dispatch, paper-only.
+
+
+### 2026-12-09 — Priority 5 PostgreSQL outbox merged
+- PR #114 merged to main: `2b49c6744061151c9a3f7a7b070e8ef06a1c2aff`.
+- Exact tested head `d64c70197d00eeeca3ae5140849d5606d577c812`: PostgreSQL 16.16 integration 8/8 passed; NEXORA CI 833 passed / 54 skipped; PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT successful.
+- Transactional outbox supports caller-owned atomic enqueue, idempotent event identity, SKIP LOCKED claims, unique lease tokens, renewal, expiry reclaim, retry/dead-letter, forced tenant RLS and append-only SHA-256 linked audit.
+- Phase 4 Risk Gate factor evidence integrity hardening merged in PR #110; exact-head NEXORA CI 830 passed / 53 skipped and five required workflows succeeded. PR #112 acceptance evidence documentation also merged.
+- Priority 4 remains below 99% pending approved real-data Staging, independent Quant/Security and Risk Policy/suitability approval.
+- Priority 5 remains not fully accepted: no PostgreSQL execution ledger path yet wires outbox into every order/fill/accounting transaction; process-kill/backup-restore/RPO-RTO and independent deployed-role review remain.
+- Paper-only; at-least-once delivery; no external broker dispatch or live trading.
