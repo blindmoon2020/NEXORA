@@ -3349,6 +3349,7 @@ def _signed_approval_fixture(tenant_id, now_ts, *, approval_id=None, nonce=None,
 
 
 def test_postgres_approval_store_issues_only_verified_signed_evidence(postgres):
+    from uuid import uuid4
     from nexora.security.approval import ApprovalDenied
 
     connection = postgres
