@@ -13,7 +13,7 @@ from .stress_engine import (
 )
 from .factor_model import FactorRiskReport, assess_factor_risk
 from .lookthrough import aggregate_lookthrough_exposures
-from .profiles import (
+from .market_calendar import (\n    CalendarReturnObservation, CalendarAlignedReturns,\n    normalize_calendar_aligned_returns,\n)\nfrom .profiles import (
     ClientMandate, PortfolioProfile, ProfileAssessment, ProfileSuitabilityStatus,
     PROFILES, assess_profiles, build_profile_comparison_payload,
 )
@@ -34,7 +34,7 @@ __all__ = [
     "PortfolioRiskGate", "MultiAssetStressScenario", "MultiAssetStressResult",
     "MultiAssetStressAssessment", "stress_covariance_toward_equicorrelation",
     "assess_multi_asset_stress", "FactorRiskReport", "assess_factor_risk",
-    "aggregate_lookthrough_exposures",
+    "aggregate_lookthrough_exposures", "CalendarReturnObservation",\n    "CalendarAlignedReturns", "normalize_calendar_aligned_returns",
     "ClientMandate", "PortfolioProfile", "ProfileAssessment",
     "ProfileSuitabilityStatus", "PROFILES", "assess_profiles",
     "build_profile_comparison_payload", "ConstructionStatus",
