@@ -341,13 +341,13 @@ class PostgresPaperExecutionWorkflow:
             unit_value_multiplier=unit_value_multiplier,
             quote_to_account_fx=quote_to_account_fx, fx_conversion=fx_conversion,
         )
+        instrument_id = self.order_store.resolve_instrument_id(
+            bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts, symbol=symbol,
+        )
         self.approval_store.issue(
             approval_evidence, bearer_token=bearer_token, tenant_id=tenant_id,
             initiator_subject=initiator_subject, decision_sha256=decision_hash,
             action_scope="paper_order:create", now_ts=now_ts,
-        )
-        instrument_id = self.order_store.resolve_instrument_id(
-            bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts, symbol=symbol,
         )
         created_order_id = self.order_store.create_approved_order(
             bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts,
