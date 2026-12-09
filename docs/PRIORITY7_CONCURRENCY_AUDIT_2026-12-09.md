@@ -2,7 +2,7 @@
 
 **Snapshot:** 2026-12-09  
 **Base:** `main` after Priority 6 backend-core acceptance (PR #138)  
-**Status:** Concurrency test candidate; Priority 7 is not accepted.
+**Status:** Historical pre-PR #142 findings; signed-approval backend and PostgreSQL paper workflow service are now merged. Priority 7 remains in progress.
 
 ## 1. Verified strengths in the current source
 
@@ -40,3 +40,28 @@ After concurrency evidence is green, implement a PostgreSQL approval service tha
 Then adapt the high-level paper execution workflow to use the PostgreSQL order store and durable kill switch. Keep paper-only mode; do not enable broker dispatch or live trading.
 
 **Sensitive-change gate:** This audit and test work do not change signature formats, trust roots, approval policy or KMS/HSM behavior. Those changes require a separate reviewed implementation plan and explicit owner approval.
+
+
+## 5. Follow-up implementation merged — PR #142 (2026-12-09)
+
+The earlier gaps above describe the source snapshot before PR #142. The following are now implemented and merged:
+
+- `PostgresApprovalStore` verifies existing signed `ApprovalEvidence` through the configured verifier and persists a digest of the signed evidence without changing its signature format.
+- Approval issuance checks active tenant membership for a `risk_officer` or `tenant_admin`, enforces initiator/approver separation, and persists nonce hash, decision hash, action scope, MFA time, issue time and expiry under tenant RLS.
+- One-time revocation is supported with actor/reason metadata and immutable audit event. Consumed approvals cannot be revoked; revoked approvals cannot be consumed.
+- `PostgresPaperOrderStore` re-verifies and binds the signed evidence to the stored approval row. Approval consumption and order insertion remain atomic with the durable kill-switch lock.
+- Unsigned approval-row admission now fails closed by default. Legacy unsigned admission is available only through an explicit opt-in used in legacy test fixtures.
+- `PostgresPaperExecutionWorkflow` is available as a PostgreSQL-only paper workflow service. The existing `PaperExecutionWorkflow` remains the SQLite legacy implementation; the WSGI API currently has no trading routes, so no HTTP execution route was introduced.
+- Tests cover invalid signatures, expired evidence, unauthorized approver, nonce replay, one-time revocation, revoked-order rejection, and an independent-connection revocation-vs-order-consumption race.
+
+**PR #142 evidence:** merged at `2ebbde3f8bfb91c3620a7623a0894df92bc09c87`; exact tested head `9c86206e6f53f81efbbfd34d72299feddc9df971`; all six required workflows passed; NEXORA CI reported 834 passed / 81 skipped; PostgreSQL 16 and full PostgreSQL integration passed.
+
+## 6. Remaining Priority 7 gates
+
+1. Reviewed application composition when an execution API/worker boundary is approved; no trading HTTP routes currently exist.
+2. Retire or isolate the SQLite workflow so it cannot be a production fallback.
+3. Broaden entry-point/bypass, rollback, expiry-boundary and connection-loss tests.
+4. Independent Security/Risk review of deployed runtime identity, RLS/grants and approval trust boundary.
+5. Keep Priority 8 production operational assurance separate: KMS/HSM deployment, secret rotation, backup/restore, RPO/RTO, worker supervision, observability and penetration testing.
+
+PR #142 does not authorize live trading or customer asset handling.
