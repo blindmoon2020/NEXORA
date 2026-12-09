@@ -4,7 +4,9 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import UUID
+import hashlib
+import json
+from uuid import UUID, uuid4
 
 from nexora.storage.postgres import PostgresTenantDatabase
 
@@ -294,3 +296,123 @@ class PostgresPaperOrderStore:
             if row is None:
                 raise RuntimeError("PostgreSQL audit verification returned no result")
             return bool(row[0])
+
+
+    def cancel_order(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int,
+        order_id: UUID, idempotency_key: str, reason: str,
+    ) -> UUID:
+        """Cancel only the unfilled remainder; preserve all previously recorded fills."""
+        return self._transition_order(
+            bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts,
+            order_id=order_id, idempotency_key=idempotency_key, reason=reason,
+            event_type="cancelled", required_scope="paper_order:cancel",
+        )
+
+    def reject_order(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int,
+        order_id: UUID, idempotency_key: str, reason: str,
+    ) -> UUID:
+        """Reject an unfilled pending/accepted order; partial fills cannot be rejected."""
+        return self._transition_order(
+            bearer_token=bearer_token, tenant_id=tenant_id, now_ts=now_ts,
+            order_id=order_id, idempotency_key=idempotency_key, reason=reason,
+            event_type="rejected", required_scope="paper_order:reject",
+        )
+
+    def _transition_order(
+        self, *, bearer_token: str, tenant_id: str, now_ts: int,
+        order_id: UUID, idempotency_key: str, reason: str,
+        event_type: str, required_scope: str,
+    ) -> UUID:
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        if not isinstance(order_id, UUID):
+            raise TypeError("order_id must be a UUID")
+        if event_type not in ("cancelled", "rejected"):
+            raise ValueError("unsupported paper-order lifecycle event")
+        if (
+            not isinstance(idempotency_key, str)
+            or idempotency_key != idempotency_key.strip()
+            or not 8 <= len(idempotency_key) <= 200
+        ):
+            raise ValueError("idempotency_key must contain 8 to 200 characters without surrounding whitespace")
+        if not isinstance(reason, str) or reason != reason.strip() or not 1 <= len(reason) <= 1000:
+            raise ValueError("reason must contain 1 to 1000 non-whitespace characters")
+
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        ) as (connection, principal):
+            if required_scope not in principal.scopes:
+                raise PermissionError(f"{required_scope} scope is required")
+            payload = {
+                "tenant_id": principal.tenant_id,
+                "order_id": str(order_id),
+                "event_type": event_type,
+                "reason": reason,
+                "actor_subject": principal.subject,
+            }
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+            # Serialize retries on the same tenant-scoped idempotency key before
+            # reading the event table or attempting a state transition.
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                (f"{principal.tenant_id}:{idempotency_key}",),
+            )
+            previous = connection.execute(
+                """SELECT lifecycle_event_id,payload_sha256
+                   FROM nexora.paper_order_lifecycle_events
+                   WHERE tenant_id=%s AND idempotency_key=%s""",
+                (principal.tenant_id, idempotency_key),
+            ).fetchone()
+            if previous is not None:
+                if previous[1] != payload_hash:
+                    raise IdempotencyConflict("lifecycle idempotency key is bound to different event content")
+                return previous[0]
+
+            order = connection.execute(
+                """SELECT order_status,quantity
+                   FROM nexora.paper_orders
+                   WHERE tenant_id=%s AND order_id=%s
+                   FOR UPDATE""",
+                (principal.tenant_id, order_id),
+            ).fetchone()
+            if order is None:
+                raise ValueError("paper order was not found")
+            status, ordered_quantity = order
+            filled_row = connection.execute(
+                """SELECT COALESCE(sum(executed_quantity),0)
+                   FROM nexora.paper_fills
+                   WHERE tenant_id=%s AND order_id=%s""",
+                (principal.tenant_id, order_id),
+            ).fetchone()
+            filled_quantity = filled_row[0]
+            if event_type == "cancelled":
+                if status not in ("pending", "accepted", "partially_filled"):
+                    raise ValueError("only an open paper order can be cancelled")
+                if filled_quantity >= ordered_quantity:
+                    raise ValueError("a fully executed paper order cannot be cancelled")
+            else:
+                if status not in ("pending", "accepted") or filled_quantity != 0:
+                    raise ValueError("only an unfilled pending/accepted paper order can be rejected")
+
+            connection.execute(
+                """UPDATE nexora.paper_orders
+                   SET order_status=%s,updated_at=clock_timestamp()
+                   WHERE tenant_id=%s AND order_id=%s""",
+                (event_type, principal.tenant_id, order_id),
+            )
+            lifecycle_event_id = uuid4()
+            connection.execute(
+                """INSERT INTO nexora.paper_order_lifecycle_events
+                   (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
+                    actor_subject,reason,payload_sha256)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    principal.tenant_id, lifecycle_event_id, order_id, event_type,
+                    idempotency_key, principal.subject, reason, payload_hash,
+                ),
+            )
+            return lifecycle_event_id
