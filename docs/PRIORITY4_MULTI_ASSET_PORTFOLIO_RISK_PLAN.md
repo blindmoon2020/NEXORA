@@ -88,6 +88,9 @@ A separate policy evaluator is being added to validate portfolio risk evidence, 
 ### P4.6 — Quantitative benchmark (internal baseline added)
 A deterministic two-asset known-answer benchmark and FX conversion identity test have been added. Independent external Quant reproduction, broader multi-asset/near-singular benchmark coverage and exact final-head verification remain open.
 
+### P4.3 extension — Factor risk and fractional look-through (implementation started)
+A factor covariance decomposition (systematic vs specific variance) and fractional look-through aggregation for pooled assets have been added on a dedicated branch. Exact-head tests and independent Quant review are pending.
+
 ## 6. Current status
 
 Source audit: started and baseline documented.  
