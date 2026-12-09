@@ -3604,3 +3604,76 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
         assert consumed is not None and consumed[0] is not None
     finally:
         pool.close()
+
+
+def test_postgres_approval_revocation_races_order_consumption_atomically(postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from nexora.execution.postgres_store import ApprovalRejected
+    from nexora.security.approval import ApprovalDenied
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    approval_store, approval_pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    now_ts = int(now.timestamp())
+    evidence = _signed_approval_fixture(tenant_id, now_ts)
+    approval_id = approval_store.issue(
+        evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
+        initiator_subject="user-1", decision_sha256="d" * 64,
+        action_scope="paper_order:create", now_ts=now_ts,
+    )
+    barrier = Barrier(2)
+
+    def revoke():
+        barrier.wait()
+        try:
+            approval_store.revoke(
+                bearer_token="risk-token", tenant_id=str(tenant_id),
+                approval_id=approval_id, reason="concurrent risk revocation",
+                now_ts=now_ts + 1,
+            )
+            return "revoked"
+        except ApprovalDenied:
+            return "revoke_rejected"
+
+    def consume():
+        barrier.wait()
+        try:
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts + 1, approval_id=approval_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key="concurrent-revoke-consume-1", decision_hash="d" * 64,
+                side="buy", quantity=__import__("decimal").Decimal("1"),
+                approval_evidence=evidence, approval_verifier=SignatureVerifier(),
+            )
+            return "consumed"
+        except ApprovalRejected:
+            return "order_rejected"
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = {executor.submit(revoke).result(), executor.submit(consume).result()}
+        assert results in (
+            {"revoked", "order_rejected"},
+            {"consumed", "revoke_rejected"},
+        )
+        row = connection.execute(
+            "SELECT consumed_at, revoked_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert (row[0] is not None) != (row[1] is not None)
+    finally:
+        order_pool.close()
+        approval_pool.close()
