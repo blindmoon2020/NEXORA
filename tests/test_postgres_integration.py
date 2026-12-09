@@ -3635,6 +3635,104 @@ def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order
         pool.close()
 
 
+
+def test_postgres_signed_approval_is_bound_to_exact_portfolio_and_instrument(postgres):
+    from uuid import uuid4
+    from decimal import Decimal
+    from nexora.execution.postgres_approval import paper_order_subject_digest
+    from nexora.execution.postgres_store import ApprovalRejected
+
+    connection = postgres
+    tenant_id, portfolio_a, instrument_id, _, now = _seed_paper_order_case(connection)
+    portfolio_b = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Second portfolio','EUR')""",
+        (tenant_id, portfolio_b),
+    )
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    approval_store, approval_pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+
+    class SignatureVerifier:
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    now_ts = int(now.timestamp())
+    approval_id = uuid4()
+    evidence_a = _signed_approval_fixture(
+        tenant_id, now_ts, portfolio_id=portfolio_a, instrument_id=instrument_id,
+        approval_id=approval_id, nonce=f"portfolio-a-{uuid4()}",
+    )
+    evidence_b = _signed_approval_fixture(
+        tenant_id, now_ts, portfolio_id=portfolio_b, instrument_id=instrument_id,
+        approval_id=approval_id, nonce=f"portfolio-b-{uuid4()}",
+    )
+    risk_hash = "d" * 64
+    bound_hash_a = paper_order_subject_digest(
+        tenant_id=str(tenant_id), portfolio_id=portfolio_a, instrument_id=instrument_id,
+        risk_decision_sha256=risk_hash,
+    )
+    bound_hash_b = paper_order_subject_digest(
+        tenant_id=str(tenant_id), portfolio_id=portfolio_b, instrument_id=instrument_id,
+        risk_decision_sha256=risk_hash,
+    )
+    try:
+        approval_store.issue(
+            evidence_a, bearer_token="initiator-token", tenant_id=str(tenant_id),
+            initiator_subject="user-1", decision_sha256=risk_hash,
+            portfolio_id=portfolio_a, instrument_id=instrument_id,
+            action_scope="paper_order:create", now_ts=now_ts,
+        )
+
+        # A different signed subject cannot substitute another portfolio for
+        # an already-issued approval, even within the same tenant.
+        with pytest.raises(ApprovalRejected, match="stored approval"):
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts, approval_id=approval_id,
+                portfolio_id=portfolio_b, instrument_id=instrument_id,
+                idempotency_key=f"cross-portfolio-{uuid4()}",
+                decision_hash=bound_hash_b, risk_decision_sha256=risk_hash,
+                side="buy", quantity=Decimal("1"),
+                approval_evidence=evidence_b, approval_verifier=SignatureVerifier(),
+            )
+
+        row = connection.execute(
+            """SELECT consumed_at, portfolio_id, instrument_id
+               FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s""",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert row == (None, portfolio_a, instrument_id)
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.paper_orders WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()[0] == 0
+
+        # The exact approved portfolio/instrument pair remains usable once.
+        created = order_store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=now_ts, approval_id=approval_id,
+            portfolio_id=portfolio_a, instrument_id=instrument_id,
+            idempotency_key=f"same-portfolio-{uuid4()}",
+            decision_hash=bound_hash_a, risk_decision_sha256=risk_hash,
+            side="buy", quantity=Decimal("1"),
+            approval_evidence=evidence_a, approval_verifier=SignatureVerifier(),
+        )
+        assert created is not None
+        consumed = connection.execute(
+            "SELECT consumed_at FROM nexora.human_approvals WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, approval_id),
+        ).fetchone()
+        assert consumed is not None and consumed[0] is not None
+    finally:
+        order_pool.close()
+        approval_pool.close()
+
 def test_postgres_approval_revocation_races_order_consumption_atomically(postgres):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -3660,6 +3758,7 @@ def test_postgres_approval_revocation_races_order_consumption_atomically(postgre
     approval_id = approval_store.issue(
         evidence, bearer_token="initiator-token", tenant_id=str(tenant_id),
         initiator_subject="user-1", decision_sha256="d" * 64,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
         action_scope="paper_order:create", now_ts=now_ts,
     )
     barrier = Barrier(2)
