@@ -139,6 +139,14 @@ class PostgresApprovalStore:
                 raise ApprovalDenied("authenticated initiator does not match approval")
             if "paper_approval:issue" not in principal.scopes:
                 raise PermissionError("paper_approval:issue scope is required")
+            approver_membership = connection.execute(
+                """SELECT role_code, status FROM nexora.tenant_memberships
+                   WHERE tenant_id=%s AND subject_id=%s""",
+                (principal.tenant_id, evidence.approver_subject),
+            ).fetchone()
+            if (approver_membership is None or approver_membership[1] != "active"
+                    or approver_membership[0] not in ("risk_officer", "tenant_admin")):
+                raise ApprovalDenied("approver lacks an active risk_officer or tenant_admin membership")
             existing = connection.execute(
                 """SELECT evidence_sha256, consumed_at, revoked_at
                    FROM nexora.human_approvals
