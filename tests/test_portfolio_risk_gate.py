@@ -11,6 +11,8 @@ from nexora.portfolio.multi_asset_risk import (
     assess_multi_asset_portfolio_risk,
 )
 from nexora.portfolio.risk_gate import PortfolioRiskGate, PortfolioRiskPolicy
+from nexora.portfolio.factor_model import assess_factor_risk
+from nexora.portfolio.lookthrough import aggregate_lookthrough_exposures
 
 
 def observations(values, start=1_700_000_000, step=86_400):
@@ -154,3 +156,80 @@ def test_portfolio_risk_gate_rejects_missing_result_and_invalid_policy_input():
 
     with pytest.raises(ValueError):
         policy(max_data_age_seconds=True)
+
+
+
+def factor_report():
+    return assess_factor_risk(
+        {"A": 0.5, "B": 0.5},
+        {"A": {"market": 1.2}, "B": {"market": 0.8}},
+        {"market": {"market": 0.04}},
+        {"A": 0.01, "B": 0.01},
+    )
+
+
+def test_portfolio_risk_gate_enforces_factor_exposure_limits():
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=factor_report(),
+    )
+    assert decision.accepted
+    assert decision.factor_exposure["market"] == pytest.approx(1.0)
+
+    breach = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 0.9}),
+        now_ts=1_700_172_800, factor_risk=factor_report(),
+    )
+    assert not breach.accepted
+    assert "factor_exposure_exceeds_policy_limit:market" in breach.reasons
+
+
+def test_portfolio_risk_gate_rejects_missing_or_corrupted_factor_evidence():
+    missing = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800,
+    )
+    assert not missing.accepted
+    assert "factor_risk_evidence_missing_or_invalid" in missing.reasons
+
+    corrupted_report = replace(factor_report(), factor_exposure={"market": float("nan")})
+    corrupted = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=corrupted_report,
+    )
+    assert not corrupted.accepted
+    assert "factor_risk_evidence_integrity_invalid" in corrupted.reasons
+
+
+def test_portfolio_risk_policy_rejects_invalid_factor_limit():
+    with pytest.raises(ValueError, match="factor exposure limits"):
+        policy(max_abs_factor_exposure={"market": float("inf")})
+
+
+
+def test_portfolio_risk_gate_accepts_fractional_lookthrough_exposure_evidence():
+    lookthrough = aggregate_lookthrough_exposures(
+        {"A": 0.5, "B": 0.5},
+        {
+            "A": {"sector": {"technology": 0.6, "healthcare": 0.4},
+                 "currency": {"USD": 1.0}},
+            "B": {"sector": {"technology": 1.0},
+                 "currency": {"EUR": 1.0}},
+        },
+        required_dimensions=("sector", "currency"),
+    )
+    decision = PortfolioRiskGate().evaluate(
+        result=result(),
+        exposures=lookthrough,
+        policy=policy(
+            required_exposure_dimensions=("sector", "currency"),
+            max_concentration_by_dimension={"sector": 0.8, "currency": 0.6},
+        ),
+        now_ts=1_700_172_800,
+    )
+    assert decision.accepted
+    assert decision.reasons == ()
