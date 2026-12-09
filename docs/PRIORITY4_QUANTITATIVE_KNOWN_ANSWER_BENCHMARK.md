@@ -81,3 +81,14 @@ Before Priority 4 can be reported at 99% engineering acceptance:
 3. Stress results must be compared with an independently implemented reference calculation.
 4. Policy limits and thresholds must be approved and versioned by the Risk Policy owner.
 5. The benchmark must be rerun on the exact final release candidate.
+
+## 5. Three-asset, two-FX-currency benchmark
+
+A second synthetic benchmark uses three assets (USD, EUR and GBP quote currencies), four synchronized observations, explicit EUR/USD and GBP/USD returns, and portfolio weights of 50%, 30% and 20%. It checks:
+- exact compounded base-currency return series for both foreign assets;
+- selected covariance entries and variances;
+- portfolio volatility of approximately 0.005580467983661091;
+- risk contributions including negative component contributions from hedging covariance, summing to one;
+- integration of asset-class and currency look-through exposures into the independent portfolio Risk Gate.
+
+This extends internal test coverage beyond a two-asset/single-currency fixture. It remains synthetic; independent Quant validation and controlled real-data verification are still open.
