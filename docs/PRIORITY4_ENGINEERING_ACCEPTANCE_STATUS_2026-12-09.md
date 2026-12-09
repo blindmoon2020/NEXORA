@@ -164,3 +164,16 @@ Independent Quant and Security sign-off remain external review gates. No reviewe
 ## 13. Current decision
 
 Priority 4 remains **not accepted at 99%**. The numerical and FX regression suite has expanded and all five CI workflows passed on PR #106. Remaining gates are licensed real-data Staging, independent Quant reproduction/review, approved Risk Policy/suitability integration, independent Security/Operations review, and explicit closure evidence. Priority 5 must not begin until the defined Priority 4 acceptance gates are closed.
+
+
+## 9. Additional Risk Gate integrity hardening — PR #110
+
+- PR: https://github.com/blindmoon2020/NEXORA/pull/110
+- Exact tested head: `ca5b5076dde021a2a12ddddeb8f3d4ee699a8c9b`
+- Merge commit: `48a53bcc6d171dac4d41a90f8fb09b73d6064f66`
+- NEXORA CI: **830 passed, 53 skipped**.
+- All five required workflows succeeded on the exact PR head: NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT.
+
+The change closes a code-level evidence-integrity gap in factor-risk validation: specific-risk contribution keys must match portfolio assets; factor variance plus specific variance must reconcile to total variance with a scale-aware tolerance; and factor/specific contribution shares must independently reconcile to their variance shares. Negative regression tests cover inconsistent total variance, inconsistent component shares and missing asset contributions.
+
+This is an engineering hardening result, not an independent Quant validation. Priority 4 remains **not accepted at 99%** until approved real-data Staging, independent Quant/Security reviews, policy/suitability approval and end-to-end operational evidence are complete.
