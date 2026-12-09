@@ -246,3 +246,30 @@ def test_portfolio_risk_gate_rejects_non_reconciling_component_risk():
     )
     assert not decision.accepted
     assert "portfolio_risk_evidence_integrity_invalid" in decision.reasons
+
+
+def test_portfolio_risk_gate_rejects_factor_variance_and_component_reconciliation_errors():
+    valid = factor_report()
+    bad_total = replace(valid, total_variance=valid.total_variance * 1.5)
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(), policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=bad_total,
+    )
+    assert not decision.accepted
+    assert "factor_risk_evidence_integrity_invalid" in decision.reasons
+
+    bad_specific = replace(valid, specific_risk_contribution={"A": 0.1, "B": 0.1})
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(), policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=bad_specific,
+    )
+    assert not decision.accepted
+    assert "factor_risk_evidence_integrity_invalid" in decision.reasons
+
+    missing_asset = replace(valid, specific_risk_contribution={"A": valid.specific_risk_contribution["A"]})
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(), policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=missing_asset,
+    )
+    assert not decision.accepted
+    assert "factor_risk_evidence_integrity_invalid" in decision.reasons
