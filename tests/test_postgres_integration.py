@@ -2352,7 +2352,14 @@ def test_postgres_paper_order_lifecycle_evidence_is_append_only(postgres):
             (tenant_id, event_id),
         )
     connection.execute("ROLLBACK")
-
+    tenant_b, _, _, _, _ = _seed_paper_order_case(connection)
+    _tenant_transaction(connection, tenant_b)
+    visible = connection.execute(
+        "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND lifecycle_event_id=%s",
+        (tenant_id, event_id),
+    ).fetchone()[0]
+    connection.execute("ROLLBACK")
+    assert visible == 0
 
 
 def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(postgres):
