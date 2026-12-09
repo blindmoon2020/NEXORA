@@ -15,7 +15,7 @@
 The existing PostgreSQL paper fill/accounting function did not publish a durable outbox event. The previous outbox schema also lived outside the versioned migration directory and used a text tenant key, while NEXORA's PostgreSQL tenant identity is UUID-based.
 
 This branch addresses both issues:
-1. Adds versioned migration `db/postgresql/0012_transactional_outbox.sql`, consumed by the existing ordered migration runner and integration-test fixture.
+1. Adds versioned migration `db/postgresql/0013_transactional_outbox.sql`, consumed by the existing ordered migration runner and integration-test fixture.
 2. Uses UUID tenant identity with forced RLS policies matching the established `nexora.tenant_id` context.
 3. Adds an AFTER INSERT trigger on `nexora.paper_fills`. The trigger runs as the constrained `nexora_paper_execution_owner` and inserts `paper.fill.recorded` into the outbox in the same PostgreSQL transaction as the fill/accounting function.
 4. An outbox insert failure therefore aborts the same transaction and rolls back fill, accounting state, position, order status and accounting audit together.
