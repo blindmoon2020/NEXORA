@@ -71,3 +71,24 @@ def test_health_endpoint_explicitly_reports_live_execution_disabled():
     response, payload = _request(_app(), "GET", "/health")
     assert response["status"] == "200 OK"
     assert payload["live_execution"] is False
+
+
+def test_postgres_workflow_rejects_sqlite_ledger_as_order_store(tmp_path):
+    import pytest
+
+    from nexora.execution.sqlite_ledger import SQLitePaperLedger
+    from nexora.execution.workflow import PostgresPaperExecutionWorkflow
+    from nexora.risk import RiskGate, RiskLimits
+
+    class _Verifier:
+        def verify(self, evidence):
+            return False
+
+    with pytest.raises(TypeError, match="PostgresPaperOrderStore is required"):
+        PostgresPaperExecutionWorkflow(
+            RiskGate(RiskLimits()),
+            order_store=SQLitePaperLedger(tmp_path / "not-postgres.db"),
+            approval_store=object(),
+            approval_verifier=_Verifier(),
+            kill_switch=object(),
+        )
