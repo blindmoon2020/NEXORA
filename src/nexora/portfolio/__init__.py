@@ -11,6 +11,8 @@ from .stress_engine import (
     MultiAssetStressScenario, MultiAssetStressResult, MultiAssetStressAssessment,
     stress_covariance_toward_equicorrelation, assess_multi_asset_stress,
 )
+from .factor_model import FactorRiskReport, assess_factor_risk
+from .lookthrough import aggregate_lookthrough_exposures
 from .profiles import (
     ClientMandate, PortfolioProfile, ProfileAssessment, ProfileSuitabilityStatus,
     PROFILES, assess_profiles, build_profile_comparison_payload,
@@ -31,7 +33,8 @@ __all__ = [
     "equal_risk_weights", "PortfolioRiskPolicy", "PortfolioRiskDecision",
     "PortfolioRiskGate", "MultiAssetStressScenario", "MultiAssetStressResult",
     "MultiAssetStressAssessment", "stress_covariance_toward_equicorrelation",
-    "assess_multi_asset_stress",
+    "assess_multi_asset_stress", "FactorRiskReport", "assess_factor_risk",
+    "aggregate_lookthrough_exposures",
     "ClientMandate", "PortfolioProfile", "ProfileAssessment",
     "ProfileSuitabilityStatus", "PROFILES", "assess_profiles",
     "build_profile_comparison_payload", "ConstructionStatus",
