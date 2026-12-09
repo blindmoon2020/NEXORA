@@ -2345,3 +2345,248 @@ def test_postgres_paper_order_lifecycle_evidence_is_append_only(postgres):
             (tenant_id, event_id),
         )
     connection.execute("ROLLBACK")
+
+
+
+def test_postgres_reconciliation_known_answer_multiple_fills_and_realized_pnl(postgres):
+    from decimal import Decimal
+    import hashlib
+
+    from nexora.execution.postgres_reconciliation import PostgresPaperReconciliation
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    store = _make_real_postgres_order_store(connection, tenant_id)
+    store.initialize_paper_account(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=1)).timestamp()),
+        portfolio_id=portfolio_id, base_currency="EUR",
+        initial_cash_base=Decimal("1000"),
+    )
+    buy_order = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=2)).timestamp()), approval_id=approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="phase6-multi-buy-order", decision_hash="d" * 64,
+        side="buy", quantity=Decimal("2"),
+    )
+    for index, (price, executed_at) in enumerate((
+        (Decimal("10"), now + timedelta(seconds=1)),
+        (Decimal("12"), now + timedelta(seconds=2)),
+    )):
+        store.record_paper_fill_and_accounting(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int((now + timedelta(seconds=4 + index)).timestamp()),
+            fill_id=uuid4(), order_id=buy_order, execution_price=price,
+            executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
+            fee_currency="EUR", executed_at=executed_at,
+            contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
+            fee_fx_to_base=Decimal("1"),
+        )
+
+    sell_approval_id = uuid4()
+    nonce_hash = hashlib.sha256(uuid4().bytes).hexdigest()
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'user-1','independent-approver',%s,'paper_order:create',
+                   'mfa',%s,%s)""",
+        (
+            tenant_id, sell_approval_id, nonce_hash, "e" * 64,
+            now - timedelta(seconds=5), now + timedelta(minutes=5),
+        ),
+    )
+    sell_order = store.create_approved_order(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=6)).timestamp()), approval_id=sell_approval_id,
+        portfolio_id=portfolio_id, instrument_id=instrument_id,
+        idempotency_key="phase6-multi-sell-order", decision_hash="e" * 64,
+        side="sell", quantity=Decimal("1"),
+    )
+    store.record_paper_fill_and_accounting(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=8)).timestamp()),
+        fill_id=uuid4(), order_id=sell_order, execution_price=Decimal("15"),
+        executed_quantity=Decimal("1"), fee_amount=Decimal("0.1"),
+        fee_currency="EUR", executed_at=now + timedelta(seconds=3),
+        contract_multiplier=Decimal("1"), price_fx_to_base=Decimal("1"),
+        fee_fx_to_base=Decimal("1"),
+    )
+
+    report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
+        bearer_token="integration-token", tenant_id=str(tenant_id),
+        now_ts=int((now + timedelta(seconds=10)).timestamp()),
+        portfolio_id=portfolio_id,
+    )
+    assert report.status == "matched"
+    assert report.expected_cash_base == Decimal("992.7000000000")
+    assert report.expected_realized_pnl_base == Decimal("4.0000000000")
+    assert report.expected_fees_paid_base == Decimal("0.3000000000")
+    position = report.expected_positions[str(instrument_id)]
+    assert position == {
+        "quantity": "1.000000000000",
+        "average_cost_base": "11.0000000000",
+    }
+
+
+def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
+    """Two independent PostgreSQL connections cannot create a fill after cancellation."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from decimal import Decimal
+    import os
+    import threading
+
+    from psycopg_pool import ConnectionPool
+
+    from nexora.execution.postgres_store import PostgresPaperOrderStore
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
+    raw_pool = ConnectionPool(
+        conninfo=os.environ["NEXORA_TEST_POSTGRES_DSN"],
+        min_size=1, max_size=4, open=True,
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "integration-token"
+            return VerifiedTokenClaims(
+                subject="user-1", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="phase6-race-token",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id != str(tenant_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"portfolio_manager"}),
+                frozenset({
+                    "paper_order:create", "paper_order:cancel", "paper_order:fill",
+                    "paper_account:initialize",
+                }), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            with raw_pool.connection() as raw:
+                yield RuntimeConnection(raw)
+
+        def close(self):
+            raw_pool.close()
+
+    tenant_expected = tenant_id
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(),
+        authentication=AuthenticationBoundary(
+            verifier=Verifier(), memberships=Memberships(),
+            issuer="https://issuer.example", audience="nexora-api",
+        ),
+        statement_timeout_ms=5000, lock_timeout_ms=2000,
+        idle_transaction_timeout_ms=5000,
+    )
+    store = PostgresPaperOrderStore(database)
+    try:
+        store.initialize_paper_account(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), portfolio_id=portfolio_id,
+            base_currency="EUR", initial_cash_base=Decimal("1000"),
+        )
+        order_id = store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=int(now.timestamp()), approval_id=approval_id,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
+            idempotency_key="phase6-race-order", decision_hash="d" * 64,
+            side="buy", quantity=Decimal("2"),
+        )
+        execution_at = datetime.now(timezone.utc) + timedelta(seconds=2)
+        trusted_now = int((execution_at + timedelta(seconds=5)).timestamp())
+        barrier = threading.Barrier(2)
+
+        def submit_fill():
+            barrier.wait(timeout=10)
+            try:
+                store.record_paper_fill_and_accounting(
+                    bearer_token="integration-token", tenant_id=str(tenant_id),
+                    now_ts=trusted_now, fill_id=uuid4(), order_id=order_id,
+                    execution_price=Decimal("10"), executed_quantity=Decimal("1"),
+                    fee_amount=Decimal("0"), fee_currency="EUR",
+                    executed_at=execution_at, contract_multiplier=Decimal("1"),
+                    price_fx_to_base=Decimal("1"), fee_fx_to_base=Decimal("1"),
+                )
+                return "fill_recorded"
+            except Exception as exc:
+                return ("fill_rejected", str(exc))
+
+        def cancel_order():
+            barrier.wait(timeout=10)
+            try:
+                store.cancel_order(
+                    bearer_token="integration-token", tenant_id=str(tenant_id),
+                    now_ts=trusted_now, order_id=order_id,
+                    idempotency_key="phase6-race-cancel",
+                    reason="concurrent cancellation test",
+                )
+                return "cancel_recorded"
+            except Exception as exc:
+                return ("cancel_rejected", str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            fill_result, cancel_result = list(executor.map(
+                lambda fn: fn(), (submit_fill, cancel_order)
+            ))
+        assert cancel_result == "cancel_recorded"
+        assert fill_result == "fill_recorded" or (
+            isinstance(fill_result, tuple)
+            and fill_result[0] == "fill_rejected"
+            and "terminal paper order" in fill_result[1]
+        )
+
+        stored_status = connection.execute(
+            "SELECT order_status FROM nexora.paper_orders WHERE tenant_id=%s AND order_id=%s",
+            (tenant_id, order_id),
+        ).fetchone()
+        fill_count = connection.execute(
+            "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s AND order_id=%s",
+            (tenant_id, order_id),
+        ).fetchone()[0]
+        lifecycle_count = connection.execute(
+            "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s AND order_id=%s",
+            (tenant_id, order_id),
+        ).fetchone()[0]
+        assert stored_status == ("cancelled",)
+        assert fill_count in (0, 1)
+        assert lifecycle_count == 1
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.transactional_outbox
+               WHERE tenant_id=%s AND topic='paper.order.cancelled'""",
+            (tenant_id,),
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.transactional_outbox
+               WHERE tenant_id=%s AND topic='paper.fill.recorded'""",
+            (tenant_id,),
+        ).fetchone()[0] == fill_count
+    finally:
+        raw_pool.close()
