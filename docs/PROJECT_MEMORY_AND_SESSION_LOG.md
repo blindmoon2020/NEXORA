@@ -260,3 +260,10 @@ Where a verbatim transcript is required, export or provide the conversation text
 - Updated `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md` with the findings and exact PR evidence. The internal known-answer tests remain synthetic and do not constitute independent external Quant sign-off.
 - Priority 4 is not at 99%. Remaining gates: combined-main CI; broader numerical/stress/FX benchmarks; independent Quant review; approved/licensed provider and Staging execution; approved Risk Policy/suitability integration; independent security and operational review.
 - Paper Trading only. No live execution was enabled. Priority 5 (Concurrency and Crash Recovery) must wait until the user's stated Priority 4 acceptance gates are closed.
+
+
+### 2026-12-09 — Follow-up verification after Priority 4 documentation merge
+- PR #104 (Staging validation plan, Priority 4 acceptance evidence, and session log) passed all five required GitHub workflows on exact head `3bbfffaaf4e517e964d268f0e9fc7f6956954a68`; NEXORA CI reported 816 passed / 53 skipped. PR #104 was squash-merged as `770070345668f6184c4beb9f4c6fc3bc58db77c8`.
+- The PR #104 CI run exercised the combined main code containing both PR #102 and PR #103 changes. All five workflows (NEXORA CI, PostgreSQL Integration, Security Checks, Browser E2E, OIDC/JWT) completed successfully. This confirms combined repository CI, not independent external Quant validation or licensed real-data Staging.
+- The controlled Staging plan and updated engineering acceptance record are now merged on main. Provider entitlements, vendor credentials, and Staging deployment remain unconfigured/unverified.
+- Priority 4 remains below 99%; no Priority 5 implementation has started. Continue independent Quant test expansion and arrange approved data/license/security prerequisites before real-data Staging execution.
