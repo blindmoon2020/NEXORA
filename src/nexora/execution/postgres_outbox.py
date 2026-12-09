@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from typing import Any, Iterable
+from typing import Any
 
 
 class OutboxConflict(ValueError):
@@ -208,7 +208,7 @@ def reject(
                worker_id=NULL,lease_token=NULL,lease_until=NULL
            WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
              AND state='leased' AND lease_until>%s
-           RETURNING %s""",
-        (state, retry_at, now, state),
+           RETURNING state""",
+        (state, retry_at, now),
     )
     return state
