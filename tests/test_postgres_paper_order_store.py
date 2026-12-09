@@ -104,7 +104,9 @@ def make_store(connection, *, allow_legacy_unsigned_approval_rows=True):
         issuer="https://issuer.example", audience="nexora-api",
     )
     database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
-    return PostgresPaperOrderStore(\n        database, allow_legacy_unsigned_approval_rows=allow_legacy_unsigned_approval_rows\n    )
+    return PostgresPaperOrderStore(
+        database, allow_legacy_unsigned_approval_rows=allow_legacy_unsigned_approval_rows
+    )
 
 
 def test_paper_order_consumes_approval_and_inserts_inside_same_transaction():
