@@ -29,7 +29,7 @@ def schema():
         END $""")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
-        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
         conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
         conn.execute("TRUNCATE nexora.outbox_audit,nexora.transactional_outbox")
     yield
@@ -71,10 +71,14 @@ def test_independent_connections_claim_distinct_events():
         with conn.transaction():
             for i in range(12):
                 enqueue(conn,tenant_id=t,event_id=f"{t}-{i}",topic="paper.fill",payload={"i":i},occurred_at=now())
+    from threading import Barrier
+    barrier=Barrier(2)
     def worker(name):
         with db() as conn:
             with conn.transaction():
-                return claim(conn,tenant_id=t,worker_id=name,now=now(),limit=12)
+                claimed=claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
+                barrier.wait(timeout=10)
+                return claimed
     with ThreadPoolExecutor(max_workers=2) as pool:
         a,b=list(pool.map(worker,("worker-a","worker-b")))
     ids=[x.event_id for x in a+b]
@@ -141,3 +145,39 @@ def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
             visible=conn.execute("SELECT event_id FROM nexora.transactional_outbox").fetchall()
             assert [r[0] for r in visible]==[event_a]
             assert conn.execute("SELECT COUNT(*) FROM nexora.outbox_audit").fetchone()[0]==0
+
+
+def test_outbox_insert_rolls_back_with_domain_transaction():
+    t=tenant(); event="evt-"+uuid.uuid4().hex
+    with db() as conn:
+        with pytest.raises(RuntimeError):
+            with conn.transaction():
+                conn.execute("CREATE TEMP TABLE IF NOT EXISTS domain_rollback_probe (event_id text)")
+                conn.execute("INSERT INTO domain_rollback_probe VALUES (%s)",(event,))
+                enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"id":event},occurred_at=now())
+                raise RuntimeError("injected failure before transaction commit")
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,t)
+            assert conn.execute("SELECT COUNT(*) FROM nexora.transactional_outbox WHERE event_id=%s",(event,)).fetchone()[0]==0
+
+
+def test_audit_hash_chain_links_actions_and_is_append_only():
+    t=tenant(); event="evt-"+uuid.uuid4().hex; start=now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn,tenant_id=t,event_id=event,topic="risk.changed",payload={"id":event},occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease=claim(conn,tenant_id=t,worker_id="chain-worker",now=start,limit=1)[0]
+            acknowledge(conn,lease,now=start+timedelta(seconds=1))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn,t)
+            rows=conn.execute("SELECT previous_hash,entry_hash FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id",(t,)).fetchall()
+            assert len(rows)==1
+            assert rows[0][0]=="0"*64
+            assert len(rows[0][1])==64
+            with pytest.raises(psycopg.Error):
+                with conn.transaction():
+                    conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
