@@ -3466,7 +3466,7 @@ def test_postgres_approval_store_revokes_once_and_writes_immutable_audit(postgre
 
 
 def test_postgres_paper_execution_workflow_uses_signed_evidence_and_atomic_order_store(postgres):
-    from uuid import uuid4
+    from uuid import UUID, uuid4
     from nexora.execution.postgres_approval import PostgresApprovalStore
     from nexora.execution.workflow import (
         PostgresPaperExecutionWorkflow, paper_decision_digest,
