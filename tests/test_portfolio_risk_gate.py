@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from nexora.portfolio.multi_asset_risk import (
+    BaseCurrencyReturnPanel,
+    MultiAssetRiskResult,
+    ReturnObservation,
+    assess_multi_asset_portfolio_risk,
+)
+from nexora.portfolio.risk_gate import PortfolioRiskGate, PortfolioRiskPolicy
+
+
+def observations(values, start=1_700_000_000, step=86_400):
+    return tuple(ReturnObservation(start + i * step, value) for i, value in enumerate(values))
+
+
+def result(now_ts=1_700_172_800, start=1_700_000_000):
+    local = {
+        "A": observations([0.01, -0.02, 0.03], start=start),
+        "B": observations([-0.01, 0.02, -0.01], start=start),
+    }
+    return assess_multi_asset_portfolio_risk(
+        local, {"A": "USD", "B": "USD"}, {}, {"A": 0.5, "B": 0.5},
+        base_currency="USD", now_ts=now_ts, min_observations=3,
+    )
+
+
+def policy(**overrides):
+    values = dict(
+        policy_id="institutional-balanced",
+        version="1.0",
+        max_portfolio_volatility=1.0,
+        max_data_age_seconds=86_400,
+        minimum_observations=3,
+        required_exposure_dimensions=("asset_class", "currency"),
+        max_concentration_by_dimension={"asset_class": 0.8, "currency": 1.0},
+    )
+    values.update(overrides)
+    return PortfolioRiskPolicy(**values)
+
+
+def exposures():
+    return {
+        "asset_class": {"equity": 0.5, "fixed_income": 0.5},
+        "currency": {"USD": 1.0},
+    }
+
+
+def test_portfolio_risk_gate_accepts_valid_evidence_without_authorizing_execution():
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(), policy=policy(), now_ts=1_700_172_800,
+    )
+    assert decision.accepted
+    assert decision.reasons == ()
+    assert decision.requires_authorized_human_decision
+    assert not decision.execution_authorized
+    assert decision.policy_id == "institutional-balanced"
+    assert decision.observation_count == 3
+
+
+def test_portfolio_risk_gate_rejects_stale_or_future_dated_data():
+    stale = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(), policy=policy(max_data_age_seconds=60),
+        now_ts=1_700_172_861,
+    )
+    assert not stale.accepted
+    assert "portfolio_risk_data_is_stale" in stale.reasons
+
+    future_result = result(now_ts=1_700_259_200, start=1_700_086_400)
+    future = PortfolioRiskGate().evaluate(
+        result=future_result, exposures=exposures(), policy=policy(),
+        now_ts=1_700_172_800,
+    )
+    assert not future.accepted
+    assert "portfolio_risk_data_is_future_dated" in future.reasons
+
+
+def test_portfolio_risk_gate_rejects_insufficient_observations():
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(minimum_observations=4), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "insufficient_portfolio_risk_observations" in decision.reasons
+
+
+def test_portfolio_risk_gate_rejects_volatility_above_policy():
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_portfolio_volatility=0.000001), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "portfolio_volatility_exceeds_policy_limit" in decision.reasons
+
+
+def test_portfolio_risk_gate_rejects_missing_or_invalid_required_exposure():
+    missing = PortfolioRiskGate().evaluate(
+        result=result(), exposures={"asset_class": exposures()["asset_class"]},
+        policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not missing.accepted
+    assert "required_exposure_dimension_missing:currency" in missing.reasons
+
+    invalid = PortfolioRiskGate().evaluate(
+        result=result(),
+        exposures={"asset_class": {"equity": 0.5}, "currency": {"USD": 0.7}},
+        policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not invalid.accepted
+    assert "required_exposure_dimension_invalid:currency" in invalid.reasons
+
+
+def test_portfolio_risk_gate_rejects_concentration_limit_breach():
+    high_concentration = {
+        "asset_class": {"equity": 0.9, "fixed_income": 0.1},
+        "currency": {"USD": 1.0},
+    }
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=high_concentration,
+        policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "concentration_limit_exceeded:asset_class" in decision.reasons
+
+    currency_breach = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_concentration_by_dimension={"asset_class": 0.8, "currency": 0.9}),
+        now_ts=1_700_172_800,
+    )
+    assert not currency_breach.accepted
+    assert "concentration_limit_exceeded:currency" in currency_breach.reasons
+
+
+def test_portfolio_risk_gate_rejects_corrupted_risk_evidence():
+    valid = result()
+    corrupted = replace(valid, panel=replace(valid.panel, returns={"A": (0.01,)}))
+    decision = PortfolioRiskGate().evaluate(
+        result=corrupted, exposures=exposures(),
+        policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "portfolio_risk_evidence_integrity_invalid" in decision.reasons
+
+
+def test_portfolio_risk_gate_rejects_missing_result_and_invalid_policy_input():
+    decision = PortfolioRiskGate().evaluate(
+        result=None, exposures=exposures(), policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert decision.reasons == ("portfolio_risk_result_missing_or_invalid",)
+
+    with pytest.raises(ValueError):
+        policy(max_data_age_seconds=True)

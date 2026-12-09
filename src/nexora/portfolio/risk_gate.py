@@ -1,0 +1,215 @@
+"""Independent, fail-closed portfolio-level risk policy gate.
+
+This module evaluates already-computed risk evidence. It does not construct
+portfolios, generate investment advice, approve orders or execute transactions.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import Mapping, Sequence
+
+from .multi_asset_risk import BaseCurrencyReturnPanel, MultiAssetRiskResult
+from .risk_budget import PortfolioRiskReport, validate_covariance_matrix
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioRiskPolicy:
+    policy_id: str
+    version: str
+    max_portfolio_volatility: float
+    max_data_age_seconds: int
+    minimum_observations: int
+    required_exposure_dimensions: tuple[str, ...]
+    max_concentration_by_dimension: Mapping[str, float]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.policy_id, str) or not self.policy_id.strip():
+            raise ValueError("policy_id must be non-empty")
+        if not isinstance(self.version, str) or not self.version.strip():
+            raise ValueError("policy version must be non-empty")
+        if (isinstance(self.max_portfolio_volatility, bool)
+                or not isinstance(self.max_portfolio_volatility, (int, float))
+                or not math.isfinite(float(self.max_portfolio_volatility))
+                or self.max_portfolio_volatility <= 0):
+            raise ValueError("max_portfolio_volatility must be finite and positive")
+        if (isinstance(self.max_data_age_seconds, bool)
+                or not isinstance(self.max_data_age_seconds, int)
+                or self.max_data_age_seconds < 1):
+            raise ValueError("max_data_age_seconds must be a positive integer")
+        if (isinstance(self.minimum_observations, bool)
+                or not isinstance(self.minimum_observations, int)
+                or self.minimum_observations < 3):
+            raise ValueError("minimum_observations must be at least three")
+        if not isinstance(self.required_exposure_dimensions, tuple):
+            raise ValueError("required_exposure_dimensions must be an immutable tuple")
+        if (len(set(self.required_exposure_dimensions)) != len(self.required_exposure_dimensions)
+                or any(not isinstance(item, str) or not item.strip()
+                       for item in self.required_exposure_dimensions)):
+            raise ValueError("required exposure dimensions must be unique non-empty strings")
+        if not isinstance(self.max_concentration_by_dimension, Mapping):
+            raise ValueError("concentration limits must be a mapping")
+        for dimension, limit in self.max_concentration_by_dimension.items():
+            if (not isinstance(dimension, str) or not dimension.strip()
+                    or isinstance(limit, bool) or not isinstance(limit, (int, float))
+                    or not math.isfinite(float(limit)) or not 0 < limit <= 1):
+                raise ValueError("concentration limits must be finite values in (0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioRiskDecision:
+    accepted: bool
+    reasons: tuple[str, ...]
+    policy_id: str
+    policy_version: str
+    portfolio_volatility: float | None
+    observation_count: int
+    latest_observation_ts: int | None
+    base_currency: str | None
+    requires_authorized_human_decision: bool = True
+    execution_authorized: bool = False
+
+
+class PortfolioRiskGate:
+    """Independent policy gate for a computed multi-asset risk result."""
+
+    def evaluate(
+        self,
+        *,
+        result: MultiAssetRiskResult,
+        exposures: Mapping[str, Mapping[str, float]],
+        policy: PortfolioRiskPolicy,
+        now_ts: int,
+    ) -> PortfolioRiskDecision:
+        if not isinstance(policy, PortfolioRiskPolicy):
+            raise TypeError("policy must be a validated PortfolioRiskPolicy")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        if not isinstance(result, MultiAssetRiskResult):
+            return self._reject(policy, ("portfolio_risk_result_missing_or_invalid",))
+        if not isinstance(exposures, Mapping):
+            return self._reject(policy, ("portfolio_exposures_missing_or_invalid",))
+
+        panel = result.panel
+        risk = result.risk
+        if not isinstance(panel, BaseCurrencyReturnPanel):
+            return self._reject(policy, ("portfolio_return_panel_missing_or_invalid",))
+        reasons: list[str] = []
+        timestamps = panel.timestamps
+        observation_count = len(timestamps) if isinstance(timestamps, tuple) else 0
+        latest_ts = timestamps[-1] if observation_count else None
+        base_currency = panel.base_currency
+
+        if observation_count < policy.minimum_observations:
+            reasons.append("insufficient_portfolio_risk_observations")
+        if not isinstance(timestamps, tuple) or not timestamps or any(
+            isinstance(ts, bool) or not isinstance(ts, int) or ts < 0 for ts in timestamps
+        ):
+            reasons.append("portfolio_risk_timestamps_missing_or_invalid")
+        elif tuple(sorted(set(timestamps))) != timestamps:
+            reasons.append("portfolio_risk_timestamps_not_strictly_increasing")
+        elif latest_ts is not None and latest_ts > now_ts:
+            reasons.append("portfolio_risk_data_is_future_dated")
+        elif latest_ts is not None and now_ts - latest_ts > policy.max_data_age_seconds:
+            reasons.append("portfolio_risk_data_is_stale")
+
+        if (not isinstance(base_currency, str) or len(base_currency) != 3
+                or not base_currency.isascii() or not base_currency.isalpha()
+                or base_currency.upper() != base_currency):
+            reasons.append("portfolio_base_currency_invalid")
+
+        if not isinstance(risk, PortfolioRiskReport):
+            return self._reject(policy, ("portfolio_risk_metrics_missing_or_invalid",))
+        try:
+            validate_covariance_matrix(risk.covariance)
+            covariance_assets = set(risk.covariance)
+            if set(panel.returns) != covariance_assets:
+                raise ValueError("return panel and covariance asset sets differ")
+            if set(risk.marginal_risk) != covariance_assets or set(risk.risk_contribution) != covariance_assets:
+                raise ValueError("risk metric asset sets differ")
+            for asset, series in panel.returns.items():
+                if (not isinstance(series, tuple) or len(series) != observation_count
+                        or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(float(value)) or value <= -1.0
+                               for value in series)):
+                    raise ValueError("return series is invalid")
+            for metrics in (risk.marginal_risk, risk.risk_contribution):
+                if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(float(value)) for value in metrics.values()):
+                    raise ValueError("risk metrics contain invalid values")
+            if not isinstance(risk.covariance, Mapping) or not covariance_assets:
+                raise ValueError("covariance matrix is empty")
+        except (TypeError, ValueError, KeyError):
+            reasons.append("portfolio_risk_evidence_integrity_invalid")
+
+        volatility = risk.volatility
+        if (isinstance(volatility, bool) or not isinstance(volatility, (int, float))
+                or not math.isfinite(float(volatility)) or volatility < 0):
+            reasons.append("portfolio_volatility_invalid")
+            volatility_value = None
+        else:
+            volatility_value = float(volatility)
+            if volatility_value > policy.max_portfolio_volatility:
+                reasons.append("portfolio_volatility_exceeds_policy_limit")
+
+        for dimension in policy.required_exposure_dimensions:
+            buckets = exposures.get(dimension)
+            if not isinstance(buckets, Mapping) or not buckets:
+                reasons.append(f"required_exposure_dimension_missing:{dimension}")
+                continue
+            dimension_values = []
+            valid_dimension = True
+            for category, weight in buckets.items():
+                if (not isinstance(category, str) or not category.strip()
+                        or isinstance(weight, bool) or not isinstance(weight, (int, float))
+                        or not math.isfinite(float(weight)) or weight < 0):
+                    valid_dimension = False
+                    break
+                dimension_values.append(float(weight))
+            if not valid_dimension or not math.isclose(
+                sum(dimension_values), 1.0, rel_tol=1e-9, abs_tol=1e-9
+            ):
+                reasons.append(f"required_exposure_dimension_invalid:{dimension}")
+
+        for dimension, limit in policy.max_concentration_by_dimension.items():
+            buckets = exposures.get(dimension)
+            if not isinstance(buckets, Mapping) or not buckets:
+                reasons.append(f"concentration_exposure_missing:{dimension}")
+                continue
+            values: list[float] = []
+            valid = True
+            for category, weight in buckets.items():
+                if (not isinstance(category, str) or not category.strip()
+                        or isinstance(weight, bool) or not isinstance(weight, (int, float))
+                        or not math.isfinite(float(weight)) or weight < 0):
+                    valid = False
+                    break
+                values.append(float(weight))
+            if not valid or not math.isclose(sum(values), 1.0, rel_tol=1e-9, abs_tol=1e-9):
+                reasons.append(f"concentration_exposure_invalid:{dimension}")
+            elif any(value > float(limit) + 1e-12 for value in values):
+                reasons.append(f"concentration_limit_exceeded:{dimension}")
+
+        return PortfolioRiskDecision(
+            accepted=not reasons,
+            reasons=tuple(reasons),
+            policy_id=policy.policy_id,
+            policy_version=policy.version,
+            portfolio_volatility=volatility_value,
+            observation_count=observation_count,
+            latest_observation_ts=latest_ts,
+            base_currency=base_currency,
+        )
+
+    @staticmethod
+    def _reject(policy: PortfolioRiskPolicy, reasons: Sequence[str]) -> PortfolioRiskDecision:
+        return PortfolioRiskDecision(
+            accepted=False,
+            reasons=tuple(reasons),
+            policy_id=policy.policy_id,
+            policy_version=policy.version,
+            portfolio_volatility=None,
+            observation_count=0,
+            latest_observation_ts=None,
+            base_currency=None,
+        )

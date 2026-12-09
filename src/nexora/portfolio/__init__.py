@@ -6,6 +6,7 @@ from .multi_asset_risk import (
     aggregate_overlapping_exposures,
 )
 from .risk_allocation import equal_risk_weights
+from .risk_gate import PortfolioRiskPolicy, PortfolioRiskDecision, PortfolioRiskGate
 from .profiles import (
     ClientMandate, PortfolioProfile, ProfileAssessment, ProfileSuitabilityStatus,
     PROFILES, assess_profiles, build_profile_comparison_payload,
@@ -22,7 +23,8 @@ __all__ = [
     "PortfolioRiskReport", "assess_portfolio_risk", "stress_correlations",
     "ReturnObservation", "BaseCurrencyReturnPanel", "MultiAssetRiskResult",
     "build_base_currency_return_panel", "assess_multi_asset_portfolio_risk",
-    "aggregate_overlapping_exposures",
+    "aggregate_overlapping_exposures", "PortfolioRiskPolicy",
+    "PortfolioRiskDecision", "PortfolioRiskGate",
     "equal_risk_weights", "ClientMandate", "PortfolioProfile",
     "ProfileAssessment", "ProfileSuitabilityStatus", "PROFILES",
     "assess_profiles", "build_profile_comparison_payload", "ConstructionStatus",
