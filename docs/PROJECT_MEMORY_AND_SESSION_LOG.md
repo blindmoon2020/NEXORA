@@ -210,3 +210,13 @@ Where a verbatim transcript is required, export or provide the conversation text
 - Strengthened PortfolioRiskGate to reject non-reconciling component risk contributions.
 - Added `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md` with verified merge/test evidence, capability matrix, remaining 99% gates, real-test boundary, next engineering priorities and competitive position.
 - Priority 4 is not yet 99% accepted: independent Quant review, authorized real-data Staging, approved Risk Policy/suitability integration and operational/security evidence remain.
+
+### 2026-12-09 — Priority 4 acceptance report merged; market-calendar alignment started
+- PR #97 merged successfully: https://github.com/blindmoon2020/NEXORA/pull/97
+- Merge commit: `7468dafe9a12e728185d8673958f1ac13b62d075`.
+- Exact tested docs PR head: `e17f7356a40a641a1280d39562d12b6d0b98dfbe`.
+- All five required workflows succeeded; CI remained 806 passed, 53 skipped.
+- Added `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md` and the business/engineering roadmap is now on main.
+- New branch `priority4/market-calendar-alignment` created from the PR #97 merge commit.
+- Added `portfolio/market_calendar.py`: canonical valuation-grid contract, source timestamp provenance, maximum source-age and valuation-age checks, and fail-closed calendar-id/session alignment.
+- Added tests for different exchange source lags, exact valuation grid, stale/future/missing observations, duplicate sessions and calendar version drift. This does not invent exchange calendars; an approved calendar provider must supply the grid. Exact-head CI is pending.
