@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import multiprocessing
+import os
 import os
 import json
 from pathlib import Path
@@ -50,6 +52,21 @@ def tenant():
     return "tenant-" + uuid.uuid4().hex
 
 
+def _crash_worker_after_lease(dsn, tenant_id, event_id, claimed_at, pipe):
+    # Commit the lease, notify the parent, then terminate without closing the DB connection.
+    conn = psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+    with conn.transaction():
+        leases = claim(conn, tenant_id=tenant_id, worker_id="crashed-worker",
+                       now=claimed_at, lease_seconds=5, limit=1)
+    if not leases or leases[0].event_id != event_id:
+        pipe.send(None)
+        os._exit(24)
+    pipe.send(leases[0])
+    os._exit(23)
+
+
 def test_enqueue_is_atomic_and_idempotent_with_conflict_detection():
     t, event = tenant(), "evt-" + uuid.uuid4().hex
     with db() as conn:
@@ -90,10 +107,20 @@ def test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_a
     with db() as conn:
         with conn.transaction():
             enqueue(conn,tenant_id=t,event_id=event,topic="paper.fill",payload={"n":1},occurred_at=start)
-    with db() as conn:
-        with conn.transaction():
-            first=claim(conn,tenant_id=t,worker_id="crashed-worker",now=start+timedelta(seconds=1),lease_seconds=5,limit=1)[0]
-    # Simulate process death: connection closes without acknowledgement.
+    context=multiprocessing.get_context("spawn")
+    parent_pipe,child_pipe=context.Pipe(duplex=False)
+    process=context.Process(
+        target=_crash_worker_after_lease,
+        args=(DSN,t,event,start+timedelta(seconds=1),child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    first=parent_pipe.recv()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode==23
+    assert first is not None
+    # The worker process exited abruptly after its lease transaction committed.
     restarted=start+timedelta(seconds=7)
     with db() as conn:
         with conn.transaction():
