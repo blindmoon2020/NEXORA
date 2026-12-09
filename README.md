@@ -68,7 +68,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 | 3 | Independent Risk State | PostgreSQL versioned store merged; runtime/recovery validation remains |
 | 4 | Multi-Asset Portfolio Risk | Advanced internal tests merged; **not 99% accepted** pending free-data Staging and independent reviews |
 | 5 | Concurrency and Crash Recovery | PostgreSQL transactional outbox, unique worker leases, expiry recovery, forced tenant RLS and hash-linked immutable audit merged in PR #114; PostgreSQL 16.16 integration suite 8/8 passed, including an abrupt subprocess termination after lease commit and recovery by a new worker. Full acceptance still requires domain-write integration, process-kill/restore drills and independent runtime/security review |
-| 6 | Paper Execution and Reconciliation | PostgreSQL paper order/accounting functions exist; this branch adds versioned migration 0012 and an atomic paper-fill outbox trigger; exact-head PostgreSQL 16 CI pending. Remaining: reconciliation breaks, partial/cancel/reject/reversal and consumer idempotency |
+| 6 | Paper Execution and Reconciliation | PostgreSQL paper order/accounting functions exist; this branch adds versioned migration 0013 and an atomic paper-fill outbox trigger; exact-head PostgreSQL 16 CI pending. Remaining: reconciliation breaks, partial/cancel/reject/reversal and consumer idempotency |
 | 7 | Kill Switch and Human Approval | Existing foundations; concurrent approval and independent bypass tests remain |
 | 8 | Runtime and Security | Foundations exist; production operations and independent security assurance remain |
 
