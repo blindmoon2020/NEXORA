@@ -69,7 +69,9 @@ def _validate_signed_evidence(
     for value in (now_ts, evidence.issued_at, evidence.expires_at, evidence.mfa_authenticated_at):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ApprovalDenied("approval timestamps are invalid")
-    if (evidence.issued_at > now_ts or evidence.expires_at <= now_ts\n            or evidence.expires_at <= evidence.issued_at\n            or evidence.mfa_authenticated_at > evidence.issued_at):
+    if (evidence.issued_at > now_ts or evidence.expires_at <= now_ts
+            or evidence.expires_at <= evidence.issued_at
+            or evidence.mfa_authenticated_at > evidence.issued_at):
         raise ApprovalDenied("approval is not currently valid")
     if (evidence.mfa_authenticated_at > now_ts
             or now_ts - evidence.mfa_authenticated_at > maximum_mfa_age_seconds):
