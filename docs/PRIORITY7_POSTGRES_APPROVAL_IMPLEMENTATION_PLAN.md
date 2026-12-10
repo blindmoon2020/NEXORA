@@ -89,3 +89,12 @@ If source-level constraints require any of these changes, stop and submit a sepa
 ## 7. Acceptance rule
 
 Priority 7 remains **IN PROGRESS** until code, migrations, tests, exact-head CI, post-merge CI, file-level audit and independent Security/Risk review are complete. A successful unit suite alone is insufficient. No engineering completion percentage is assigned by this plan.
+
+
+## 8. Verification update — 2026-12-10
+
+The implementation items in this plan have since been delivered across PRs #142, #148 and #151. PR #151 merged at `1f3f8be09d75b9d3f69e619fb5937258366bc005` (tested head `66ade2404b12fb2d8b3b6244776ce77304ef8033`). Exact-head NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT workflows passed; the PR Checks UI also showed Portfolio Optimizer successful. Post-merge main CI, Security and OIDC workflows passed.
+
+PR #151 reuses the pre-existing authoritative human-approval immutability trigger rather than adding a redundant second trigger. Its PostgreSQL integration test asserts the actual P0001/`psycopg.errors.RaiseException`, explicitly rolls back the failed transaction, verifies same-key replay returns the original order, and verifies a different idempotency key is rejected after approval consumption without creating another order.
+
+**Acceptance boundary:** code and CI evidence for this remediation are recorded; independent Security, Risk and Database review, deployed runtime-role/RLS and gateway verification, and external deployment/worker operational verification remain outstanding. This plan is not evidence of third-party sign-off. Issue #147 and Priority 7 remain open. Paper Trading only; no broker dispatch or Live Trading.
