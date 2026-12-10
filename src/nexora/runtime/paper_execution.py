@@ -6,7 +6,6 @@ writes on the supplied connection; delivery remains at-least-once.
 """
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from threading import Event
@@ -154,6 +153,29 @@ class PostgresOutboxWorker:
         connection = self._connect()
         if not callable(getattr(connection, "transaction", None)):
             raise TypeError("connection factory must return a transactional PostgreSQL connection")
+        try:
+            role = connection.execute(
+                """SELECT r.rolsuper, r.rolbypassrls, r.rolinherit,
+                          (SELECT count(*) FROM pg_auth_members m WHERE m.member=r.oid),
+                          (SELECT count(*) FROM pg_class c
+                           JOIN pg_namespace n ON n.oid=c.relnamespace
+                           WHERE n.nspname='nexora'
+                             AND EXISTS (
+                               SELECT 1 FROM pg_attribute a
+                               WHERE a.attrelid=c.oid AND a.attname='tenant_id'
+                                 AND a.attnum>0 AND NOT a.attisdropped
+                             )
+                             AND pg_get_userbyid(c.relowner)=current_user)
+                   FROM pg_roles r WHERE r.rolname=current_user"""
+            ).fetchone()
+            if role is None or role != (False, False, False, 0, 0):
+                raise PermissionError(
+                    "worker requires a non-superuser NOBYPASSRLS NOINHERIT role "
+                    "with no role memberships and no tenant-table ownership"
+                )
+        except Exception:
+            connection.close()
+            raise
         return connection
 
     def run_once(
