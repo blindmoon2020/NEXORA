@@ -349,7 +349,8 @@ def test_supervised_outbox_worker_applies_db_local_effect_once_and_acknowledges(
         lease_seconds=30, max_attempts=3, retry_delay_seconds=1,
     )
     result = worker.run_once(tenant_id=t, now=start + timedelta(seconds=1), limit=5)
-    assert result.failure_types == ()\n    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (1, 1, 0, 0)
+    assert result.failure_types == ()
+    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (1, 1, 0, 0)
 
     with db() as conn:
         with conn.transaction():
