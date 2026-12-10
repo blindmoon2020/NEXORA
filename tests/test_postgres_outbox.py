@@ -320,3 +320,95 @@ def test_consumer_inbox_makes_crash_before_ack_replay_idempotent():
                 (t, event),
             ).fetchone()[0]
             assert count == 1
+
+
+def test_supervised_outbox_worker_applies_db_local_effect_once_and_acknowledges():
+    from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"tenant_id": t, "event_id": event}, occurred_at=start)
+
+    def apply_fill_probe(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id) DO UPDATE
+               SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (payload["tenant_id"], payload["event_id"]),
+        )
+        return {"applied": True}
+
+    worker = PostgresOutboxWorker(
+        connect=db, worker_id="phase7-test-worker", consumer_name="paper-fill-probe",
+        handlers={"paper.fill.recorded": apply_fill_probe},
+        lease_seconds=30, max_attempts=3, retry_delay_seconds=1,
+    )
+    result = worker.run_once(tenant_id=t, now=start + timedelta(seconds=1), limit=5)
+    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (1, 1, 0, 0)
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (1,)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
+
+    # Re-polling cannot repeat the database-local side effect.
+    again = worker.run_once(tenant_id=t, now=start + timedelta(seconds=2), limit=5)
+    assert again.claimed == 0
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (1,)
+
+
+def test_supervised_outbox_worker_rolls_back_handler_failure_and_releases_for_retry():
+    from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"tenant_id": t, "event_id": event}, occurred_at=start)
+
+    def fail_after_write(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)""",
+            (payload["tenant_id"], payload["event_id"]),
+        )
+        raise RuntimeError("injected handler crash")
+
+    worker = PostgresOutboxWorker(
+        connect=db, worker_id="phase7-failing-worker", consumer_name="paper-fill-failure",
+        handlers={"paper.fill.recorded": fail_after_write},
+        lease_seconds=30, max_attempts=3, retry_delay_seconds=1,
+    )
+    result = worker.run_once(tenant_id=t, now=start + timedelta(seconds=1), limit=5)
+    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (1, 0, 1, 0)
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (0,)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("pending",)
