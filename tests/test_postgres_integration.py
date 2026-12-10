@@ -3827,7 +3827,9 @@ def test_approval_target_is_immutable_under_runtime_role(postgres):
         (tenant_id, another_portfolio),
     )
     _tenant_transaction(connection, tenant_id)
-    with pytest.raises(errors.ObjectNotInPrerequisiteState, match="immutable"):
+    # The pre-existing approval-evidence trigger is the authoritative guard.
+    # It raises PostgreSQL P0001 (psycopg.errors.RaiseException), not SQLSTATE 55000.
+    with pytest.raises(errors.RaiseException, match="immutable"):
         connection.execute(
             """UPDATE nexora.human_approvals SET portfolio_id=%s
                WHERE tenant_id=%s AND approval_id=%s""",
@@ -3857,6 +3859,7 @@ def test_approval_rls_hides_other_tenant_approval(postgres):
 
 def test_approval_replay_is_idempotent_and_creates_exactly_one_order(postgres):
     from decimal import Decimal
+    from nexora.execution.postgres_store import ApprovalRejected
 
     connection = postgres
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
@@ -3878,6 +3881,15 @@ def test_approval_replay_is_idempotent_and_creates_exactly_one_order(postgres):
             side="buy", quantity=Decimal("1"),
         )
         assert first == second
+        # A fresh idempotency key must not turn a consumed approval into a second order.
+        with pytest.raises(ApprovalRejected, match="already been consumed"):
+            store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=int(now.timestamp()) + 2, approval_id=approval_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key=f"{key}-different", decision_hash="d" * 64,
+                side="buy", quantity=Decimal("1"),
+            )
         assert connection.execute(
             """SELECT count(*) FROM nexora.paper_orders
                WHERE tenant_id=%s AND approval_id=%s""",
