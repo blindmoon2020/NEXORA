@@ -27,7 +27,8 @@ def schema():
             conn.execute(migration_file.read_text(encoding="utf-8"))
         role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
         if not role_exists:
-            conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS")
+            conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
+        conn.execute("ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime")
