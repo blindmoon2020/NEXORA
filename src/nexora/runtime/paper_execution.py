@@ -103,6 +103,7 @@ class WorkerBatchResult:
     delivered: int
     retried: int
     dead_lettered: int
+    failure_types: tuple[str, ...] = ()
 
 
 class PostgresOutboxWorker:
@@ -179,6 +180,7 @@ class PostgresOutboxWorker:
             connection.close()
 
         delivered = retried = dead = 0
+        failure_types: list[str] = []
         for lease in leases:
             handler = self.handlers.get(lease.topic)
             connection = self._connection()
@@ -208,7 +210,8 @@ class PostgresOutboxWorker:
                     )
                     acknowledge(connection, lease, now=now)
                 delivered += 1
-            except Exception:
+            except Exception as exc:
+                failure_types.append(type(exc).__name__)
                 # The handler's writes and inbox row roll back together. The
                 # lease is then released for bounded retry/dead-letter handling.
                 try:
@@ -224,7 +227,8 @@ class PostgresOutboxWorker:
                         dead += 1
                     else:
                         retried += 1
-                except Exception:
+                except Exception as exc:
+                    failure_types.append(type(exc).__name__)
                     # A lost/expired lease is intentionally not force-released.
                     retried += 1
             finally:
@@ -235,6 +239,7 @@ class PostgresOutboxWorker:
             delivered=delivered,
             retried=retried,
             dead_lettered=dead,
+            failure_types=tuple(failure_types),
         )
 
     def serve(
