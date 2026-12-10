@@ -7,3 +7,5 @@
 -- the redundant guard unreachable and obscured the authoritative constraint/error.
 -- Keep migration 0018 as an explicit, checksum-tracked verification boundary; the
 -- existing trigger remains the sole database enforcement mechanism.
+
+SELECT 1;
