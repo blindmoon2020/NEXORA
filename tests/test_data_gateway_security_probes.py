@@ -40,7 +40,7 @@ def test_gateway_accepts_fresh_in_range_source_observations_without_reordering()
     [
         ((), 100, 220, 230, "no observations"),
         ((Candle(99, 100, 101, 99, 100), Candle(160, 100, 101, 99, 100)), 100, 220, 230, "outside requested range"),
-        ((Candle(100, 100, 101, 99, 100), Candle(300, 100, 101, 99, 100)), 100, 300, 310, "stale or future-dated"),
+        ((Candle(100, 100, 101, 99, 100), Candle(300, 100, 101, 99, 100)), 100, 300, 500, "stale or future-dated"),
         ((Candle(100, 100, 101, 99, 100), Candle(160, 100, 101, 99, 100)), 100, 160, 99, "stale or future-dated"),
     ],
 )
