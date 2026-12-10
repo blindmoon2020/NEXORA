@@ -39,7 +39,7 @@ The engineering sequence is an implementation backlog. Current status is based o
 
 **Priority 5 core engineering acceptance decision (2026-12-09): ACCEPTED for the defined concurrency/crash-recovery foundation.** PRs #114 and #116 are merged. Evidence recorded in PR #130 includes PostgreSQL 16.16 integration 8/8, independent-connection claims, lease renewal/reclaim, tenant RLS and append-only audit, abrupt worker subprocess termination/restart, new-worker reclaim and stale-token rejection; exact-head required workflows passed. PR #124 subsequently integrated paper-fill outbox emission atomically with the PostgreSQL accounting transaction. This is not production certification: backup/restore, measured RPO/RTO, worker supervision and independent runtime/Security review remain Priority 8 gates. Delivery is at-least-once; consumers must be idempotent; no exactly-once external delivery is claimed.
 
-## 2. What is required to call the engineering package complete?
+## Engineering acceptance audit — 2026-12-10\n\nSee [Engineering Acceptance Audit — Priorities 1–8](ENGINEERING_ACCEPTANCE_AUDIT_P1_P8_2026-12-10.md) for the evidence matrix, measurable pass conditions, Priority 7 Staging test plan and current acceptance decision. The audit is a repository-evidence review, not independent certification or a complete line-by-line source audit.\n\n## 2. What is required to call the engineering package complete?
 
 A component is engineering-complete only when all applicable items are demonstrated in code and CI:
 
