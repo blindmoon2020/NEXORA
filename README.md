@@ -64,7 +64,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Free Data Access Policy](docs/FREE_DATA_ACCESS_POLICY.md) — zero-cost constraint, dataset entitlements and provider-neutral architecture.
 - [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [Eight-Stage Backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [Four-Source Transfer Audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [Seven-Workstream Delivery Plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
 
-### Engineering priority status (2026-12-09)
+### Engineering priority status (updated 2026-12-10)
 
 | Priority | Scope | Status |
 |---:|---|---|
@@ -171,3 +171,16 @@ Institutional investment firms and funds interested in a controlled design-partn
 ## Disclaimer
 
 NEXORA is a software development project and decision-support platform in development. It is not a guarantee of investment performance, a substitute for regulated professional advice, or authorization to execute transactions. Availability, regulatory status, data rights and investment suitability must be assessed for each jurisdiction and use case.
+
+
+## 2026-12-10 — PR #153 runtime composition and worker verification
+
+- PR #153 exact tested head: `e045fec6e595b89ad25ce3a5dc4cde00da5b3af9`; merged commit: `e9cb7c5b9c7eef2a060410b9b3ee93a5cbd5f2cf`.
+- Added `build_paper_execution_runtime`, wiring approval issuance/revocation, PostgreSQL order admission, durable kill switch, reconciliation and `PostgresPaperExecutionWorkflow` through one authenticated `PostgresTenantDatabase`. It does not apply migrations, provision grants or create live/broker adapters.
+- Added `PostgresOutboxWorker` for per-tenant lease claim, DB-local idempotent inbox processing, atomic handler/inbox transaction, acknowledgement, bounded retry/dead-letter and stop-event polling. It validates the connected database identity is non-superuser, NOBYPASSRLS, NOINHERIT, has no role memberships and owns no tenant tables. Bootstrap role changes are committed before worker transactions.
+- Added DataGateway fail-closed probes for fresh/in-range observations, empty/out-of-range/stale/future observations, duplicate/out-of-order rows and invalid bounds.
+- Added PostgreSQL 16 tests for DB-local worker effect exactly-once within the local transaction/inbox boundary, repeat-poll suppression, handler-write rollback and retry. Existing subprocess crash/restart lease reclaim and stale-token tests remain in the same PostgreSQL 16 suite.
+- Existing PostgreSQL integration tests continue to cover signed approval expiry, revocation, audit, atomic revoke-vs-consume race, portfolio/instrument binding, kill-switch/order races and rollback.
+- Exact-head PR checks: NEXORA CI **852 passed / 86 skipped**; Portfolio Optimizer **6 passed**; PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all succeeded.
+
+**Acceptance boundary:** this completes the new internal composition/worker implementation and its CI evidence, not deployment acceptance. Gateway probes are in-process DataGateway tests, not a probe of a deployed public/staging gateway. Production worker supervision, actual staging runtime grants/TLS/network, external backup/restore and measured RPO/RTO, and independent Security/Risk/Database reviews remain outstanding. Priority 7 and Issue #147 remain open. Paper Trading only; no broker dispatch or Live Trading.
