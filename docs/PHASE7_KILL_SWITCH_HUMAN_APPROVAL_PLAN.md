@@ -1,6 +1,6 @@
 # Priority 7 — Kill Switch & Human Approval
 
-**Status:** implementation hardening in progress on `phase7/postgres-kill-switch-order-interlock`.  
+**Status:** internal PostgreSQL paper workflow, composition root and supervised DB-local outbox worker implemented; Priority 7 remains open for independent and deployed operational acceptance.  
 **Execution mode:** paper-only. No broker/live execution is authorized.
 
 ## Existing foundations verified
@@ -92,3 +92,16 @@ PR #144 merged at `8c465966e7bf69af1c2a6a055a561088f436db8e`. All six exact-head
 - PostgreSQL regression coverage now asserts the actual P0001/`psycopg.errors.RaiseException` from the existing guard, explicitly rolls back the failed transaction, verifies same-key replay returns the original order, and verifies a different idempotency key is rejected after approval consumption without creating a second order. Existing RLS and rollback-on-order-insert-failure tests remain in the suite.
 
 **Current decision: implementation and exact-head CI gates for this remediation are passed; Priority 7 and Issue #147 are NOT closed/accepted.** The PR has no independent review submissions or review threads. Required remaining gates are independent Security, Risk and Database review; verification of deployed runtime roles/RLS and gateway route probes; and an explicit production composition/worker lifecycle design and operational test. Repository source inventory previously found no deployed worker/composition root in the repository snapshot; external deployments were not inspected. Paper Trading only; no broker dispatch or Live Trading.
+
+
+## 2026-12-10 — PR #153 runtime composition and worker verification
+
+- PR #153 exact tested head: `e045fec6e595b89ad25ce3a5dc4cde00da5b3af9`; merged commit: `e9cb7c5b9c7eef2a060410b9b3ee93a5cbd5f2cf`.
+- Added `build_paper_execution_runtime`, wiring approval issuance/revocation, PostgreSQL order admission, durable kill switch, reconciliation and `PostgresPaperExecutionWorkflow` through one authenticated `PostgresTenantDatabase`. It does not apply migrations, provision grants or create live/broker adapters.
+- Added `PostgresOutboxWorker` for per-tenant lease claim, DB-local idempotent inbox processing, atomic handler/inbox transaction, acknowledgement, bounded retry/dead-letter and stop-event polling. It validates the connected database identity is non-superuser, NOBYPASSRLS, NOINHERIT, has no role memberships and owns no tenant tables. Bootstrap role changes are committed before worker transactions.
+- Added DataGateway fail-closed probes for fresh/in-range observations, empty/out-of-range/stale/future observations, duplicate/out-of-order rows and invalid bounds.
+- Added PostgreSQL 16 tests for DB-local worker effect exactly-once within the local transaction/inbox boundary, repeat-poll suppression, handler-write rollback and retry. Existing subprocess crash/restart lease reclaim and stale-token tests remain in the same PostgreSQL 16 suite.
+- Existing PostgreSQL integration tests continue to cover signed approval expiry, revocation, audit, atomic revoke-vs-consume race, portfolio/instrument binding, kill-switch/order races and rollback.
+- Exact-head PR checks: NEXORA CI **852 passed / 86 skipped**; Portfolio Optimizer **6 passed**; PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all succeeded.
+
+**Acceptance boundary:** this completes the new internal composition/worker implementation and its CI evidence, not deployment acceptance. Gateway probes are in-process DataGateway tests, not a probe of a deployed public/staging gateway. Production worker supervision, actual staging runtime grants/TLS/network, external backup/restore and measured RPO/RTO, and independent Security/Risk/Database reviews remain outstanding. Priority 7 and Issue #147 remain open. Paper Trading only; no broker dispatch or Live Trading.

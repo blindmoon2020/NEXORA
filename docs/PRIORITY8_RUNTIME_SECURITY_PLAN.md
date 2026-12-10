@@ -31,3 +31,10 @@
 ## Acceptance boundary
 
 Passing CI and storing recovery-evidence records do not prove that a production KMS/HSM or encrypted immutable backup provider is configured. No production-readiness or live-trading claim is made until the external gates above are evidenced in Staging and independently reviewed.
+
+
+## 2026-12-10 — runtime composition and worker controls
+
+PR #153 merged at `e9cb7c5b9c7eef2a060410b9b3ee93a5cbd5f2cf` (tested head `e045fec6e595b89ad25ce3a5dc4cde00da5b3af9`). It adds a PostgreSQL paper-runtime composition root and a per-tenant outbox worker. Each worker connection verifies the effective current role is non-superuser, NOBYPASSRLS, NOINHERIT, has no memberships and owns no tenant tables. PostgreSQL 16 integration tests cover DB-local idempotent processing, handler rollback/retry and the existing process crash/restart lease reclaim suite. DataGateway fail-closed probes were added, but they exercise the in-process provider boundary rather than a deployed edge/API endpoint.
+
+Exact-head PR checks passed: NEXORA CI 852 passed / 86 skipped, Portfolio Optimizer 6 passed, PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all successful. Actual staging role credentials, TLS/network topology, deployed worker supervisor, encrypted backup provider, witnessed restore drills and measured RPO/RTO remain external gates. This is not production certification.
