@@ -176,6 +176,9 @@ class PostgresOutboxWorker:
         except Exception:
             connection.close()
             raise
+        # Commit any authentication/SET ROLE bootstrap transaction so the
+        # following transaction() context is the real outer transaction.
+        connection.commit()
         return connection
 
     def run_once(
