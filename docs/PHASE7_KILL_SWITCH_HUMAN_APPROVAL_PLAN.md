@@ -80,3 +80,15 @@ This closes the Priority 7 concurrency-test gate only. It does not complete Prio
 ### PR #144 final verification
 
 PR #144 merged at `8c465966e7bf69af1c2a6a055a561088f436db8e`. All six exact-head workflows passed (NEXORA CI 839 passed / 81 skipped; PostgreSQL 16, PostgreSQL integration, Security Checks, Browser E2E and OIDC/JWT green). Post-merge main CI, Security and OIDC workflows also passed. Priority 7 remains open: repository-wide deployment/worker composition enumeration and independent Security/Risk sign-off are not complete.
+
+
+## 2026-12-10 — PR #151 verification update
+
+- PR #151 (head `66ade2404b12fb2d8b3b6244776ce77304ef8033`) is merged to `main` at `1f3f8be09d75b9d3f69e619fb5937258366bc005`.
+- PR #150 is also reported by GitHub as merged at the same merge commit; its original migration/trigger implementation is superseded in the final tree by the corrected PR #151 version of migration `0018_human_approval_immutability.sql`.
+- Exact PR-head workflow evidence: NEXORA CI, NEXORA PostgreSQL Integration, PostgreSQL 16 Integration, NEXORA Security Checks, NEXORA Browser E2E and NEXORA OIDC JWT Verification all completed successfully. The PR Checks UI also showed Portfolio Optimizer successful.
+- Post-merge `push` workflow evidence on merge commit: NEXORA CI, NEXORA Security Checks and NEXORA OIDC JWT Verification completed successfully. The combined commit-status endpoint returned no legacy status contexts; workflow-run evidence is the source used here.
+- Migration 0018 intentionally adds no second trigger. It documents and checksum-tracks the existing authoritative approval immutability trigger; `SELECT 1;` keeps the migration executable without duplicate trigger ordering.
+- PostgreSQL regression coverage now asserts the actual P0001/`psycopg.errors.RaiseException` from the existing guard, explicitly rolls back the failed transaction, verifies same-key replay returns the original order, and verifies a different idempotency key is rejected after approval consumption without creating a second order. Existing RLS and rollback-on-order-insert-failure tests remain in the suite.
+
+**Current decision: implementation and exact-head CI gates for this remediation are passed; Priority 7 and Issue #147 are NOT closed/accepted.** The PR has no independent review submissions or review threads. Required remaining gates are independent Security, Risk and Database review; verification of deployed runtime roles/RLS and gateway route probes; and an explicit production composition/worker lifecycle design and operational test. Repository source inventory previously found no deployed worker/composition root in the repository snapshot; external deployments were not inspected. Paper Trading only; no broker dispatch or Live Trading.
