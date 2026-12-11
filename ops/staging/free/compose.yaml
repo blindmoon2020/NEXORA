@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: nexora-staging-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${NEXORA_STAGING_DB_NAME:?Set NEXORA_STAGING_DB_NAME in ops/staging/free/.env}
+      POSTGRES_USER: ${NEXORA_STAGING_DB_ADMIN_USER:?Set NEXORA_STAGING_DB_ADMIN_USER in ops/staging/free/.env}
+      POSTGRES_PASSWORD: ${NEXORA_STAGING_DB_ADMIN_PASSWORD:?Set a disposable local password in ops/staging/free/.env}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - nexora_staging_pg16:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NEXORA_STAGING_DB_ADMIN_USER} -d ${NEXORA_STAGING_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  nexora_staging_pg16:
