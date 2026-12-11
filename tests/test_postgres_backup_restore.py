@@ -30,10 +30,18 @@ def _tool_environment(dsn: str) -> tuple[str, dict[str, str]]:
 
 def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path):
     psycopg = pytest.importorskip("psycopg")
-    pg_dump = shutil.which("pg_dump")
-    pg_restore = shutil.which("pg_restore")
-    assert pg_dump, "pg_dump must be installed by the PostgreSQL integration workflow"
-    assert pg_restore, "pg_restore must be installed by the PostgreSQL integration workflow"
+    pg_dump = os.getenv("NEXORA_PG_DUMP_BIN") or shutil.which("pg_dump")
+    pg_restore = os.getenv("NEXORA_PG_RESTORE_BIN") or shutil.which("pg_restore")
+    assert pg_dump, "PostgreSQL 16 pg_dump must be installed by the integration workflow"
+    assert pg_restore, "PostgreSQL 16 pg_restore must be installed by the integration workflow"
+    dump_version = subprocess.run(
+        [pg_dump, "--version"], check=True, capture_output=True, text=True,
+    ).stdout
+    restore_version = subprocess.run(
+        [pg_restore, "--version"], check=True, capture_output=True, text=True,
+    ).stdout
+    assert " 16." in dump_version, dump_version
+    assert " 16." in restore_version, restore_version
 
     safe_admin_dsn, env = _tool_environment(DSN)
     suffix = uuid4().hex[:12]
