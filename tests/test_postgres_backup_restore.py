@@ -44,17 +44,19 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         ).stdout
         assert " 16." in dump_version, dump_version
         assert " 16." in restore_version, restore_version
-        safe_admin_dsn, env = _tool_environment(DSN)
-    suffix = uuid4().hex[:12]
+        suffix = uuid4().hex[:12]
     source_db = f"nexora_backup_src_{suffix}"
     target_db = f"nexora_backup_dst_{suffix}"
     backup_path = tmp_path / f"{source_db}.dump"
     # psycopg uses the original DSN (password is not logged); CLI tools use
-    # a password-free DSN plus PGPASSWORD in their child-process environment.
+    # a password-free DSN plus PGPASSWORD only when running on the host.
     source_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=source_db)
     target_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=target_db)
-    source_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=source_db)
-    target_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=target_db)
+    env = os.environ.copy()
+    if not container_id:
+        safe_admin_dsn, env = _tool_environment(DSN)
+        source_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=source_db)
+        target_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=target_db)
 
     with psycopg.connect(DSN, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{source_db}"')
