@@ -34,6 +34,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
     pg_dump = os.getenv("NEXORA_PG_DUMP_BIN") or shutil.which("pg_dump")
     pg_restore = os.getenv("NEXORA_PG_RESTORE_BIN") or shutil.which("pg_restore")
     env = os.environ.copy()
+    suffix = uuid4().hex[:12]
     if not container_id:
         assert pg_dump and pg_restore, "PostgreSQL 16 client tools or service container are required"
         dump_version = subprocess.run(
@@ -44,7 +45,6 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         ).stdout
         assert " 16." in dump_version, dump_version
         assert " 16." in restore_version, restore_version
-        suffix = uuid4().hex[:12]
     source_db = f"nexora_backup_src_{suffix}"
     target_db = f"nexora_backup_dst_{suffix}"
     backup_path = tmp_path / f"{source_db}.dump"
@@ -142,8 +142,11 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         assert restore_seconds > 0
         assert rpo_seconds >= 0
 
+        with psycopg.connect(DSN) as version_connection:
+            server_version = version_connection.execute("SHOW server_version").fetchone()[0]
+        assert server_version.startswith("16."), server_version
         metrics = {
-            "server_version": "PostgreSQL 16 service container (exact server version recorded by CI image log)",
+            "server_version": server_version,
             "backup_format": "pg_dump custom archive",
             "backup_bytes": backup_path.stat().st_size,
             "backup_sha256": digest,
