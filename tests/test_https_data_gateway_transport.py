@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import socket
 import ssl
 import subprocess
 import threading
@@ -41,10 +40,15 @@ def tls_server(tmp_path):
                 return
             if self.path == "/large":
                 payload = b'{"payload":"' + (b"x" * 2048) + b'"}'
+                content_type = "application/json"
+            elif self.path == "/text":
+                payload = b"not-json"
+                content_type = "text/plain"
             else:
                 payload = json.dumps({"ok": True, "path": self.path}).encode()
+                content_type = "application/json"
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -118,3 +122,15 @@ def test_https_transport_rejects_insecure_tls_context():
     context.verify_mode = ssl.CERT_NONE
     with pytest.raises(ValueError, match="certificate and hostname"):
         HttpsJsonTransport(allowed_hosts={"localhost"}, ssl_context=context)
+
+
+def test_https_transport_rejects_hostname_mismatch_and_non_json_content_type(tls_server):
+    base_url, cert = tls_server
+    context = ssl.create_default_context(cafile=str(cert))
+    wrong_host = HttpsJsonTransport(allowed_hosts={"127.0.0.1"}, ssl_context=context)
+    with pytest.raises(ValueError, match="HTTPS request failed"):
+        wrong_host.get_json(base_url.replace("localhost", "127.0.0.1"))
+
+    transport = HttpsJsonTransport(allowed_hosts={"localhost"}, ssl_context=context)
+    with pytest.raises(ValueError, match="application/json"):
+        transport.get_json(f"{base_url}/text")
