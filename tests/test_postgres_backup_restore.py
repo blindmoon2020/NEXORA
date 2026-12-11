@@ -35,15 +35,19 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
     assert pg_dump, "pg_dump must be installed by the PostgreSQL integration workflow"
     assert pg_restore, "pg_restore must be installed by the PostgreSQL integration workflow"
 
-    admin_dsn, env = _tool_environment(DSN)
+    safe_admin_dsn, env = _tool_environment(DSN)
     suffix = uuid4().hex[:12]
     source_db = f"nexora_backup_src_{suffix}"
     target_db = f"nexora_backup_dst_{suffix}"
     backup_path = tmp_path / f"{source_db}.dump"
-    source_dsn = psycopg.conninfo.make_conninfo(admin_dsn, dbname=source_db)
-    target_dsn = psycopg.conninfo.make_conninfo(admin_dsn, dbname=target_db)
+    # psycopg uses the original DSN (password is not logged); CLI tools use
+    # a password-free DSN plus PGPASSWORD in their child-process environment.
+    source_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=source_db)
+    target_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=target_db)
+    source_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=source_db)
+    target_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=target_db)
 
-    with psycopg.connect(admin_dsn, autocommit=True) as admin:
+    with psycopg.connect(DSN, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{source_db}"')
         admin.execute(f'CREATE DATABASE "{target_db}"')
 
@@ -65,7 +69,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         backup_started = time.monotonic()
         subprocess.run(
             [pg_dump, "--format=custom", "--no-owner", "--no-acl",
-             "--file", str(backup_path), source_dsn],
+             "--file", str(backup_path), source_cli_dsn],
             check=True, capture_output=True, text=True, env=env, timeout=120,
         )
         backup_seconds = time.monotonic() - backup_started
@@ -88,7 +92,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         restore_started_at = time.monotonic()
         subprocess.run(
             [pg_restore, "--no-owner", "--no-acl", "--exit-on-error",
-             "--single-transaction", "--dbname", target_dsn, str(backup_path)],
+             "--single-transaction", "--dbname", target_cli_dsn, str(backup_path)],
             check=True, capture_output=True, text=True, env=env, timeout=120,
         )
         with psycopg.connect(target_dsn) as restored:
@@ -118,6 +122,6 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         }
         print("NEXORA_BACKUP_RESTORE_METRICS=" + json.dumps(metrics, sort_keys=True))
     finally:
-        with psycopg.connect(admin_dsn, autocommit=True) as admin:
+        with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
             admin.execute(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)')
