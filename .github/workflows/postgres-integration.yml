@@ -43,13 +43,19 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install PostgreSQL client and test dependencies
+      - name: Install PostgreSQL 16 client and test dependencies
+        env:
+          NEXORA_PG_DUMP_BIN: /usr/lib/postgresql/16/bin/pg_dump
+          NEXORA_PG_RESTORE_BIN: /usr/lib/postgresql/16/bin/pg_restore
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client
-          pg_dump --version
-          pg_restore --version
+          sudo apt-get install -y postgresql-client-16
+          "$NEXORA_PG_DUMP_BIN" --version
+          "$NEXORA_PG_RESTORE_BIN" --version
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres]"
       - name: Apply migration, verify RLS, and run backup/restore drill
+        env:
+          NEXORA_PG_DUMP_BIN: /usr/lib/postgresql/16/bin/pg_dump
+          NEXORA_PG_RESTORE_BIN: /usr/lib/postgresql/16/bin/pg_restore
         run: python -m pytest -q -s tests/test_postgres_integration.py tests/test_postgres_runtime_integration.py tests/test_phase11_runtime_role.py tests/test_postgres_migration_lifecycle.py tests/test_postgres_approval_races.py tests/test_postgres_backup_restore.py
