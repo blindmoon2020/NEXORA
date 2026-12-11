@@ -121,7 +121,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
                 subprocess.run(
                     ["docker", "exec", "-i", container_id, "pg_restore",
                      "--no-owner", "--no-acl", "--exit-on-error",
-                     "--single-transaction", "--dbname", target_db],
+                     "--single-transaction", "-U", "postgres", "--dbname", target_db],
                     check=True, stdin=backup_file, capture_output=True, timeout=120,
                 )
         else:
