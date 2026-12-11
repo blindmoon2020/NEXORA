@@ -3264,7 +3264,7 @@ def _make_pooled_postgres_approval_store(tenant_id):
 
     class TokenVerifier:
         def verify(self, token, *, issuer, audience, now_ts):
-            subject = {"initiator-token": "user-1", "risk-token": "risk-officer"}.get(token)
+            subject = {"initiator-token": "user-1", "risk-token": "risk-officer", "admin-token": "tenant-admin"}.get(token)
             if subject is None:
                 raise PermissionError("unknown integration token")
             return VerifiedTokenClaims(
@@ -3285,6 +3285,11 @@ def _make_pooled_postgres_approval_store(tenant_id):
             if subject == "risk-officer":
                 return TenantMembership(
                     subject, tenant_id, frozenset({"risk_officer"}),
+                    frozenset({"paper_approval:revoke"}), True,
+                )
+            if subject == "tenant-admin":
+                return TenantMembership(
+                    subject, tenant_id, frozenset({"tenant_admin"}),
                     frozenset({"paper_approval:revoke"}), True,
                 )
             return None
@@ -3947,3 +3952,131 @@ def test_order_insert_failure_rolls_back_approval_consumption(postgres):
         connection.execute(f"DROP TRIGGER IF EXISTS {trigger_name} ON nexora.paper_orders")
         connection.execute(f"DROP FUNCTION IF EXISTS nexora.{function_name}()")
         pool.close()
+
+
+def test_postgres_tenant_admin_signed_approval_revoke_and_order_consumption_e2e(postgres):
+    """Exercise authenticated tenant-admin revocation and signed one-time order consumption."""
+    from decimal import Decimal
+    from nexora.execution.postgres_approval import paper_order_subject_digest
+    from nexora.execution.postgres_store import ApprovalRejected
+    from nexora.security.approval import ApprovalDenied
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id, _legacy_approval, now = _seed_paper_order_case(connection)
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships(tenant_id,subject_id,role_code,status)
+           VALUES (%s,'risk-officer','risk_officer','active')""",
+        (tenant_id,),
+    )
+    approval_store, approval_pool = _make_pooled_postgres_approval_store(tenant_id)
+    order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
+    now_ts = int(now.timestamp())
+    risk_hash = "d" * 64
+    digest = paper_order_subject_digest(
+        tenant_id=str(tenant_id), portfolio_id=portfolio_id,
+        instrument_id=instrument_id, risk_decision_sha256=risk_hash,
+    )
+    revoked_evidence = _signed_approval_fixture(
+        tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id,
+    )
+    consumed_evidence = _signed_approval_fixture(
+        tenant_id, now_ts, portfolio_id=portfolio_id, instrument_id=instrument_id,
+    )
+
+    class SignatureVerifier:
+        # Deterministic test verifier: validates the integration contract only.
+        # Production cryptographic key custody/verification is a separate control.
+        def verify(self, evidence):
+            return evidence.signature == b"verified-test-signature"
+
+    try:
+        revoked_id = approval_store.issue(
+            revoked_evidence, bearer_token="initiator-token",
+            tenant_id=str(tenant_id), initiator_subject="user-1",
+            decision_sha256=risk_hash, portfolio_id=portfolio_id,
+            instrument_id=instrument_id, action_scope="paper_order:create",
+            now_ts=now_ts,
+        )
+        consumed_id = approval_store.issue(
+            consumed_evidence, bearer_token="initiator-token",
+            tenant_id=str(tenant_id), initiator_subject="user-1",
+            decision_sha256=risk_hash, portfolio_id=portfolio_id,
+            instrument_id=instrument_id, action_scope="paper_order:create",
+            now_ts=now_ts,
+        )
+
+        # A portfolio manager may initiate but cannot revoke without the
+        # independent risk/admin role and scope.
+        with pytest.raises(PermissionError, match="paper_approval:revoke scope"):
+            approval_store.revoke(
+                bearer_token="initiator-token", tenant_id=str(tenant_id),
+                approval_id=revoked_id, reason="unauthorized attempt",
+                now_ts=now_ts + 1,
+            )
+
+        # Tenant administrator is authenticated through the same token /
+        # membership boundary and can revoke another user's approval.
+        approval_store.revoke(
+            bearer_token="admin-token", tenant_id=str(tenant_id),
+            approval_id=revoked_id, reason="administrator risk hold",
+            now_ts=now_ts + 1,
+        )
+        revoked_row = connection.execute(
+            """SELECT revoked_by, revocation_reason, consumed_at, revoked_at
+               FROM nexora.human_approvals
+               WHERE tenant_id=%s AND approval_id=%s""",
+            (tenant_id, revoked_id),
+        ).fetchone()
+        assert revoked_row[0:3] == ("tenant-admin", "administrator risk hold", None)
+        assert revoked_row[3] is not None
+
+        with pytest.raises(ApprovalRejected, match="revoked"):
+            order_store.create_approved_order(
+                bearer_token="integration-token", tenant_id=str(tenant_id),
+                now_ts=now_ts + 2, approval_id=revoked_id,
+                portfolio_id=portfolio_id, instrument_id=instrument_id,
+                idempotency_key=f"admin-revoked-{uuid4()}",
+                decision_hash=digest, risk_decision_sha256=risk_hash,
+                side="buy", quantity=Decimal("1"),
+                approval_evidence=revoked_evidence,
+                approval_verifier=SignatureVerifier(),
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.paper_orders WHERE tenant_id=%s AND approval_id=%s",
+            (tenant_id, revoked_id),
+        ).fetchone()[0] == 0
+
+        # A separate, valid signed approval is consumed once and creates
+        # the pending paper order in the same PostgreSQL transaction.
+        order_id = order_store.create_approved_order(
+            bearer_token="integration-token", tenant_id=str(tenant_id),
+            now_ts=now_ts + 2, approval_id=consumed_id,
+            portfolio_id=portfolio_id, instrument_id=instrument_id,
+            idempotency_key=f"admin-approved-order-{uuid4()}",
+            decision_hash=digest, risk_decision_sha256=risk_hash,
+            side="buy", quantity=Decimal("1.250000000000"),
+            approval_evidence=consumed_evidence,
+            approval_verifier=SignatureVerifier(),
+        )
+        order_row = connection.execute(
+            """SELECT order_status, approval_id, decision_hash
+               FROM nexora.paper_orders
+               WHERE tenant_id=%s AND order_id=%s""",
+            (tenant_id, order_id),
+        ).fetchone()
+        assert order_row == ("pending", consumed_id, digest)
+        consumed_row = connection.execute(
+            """SELECT consumed_at, revoked_at FROM nexora.human_approvals
+               WHERE tenant_id=%s AND approval_id=%s""",
+            (tenant_id, consumed_id),
+        ).fetchone()
+        assert consumed_row[0] is not None and consumed_row[1] is None
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.audit_events
+               WHERE tenant_id=%s AND correlation_id=%s
+                 AND event_type='paper_approval.revoked'""",
+            (tenant_id, str(revoked_id)),
+        ).fetchone()[0] == 1
+    finally:
+        order_pool.close()
+        approval_pool.close()
