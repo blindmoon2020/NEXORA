@@ -30,20 +30,21 @@ def _tool_environment(dsn: str) -> tuple[str, dict[str, str]]:
 
 def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path):
     psycopg = pytest.importorskip("psycopg")
+    container_id = os.getenv("NEXORA_PG16_CONTAINER_ID")
     pg_dump = os.getenv("NEXORA_PG_DUMP_BIN") or shutil.which("pg_dump")
     pg_restore = os.getenv("NEXORA_PG_RESTORE_BIN") or shutil.which("pg_restore")
-    assert pg_dump, "PostgreSQL 16 pg_dump must be installed by the integration workflow"
-    assert pg_restore, "PostgreSQL 16 pg_restore must be installed by the integration workflow"
-    dump_version = subprocess.run(
-        [pg_dump, "--version"], check=True, capture_output=True, text=True,
-    ).stdout
-    restore_version = subprocess.run(
-        [pg_restore, "--version"], check=True, capture_output=True, text=True,
-    ).stdout
-    assert " 16." in dump_version, dump_version
-    assert " 16." in restore_version, restore_version
-
-    safe_admin_dsn, env = _tool_environment(DSN)
+    env = os.environ.copy()
+    if not container_id:
+        assert pg_dump and pg_restore, "PostgreSQL 16 client tools or service container are required"
+        dump_version = subprocess.run(
+            [pg_dump, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        restore_version = subprocess.run(
+            [pg_restore, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        assert " 16." in dump_version, dump_version
+        assert " 16." in restore_version, restore_version
+        safe_admin_dsn, env = _tool_environment(DSN)
     suffix = uuid4().hex[:12]
     source_db = f"nexora_backup_src_{suffix}"
     target_db = f"nexora_backup_dst_{suffix}"
@@ -75,18 +76,33 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
             source.commit()
 
         backup_started = time.monotonic()
-        subprocess.run(
-            [pg_dump, "--format=custom", "--no-owner", "--no-acl",
-             "--file", str(backup_path), source_cli_dsn],
-            check=True, capture_output=True, text=True, env=env, timeout=120,
-        )
+        if container_id:
+            with backup_path.open("wb") as backup_file:
+                subprocess.run(
+                    ["docker", "exec", container_id, "pg_dump", "--format=custom",
+                     "--no-owner", "--no-acl", "-U", "postgres", "-d", source_db],
+                    check=True, stdout=backup_file, stderr=subprocess.PIPE, timeout=120,
+                )
+        else:
+            subprocess.run(
+                [pg_dump, "--format=custom", "--no-owner", "--no-acl",
+                 "--file", str(backup_path), source_cli_dsn],
+                check=True, capture_output=True, text=True, env=env, timeout=120,
+            )
         backup_seconds = time.monotonic() - backup_started
         assert backup_path.is_file() and backup_path.stat().st_size > 0
 
-        subprocess.run(
-            [pg_restore, "--list", str(backup_path)],
-            check=True, capture_output=True, text=True, env=env, timeout=30,
-        )
+        if container_id:
+            with backup_path.open("rb") as backup_file:
+                subprocess.run(
+                    ["docker", "exec", "-i", container_id, "pg_restore", "--list"],
+                    check=True, stdin=backup_file, capture_output=True, timeout=30,
+                )
+        else:
+            subprocess.run(
+                [pg_restore, "--list", str(backup_path)],
+                check=True, capture_output=True, text=True, env=env, timeout=30,
+            )
         digest = hashlib.sha256(backup_path.read_bytes()).hexdigest()
 
         after_backup = datetime.now(timezone.utc)
@@ -98,11 +114,20 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
             source.commit()
 
         restore_started_at = time.monotonic()
-        subprocess.run(
-            [pg_restore, "--no-owner", "--no-acl", "--exit-on-error",
-             "--single-transaction", "--dbname", target_cli_dsn, str(backup_path)],
-            check=True, capture_output=True, text=True, env=env, timeout=120,
-        )
+        if container_id:
+            with backup_path.open("rb") as backup_file:
+                subprocess.run(
+                    ["docker", "exec", "-i", container_id, "pg_restore",
+                     "--no-owner", "--no-acl", "--exit-on-error",
+                     "--single-transaction", "--dbname", target_db],
+                    check=True, stdin=backup_file, capture_output=True, timeout=120,
+                )
+        else:
+            subprocess.run(
+                [pg_restore, "--no-owner", "--no-acl", "--exit-on-error",
+                 "--single-transaction", "--dbname", target_cli_dsn, str(backup_path)],
+                check=True, capture_output=True, text=True, env=env, timeout=120,
+            )
         with psycopg.connect(target_dsn) as restored:
             rows = restored.execute(
                 "SELECT event_id FROM recovery_probe ORDER BY event_id"
