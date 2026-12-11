@@ -3971,7 +3971,7 @@ def test_postgres_tenant_admin_signed_approval_revoke_and_order_consumption_e2e(
     approval_store, approval_pool = _make_pooled_postgres_approval_store(tenant_id)
     order_store, order_pool = _make_pooled_postgres_order_store(tenant_id)
     now_ts = int(now.timestamp())
-    risk_hash = "e" * 64
+    risk_hash = "d" * 64
     digest = paper_order_subject_digest(
         tenant_id=str(tenant_id), portfolio_id=portfolio_id,
         instrument_id=instrument_id, risk_decision_sha256=risk_hash,
