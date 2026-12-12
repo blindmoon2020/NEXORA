@@ -276,3 +276,39 @@ def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db)
         """
     ).fetchall()
     assert missing == [], f"tenant-owned tables without forced tenant RLS: {missing}"
+
+
+def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtime_db):
+    """Red-team evidence: custom GUC RLS depends on the trusted application boundary."""
+    tenant_a, tenant_b = uuid4(), uuid4()
+    portfolio_a, portfolio_b = uuid4(), uuid4()
+    runtime_db.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,'Context A','DE'),(%s,%s,'Context B','DE')",
+        (tenant_a, f"context-{tenant_a}", tenant_b, f"context-{tenant_b}"),
+    )
+    runtime_db.execute(
+        "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) "
+        "VALUES (%s,%s,'Context A portfolio','EUR'),(%s,%s,'Context B portfolio','EUR')",
+        (tenant_a, portfolio_a, tenant_b, portfolio_b),
+    )
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_runtime")
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_a),)
+        )
+        assert runtime_db.execute(
+            "SELECT portfolio_id FROM nexora.portfolios"
+        ).fetchall() == [(portfolio_a,)]
+        # The shared runtime role can itself replace the custom GUC. This is
+        # deliberately recorded as a trust-boundary limitation, not as a
+        # tenant-isolation acceptance test.
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
+        )
+        assert runtime_db.execute(
+            "SELECT portfolio_id FROM nexora.portfolios"
+        ).fetchall() == [(portfolio_b,)]
+    finally:
+        runtime_db.execute("ROLLBACK")
