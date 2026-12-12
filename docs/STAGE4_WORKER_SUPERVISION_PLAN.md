@@ -53,6 +53,7 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - Releasing the same quarantine record twice is rejected. Cross-tenant visibility is constrained by forced RLS.
 - Worker failure codes are controlled values (`handler_failure`, `unsupported_topic`); exception messages and payloads are not copied into quarantine metadata.
 - CI tests cover tenant isolation, immutable quarantine metadata, denied release without scope, one-time evidence-bound release, retry counter reset and audit history.
-- Deployment/IaC must grant the worker role INSERT on quarantine and the authorized operations role SELECT/UPDATE; the migration does not silently grant privileges to pre-existing roles.
+- Database privileges are split: the worker role receives only SELECT/INSERT on quarantine; a separate operations role receives SELECT/UPDATE plus the narrowly required outbox/audit privileges for the release transaction. The worker role cannot release or edit quarantine records even if worker code is compromised.
+- Deployment/IaC must provision these separate least-privilege roles; the migration does not silently grant privileges to pre-existing roles.
 
 **Boundary:** release evidence is a digest reference supplied by the authorized caller; the service does not independently validate the external evidence object. Independent evidence review and operator identity/MFA policy remain deployment controls.
