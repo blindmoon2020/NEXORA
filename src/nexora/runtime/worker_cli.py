@@ -10,6 +10,7 @@ import os
 import re
 import signal
 from collections.abc import Mapping
+from pathlib import Path
 from threading import Event
 from typing import Any, Callable
 from uuid import UUID
@@ -98,7 +99,14 @@ def build_worker_from_environment(
 ) -> tuple[PostgresOutboxWorker, str, dict[str, Any]]:
     """Build a worker without discovering tenants or supplying default handlers."""
     env = os.environ if environ is None else environ
-    dsn = _required(env, "NEXORA_WORKER_DSN")
+    dsn_value = env.get("NEXORA_WORKER_DSN")
+    dsn_file = env.get("NEXORA_WORKER_DSN_FILE")
+    if bool(dsn_value) == bool(dsn_file):
+        raise ValueError("configure exactly one of NEXORA_WORKER_DSN or NEXORA_WORKER_DSN_FILE")
+    dsn = (Path(dsn_file).read_text(encoding="utf-8").strip()
+           if dsn_file else str(dsn_value).strip())
+    if not dsn:
+        raise ValueError("worker PostgreSQL DSN must not be empty")
     tenant_raw = _required(env, "NEXORA_WORKER_TENANT_ID")
     try:
         tenant_id = str(UUID(tenant_raw))
