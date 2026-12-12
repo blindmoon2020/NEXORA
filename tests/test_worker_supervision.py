@@ -146,3 +146,34 @@ def test_public_serve_entrypoint_uses_supervision_and_interruptible_waits():
 
     assert len(calls) == 2
     assert stop.delays == [0.25]
+
+
+def test_graceful_stop_finishes_current_batch_and_starts_no_new_batch():
+    from threading import Thread
+
+    worker = make_worker()
+    stop = Event()
+    started = Event()
+    finish_batch = Event()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        started.set()
+        assert finish_batch.wait(timeout=5)
+        return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
+
+    worker.run_once = run_once
+    thread = Thread(
+        target=worker.serve,
+        kwargs={"tenant_id": "tenant-a", "stop_event": stop},
+        daemon=True,
+    )
+    thread.start()
+    assert started.wait(timeout=5)
+    stop.set()
+    finish_batch.set()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) == 1
