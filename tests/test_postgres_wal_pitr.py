@@ -104,6 +104,10 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "-U", "postgres", "-D", "/tmp/nexora-base",
             "-Fp", "-X", "stream", "-c", "fast",
         ], timeout=180)
+        _run(["docker", "exec", source, "pg_verifybackup", "/tmp/nexora-base"], timeout=120)
+        backup_size_result = _run(["docker", "exec", source, "du", "-sb", "/tmp/nexora-base"], timeout=30)
+        base_backup_bytes = int(backup_size_result.stdout.split()[0])
+        assert base_backup_bytes > 0, "physical base backup unexpectedly contains zero bytes"
         _run(["docker", "cp", f"{source}:/tmp/nexora-base/.", str(base_dir)], timeout=60)
 
         with psycopg.connect(
