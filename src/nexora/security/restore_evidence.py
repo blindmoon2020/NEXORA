@@ -80,6 +80,8 @@ class RestoreSnapshotEvidence:
     schema_sha256: str
     encrypted_sha256: str
     encrypted_bytes: int
+    writes_quiesced: bool
+    sequence_quiesced: bool
     table_digests: tuple[SnapshotTableDigest, ...]
     audit_head_sha256: str
     sequence_states: tuple[SequenceState, ...]
@@ -104,6 +106,8 @@ class RestoreSnapshotEvidence:
         _digest(self.audit_head_sha256, "audit_head_sha256")
         if isinstance(self.encrypted_bytes, bool) or not isinstance(self.encrypted_bytes, int) or self.encrypted_bytes < 1:
             raise ValueError("encrypted_bytes must be a positive integer")
+        if self.writes_quiesced is not True or self.sequence_quiesced is not True:
+            raise ValueError("restore evidence requires signed write and sequence quiescence attestations")
         if not isinstance(self.table_digests, tuple) or not all(
             isinstance(item, SnapshotTableDigest) for item in self.table_digests
         ):
@@ -132,6 +136,8 @@ def _payload(evidence: RestoreSnapshotEvidence) -> bytes:
         "schema_sha256": evidence.schema_sha256,
         "encrypted_sha256": evidence.encrypted_sha256,
         "encrypted_bytes": evidence.encrypted_bytes,
+        "writes_quiesced": evidence.writes_quiesced,
+        "sequence_quiesced": evidence.sequence_quiesced,
         "table_digests": [
             {"table_name": item.table_name, "row_count": item.row_count, "sha256": item.sha256}
             for item in sorted(evidence.table_digests, key=lambda item: item.table_name)
@@ -167,6 +173,8 @@ def create_restore_snapshot_evidence(
     schema_sha256: str,
     encrypted_sha256: str,
     encrypted_bytes: int,
+    writes_quiesced: bool,
+    sequence_quiesced: bool,
     table_digests: tuple[SnapshotTableDigest, ...],
     audit_head_sha256: str,
     sequence_states: tuple[SequenceState, ...],
@@ -179,7 +187,8 @@ def create_restore_snapshot_evidence(
         evidence_version=1, tenant_id=tenant_id, backup_id=backup_id,
         captured_at=_utc(captured_at, "captured_at"), schema=schema,
         schema_sha256=schema_sha256, encrypted_sha256=encrypted_sha256,
-        encrypted_bytes=encrypted_bytes, table_digests=tuple(table_digests),
+        encrypted_bytes=encrypted_bytes, writes_quiesced=writes_quiesced,
+        sequence_quiesced=sequence_quiesced, table_digests=tuple(table_digests),
         audit_head_sha256=audit_head_sha256, sequence_states=tuple(sequence_states),
         signature_algorithm=signature_algorithm, signer_key_id=signer_key_id,
         signature_b64="placeholder",
@@ -194,6 +203,7 @@ def create_restore_snapshot_evidence(
         backup_id=unsigned.backup_id, captured_at=unsigned.captured_at,
         schema=unsigned.schema, schema_sha256=unsigned.schema_sha256,
         encrypted_sha256=unsigned.encrypted_sha256, encrypted_bytes=unsigned.encrypted_bytes,
+        writes_quiesced=unsigned.writes_quiesced, sequence_quiesced=unsigned.sequence_quiesced,
         table_digests=unsigned.table_digests, audit_head_sha256=unsigned.audit_head_sha256,
         sequence_states=unsigned.sequence_states, signature_algorithm=unsigned.signature_algorithm,
         signer_key_id=unsigned.signer_key_id,
@@ -264,6 +274,8 @@ class RestoreSnapshotCapture:
     captured_at: datetime
     schema: str
     schema_sha256: str
+    writes_quiesced: bool
+    sequence_quiesced: bool
     table_digests: tuple[SnapshotTableDigest, ...]
     audit_head_sha256: str
     sequence_states: tuple[SequenceState, ...]
@@ -349,6 +361,7 @@ def capture_restore_snapshot(
         captured_at=timestamp,
         schema=schema,
         schema_sha256=audit_report.schema_sha256,
+        writes_quiesced=True, sequence_quiesced=True,
         table_digests=tuple(table_digests),
         audit_head_sha256=audit_report.audit_head_sha256,
         sequence_states=sequence_states,
@@ -375,6 +388,8 @@ def sign_restore_snapshot_capture(
         schema_sha256=capture.schema_sha256,
         encrypted_sha256=encrypted_sha256,
         encrypted_bytes=encrypted_bytes,
+        writes_quiesced=capture.writes_quiesced,
+        sequence_quiesced=capture.sequence_quiesced,
         table_digests=capture.table_digests,
         audit_head_sha256=capture.audit_head_sha256,
         sequence_states=capture.sequence_states,
