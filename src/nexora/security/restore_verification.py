@@ -6,7 +6,7 @@ restored database when verified is false.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -665,30 +665,65 @@ def verify_restored_database(
         else:
             rows = connection.execute(
                 """SELECT event_id, action, worker_id, lease_token, payload_sha256,
-                          evidence_sha256, previous_hash, entry_hash, recorded_at
+                          evidence_sha256, previous_hash, entry_hash, recorded_at,
+                          entry_material::text
                    FROM nexora.outbox_audit
                    WHERE tenant_id=%s ORDER BY audit_id""",
                 (tenant_id,),
             ).fetchall()
             previous = "0" * 64
             for index, row in enumerate(rows, start=1):
-                event_id, action, worker_id, lease_token, payload_sha256, evidence_sha256, stored_previous, entry_hash, recorded_at = row
+                (event_id, action, worker_id, lease_token, payload_sha256,
+                 evidence_sha256, stored_previous, entry_hash, recorded_at,
+                 entry_material_text) = row
                 if stored_previous != previous:
                     issues.append(f"audit entry {index}: previous hash does not link to prior entry")
-                material = {
-                    "tenant_id": tenant_id,
-                    "event_id": str(event_id),
-                    "action": action,
-                    "worker_id": str(worker_id),
-                    "lease_token": str(lease_token),
-                    "payload_sha256": payload_sha256,
-                    "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
-                    "previous_hash": stored_previous,
-                }
-                if evidence_sha256 is not None:
-                    material["evidence_sha256"] = evidence_sha256
-                calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
-                if calculated != entry_hash:
+
+                if entry_material_text is not None:
+                    # New entries store the exact PostgreSQL JSONB canonical text
+                    # that was hashed by the constrained append routine.
+                    try:
+                        material = json.loads(entry_material_text)
+                        expected_material = {
+                            "tenant_id": str(tenant_id),
+                            "event_id": str(event_id),
+                            "action": action,
+                            "worker_id": str(worker_id),
+                            "lease_token": str(lease_token),
+                            "payload_sha256": str(payload_sha256).strip(),
+                            "evidence_sha256": (
+                                str(evidence_sha256).strip()
+                                if evidence_sha256 is not None else None
+                            ),
+                            "previous_hash": str(stored_previous).strip(),
+                        }
+                        if any(material.get(key) != value for key, value in expected_material.items()):
+                            issues.append(f"audit entry {index}: stored hash material does not match audit columns")
+                        material_time = datetime.fromisoformat(str(material.get("recorded_at")))
+                        if material_time.tzinfo is None or material_time.astimezone(timezone.utc) != recorded_at.astimezone(timezone.utc):
+                            issues.append(f"audit entry {index}: stored hash timestamp does not match recorded_at")
+                        calculated = hashlib.sha256(entry_material_text.encode("utf-8")).hexdigest()
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        issues.append(f"audit entry {index}: stored hash material is invalid")
+                        calculated = ""
+                else:
+                    # Backward-compatible verification for audit rows created
+                    # before migration 0021 introduced canonical JSONB material.
+                    material = {
+                        "tenant_id": str(tenant_id),
+                        "event_id": str(event_id),
+                        "action": action,
+                        "worker_id": str(worker_id),
+                        "lease_token": str(lease_token),
+                        "payload_sha256": payload_sha256,
+                        "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
+                        "previous_hash": stored_previous,
+                    }
+                    if evidence_sha256 is not None:
+                        material["evidence_sha256"] = evidence_sha256
+                    calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+
+                if calculated != str(entry_hash).strip():
                     issues.append(f"audit entry {index}: entry hash mismatch")
                 previous = entry_hash
             audit_entries = len(rows)

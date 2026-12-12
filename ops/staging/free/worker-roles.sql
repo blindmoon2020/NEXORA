@@ -33,10 +33,13 @@ GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
               delivered_at,updated_at)
     ON nexora.transactional_outbox TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime;
-GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_runtime;
+GRANT SELECT ON nexora.outbox_audit TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime;
-GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.append_outbox_audit(
+    uuid,text,text,text,uuid,character,timestamptz,character
+) TO nexora_runtime;
 GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_quarantine_quarantine_id_seq TO nexora_runtime;
+GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_runtime;
 
 GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime;
 GRANT SELECT ON nexora.transactional_outbox TO nexora_operations_runtime;
@@ -46,8 +49,11 @@ GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
 GRANT SELECT ON nexora.outbox_quarantine TO nexora_operations_runtime;
 GRANT UPDATE (released_at,released_by,release_evidence_sha256)
     ON nexora.outbox_quarantine TO nexora_operations_runtime;
-GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_operations_runtime;
-GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_runtime;
+GRANT SELECT ON nexora.outbox_audit TO nexora_operations_runtime;
+GRANT EXECUTE ON FUNCTION nexora.append_outbox_audit(
+    uuid,text,text,text,uuid,character,timestamptz,character
+) TO nexora_operations_runtime;
+GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_runtime;
 -- Read-only sequence reconciliation is required by the restore verifier; application
 -- roles do not receive USAGE on this accounting sequence and cannot advance it.
 GRANT SELECT ON SEQUENCE nexora.paper_accounting_audit_audit_sequence_seq
