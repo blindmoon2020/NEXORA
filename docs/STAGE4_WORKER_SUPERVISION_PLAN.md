@@ -50,6 +50,7 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - Quarantine metadata cannot be edited or deleted. Exactly one release attestation may be appended, including the authenticated actor and a SHA-256 reference to independent release evidence.
 - A terminal `dead` transition writes the quarantine record in the same PostgreSQL transaction as the outbox state change and hash-linked audit entry.
 - `PostgresOperationsStore.release_quarantined_outbox` requires the `outbox:quarantine:release` scope and a valid evidence digest. It atomically resets the dead event to pending, resets its retry counter, marks the quarantine record released and appends a hash-linked `released` audit action.
+- Migration 0019 adds `evidence_sha256` to the outbox audit record. The release evidence digest is included in the canonical audit hash, and restore verification checks that field when validating the chain. Older audit entries remain compatible because their evidence field is NULL.
 - Releasing the same quarantine record twice is rejected. Cross-tenant visibility is constrained by forced RLS.
 - Worker failure codes are controlled values (`handler_failure`, `unsupported_topic`); exception messages and payloads are not copied into quarantine metadata.
 - CI tests cover tenant isolation, immutable quarantine metadata, denied release without scope, one-time evidence-bound release, retry counter reset and audit history.
