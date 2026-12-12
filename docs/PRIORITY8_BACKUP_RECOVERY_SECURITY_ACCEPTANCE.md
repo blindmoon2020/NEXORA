@@ -157,3 +157,28 @@ Added on the dedicated Stage 2 follow-up branch:
 6. Production workload RPO/RTO measurements and operational monitoring.
 
 **Boundary:** Stage 2 closure means the listed software paths have repository tests and exact-head CI evidence. It does not certify production readiness, customer-data hosting, independent sign-off, regulatory compliance or live trading. Paper Trading remains the permitted execution mode.
+
+
+## 15. Stage 3 — restore verification and reconciliation closure (2026-12-12)
+
+**Disposition: CLOSED for repository engineering implementation and CI-verifiable PostgreSQL 16 integration.**
+
+Merged PRs: #182, #184, #185, #187, #188, #191, #192, #195, #196, #197 and #199.
+
+The merged implementation now provides:
+- Tenant-aware restore verification with stable schema fingerprinting, row-level SHA-256 reconciliation, audit-chain verification and PostgreSQL sequence-state comparison.
+- Runtime role least-privilege checks, forced RLS checks and cross-tenant read/write negative tests.
+- Versioned signed restore evidence binding tenant/backup identity, encrypted artifact digest/size, schema/data/audit/sequence evidence and explicit write/sequence quiescence attestations.
+- A machine-readable verification report and fail-closed promotion decision; report persistence is local atomic no-replace only.
+- An end-to-end PostgreSQL 16 custom archive → AES-256-GCM encrypt/decrypt → separate target restore → signed evidence verification drill.
+- A post-restore tamper negative control proving content-only changes block promotion.
+
+### Stage 3 external gates still pending
+
+1. Production KMS/HSM and managed signing/DEK services, key custody, IAM, rotation/revocation and independent audit.
+2. Remote immutable object storage/Object Lock, off-site/cross-region backups and independent credentials.
+3. Operationally enforced application-write and sequence-write quiescence, or validated exported-snapshot/pg_dump snapshot integration.
+4. Remote immutable restore-report storage, independent restore witness and independent Security/Risk/Database sign-offs.
+5. Production RPO/RTO measurements, Staging, physical power-loss/storage failure tests and operational monitoring.
+
+**Boundary:** Stage 3 closure is not production readiness, regulatory approval, or permission for Live Trading. Paper Trading remains the default execution mode.
