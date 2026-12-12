@@ -294,7 +294,7 @@ def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtim
     )
     runtime_db.execute("BEGIN")
     try:
-        runtime_db.execute("SET LOCAL ROLE nexora_runtime")
+        runtime_db.execute("SET LOCAL ROLE nexora_phase11_runtime_test")
         runtime_db.execute(
             "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_a),)
         )
