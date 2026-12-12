@@ -312,3 +312,50 @@ def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtim
         ).fetchall() == [(portfolio_b,)]
     finally:
         runtime_db.execute("ROLLBACK")
+
+
+def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(runtime_db):
+    """Demonstrate that INSERT-only audit ACLs still permit forged chain entries."""
+    import hashlib
+    from datetime import datetime, timezone
+
+    tenant_id, event_id = uuid4(), "redteam-" + uuid4().hex
+    payload_hash = hashlib.sha256(b"legitimate-payload").hexdigest()
+    token = uuid4()
+    recorded_at = datetime.now(timezone.utc)
+    runtime_db.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,'Audit red-team','DE')",
+        (tenant_id, f"audit-redteam-{tenant_id}"),
+    )
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_runtime")
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        )
+        runtime_db.execute(
+            """
+            INSERT INTO nexora.transactional_outbox
+            (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+            VALUES (%s,%s,'audit.redteam','{}'::jsonb,%s,%s,'pending')
+            """,
+            (tenant_id, event_id, payload_hash, recorded_at),
+        )
+        # The row says "delivered" although its outbox event is still pending;
+        # the current table trigger only blocks UPDATE/DELETE, not this INSERT.
+        runtime_db.execute(
+            """
+            INSERT INTO nexora.outbox_audit
+            (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+             previous_hash,entry_hash,recorded_at)
+            VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
+            """,
+            (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
+        )
+        assert runtime_db.execute(
+            "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
+            (tenant_id, event_id),
+        ).fetchone() == ("delivered",)
+    finally:
+        runtime_db.execute("ROLLBACK")
