@@ -101,7 +101,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             conn.commit()
 
         _run([
-            "docker", "exec", source, "pg_basebackup",
+            "docker", "exec", "-e", f"PGPASSWORD={password}", source, "pg_basebackup",
             "-U", "postgres", "-D", "/tmp/nexora-base",
             "-Fp", "-X", "stream", "-c", "fast",
         ], timeout=180)
