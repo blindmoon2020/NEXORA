@@ -790,8 +790,8 @@ def test_restore_verifier_detects_broken_audit_chain():
                 """INSERT INTO nexora.outbox_audit
                    (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
                     previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'delivered','forged-worker','forged-token',%s,%s,%s,%s)""",
-                (t, event, "0" * 64, "0" * 64, "0" * 64, start),
+                   VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
+                (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
             )
         with conn.transaction():
             report = verify_restored_database(
