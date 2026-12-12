@@ -128,3 +128,46 @@ def test_worker_reads_database_dsn_from_protected_credential_file(tmp_path):
     env["NEXORA_WORKER_DSN"] = "postgresql://another"
     with pytest.raises(ValueError, match="exactly one"):
         build_worker_from_environment(env, connect_factory=lambda: None, handlers=handlers())
+
+
+def test_worker_cli_starts_supervised_process_and_emits_lifecycle_callbacks(monkeypatch):
+    from nexora.runtime import worker_cli
+
+    class FakeWorker:
+        worker_id = "worker-a"
+        consumer_name = "paper-fill-consumer"
+
+        def serve(self, **kwargs):
+            kwargs["on_retry"](1, 0.5, "OSError")
+            kwargs["on_recovered"](1)
+            kwargs["on_batch_result"](
+                type("Batch", (), {
+                    "claimed": 1, "delivered": 1, "retried": 0,
+                    "dead_lettered": 0, "failure_types": (),
+                })()
+            )
+
+    monkeypatch.setattr(
+        worker_cli, "build_worker_from_environment",
+        lambda: (FakeWorker(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", {
+            "poll_interval_seconds": 1.0, "batch_limit": 10,
+            "base_backoff_seconds": 1.0, "max_backoff_seconds": 30.0,
+            "max_consecutive_failures": 5,
+        }),
+    )
+    monkeypatch.setattr(worker_cli.signal, "signal", lambda *args: None)
+
+    assert worker_cli.main() == 0
+
+
+def test_worker_cli_does_not_log_configuration_exception_messages(monkeypatch, caplog):
+    from nexora.runtime import worker_cli
+
+    monkeypatch.setattr(
+        worker_cli, "build_worker_from_environment",
+        lambda: (_ for _ in ()).throw(ValueError("postgresql://private-password")),
+    )
+
+    assert worker_cli.main() == 2
+    assert "private-password" not in caplog.text
+    assert "ValueError" in caplog.text
