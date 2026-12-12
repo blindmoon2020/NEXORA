@@ -128,12 +128,37 @@ def create_restore_verification_artifact(
     )
 
 
+def _validate_artifact(artifact: RestoreVerificationArtifact) -> None:
+    if not isinstance(artifact, RestoreVerificationArtifact):
+        raise TypeError("artifact must be RestoreVerificationArtifact")
+    if hashlib.sha256(artifact.content).hexdigest() != artifact.artifact_sha256:
+        raise ValueError("restore verification artifact digest mismatch")
+    try:
+        decoded = json.loads(artifact.content.decode("utf-8"))
+        report_payload = decoded["report"]
+        decision_payload = decoded["promotion_decision"]
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError("restore verification artifact is not valid report JSON") from exc
+    if hashlib.sha256(_canonical(report_payload)).hexdigest() != artifact.report_sha256:
+        raise ValueError("restore verification report digest mismatch")
+    if (
+        decision_payload.get("allowed") is not artifact.decision.allowed
+        or tuple(decision_payload.get("reasons", ())) != artifact.decision.reasons
+        or decision_payload.get("report_sha256") != artifact.decision.report_sha256
+        or decision_payload.get("decided_at") != artifact.decision.decided_at.isoformat()
+        or artifact.decision.report_sha256 != artifact.report_sha256
+    ):
+        raise ValueError("restore promotion decision does not match artifact content")
+
+
 def require_restore_promotion_allowed(
     artifact: RestoreVerificationArtifact,
 ) -> RestorePromotionDecision:
     """Fail closed unless signed evidence and every restore check passed."""
-    if not isinstance(artifact, RestoreVerificationArtifact):
-        raise TypeError("artifact must be RestoreVerificationArtifact")
+    try:
+        _validate_artifact(artifact)
+    except ValueError as exc:
+        raise RestorePromotionBlocked("restore report artifact integrity failure") from exc
     if not artifact.decision.allowed:
         raise RestorePromotionBlocked(
             "restore promotion blocked: " + "; ".join(artifact.decision.reasons)
@@ -154,10 +179,7 @@ def write_restore_verification_artifact(
     destination: str | Path, artifact: RestoreVerificationArtifact
 ) -> Path:
     """Persist a report with mode 0600 and same-directory no-replace atomic publication."""
-    if not isinstance(artifact, RestoreVerificationArtifact):
-        raise TypeError("artifact must be RestoreVerificationArtifact")
-    if hashlib.sha256(artifact.content).hexdigest() != artifact.artifact_sha256:
-        raise ValueError("restore verification artifact digest mismatch")
+    _validate_artifact(artifact)
     dst = Path(destination)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
