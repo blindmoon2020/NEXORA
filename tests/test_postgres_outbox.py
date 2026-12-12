@@ -234,7 +234,7 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             assert rows[1][6] == rows[0][7]
             valid = conn.execute(
                 """SELECT count(*),
-                          bool_and(entry_hash = encode(public.digest(convert_to(
+                          bool_and(entry_hash = encode(nexora.digest(convert_to(
                               jsonb_build_object(
                                   'tenant_id',tenant_id::text,'event_id',event_id,
                                   'action',action,'worker_id',worker_id,
