@@ -102,3 +102,10 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Requires explicit application-write quiescence through pg_dump and sequence-write quiescence because sequence increments are not MVCC-consistent. These are operational attestations, not conditions the database can independently prove.
 - Separates snapshot capture from signing: the database snapshot is captured before/during the backup window, then the encrypted artifact digest and byte count are bound and signed after encryption completes. The caller must keep writes quiesced until the archive is complete; production orchestration should use an exported PostgreSQL snapshot when concurrent writes cannot be paused.
 - Adds negative tests for missing sequence-quiescence attestation and incorrect transaction isolation.
+
+
+## Item 11 — signed backup-window consistency attestations
+
+- Signed restore evidence now includes explicit application-write and sequence-write quiescence attestations.
+- Evidence creation rejects missing or false attestations; the signature binds both flags to the tenant, backup artifact and restore expectations.
+- The capture API requires both conditions before collecting source evidence. These remain operator/orchestrator attestations, not cryptographic proof that external writers were stopped.
