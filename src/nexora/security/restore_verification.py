@@ -411,6 +411,107 @@ def verify_sequence_states(
     )
 
 
+
+@dataclass(frozen=True, slots=True)
+class RuntimeSecurityReport:
+    role_name: str
+    role_flags: tuple[tuple[str, bool], ...]
+    protected_tables: tuple[str, ...]
+    verified: bool
+    issues: tuple[str, ...]
+
+
+def verify_runtime_role_security(
+    connection: Any,
+    *,
+    role_name: str = "nexora_runtime",
+    schema: str = "nexora",
+    tenant_tables: tuple[str, ...] | list[str],
+) -> RuntimeSecurityReport:
+    """Verify a least-privilege NOLOGIN role and forced RLS on tenant tables."""
+    role_name = _identifier(role_name, "role_name")
+    schema = _identifier(schema, "schema")
+    if not isinstance(tenant_tables, (tuple, list)):
+        raise TypeError("tenant_tables must be a tuple or list")
+    tables = tuple(_identifier(table, "tenant table") for table in tenant_tables)
+    if len(set(tables)) != len(tables):
+        raise ValueError("tenant_tables must not contain duplicates")
+
+    issues: list[str] = []
+    role = connection.execute(
+        """SELECT oid, rolsuper, rolbypassrls, rolcanlogin, rolinherit,
+                  rolcreaterole, rolcreatedb, rolreplication
+           FROM pg_catalog.pg_roles WHERE rolname=%s""",
+        (role_name,),
+    ).fetchone()
+    flags: tuple[tuple[str, bool], ...] = ()
+    protected: list[str] = []
+    if role is None:
+        issues.append(f"runtime role {role_name} is missing")
+    else:
+        role_oid, superuser, bypass_rls, can_login, inherit, create_role, create_db, replication = role
+        flags = (
+            ("superuser", bool(superuser)),
+            ("bypassrls", bool(bypass_rls)),
+            ("can_login", bool(can_login)),
+            ("inherit", bool(inherit)),
+            ("create_role", bool(create_role)),
+            ("create_db", bool(create_db)),
+            ("replication", bool(replication)),
+        )
+        for name, enabled in flags:
+            if enabled:
+                issues.append(f"runtime role has forbidden attribute: {name}")
+        memberships = connection.execute(
+            """SELECT parent.rolname
+               FROM pg_catalog.pg_auth_members AS membership
+               JOIN pg_catalog.pg_roles AS parent ON parent.oid=membership.roleid
+               WHERE membership.member=%s ORDER BY parent.rolname""",
+            (role_oid,),
+        ).fetchall()
+        if memberships:
+            issues.append(
+                "runtime role has unexpected role memberships: "
+                + ", ".join(row[0] for row in memberships)
+            )
+
+        for table in tables:
+            state = connection.execute(
+                """SELECT c.relrowsecurity, c.relforcerowsecurity,
+                          EXISTS (
+                              SELECT 1 FROM pg_catalog.pg_policy AS p
+                              WHERE p.polrelid=c.oid
+                          ),
+                          pg_catalog.has_table_privilege(%s, c.oid, 'SELECT')
+                   FROM pg_catalog.pg_class AS c
+                   JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+                   WHERE n.nspname=%s AND c.relname=%s""",
+                (role_oid, schema, table),
+            ).fetchone()
+            if state is None:
+                issues.append(f"{schema}.{table}: tenant table is missing")
+                continue
+            rls_enabled, rls_forced, has_policy, can_select = (bool(value) for value in state)
+            if not rls_enabled:
+                issues.append(f"{schema}.{table}: row-level security is disabled")
+            if not rls_forced:
+                issues.append(f"{schema}.{table}: row-level security is not forced")
+            if not has_policy:
+                issues.append(f"{schema}.{table}: no row-level security policy exists")
+            if not can_select:
+                issues.append(f"{schema}.{table}: runtime role lacks SELECT privilege")
+            if rls_enabled and rls_forced and has_policy and can_select:
+                protected.append(table)
+
+    return RuntimeSecurityReport(
+        role_name=role_name,
+        role_flags=flags,
+        protected_tables=tuple(protected),
+        verified=not issues,
+        issues=tuple(issues),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RestoreVerificationReport:
     tenant_id: str
@@ -419,6 +520,7 @@ class RestoreVerificationReport:
     table_row_counts: dict[str, int]
     table_sha256: dict[str, str]
     sequence_states: tuple[SequenceState, ...]
+    runtime_role_verified: bool | None
     audit_entries: int
     audit_head_sha256: str
     verified: bool
@@ -435,6 +537,8 @@ def verify_restored_database(
     expected_audit_head_sha256: str | None = None,
     expected_table_digests: Mapping[str, TableDigestExpectation] | None = None,
     expected_sequence_states: tuple[SequenceState, ...] | list[SequenceState] | None = None,
+    expected_tenant_tables: tuple[str, ...] | list[str] | None = None,
+    runtime_role_name: str = "nexora_runtime",
 ) -> RestoreVerificationReport:
     """Reconcile tenant row counts, schema fingerprint and outbox audit hash chain.
 
@@ -449,6 +553,17 @@ def verify_restored_database(
         raise TypeError("expected_table_counts must be a mapping")
     if expected_schema_sha256 is not None:
         _digest(expected_schema_sha256, "expected_schema_sha256")
+    runtime_role_name = _identifier(runtime_role_name, "runtime_role_name")
+    if expected_tenant_tables is not None:
+        if not isinstance(expected_tenant_tables, (tuple, list)):
+            raise TypeError("expected_tenant_tables must be a tuple or list")
+        tenant_table_names = tuple(
+            _identifier(table, "tenant table") for table in expected_tenant_tables
+        )
+        if len(set(tenant_table_names)) != len(tenant_table_names):
+            raise ValueError("expected_tenant_tables must not contain duplicates")
+    else:
+        tenant_table_names = None
     if expected_audit_head_sha256 is not None:
         _digest(expected_audit_head_sha256, "expected_audit_head_sha256")
 
@@ -476,6 +591,7 @@ def verify_restored_database(
     audit_entries = 0
     audit_head = "0" * 64
     actual_sequence_states: tuple[SequenceState, ...] = ()
+    runtime_role_verified: bool | None = None
 
     with connection.transaction():
         connection.execute(
@@ -575,6 +691,14 @@ def verify_restored_database(
             actual_sequence_states = sequence_report.actual_states
             issues.extend(sequence_report.issues)
 
+        if tenant_table_names is not None:
+            runtime_report = verify_runtime_role_security(
+                connection, role_name=runtime_role_name,
+                schema=schema, tenant_tables=tenant_table_names,
+            )
+            runtime_role_verified = runtime_report.verified
+            issues.extend(runtime_report.issues)
+
     return RestoreVerificationReport(
         tenant_id=tenant_id,
         schema=schema,
@@ -582,6 +706,7 @@ def verify_restored_database(
         table_row_counts=actual,
         table_sha256=actual_digests,
         sequence_states=actual_sequence_states,
+        runtime_role_verified=runtime_role_verified,
         audit_entries=audit_entries,
         audit_head_sha256=audit_head,
         verified=not issues,
