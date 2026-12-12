@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Backup/Recovery Stage 4 worker resilience
+
+- Added bounded PostgreSQL outbox worker supervision with capped exponential restart backoff, fail-fast privilege/configuration handling, interruptible graceful stop and lifecycle callbacks.
+- Changed per-event retry scheduling to deterministic capped exponential backoff and bounded attempt/lease/timer configuration.
+- Added tenant-isolated immutable quarantine records and one-time scoped release. The release evidence digest is included in the hash-linked audit event and checked by restore verification.
+- Separated worker INSERT-only quarantine privileges from the operations role required for release.
+- Added PostgreSQL 16 tests for stale lease fencing, connection termination, actual service-container restart, lease reclaim, quarantine/release, and restore reconciliation of outbox/quarantine state.
+- Added the fail-closed `nexora-worker` CLI, protected DSN credential-file support, structured lifecycle logs, hardened systemd template and free local role-provisioning script.
+- Exact PR #203 head passed all six required workflows; NEXORA CI reported 924 passed and 93 skipped. Post-merge main workflows also succeeded.
+- Production handler implementation, Linux/systemd deployment, LOGIN identities, persistent Staging, TLS, KMS/HSM, immutable remote backup, monitoring/alerts, independent sign-offs and production RPO/RTO remain external gates. Paper Trading only; Live Trading remains disabled.
+
 ## Unreleased — Phase 11 runtime database security
 
 - Added a PostgreSQL runtime-role acceptance suite for forced RLS, non-owner/NOBYPASSRLS identity, append-only DELETE restrictions and tenant-context isolation.
