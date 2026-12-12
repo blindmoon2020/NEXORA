@@ -34,13 +34,37 @@ def _digest(value: str, field: str) -> str:
 
 
 def schema_fingerprint(connection: Any, *, schema: str = "nexora") -> str:
-    """Hash ordered column metadata for a schema, independent of row data."""
+    """Hash PostgreSQL schema structure, security policy and executable objects.
+
+    System catalogs are used so the result does not silently omit tables merely
+    because the verifier role lacks SELECT on their business rows.
+    """
     schema = _identifier(schema, "schema")
-    rows = connection.execute(
-        """SELECT c.relname, c.relkind, a.attnum, a.attname,
+    namespace = connection.execute(
+        """SELECT nspname, pg_catalog.pg_get_userbyid(nspowner),
+                  COALESCE(nspacl::text, '')
+           FROM pg_catalog.pg_namespace WHERE nspname=%s""",
+        (schema,),
+    ).fetchall()
+    relations = connection.execute(
+        """SELECT c.relname, c.relkind, c.relpersistence,
+                  c.relrowsecurity, c.relforcerowsecurity,
+                  pg_catalog.pg_get_userbyid(c.relowner),
+                  COALESCE(c.relacl::text, ''),
+                  COALESCE(pg_catalog.pg_get_viewdef(c.oid, true), ''),
+                  COALESCE(pg_catalog.pg_get_partkeydef(c.oid), '')
+           FROM pg_catalog.pg_class AS c
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f','S')
+           ORDER BY c.relname""",
+        (schema,),
+    ).fetchall()
+    columns = connection.execute(
+        """SELECT c.relname, a.attnum, a.attname,
                   pg_catalog.format_type(a.atttypid, a.atttypmod),
-                  a.attnotnull,
-                  COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '')
+                  a.attnotnull, a.attidentity, a.attgenerated,
+                  COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), ''),
+                  COALESCE(a.attacl::text, '')
            FROM pg_catalog.pg_class AS c
            JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
            JOIN pg_catalog.pg_attribute AS a ON a.attrelid=c.oid
@@ -52,7 +76,106 @@ def schema_fingerprint(connection: Any, *, schema: str = "nexora") -> str:
            ORDER BY c.relname, a.attnum""",
         (schema,),
     ).fetchall()
-    material = [list(row) for row in rows]
+    constraints = connection.execute(
+        """SELECT c.relname, con.conname, con.contype, con.convalidated,
+                  con.condeferrable, con.condeferred,
+                  pg_catalog.pg_get_constraintdef(con.oid, true)
+           FROM pg_catalog.pg_constraint AS con
+           JOIN pg_catalog.pg_class AS c ON c.oid=con.conrelid
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           WHERE n.nspname=%s
+           ORDER BY c.relname, con.conname""",
+        (schema,),
+    ).fetchall()
+    indexes = connection.execute(
+        """SELECT tbl.relname, idx.relname, x.indisunique, x.indisprimary,
+                  x.indisvalid, x.indisready, x.indislive,
+                  pg_catalog.pg_get_indexdef(x.indexrelid)
+           FROM pg_catalog.pg_index AS x
+           JOIN pg_catalog.pg_class AS tbl ON tbl.oid=x.indrelid
+           JOIN pg_catalog.pg_class AS idx ON idx.oid=x.indexrelid
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=tbl.relnamespace
+           WHERE n.nspname=%s
+           ORDER BY tbl.relname, idx.relname""",
+        (schema,),
+    ).fetchall()
+    policies = connection.execute(
+        """SELECT c.relname, p.polname, p.polcmd, p.polpermissive,
+                  ARRAY(SELECT pg_catalog.pg_get_userbyid(role_oid)
+                        FROM unnest(p.polroles) AS roles(role_oid)
+                        ORDER BY 1)::text,
+                  COALESCE(pg_catalog.pg_get_expr(p.polqual, p.polrelid), ''),
+                  COALESCE(pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid), '')
+           FROM pg_catalog.pg_policy AS p
+           JOIN pg_catalog.pg_class AS c ON c.oid=p.polrelid
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           WHERE n.nspname=%s
+           ORDER BY c.relname, p.polname""",
+        (schema,),
+    ).fetchall()
+    triggers = connection.execute(
+        """SELECT c.relname, t.tgname, t.tgenabled,
+                  pg_catalog.pg_get_triggerdef(t.oid, true)
+           FROM pg_catalog.pg_trigger AS t
+           JOIN pg_catalog.pg_class AS c ON c.oid=t.tgrelid
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           WHERE n.nspname=%s AND NOT t.tgisinternal
+           ORDER BY c.relname, t.tgname""",
+        (schema,),
+    ).fetchall()
+    routines = connection.execute(
+        """SELECT p.proname, p.prokind,
+                  pg_catalog.pg_get_userbyid(p.proowner),
+                  pg_catalog.pg_get_function_identity_arguments(p.oid),
+                  pg_catalog.pg_get_function_result(p.oid),
+                  p.provolatile, p.prosecdef,
+                  COALESCE(p.proconfig::text, ''),
+                  COALESCE(p.proacl::text, ''),
+                  pg_catalog.pg_get_functiondef(p.oid)
+           FROM pg_catalog.pg_proc AS p
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
+           WHERE n.nspname=%s AND p.prokind IN ('f','p')
+           ORDER BY p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)""",
+        (schema,),
+    ).fetchall()
+    sequences = connection.execute(
+        """SELECT c.relname, s.seqtypid::regtype::text, s.seqstart,
+                  s.seqincrement, s.seqmax, s.seqmin, s.seqcache, s.seqcycle
+           FROM pg_catalog.pg_sequence AS s
+           JOIN pg_catalog.pg_class AS c ON c.oid=s.seqrelid
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           WHERE n.nspname=%s ORDER BY c.relname""",
+        (schema,),
+    ).fetchall()
+    extensions = connection.execute(
+        """SELECT e.extname, e.extversion, n.nspname
+           FROM pg_catalog.pg_extension AS e
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=e.extnamespace
+           WHERE n.nspname=%s ORDER BY e.extname""",
+        (schema,),
+    ).fetchall()
+    default_privileges = connection.execute(
+        """SELECT pg_catalog.pg_get_userbyid(d.defaclrole), d.defaclobjtype,
+                  COALESCE(d.defaclacl::text, '')
+           FROM pg_catalog.pg_default_acl AS d
+           WHERE d.defaclnamespace=(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=%s)
+           ORDER BY 1, 2""",
+        (schema,),
+    ).fetchall()
+
+    material = {
+        "namespace": [list(row) for row in namespace],
+        "relations": [list(row) for row in relations],
+        "columns": [list(row) for row in columns],
+        "constraints": [list(row) for row in constraints],
+        "indexes": [list(row) for row in indexes],
+        "policies": [list(row) for row in policies],
+        "triggers": [list(row) for row in triggers],
+        "routines": [list(row) for row in routines],
+        "sequences": [list(row) for row in sequences],
+        "extensions": [list(row) for row in extensions],
+        "default_privileges": [list(row) for row in default_privileges],
+    }
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
 
 
