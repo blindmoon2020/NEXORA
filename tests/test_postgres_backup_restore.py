@@ -547,9 +547,13 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         assert result.restore_report.table_row_counts == {
             "outbox_audit": 1, "restore_probe": 1,
         }
-        assert result.restore_report.table_sha256["restore_probe"] == probe_digest.sha256
+        expected_probe_digest = next(
+            item for item in snapshot_capture.table_digests
+            if item.table_name == "restore_probe"
+        )
+        assert result.restore_report.table_sha256["restore_probe"] == expected_probe_digest.sha256
         assert result.restore_report.audit_entries == 1
-        assert result.restore_report.audit_head_sha256 == audit_head
+        assert result.restore_report.audit_head_sha256 == snapshot_capture.audit_head_sha256
 
         successful_artifact = create_restore_verification_artifact(
             result, decided_at=datetime.now(timezone.utc)
