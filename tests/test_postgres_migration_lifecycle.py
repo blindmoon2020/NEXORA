@@ -185,7 +185,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
             """SELECT
                  has_table_privilege('nexora_runtime','nexora.outbox_quarantine','INSERT'),
                  has_table_privilege('nexora_runtime','nexora.outbox_quarantine','UPDATE'),
-                 has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','UPDATE'),
+                 has_column_privilege('nexora_operations_runtime','nexora.outbox_quarantine','released_at','UPDATE'),
                  has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','INSERT')"""
         ).fetchone() == (True, False, True, False)
 
