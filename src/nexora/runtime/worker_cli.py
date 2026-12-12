@@ -78,7 +78,9 @@ def _postgres_connection_factory(dsn: str, role_name: str) -> Callable[[], Any]:
             from psycopg import sql
         except ImportError as exc:
             raise RuntimeError("psycopg is required to start the NEXORA worker") from exc
-        connection = psycopg.connect(dsn)
+        connection = psycopg.connect(
+            dsn, connect_timeout=10, application_name="nexora-outbox-worker"
+        )
         try:
             connection.execute(
                 sql.SQL("SET ROLE {}").format(sql.Identifier(role_name))
