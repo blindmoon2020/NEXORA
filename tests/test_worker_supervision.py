@@ -41,9 +41,10 @@ def test_supervisor_restarts_transient_failures_with_capped_exponential_backoff(
 
     def run_once(**kwargs):
         calls.append(kwargs)
-        if len(calls) <= 3:
+        if len(calls) in (1, 2, 4):
             raise OSError("transient PostgreSQL connection failure")
-        stop.set()
+        if len(calls) == 5:
+            stop.set()
         return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
 
     worker.run_once = run_once
@@ -55,8 +56,8 @@ def test_supervisor_restarts_transient_failures_with_capped_exponential_backoff(
         max_consecutive_failures=5,
     )
 
-    assert len(calls) == 4
-    assert stop.delays == [1.0, 2.0, 4.0]
+    assert len(calls) == 5
+    assert stop.delays == [1.0, 2.0, 1.0]
 
 
 def test_supervisor_stops_after_bounded_consecutive_infrastructure_failures():
