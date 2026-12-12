@@ -40,6 +40,9 @@ def schema_fingerprint(connection: Any, *, schema: str = "nexora") -> str:
     because the verifier role lacks SELECT on their business rows.
     """
     schema = _identifier(schema, "schema")
+    # Deparser functions honor search_path; pin it transaction-locally so the
+    # fingerprint is identical for admin and restricted runtime roles.
+    connection.execute("SET LOCAL search_path TO pg_catalog, public")
     namespace = connection.execute(
         """SELECT nspname, pg_catalog.pg_get_userbyid(nspowner),
                   COALESCE(nspacl::text, '')
