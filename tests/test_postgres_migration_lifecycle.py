@@ -188,6 +188,15 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
                  has_column_privilege('nexora_operations_runtime','nexora.outbox_quarantine','released_at','UPDATE'),
                  has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','INSERT')"""
         ).fetchone() == (True, False, True, False)
+        assert target.execute(
+            """SELECT
+                 has_table_privilege('nexora_runtime','nexora.outbox_audit','INSERT'),
+                 has_table_privilege('nexora_operations_runtime','nexora.outbox_audit','INSERT'),
+                 has_function_privilege('nexora_runtime',
+                   'nexora.append_outbox_audit(uuid,text,text,text,uuid,character,timestamptz,character)','EXECUTE'),
+                 has_function_privilege('nexora_operations_runtime',
+                   'nexora.append_outbox_audit(uuid,text,text,text,uuid,character,timestamptz,character)','EXECUTE')"""
+        ).fetchone() == (False, False, True, True)
 
         second = apply_migrations(target, migration_dir)
         assert second.applied_versions == ()
