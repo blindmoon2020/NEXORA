@@ -402,3 +402,16 @@ def test_outbox_audit_owner_is_constrained_and_runtime_roles_only_execute_append
         "SELECT has_sequence_privilege('nexora_runtime','nexora.outbox_audit_audit_id_seq','USAGE'),"
         "has_sequence_privilege('nexora_audit_owner','nexora.outbox_audit_audit_id_seq','USAGE')"
     ).fetchone() == (False, True)
+    assert runtime_db.execute(
+        "SELECT has_schema_privilege('nexora_audit_owner','nexora','CREATE')"
+    ).fetchone() == (False,)
+    routine = runtime_db.execute(
+        "SELECT pg_get_userbyid(proowner), prosecdef, proconfig "
+        "FROM pg_proc WHERE oid='nexora.append_outbox_audit(uuid,text,text,text,uuid,character,timestamptz,character)'::regprocedure"
+    ).fetchone()
+    assert routine[0] == "nexora_audit_owner"
+    assert routine[1] is True
+    assert "search_path=pg_catalog, nexora" in routine[2]
+    assert runtime_db.execute(
+        "SELECT has_column_privilege('nexora_audit_owner','nexora.transactional_outbox','state','UPDATE')"
+    ).fetchone() == (True,)
