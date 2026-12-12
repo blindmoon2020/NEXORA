@@ -122,3 +122,27 @@ def test_retry_delay_is_exponential_and_capped():
     assert worker._retry_at(now, 2).timestamp() - now.timestamp() == 2
     assert worker._retry_at(now, 3).timestamp() - now.timestamp() == 4
     assert worker._retry_at(now, 50).timestamp() - now.timestamp() == 4
+
+
+def test_public_serve_entrypoint_uses_supervision_and_interruptible_waits():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise OSError("database temporarily unavailable")
+        stop.set()
+        return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
+
+    worker.run_once = run_once
+    worker.serve(
+        tenant_id="tenant-a",
+        stop_event=stop,
+        base_backoff_seconds=0.25,
+        max_backoff_seconds=1,
+    )
+
+    assert len(calls) == 2
+    assert stop.delays == [0.25]
