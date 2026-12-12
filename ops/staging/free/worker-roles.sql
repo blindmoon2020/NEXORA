@@ -19,8 +19,19 @@ ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
 ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
+-- Revoke any stale/broader grants before applying the reviewed least-privilege set.
+REVOKE ALL PRIVILEGES ON nexora.transactional_outbox,nexora.outbox_inbox,
+    nexora.outbox_audit,nexora.outbox_quarantine
+    FROM nexora_runtime,nexora_operations_runtime;
+REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq,
+    nexora.outbox_quarantine_quarantine_id_seq
+    FROM nexora_runtime,nexora_operations_runtime;
+
 GRANT USAGE ON SCHEMA nexora TO nexora_runtime;
-GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime;
+GRANT SELECT,INSERT ON nexora.transactional_outbox TO nexora_runtime;
+GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
+              delivered_at,updated_at)
+    ON nexora.transactional_outbox TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime;
@@ -28,8 +39,13 @@ GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_runtim
 GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_quarantine_quarantine_id_seq TO nexora_runtime;
 
 GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime;
-GRANT SELECT,UPDATE ON nexora.transactional_outbox TO nexora_operations_runtime;
-GRANT SELECT,UPDATE ON nexora.outbox_quarantine TO nexora_operations_runtime;
+GRANT SELECT ON nexora.transactional_outbox TO nexora_operations_runtime;
+GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
+              delivered_at,updated_at)
+    ON nexora.transactional_outbox TO nexora_operations_runtime;
+GRANT SELECT ON nexora.outbox_quarantine TO nexora_operations_runtime;
+GRANT UPDATE (released_at,released_by,release_evidence_sha256)
+    ON nexora.outbox_quarantine TO nexora_operations_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_operations_runtime;
 GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_runtime;
 
