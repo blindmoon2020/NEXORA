@@ -1622,20 +1622,21 @@ def test_z_postgres16_server_restart_recovers_committed_worker_lease():
         stale_connection.execute("SELECT 1")
     stale_connection.close()
 
+    recovered_at = max(start + timedelta(seconds=7), datetime.now(timezone.utc))
     with db() as conn:
         with conn.transaction():
             recovered = claim(
                 conn, tenant_id=t, worker_id="post-restart-worker",
-                now=start + timedelta(seconds=7), lease_seconds=15, limit=1,
+                now=recovered_at, lease_seconds=15, limit=1,
             )[0]
             assert recovered.event_id == event
             assert recovered.lease_token != first.lease_token
             applied, _ = consume_once(
                 conn, recovered, consumer_name="post-restart-consumer",
-                now=start + timedelta(seconds=8),
+                now=recovered_at + timedelta(seconds=1),
                 handler=lambda connection, payload: {"recovered": True},
             )
-            acknowledge(conn, recovered, now=start + timedelta(seconds=9))
+            acknowledge(conn, recovered, now=recovered_at + timedelta(seconds=2))
             assert applied is True
 
     with db() as conn:
