@@ -7,6 +7,7 @@ It intentionally contains no local production key store or fallback.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,23 @@ def _new_private_temp(destination: Path) -> tuple[int, Path]:
     fd, name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
     os.chmod(name, 0o600)
     return fd, Path(name)
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Persist directory-entry changes where the platform supports directory fsync."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    directory_fd = os.open(directory, flags)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _publish_no_replace(temp_path: Path, destination: Path) -> None:
+    """Atomically publish a same-filesystem temporary file without clobbering a target."""
+    os.link(temp_path, destination)
+    temp_path.unlink()
+    _fsync_directory(destination.parent)
 
 
 def _validate_paths(source: Path, destination: Path) -> None:
@@ -88,17 +106,23 @@ def encrypt_backup_file(
     fd, temp_path = _new_private_temp(dst)
     try:
         with src.open("rb") as input_file, os.fdopen(fd, "wb") as output_file:
+            source_before = os.fstat(input_file.fileno())
+            plaintext_digest = hashlib.sha256()
             output_file.write(_MAGIC)
             output_file.write(struct.pack(">I", len(header_bytes)))
             output_file.write(header_bytes)
             while chunk := input_file.read(_CHUNK_BYTES):
+                plaintext_digest.update(chunk)
                 output_file.write(encryptor.update(chunk))
+            source_after = os.fstat(input_file.fileno())
+            stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+            if any(getattr(source_before, field) != getattr(source_after, field) for field in stable_fields):
+                raise BackupEncryptionError("source backup changed during encryption")
             output_file.write(encryptor.finalize())
             output_file.write(encryptor.tag)
             output_file.flush()
             os.fsync(output_file.fileno())
-        os.replace(temp_path, dst)
-        os.chmod(dst, 0o600)
+        _publish_no_replace(temp_path, dst)
     except Exception:
         try:
             os.close(fd)
@@ -106,13 +130,19 @@ def encrypt_backup_file(
             pass
         temp_path.unlink(missing_ok=True)
         raise
+    encrypted_digest = hashlib.sha256()
+    with dst.open("rb") as encrypted_file:
+        while chunk := encrypted_file.read(_CHUNK_BYTES):
+            encrypted_digest.update(chunk)
     return {
         "tenant_id": tenant_id,
         "backup_id": backup_id,
         "key_id": data_key.key_id,
         "algorithm": _ALGORITHM,
-        "plaintext_bytes": src.stat().st_size,
+        "plaintext_bytes": source_before.st_size,
+        "plaintext_sha256": plaintext_digest.hexdigest(),
         "encrypted_bytes": dst.stat().st_size,
+        "encrypted_sha256": encrypted_digest.hexdigest(),
     }
 
 
@@ -193,8 +223,7 @@ def decrypt_backup_file(
                     raise BackupEncryptionError("encrypted backup authentication failed") from exc
                 output_file.flush()
                 os.fsync(output_file.fileno())
-            os.replace(temp_path, dst)
-            os.chmod(dst, 0o600)
+            _publish_no_replace(temp_path, dst)
         except Exception:
             try:
                 os.close(fd)
