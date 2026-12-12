@@ -37,6 +37,23 @@ def _wait_ready(container: str, *, timeout: float = 60.0) -> None:
     raise AssertionError(f"PostgreSQL container did not become ready: {logs}")
 
 
+def _wait_host_ready(psycopg, port: int, password: str, *, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    last_error = "host port has not accepted a PostgreSQL connection"
+    while time.monotonic() < deadline:
+        try:
+            with psycopg.connect(
+                host="127.0.0.1", port=port, dbname="postgres",
+                user="postgres", password=password, connect_timeout=2,
+            ) as conn:
+                conn.execute("SELECT 1")
+                return
+        except psycopg.OperationalError as exc:
+            last_error = str(exc)
+            time.sleep(0.25)
+    raise AssertionError(f"PostgreSQL container was ready internally but host connection failed: {last_error}")
+
+
 def _wait_archived_count(container: str, previous_count: int, *, timeout: float = 45.0) -> int:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -83,6 +100,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "-c", "archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f",
         ], timeout=90)
         _wait_ready(source)
+        _wait_host_ready(psycopg, source_port, password)
         with psycopg.connect(
             host="127.0.0.1", port=source_port, dbname="postgres",
             user="postgres", password=password, connect_timeout=5,
