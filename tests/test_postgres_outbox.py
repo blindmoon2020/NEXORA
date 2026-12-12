@@ -1553,7 +1553,9 @@ def test_postgres_connection_termination_leaves_lease_recoverable():
             stale_connection, tenant_id=t, worker_id="connection-lost-worker",
             now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
         )[0]
+    stale_connection.commit()  # Commit the lease outside the SET ROLE bootstrap transaction.
     backend_pid = stale_connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+    stale_connection.commit()
     with psycopg.connect(DSN, autocommit=True) as admin:
         assert admin.execute("SELECT pg_terminate_backend(%s)", (backend_pid,)).fetchone() == (True,)
     with pytest.raises(psycopg.OperationalError):
@@ -1603,7 +1605,9 @@ def test_z_postgres16_server_restart_recovers_committed_worker_lease():
             stale_connection, tenant_id=t, worker_id="pre-restart-worker",
             now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
         )[0]
+    stale_connection.commit()  # Ensure the lease is durable before restarting PostgreSQL.
     stale_connection.execute("SELECT pg_backend_pid()").fetchone()
+    stale_connection.commit()
 
     subprocess.run(
         ["docker", "restart", container_id],
