@@ -1446,7 +1446,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert released[2] is not None
             audit_rows = conn.execute(
                 """SELECT action,worker_id,lease_token::text,payload_sha256,
-                          previous_hash,entry_hash,recorded_at
+                          evidence_sha256,previous_hash,entry_hash,recorded_at
                    FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s
                    ORDER BY audit_id""",
                 (tenant_a, event),
@@ -1454,7 +1454,8 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert [row[0] for row in audit_rows] == ["dead", "released"]
             release_row = audit_rows[-1]
             assert release_row[1] == "risk-operator"
-            assert release_row[4] == audit_rows[0][5]
+            assert release_row[4] == "b" * 64
+            assert release_row[5] == audit_rows[0][6]
             import hashlib
             release_material = json.dumps({
                 "tenant_id": tenant_a,
@@ -1463,10 +1464,11 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                 "worker_id": release_row[1],
                 "lease_token": release_row[2],
                 "payload_sha256": release_row[3],
-                "recorded_at": release_row[6].astimezone(timezone.utc).isoformat(),
-                "previous_hash": release_row[4],
+                "evidence_sha256": release_row[4],
+                "recorded_at": release_row[7].astimezone(timezone.utc).isoformat(),
+                "previous_hash": release_row[5],
             }, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[5].strip()
+            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[6].strip()
 
     with pytest.raises(LookupError, match="unreleased"):
         store.release_quarantined_outbox(
