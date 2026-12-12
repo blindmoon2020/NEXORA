@@ -29,4 +29,4 @@ A database process starting successfully is not proof of a valid restore. Before
 
 ## Known scope limits
 
-The initial schema fingerprint covers column metadata, not every PostgreSQL object (indexes, triggers, policies, functions, extensions, ownership or grants). A later Stage 3 item must expand the fingerprint and validate role/RLS/policy state, constraints, indexes, foreign keys and extension versions. Authenticated snapshot creation/signing and independent restore witness are also separate acceptance items.
+The expanded schema fingerprint now includes namespace ownership/ACL, relation ownership/ACL and RLS flags, columns/defaults/identity attributes, constraints, indexes, row-security policies, triggers, function/procedure definitions and security attributes, sequence definitions, extension versions, and default privileges. Sequence current values, cluster-level roles, external extension binaries, server configuration, physical tablespace layout and independently signed snapshot provenance remain separate checks. Authenticated snapshot creation/signing and independent restore witness are also separate acceptance items.
