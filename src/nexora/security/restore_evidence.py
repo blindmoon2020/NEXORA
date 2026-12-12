@@ -277,15 +277,20 @@ def capture_restore_snapshot(
     tenant_tables: tuple[str, ...] | list[str],
     schema: str = "nexora",
     runtime_role_name: str = "nexora_runtime",
+    writes_quiesced: bool,
     sequence_quiesced: bool,
     captured_at: datetime | None = None,
 ) -> RestoreSnapshotCapture:
     """Capture tenant expectations from an active REPEATABLE READ, READ ONLY session.
 
     The caller must start the transaction, SET LOCAL ROLE to the runtime role,
-    and set the tenant context before calling. Sequence quiescence is an explicit
-    operational precondition because sequence values are not MVCC snapshots.
+    and set the tenant context before calling. Application writes must remain
+    quiesced through pg_dump, and sequence writes must also be quiesced because
+    sequence values are not MVCC snapshots. These are caller attestations, not
+    conditions the database can independently prove.
     """
+    if writes_quiesced is not True:
+        raise RestoreEvidenceError("application writes must remain quiesced through backup completion")
     if sequence_quiesced is not True:
         raise RestoreEvidenceError("sequence writes must be quiesced during snapshot capture")
     if not isinstance(tenant_id, str) or not tenant_id or tenant_id != tenant_id.strip():
