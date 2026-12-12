@@ -43,6 +43,8 @@ def _evidence(provider, captured_at=None):
         schema="nexora", schema_sha256="1" * 64,
         encrypted_sha256=hashlib.sha256(artifact).hexdigest(),
         encrypted_bytes=len(artifact),
+        writes_quiesced=True,
+        sequence_quiesced=True,
         table_digests=(SnapshotTableDigest("orders", 3, "2" * 64),),
         audit_head_sha256="3" * 64, sequence_states=(),
         signature_algorithm="HMAC-SHA256-TEST", signer_key_id="test-key",
@@ -113,3 +115,10 @@ def test_signed_restore_evidence_rejects_invalid_signature():
             expected_encrypted_sha256=hashlib.sha256(artifact).hexdigest(),
             expected_encrypted_bytes=len(artifact), now=datetime.now(timezone.utc),
         )
+
+
+def test_restore_evidence_rejects_missing_quiescence_attestation():
+    provider = EphemeralHmacProvider()
+    evidence = _evidence(provider)
+    with pytest.raises(ValueError, match="quiescence attestations"):
+        replace(evidence, writes_quiesced=False)
