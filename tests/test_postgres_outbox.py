@@ -729,3 +729,93 @@ def test_sigkill_after_outbox_insert_before_commit_leaves_no_visible_event():
                 "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
                 (t, event),
             ).fetchone() == (0,)
+
+
+def test_restore_verifier_accepts_matching_tenant_counts_and_audit_chain():
+    from nexora.security.restore_verification import schema_fingerprint, verify_restored_database
+
+    t = tenant()
+    event = "restore-verify-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="restore.verify",
+                    payload={"tenant_id": t}, occurred_at=start)
+        with conn.transaction():
+            lease = claim(conn, tenant_id=t, worker_id="restore-verifier",
+                          now=start + timedelta(seconds=1), lease_seconds=30, limit=1)[0]
+            acknowledge(conn, lease, now=start + timedelta(seconds=2))
+        with conn.transaction():
+            expected_schema = schema_fingerprint(conn, schema="nexora")
+            report = verify_restored_database(
+                conn, tenant_id=t,
+                expected_table_counts={"transactional_outbox": 1, "outbox_audit": 1},
+                expected_schema_sha256=expected_schema,
+            )
+    assert report.verified is True
+    assert report.table_row_counts == {"outbox_audit": 1, "transactional_outbox": 1}
+    assert report.audit_entries == 1
+    assert report.audit_head_sha256 != "0" * 64
+    assert report.issues == ()
+
+
+def test_restore_verifier_fails_closed_on_count_and_schema_mismatch():
+    from nexora.security.restore_verification import verify_restored_database
+
+    t = tenant()
+    with db() as conn:
+        with conn.transaction():
+            report = verify_restored_database(
+                conn, tenant_id=t,
+                expected_table_counts={"transactional_outbox": 7},
+                expected_schema_sha256="0" * 64,
+            )
+    assert report.verified is False
+    assert any("schema fingerprint mismatch" in issue for issue in report.issues)
+    assert any("expected 7 rows" in issue for issue in report.issues)
+
+
+def test_restore_verifier_detects_broken_audit_chain():
+    from nexora.security.restore_verification import verify_restored_database
+
+    t = tenant()
+    event = "restore-audit-corrupt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="restore.verify",
+                    payload={"tenant_id": t}, occurred_at=start)
+            set_tenant(conn, t)
+            conn.execute(
+                """INSERT INTO nexora.outbox_audit
+                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                    previous_hash,entry_hash,recorded_at)
+                   VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
+                (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
+            )
+        with conn.transaction():
+            report = verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={"transactional_outbox": 1}
+            )
+    assert report.verified is False
+    assert any("audit entry 1" in issue for issue in report.issues)
+
+
+def test_restore_verifier_rejects_unsafe_identifiers_and_invalid_expectations():
+    from nexora.security.restore_verification import verify_restored_database
+
+    t = tenant()
+    with db() as conn:
+        with pytest.raises(ValueError, match="safe lowercase PostgreSQL identifier"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={"outbox_audit; DROP TABLE": 0}
+            )
+        with pytest.raises(ValueError, match="non-negative integer"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={"outbox_audit": True}
+            )
+        with pytest.raises(ValueError, match="SHA-256"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_audit_head_sha256="not-a-digest",
+            )

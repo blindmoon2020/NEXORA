@@ -1,0 +1,32 @@
+# Stage 3 — Restore Verification and Reconciliation
+
+## Objective
+
+A database process starting successfully is not proof of a valid restore. Before a restored dataset can be promoted or made available, NEXORA must reconcile authenticated backup evidence against the restored database.
+
+## Verification layers
+
+1. Artifact identity and integrity: tenant ID, backup ID, encryption metadata, SHA-256 and byte size must match the authenticated manifest and provider receipt. Existing download-receipt and AES-GCM validation remain prerequisites.
+2. Schema compatibility: compute a deterministic schema fingerprint from ordered PostgreSQL column metadata and compare it with the authenticated pre-backup snapshot.
+3. Tenant-scoped row reconciliation: compare expected row counts against the restored target for an explicit allowlist of tenant-owned tables. Every table must have a tenant_id column; identifiers are strictly validated and tenant values are bound parameters.
+4. Audit integrity: recompute every tenant-scoped outbox audit entry hash, verify previous-hash linkage, and compare the final chain head with authenticated backup evidence when available.
+5. Fail-closed decision: any missing table, row-count mismatch, schema mismatch, broken audit chain or wrong audit head makes the report unverified. Promotion must be blocked.
+
+## First implementation
+
+- src/nexora/security/restore_verification.py provides schema fingerprinting, tenant row-count reconciliation and outbox audit-chain verification.
+- RestoreVerificationReport is an evidence object containing counts, schema digest, audit head and explicit issues.
+- The verifier uses a transaction-local tenant context and relies on PostgreSQL RLS. It does not disable RLS, mutate restored business rows or automatically promote a database.
+- The initial PostgreSQL integration tests exercise matching counts, count mismatch, schema mismatch and audit-chain corruption.
+
+## Acceptance criteria
+
+- Correct restore with authenticated expectations produces verified=true.
+- Any mismatch produces verified=false with a specific issue.
+- Unsafe table/schema identifiers and invalid counts/digests are rejected before SQL execution.
+- Cross-tenant reads remain constrained by the runtime role and RLS.
+- No production readiness claim is made from synthetic CI fixtures; independent restore witness and production-scale restore drills remain external gates.
+
+## Known scope limits
+
+The initial schema fingerprint covers column metadata, not every PostgreSQL object (indexes, triggers, policies, functions, extensions, ownership or grants). A later Stage 3 item must expand the fingerprint and validate role/RLS/policy state, constraints, indexes, foreign keys and extension versions. Authenticated snapshot creation/signing and independent restore witness are also separate acceptance items.
