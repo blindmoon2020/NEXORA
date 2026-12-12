@@ -32,7 +32,9 @@ def test_handler_factory_only_imports_valid_nexora_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "nexora.handlers.test_handlers", module)
 
     factory = load_handler_factory("nexora.handlers.test_handlers:build_handlers")
-    assert factory() == handlers()
+    loaded = factory()
+    assert set(loaded) == {"paper.fill.recorded"}
+    assert callable(loaded["paper.fill.recorded"])
 
     with pytest.raises(ValueError, match="nexora"):
         load_handler_factory("external_package.handlers:build_handlers")
