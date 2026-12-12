@@ -930,3 +930,83 @@ def test_tenant_table_digest_rejects_tables_without_primary_key():
                 tenant_table_digest(
                     conn, tenant_id=t, table="restore_digest_no_pk", schema=temp_schema
                 )
+
+
+def test_sequence_state_capture_and_restore_verification_detects_setval_mismatch():
+    from nexora.security.restore_verification import (
+        capture_sequence_states,
+        verify_sequence_states,
+    )
+
+    sequence_name = "restore_seq_probe_" + uuid.uuid4().hex
+    with psycopg.connect(DSN) as admin:
+        admin.execute(
+            f'CREATE SEQUENCE nexora."{sequence_name}" START WITH 7 INCREMENT BY 2'
+        )
+        admin.execute(
+            f'GRANT SELECT ON SEQUENCE nexora."{sequence_name}" TO nexora_runtime'
+        )
+        try:
+            admin.execute(
+                f'SELECT nextval(\'nexora."{sequence_name}"\'::regclass)'
+            )
+            expected = capture_sequence_states(admin, schema="nexora")
+            admin.commit()  # Make the new sequence visible to the separate runtime connection.
+            with db() as runtime:
+                with runtime.transaction():
+                    matched = verify_sequence_states(
+                        runtime, expected_states=expected, schema="nexora"
+                    )
+            assert matched.verified is True
+
+            admin.execute(
+                f"SELECT setval('nexora.\"{sequence_name}\"'::regclass, 19, true)"
+            )
+            admin.commit()  # Runtime verifier must observe the committed sequence state.
+            with db() as runtime:
+                with runtime.transaction():
+                    mismatch = verify_sequence_states(
+                        runtime, expected_states=expected, schema="nexora"
+                    )
+            assert mismatch.verified is False
+            assert any(sequence_name in issue and "mismatch" in issue for issue in mismatch.issues)
+        finally:
+            admin.execute(f'DROP SEQUENCE IF EXISTS nexora."{sequence_name}"')
+
+
+def test_restore_verifier_includes_sequence_mismatch_in_fail_closed_report():
+    from nexora.security.restore_verification import (
+        SequenceState,
+        verify_restored_database,
+    )
+
+    t = tenant()
+    with psycopg.connect(DSN) as admin:
+        actual = admin.execute(
+            """SELECT c.relname, s.seqstart, s.seqincrement, s.seqmax, s.seqmin,
+                      s.seqcache, s.seqcycle
+               FROM pg_catalog.pg_sequence s
+               JOIN pg_catalog.pg_class c ON c.oid=s.seqrelid
+               JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+               WHERE n.nspname='nexora' ORDER BY c.relname LIMIT 1"""
+        ).fetchone()
+        assert actual is not None
+        name, start_value, increment_by, max_value, min_value, cache_size, cycle = actual
+        live = admin.execute(
+            f'SELECT last_value, is_called FROM nexora."{name}"'
+        ).fetchone()
+        expected = SequenceState(
+            schema="nexora", sequence_name=name,
+            last_value=int(live[0]) + 100, is_called=bool(live[1]),
+            start_value=int(start_value), increment_by=int(increment_by),
+            max_value=int(max_value), min_value=int(min_value),
+            cache_size=int(cache_size), cycle=bool(cycle),
+        )
+    with db() as conn:
+        with conn.transaction():
+            report = verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_sequence_states=(expected,),
+            )
+    assert report.verified is False
+    assert any("sequence state or configuration mismatch" in issue for issue in report.issues)

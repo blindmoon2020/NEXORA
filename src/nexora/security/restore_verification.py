@@ -294,12 +294,131 @@ def tenant_table_digest(
 
 
 @dataclass(frozen=True, slots=True)
+class SequenceState:
+    schema: str
+    sequence_name: str
+    last_value: int
+    is_called: bool
+    start_value: int
+    increment_by: int
+    max_value: int
+    min_value: int
+    cache_size: int
+    cycle: bool
+
+    def __post_init__(self) -> None:
+        _identifier(self.schema, "sequence schema")
+        _identifier(self.sequence_name, "sequence name")
+        for field in ("last_value", "start_value", "increment_by", "max_value",
+                      "min_value", "cache_size"):
+            value = getattr(self, field)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{field} must be an integer")
+        if not isinstance(self.is_called, bool) or not isinstance(self.cycle, bool):
+            raise ValueError("is_called and cycle must be booleans")
+        if self.increment_by == 0 or self.cache_size < 1:
+            raise ValueError("sequence increment must be non-zero and cache_size positive")
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceVerificationReport:
+    verified: bool
+    actual_states: tuple[SequenceState, ...]
+    issues: tuple[str, ...]
+
+
+def capture_sequence_states(
+    connection: Any, *, schema: str = "nexora"
+) -> tuple[SequenceState, ...]:
+    """Capture sequence configuration and live last_value/is_called state."""
+    schema = _identifier(schema, "schema")
+    with connection.transaction():
+        names = connection.execute(
+            """SELECT c.relname
+               FROM pg_catalog.pg_class AS c
+               JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+               WHERE n.nspname=%s AND c.relkind='S'
+               ORDER BY c.relname""",
+            (schema,),
+        ).fetchall()
+        states = []
+        for (name,) in names:
+            config = connection.execute(
+                """SELECT s.seqstart, s.seqincrement, s.seqmax, s.seqmin,
+                          s.seqcache, s.seqcycle
+                   FROM pg_catalog.pg_sequence AS s
+                   JOIN pg_catalog.pg_class AS c ON c.oid=s.seqrelid
+                   JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+                   WHERE n.nspname=%s AND c.relname=%s""",
+                (schema, name),
+            ).fetchone()
+            if config is None:
+                raise RestoreVerificationError(f"{schema}.{name}: sequence configuration is missing")
+            live = connection.execute(
+                sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
+                    sql.Identifier(schema), sql.Identifier(name)
+                )
+            ).fetchone()
+            states.append(SequenceState(
+                schema=schema,
+                sequence_name=name,
+                last_value=int(live[0]),
+                is_called=bool(live[1]),
+                start_value=int(config[0]),
+                increment_by=int(config[1]),
+                max_value=int(config[2]),
+                min_value=int(config[3]),
+                cache_size=int(config[4]),
+                cycle=bool(config[5]),
+            ))
+    return tuple(states)
+
+
+def verify_sequence_states(
+    connection: Any,
+    *,
+    expected_states: tuple[SequenceState, ...] | list[SequenceState],
+    schema: str = "nexora",
+) -> SequenceVerificationReport:
+    """Compare restored sequence configuration and live state with authenticated evidence."""
+    schema = _identifier(schema, "schema")
+    if not isinstance(expected_states, (tuple, list)):
+        raise TypeError("expected_states must be a tuple or list of SequenceState")
+    expected_by_name: dict[str, SequenceState] = {}
+    for state in expected_states:
+        if not isinstance(state, SequenceState):
+            raise TypeError("expected_states entries must be SequenceState")
+        if state.schema != schema:
+            raise ValueError("expected sequence state belongs to a different schema")
+        if state.sequence_name in expected_by_name:
+            raise ValueError(f"duplicate expected sequence: {state.sequence_name}")
+        expected_by_name[state.sequence_name] = state
+
+    actual_states = capture_sequence_states(connection, schema=schema)
+    actual_by_name = {state.sequence_name: state for state in actual_states}
+    issues: list[str] = []
+    for name in sorted(set(expected_by_name) - set(actual_by_name)):
+        issues.append(f"{schema}.{name}: expected sequence is missing")
+    for name in sorted(set(actual_by_name) - set(expected_by_name)):
+        issues.append(f"{schema}.{name}: unexpected sequence exists")
+    for name in sorted(set(expected_by_name) & set(actual_by_name)):
+        if expected_by_name[name] != actual_by_name[name]:
+            issues.append(f"{schema}.{name}: restored sequence state or configuration mismatch")
+    return SequenceVerificationReport(
+        verified=not issues,
+        actual_states=actual_states,
+        issues=tuple(issues),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class RestoreVerificationReport:
     tenant_id: str
     schema: str
     schema_sha256: str
     table_row_counts: dict[str, int]
     table_sha256: dict[str, str]
+    sequence_states: tuple[SequenceState, ...]
     audit_entries: int
     audit_head_sha256: str
     verified: bool
@@ -315,6 +434,7 @@ def verify_restored_database(
     expected_schema_sha256: str | None = None,
     expected_audit_head_sha256: str | None = None,
     expected_table_digests: Mapping[str, TableDigestExpectation] | None = None,
+    expected_sequence_states: tuple[SequenceState, ...] | list[SequenceState] | None = None,
 ) -> RestoreVerificationReport:
     """Reconcile tenant row counts, schema fingerprint and outbox audit hash chain.
 
@@ -355,6 +475,7 @@ def verify_restored_database(
     actual_digests: dict[str, str] = {}
     audit_entries = 0
     audit_head = "0" * 64
+    actual_sequence_states: tuple[SequenceState, ...] = ()
 
     with connection.transaction():
         connection.execute(
@@ -447,12 +568,20 @@ def verify_restored_database(
         if expected_audit_head_sha256 is not None and audit_head != expected_audit_head_sha256:
             issues.append("audit chain head does not match authenticated backup evidence")
 
+        if expected_sequence_states is not None:
+            sequence_report = verify_sequence_states(
+                connection, expected_states=expected_sequence_states, schema=schema
+            )
+            actual_sequence_states = sequence_report.actual_states
+            issues.extend(sequence_report.issues)
+
     return RestoreVerificationReport(
         tenant_id=tenant_id,
         schema=schema,
         schema_sha256=schema_hash,
         table_row_counts=actual,
         table_sha256=actual_digests,
+        sequence_states=actual_sequence_states,
         audit_entries=audit_entries,
         audit_head_sha256=audit_head,
         verified=not issues,

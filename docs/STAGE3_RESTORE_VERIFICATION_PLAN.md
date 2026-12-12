@@ -40,3 +40,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Tables without a primary key are rejected for row-level hashing rather than assigned an unstable order.
 - The implementation uses server-side cursors and bounded fetch batches; no full-table materialization in application memory.
 - Snapshot expectations must be captured and authenticated before backup. Recomputing expected values from the restored target would not provide independent verification.
+
+
+## Item 4 — sequence state reconciliation
+
+- Captures every sequence's configuration plus live last_value/is_called state.
+- Compares restored sequence inventory and values against authenticated pre-backup evidence; missing, unexpected or mismatched sequences fail closed.
+- The verifier does not call nextval or setval. It is read-only and does not advance restored sequences.
+- Snapshot capture must be coordinated with backup consistency/write quiescence because sequence increments are not MVCC snapshots.
+- Sequence current values are data state and are checked separately from the schema fingerprint, which only covers sequence definitions.
