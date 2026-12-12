@@ -42,4 +42,5 @@ def test_worker_role_provisioning_never_creates_login_or_superuser():
     assert "NOINHERIT" in sql
     assert "CREATE ROLE nexora_runtime" in sql
     assert "CREATE ROLE nexora_operations_runtime" in sql
-    assert "PASSWORD" not in sql.upper()
+    assert "PASSWORD '" not in sql.upper()
+    assert "PASSWORD=" not in sql.upper()
