@@ -131,12 +131,20 @@ def create_restore_verification_artifact(
 def _validate_artifact(artifact: RestoreVerificationArtifact) -> None:
     if not isinstance(artifact, RestoreVerificationArtifact):
         raise TypeError("artifact must be RestoreVerificationArtifact")
+    if not isinstance(artifact.content, bytes):
+        raise ValueError("restore verification artifact content must be bytes")
+    if not isinstance(artifact.decision, RestorePromotionDecision):
+        raise ValueError("restore verification artifact decision is invalid")
     if hashlib.sha256(artifact.content).hexdigest() != artifact.artifact_sha256:
         raise ValueError("restore verification artifact digest mismatch")
     try:
         decoded = json.loads(artifact.content.decode("utf-8"))
+        if not isinstance(decoded, dict):
+            raise ValueError("restore verification artifact root must be an object")
         report_payload = decoded["report"]
         decision_payload = decoded["promotion_decision"]
+        if not isinstance(report_payload, dict) or not isinstance(decision_payload, dict):
+            raise ValueError("restore verification report and decision must be objects")
     except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise ValueError("restore verification artifact is not valid report JSON") from exc
     if hashlib.sha256(_canonical(report_payload)).hexdigest() != artifact.report_sha256:
