@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from threading import Event
 from typing import Any, Callable, Mapping
 
@@ -134,10 +135,13 @@ class PostgresOutboxWorker:
             raise ValueError("worker_id must be a normalized non-empty string")
         if not isinstance(consumer_name, str) or not consumer_name.strip() or consumer_name != consumer_name.strip():
             raise ValueError("consumer_name must be a normalized non-empty string")
+        if len(worker_id) > 120 or len(consumer_name) > 120:
+            raise ValueError("worker_id and consumer_name must not exceed 120 characters")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one DB-local topic handler is required")
-        if any(not isinstance(k, str) or not k.strip() or not callable(v) for k, v in handlers.items()):
-            raise ValueError("every handler requires a topic and callable")
+        if any(not isinstance(k, str) or not k.strip() or k != k.strip()
+               or len(k) > 200 or not callable(v) for k, v in handlers.items()):
+            raise ValueError("every handler requires a normalized topic and callable")
         for name, value in (
             ("lease_seconds", lease_seconds),
             ("max_attempts", max_attempts),
@@ -145,6 +149,12 @@ class PostgresOutboxWorker:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if lease_seconds > 86_400:
+            raise ValueError("lease_seconds must not exceed 86400")
+        if max_attempts > 1000:
+            raise ValueError("max_attempts must not exceed 1000")
+        if retry_delay_seconds > 86_400:
+            raise ValueError("retry_delay_seconds must not exceed 86400")
         self._connect = connect
         self.worker_id = worker_id
         self.consumer_name = consumer_name
@@ -153,8 +163,9 @@ class PostgresOutboxWorker:
         self.max_attempts = max_attempts
         if (isinstance(max_retry_delay_seconds, bool)
                 or not isinstance(max_retry_delay_seconds, int)
-                or max_retry_delay_seconds < retry_delay_seconds):
-            raise ValueError("max_retry_delay_seconds must be >= retry_delay_seconds")
+                or max_retry_delay_seconds < retry_delay_seconds
+                or max_retry_delay_seconds > 86_400):
+            raise ValueError("max_retry_delay_seconds must be between retry_delay_seconds and 86400")
         self.retry_delay_seconds = retry_delay_seconds
         self.max_retry_delay_seconds = max_retry_delay_seconds
 
@@ -200,8 +211,10 @@ class PostgresOutboxWorker:
     def run_once(
         self, *, tenant_id: str, now: datetime, limit: int = 10
     ) -> WorkerBatchResult:
-        if not isinstance(tenant_id, str) or not tenant_id.strip():
-            raise ValueError("tenant_id is required")
+        if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
+            raise ValueError("tenant_id must be normalized and non-empty")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         now = now.astimezone(timezone.utc)
@@ -343,14 +356,16 @@ class PostgresOutboxWorker:
         """
         if not isinstance(stop_event, Event):
             raise TypeError("threading.Event stop_event is required")
-        if not isinstance(tenant_id, str) or not tenant_id.strip():
-            raise ValueError("tenant_id is required")
+        if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
+            raise ValueError("tenant_id must be normalized and non-empty")
+        if isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or not 1 <= batch_limit <= 500:
+            raise ValueError("batch_limit must be between 1 and 500")
         for name, value in (("poll_interval_seconds", poll_interval_seconds),
                             ("base_backoff_seconds", base_backoff_seconds),
                             ("max_backoff_seconds", max_backoff_seconds)):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or value <= 0):
-                raise ValueError(f"{name} must be positive")
+                    or not math.isfinite(float(value)) or value <= 0):
+                raise ValueError(f"{name} must be finite and positive")
         if max_backoff_seconds < base_backoff_seconds:
             raise ValueError("max_backoff_seconds must be >= base_backoff_seconds")
         if (isinstance(max_consecutive_failures, bool)
@@ -378,7 +393,7 @@ class PostgresOutboxWorker:
                     raise WorkerUnavailable(
                         f"worker exhausted {failures} consecutive infrastructure failures"
                     ) from exc
-                delay = min(base_backoff_seconds * (2 ** (failures - 1)),
+                delay = min(base_backoff_seconds * (2 ** min(failures - 1, 30)),
                             max_backoff_seconds)
                 if wait_for(float(delay)):
                     return
