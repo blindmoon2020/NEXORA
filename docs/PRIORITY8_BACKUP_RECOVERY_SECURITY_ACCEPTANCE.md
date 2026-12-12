@@ -114,3 +114,11 @@ Added on the dedicated Stage 2 follow-up branch:
 - Both drills use spawned worker processes, independent PostgreSQL sessions, explicit synchronization pipes and hard process termination. The assertions inspect durable rows from a fresh connection after process death.
 - These tests supplement the merged PR #171 scenarios for a killed consumer transaction and a crash after consumer commit but before acknowledgement.
 - Exact-head PostgreSQL 16 CI is the acceptance authority; no passing result is claimed before the required checks complete.
+
+## 13. PostgreSQL backup archive crash safety — implementation submitted
+
+- A provider-neutral archive publisher writes to a private same-directory temporary file, validates the completed archive, fsyncs it, and publishes it with no-replace atomic linking plus directory fsync.
+- Writer or validator exceptions remove the temporary file and leave the final destination absent.
+- A hard process kill during archive generation cannot publish the final destination. It can leave a private temporary file; a read-only orphan-discovery helper identifies old candidates but never deletes them automatically.
+- The writer/validator callbacks are intended to wrap PostgreSQL `pg_dump` and `pg_restore --list`; the helper itself does not claim a production PostgreSQL invocation or remote storage integration.
+- Exact-head unit and integration CI is required. Manual review remains mandatory before deleting any discovered orphan because an old candidate could belong to a still-running long backup.
