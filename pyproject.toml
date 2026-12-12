@@ -9,6 +9,9 @@ description = "Risk-first institutional portfolio intelligence foundation"
 requires-python = ">=3.10"
 dependencies = ["defusedxml>=0.7.1,<1.0"]
 
+[project.scripts]
+nexora-worker = "nexora.runtime.worker_cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 security = ["cryptography>=50,<51"]
