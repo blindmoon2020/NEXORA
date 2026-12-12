@@ -76,3 +76,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - The promotion helper blocks unless signed evidence is valid, the restored database report is verified, no unresolved issue exists, and the overall state is consistent.
 - Local report persistence uses mode 0600, same-directory temporary publication, fsync and no-replace atomic linking. It refuses to overwrite an existing report.
 - This is a decision-support gate only; it does not execute production database promotion or connect to a remote immutable evidence store. The external storage adapter and independent approval workflow remain separate gates.
+
+
+## Item 8 — end-to-end PostgreSQL 16 restore reconciliation
+
+- Adds a separate source and target PostgreSQL 16 database test.
+- Creates tenant-scoped tables with forced RLS, policies, grants and a sequence; captures source schema/data/audit/sequence evidence under a repeatable-read read-only transaction.
+- Creates a real custom pg_dump archive, encrypts it with the existing AES-256-GCM envelope layer, decrypts it, and restores into a separate target database.
+- Verifies the target against the signed source evidence, including encrypted artifact identity, schema fingerprint, row-level hashes, audit chain, sequence state, runtime-role privileges and RLS.
+- Uses ephemeral KMS/signature test providers only. This proves the CI integration path, not production KMS/HSM, off-site storage, or a production RPO/RTO.
