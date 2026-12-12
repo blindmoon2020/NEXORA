@@ -105,6 +105,10 @@ class WorkerBatchResult:
     failure_types: tuple[str, ...] = ()
 
 
+class WorkerUnavailable(RuntimeError):
+    """The worker exhausted its bounded transient-failure restart budget."""
+
+
 class PostgresOutboxWorker:
     """Supervised per-tenant worker for DB-local outbox consumers.
 
@@ -123,6 +127,7 @@ class PostgresOutboxWorker:
         lease_seconds: int = 30,
         max_attempts: int = 8,
         retry_delay_seconds: int = 5,
+        max_retry_delay_seconds: int = 300,
     ) -> None:
         if not callable(connect):
             raise TypeError("connection factory is required")
@@ -147,7 +152,19 @@ class PostgresOutboxWorker:
         self.handlers = dict(handlers)
         self.lease_seconds = lease_seconds
         self.max_attempts = max_attempts
+        if (isinstance(max_retry_delay_seconds, bool)
+                or not isinstance(max_retry_delay_seconds, int)
+                or max_retry_delay_seconds < retry_delay_seconds):
+            raise ValueError("max_retry_delay_seconds must be >= retry_delay_seconds")
         self.retry_delay_seconds = retry_delay_seconds
+        self.max_retry_delay_seconds = max_retry_delay_seconds
+
+    def _retry_at(self, now: datetime, attempts: int) -> datetime:
+        """Deterministic capped exponential backoff; attempts are 1-based."""
+        exponent = min(max(attempts - 1, 0), 30)
+        delay = min(self.retry_delay_seconds * (2 ** exponent),
+                    self.max_retry_delay_seconds)
+        return now + timedelta(seconds=delay)
 
     def _connection(self):
         connection = self._connect()
@@ -216,7 +233,7 @@ class PostgresOutboxWorker:
                             connection,
                             lease,
                             now=now,
-                            retry_at=now + timedelta(seconds=self.retry_delay_seconds),
+                            retry_at=self._retry_at(now, lease.attempts),
                             max_attempts=self.max_attempts,
                         )
                     if state == "dead":
@@ -245,7 +262,7 @@ class PostgresOutboxWorker:
                             connection,
                             lease,
                             now=now,
-                            retry_at=now + timedelta(seconds=self.retry_delay_seconds),
+                            retry_at=self._retry_at(now, lease.attempts),
                             max_attempts=self.max_attempts,
                         )
                     if state == "dead":
@@ -290,3 +307,64 @@ class PostgresOutboxWorker:
             )
             if result.claimed == 0:
                 sleeper(float(poll_interval_seconds))
+
+    def serve_supervised(
+        self,
+        *,
+        tenant_id: str,
+        stop_event: Event,
+        poll_interval_seconds: float = 1.0,
+        batch_limit: int = 10,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        base_backoff_seconds: float = 1.0,
+        max_backoff_seconds: float = 30.0,
+        max_consecutive_failures: int = 5,
+    ) -> None:
+        """Restart after transient infrastructure failures with bounded backoff.
+
+        Configuration and worker-role failures are fatal and are never retried.
+        A successful poll resets the consecutive-failure counter. Waiting is
+        interruptible so SIGTERM handlers can request a prompt graceful stop.
+        """
+        if not isinstance(stop_event, Event):
+            raise TypeError("threading.Event stop_event is required")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required")
+        for name, value in (("poll_interval_seconds", poll_interval_seconds),
+                            ("base_backoff_seconds", base_backoff_seconds),
+                            ("max_backoff_seconds", max_backoff_seconds)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or value <= 0):
+                raise ValueError(f"{name} must be positive")
+        if max_backoff_seconds < base_backoff_seconds:
+            raise ValueError("max_backoff_seconds must be >= base_backoff_seconds")
+        if (isinstance(max_consecutive_failures, bool)
+                or not isinstance(max_consecutive_failures, int)
+                or max_consecutive_failures < 1):
+            raise ValueError("max_consecutive_failures must be positive")
+
+        failures = 0
+        while not stop_event.is_set():
+            try:
+                result = self.run_once(
+                    tenant_id=tenant_id, now=clock(), limit=batch_limit
+                )
+            except (TypeError, ValueError, PermissionError):
+                # Invalid configuration, bad inputs and privilege failures
+                # require operator intervention; retrying could hide a breach.
+                raise
+            except Exception as exc:
+                failures += 1
+                if failures >= max_consecutive_failures:
+                    raise WorkerUnavailable(
+                        f"worker exhausted {failures} consecutive infrastructure failures"
+                    ) from exc
+                delay = min(base_backoff_seconds * (2 ** (failures - 1)),
+                            max_backoff_seconds)
+                if stop_event.wait(float(delay)):
+                    return
+                continue
+
+            failures = 0
+            if result.claimed == 0 and stop_event.wait(float(poll_interval_seconds)):
+                return
