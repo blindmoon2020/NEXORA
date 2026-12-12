@@ -43,9 +43,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install PostgreSQL test dependencies
+      - name: Use PostgreSQL 16 service-container backup tools and install test dependencies
         run: |
+          container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" pg_dump --version
+          docker exec "$container_id" pg_restore --version
+          echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres]"
-      - name: Apply migration and verify RLS / audit controls
-        run: python -m pytest -q tests/test_postgres_integration.py tests/test_postgres_runtime_integration.py tests/test_phase11_runtime_role.py tests/test_postgres_migration_lifecycle.py tests/test_postgres_approval_races.py
+      - name: Apply migration, verify RLS, and run backup/restore drill
+        run: python -m pytest -q -s tests/test_postgres_integration.py tests/test_postgres_runtime_integration.py tests/test_phase11_runtime_role.py tests/test_postgres_migration_lifecycle.py tests/test_postgres_approval_races.py tests/test_postgres_backup_restore.py
