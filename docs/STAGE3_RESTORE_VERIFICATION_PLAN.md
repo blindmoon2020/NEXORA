@@ -67,3 +67,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Restore orchestration verifies signature, tenant/backup identity, encrypted artifact digest/size and optional evidence freshness before querying the restored database.
 - Only verified signed expectations are passed to schema, row digest, audit, sequence and runtime-RLS reconciliation.
 - CI uses an ephemeral HMAC test provider only. Production signing requires a separately provisioned asymmetric KMS/HSM adapter, key custody, rotation/revocation policy and independent key audit.
+
+
+## Item 7 — persisted verification report and fail-closed promotion decision
+
+- Produces deterministic machine-readable JSON containing signed evidence identity, schema/data/audit/sequence/RLS results, explicit issues and an allow/block decision.
+- Computes a report digest and a complete artifact digest for audit references.
+- The promotion helper blocks unless signed evidence is valid, the restored database report is verified, no unresolved issue exists, and the overall state is consistent.
+- Local report persistence uses mode 0600, same-directory temporary publication, fsync and no-replace atomic linking. It refuses to overwrite an existing report.
+- This is a decision-support gate only; it does not execute production database promotion or connect to a remote immutable evidence store. The external storage adapter and independent approval workflow remain separate gates.

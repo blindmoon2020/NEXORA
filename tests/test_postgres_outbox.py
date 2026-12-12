@@ -1169,3 +1169,78 @@ def test_signed_restore_evidence_reconciles_real_postgres_state():
     assert verified.evidence_verified is True
     assert verified.verified is True
     assert verified.restore_report.table_row_counts["outbox_consumer_probe"] == 1
+
+
+def test_signed_restore_evidence_produces_persistable_fail_closed_gate(tmp_path):
+    import hashlib
+    import hmac
+    from nexora.security.restore_evidence import (
+        SnapshotTableDigest, create_restore_snapshot_evidence,
+        verify_restore_from_evidence,
+    )
+    from nexora.security.restore_report import (
+        RestorePromotionBlocked, create_restore_verification_artifact,
+        require_restore_promotion_allowed, write_restore_verification_artifact,
+    )
+    from nexora.security.restore_verification import (
+        capture_sequence_states, schema_fingerprint, tenant_table_digest,
+    )
+
+    class EphemeralHmacProvider:
+        def __init__(self):
+            self.key = b"ephemeral-postgres-test-key"
+
+        def sign(self, *, key_id, algorithm, payload):
+            return hmac.new(self.key, payload, hashlib.sha256).digest()
+
+        def verify(self, *, key_id, algorithm, payload, signature):
+            return hmac.compare_digest(
+                hmac.new(self.key, payload, hashlib.sha256).digest(), signature
+            )
+
+    provider = EphemeralHmacProvider()
+    t = tenant()
+    backup_id = "backup-" + uuid.uuid4().hex
+    artifact_bytes = b"synthetic-encrypted-restore-artifact"
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            conn.execute(
+                """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+                   VALUES (%s,%s,1)""", (t, "promotion-gate-" + uuid.uuid4().hex)
+            )
+        with conn.transaction():
+            table_digest = tenant_table_digest(
+                conn, tenant_id=t, table="outbox_consumer_probe"
+            )
+            schema_hash = schema_fingerprint(conn, schema="nexora")
+            sequence_states = capture_sequence_states(conn, schema="nexora")
+        evidence = create_restore_snapshot_evidence(
+            tenant_id=t, backup_id=backup_id, captured_at=now(),
+            schema="nexora", schema_sha256=schema_hash,
+            encrypted_sha256=hashlib.sha256(artifact_bytes).hexdigest(),
+            encrypted_bytes=len(artifact_bytes),
+            table_digests=(SnapshotTableDigest(
+                "outbox_consumer_probe", table_digest.row_count, table_digest.sha256
+            ),),
+            audit_head_sha256="0" * 64, sequence_states=sequence_states,
+            signature_algorithm="HMAC-SHA256-TEST", signer_key_id="test-key",
+            signature_provider=provider,
+        )
+        result = verify_restore_from_evidence(
+            conn, evidence, signature_provider=provider,
+            expected_tenant_id=t, expected_backup_id=backup_id,
+            expected_encrypted_sha256=hashlib.sha256(artifact_bytes).hexdigest(),
+            expected_encrypted_bytes=len(artifact_bytes), now=now(),
+            expected_tenant_tables=("outbox_consumer_probe",),
+        )
+        report_artifact = create_restore_verification_artifact(
+            result, decided_at=now()
+        )
+        decision = require_restore_promotion_allowed(report_artifact)
+        output = write_restore_verification_artifact(
+            tmp_path / "restore-verification.json", report_artifact
+        )
+    assert decision.allowed is True
+    assert output.exists()
+    assert output.read_bytes() == report_artifact.content
