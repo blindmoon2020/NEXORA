@@ -161,8 +161,10 @@ def test_worker_cli_starts_supervised_process_and_emits_lifecycle_callbacks(monk
 
 
 def test_worker_cli_does_not_log_configuration_exception_messages(monkeypatch, caplog):
+    import logging
     from nexora.runtime import worker_cli
 
+    caplog.set_level(logging.INFO, logger="nexora.worker")
     monkeypatch.setattr(
         worker_cli, "build_worker_from_environment",
         lambda: (_ for _ in ()).throw(ValueError("postgresql://private-password")),
