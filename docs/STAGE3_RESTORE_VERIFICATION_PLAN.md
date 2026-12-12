@@ -109,3 +109,52 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Signed restore evidence now includes explicit application-write and sequence-write quiescence attestations.
 - Evidence creation rejects missing or false attestations; the signature binds both flags to the tenant, backup artifact and restore expectations.
 - The capture API requires both conditions before collecting source evidence. These remain operator/orchestrator attestations, not cryptographic proof that external writers were stopped.
+
+
+---
+
+## Stage 3 — Restore Verification and Reconciliation: engineering closure (2026-12-12)
+
+**Status: COMPLETE — repository engineering scope.**
+
+**Disposition:** CLOSED for implementation and CI-verifiable PostgreSQL 16 integration scope. This is not a production-readiness or live-promotion approval.
+
+### Merged implementation
+
+| Item | Result | Merged PR |
+|---|---|---:|
+| 1 | Schema, tenant row-count and audit-chain restore checks | #182 |
+| 2 | Stable schema fingerprint across runtime/admin roles | #184 |
+| 3 | Streaming tenant row digests; detects content changes with unchanged counts | #185 |
+| 4 | Sequence inventory, configuration, last_value and is_called reconciliation | #187 |
+| 5 | Runtime role least privilege, forced RLS and cross-tenant behavior | #188 |
+| 6 | Signed, provider-neutral restore snapshot evidence | #191 |
+| 7 | Machine-readable report, atomic local persistence and fail-closed promotion decision | #192 |
+| 8 | Real PostgreSQL 16 custom archive, AES-256-GCM encryption/decryption, separate target restore and signed reconciliation | #195 |
+| 9 | Post-restore content-tamper negative control; promotion blocked | #196 |
+| 10 | Validated source snapshot capture under REPEATABLE READ / READ ONLY | #197 |
+| 11 | Signed application-write and sequence-write quiescence attestations | #199 |
+
+### Verification boundary
+
+- The end-to-end drill uses separate source and target PostgreSQL 16 databases.
+- The restored target is compared with signed source evidence for encrypted artifact digest/size, schema fingerprint, tenant row counts and content digests, audit-chain head, sequence state, runtime-role attributes and RLS.
+- A post-verification data change with the same row count is detected by the row digest; the promotion gate blocks.
+- Successful and blocked report artifacts are persisted locally with mode 0600, fsync and no-replace atomic publication.
+- The latest PR #199 exact-head CI completed successfully across all six unique workflows: NEXORA CI, Security Checks, PostgreSQL 16 Integration, PostgreSQL Integration, Browser E2E and OIDC JWT Verification.
+
+### External gates — not completed or certified
+
+1. Production KMS/HSM signer and DEK provider, key custody, IAM, rotation, revocation and independent key audit. CI uses ephemeral test providers only.
+2. Real remote immutable object storage/Object Lock, provider receipts, retention enforcement and interrupted multipart upload recovery.
+3. Off-site/cross-region encrypted backups and separately controlled credentials.
+4. Production write-freeze orchestration. The capture API requires explicit application-write and sequence-write quiescence attestations; these are not independently proven by the database. If writes cannot be paused, implement and validate exported PostgreSQL snapshot integration with pg_dump --snapshot.
+5. Remote immutable persistence of restore reports and independent restore witness.
+6. Independent Security, Risk and Database sign-offs.
+7. Production workload RPO/RTO measurements, operational alerting and on-call drills.
+8. Physical host power-loss, storage controller/cache failure and production filesystem durability testing.
+9. A persistent production-like Staging environment and its real IAM/network/storage integrations.
+
+**Final boundary:** Stage 3 is complete within the repository and CI scope. It does not certify production recovery, regulatory compliance, customer-data hosting, independent sign-off, or live trading. Paper Trading remains the permitted execution mode.
+
+**Next engineering stage:** Stage 4 — Worker Supervision, Retry/Backoff, Quarantine/Dead-Letter, Lease Fencing, Recovery and graceful/hard shutdown.
