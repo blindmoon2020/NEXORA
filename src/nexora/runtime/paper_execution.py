@@ -364,14 +364,14 @@ class PostgresOutboxWorker:
                             ("base_backoff_seconds", base_backoff_seconds),
                             ("max_backoff_seconds", max_backoff_seconds)):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(float(value)) or value <= 0):
-                raise ValueError(f"{name} must be finite and positive")
+                    or not math.isfinite(float(value)) or not 0 < value <= 86_400):
+                raise ValueError(f"{name} must be finite and between 0 and 86400")
         if max_backoff_seconds < base_backoff_seconds:
             raise ValueError("max_backoff_seconds must be >= base_backoff_seconds")
         if (isinstance(max_consecutive_failures, bool)
                 or not isinstance(max_consecutive_failures, int)
-                or max_consecutive_failures < 1):
-            raise ValueError("max_consecutive_failures must be positive")
+                or not 1 <= max_consecutive_failures <= 1000):
+            raise ValueError("max_consecutive_failures must be between 1 and 1000")
 
         if waiter is not None and not callable(waiter):
             raise TypeError("waiter must be callable")
