@@ -115,6 +115,13 @@ Added on the dedicated Stage 2 follow-up branch:
 - These tests supplement the merged PR #171 scenarios for a killed consumer transaction and a crash after consumer commit but before acknowledgement.
 - Exact-head PostgreSQL 16 CI is the acceptance authority; no passing result is claimed before the required checks complete.
 
+## 12. PostgreSQL 16 restore atomicity fault drill
+
+- Added an integration test that creates a real PostgreSQL 16 custom-format archive containing two ordered tables, then deliberately creates a conflicting later table in the restore target.
+- The pg_restore command uses exit-on-error and single-transaction behavior. It must fail at the injected conflict and roll back the earlier table creation and data. A fresh PostgreSQL connection verifies that the earlier object is absent and the pre-existing conflict table remains empty.
+- The test runs against the PostgreSQL 16 service container in GitHub Actions. It verifies transactional restore failure behavior; it does not simulate physical disk loss or validate a production restore host.
+- Exact-head CI is required before accepting this drill.
+
 ## 13. PostgreSQL backup archive crash safety — implementation submitted
 
 - A provider-neutral archive publisher writes to a private same-directory temporary file, validates the completed archive, fsyncs it, and publishes it with no-replace atomic linking plus directory fsync.
