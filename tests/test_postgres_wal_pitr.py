@@ -133,6 +133,58 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
         _run(["docker", "stop", source], timeout=60)
         source_duration = time.monotonic() - source_started
 
+        # Negative control: the same PITR target must not become available when
+        # the required WAL archive is absent.
+        negative_base = tmp_path / "negative-base"
+        negative_archive = tmp_path / "negative-wal"
+        negative_archive.mkdir()
+        negative_base.mkdir()
+        negative_container = f"nexora-pitr-negative-{suffix}"
+        negative_time = target_time.strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        _run([
+            "docker", "run", "--rm",
+            "-v", f"{base_dir}:/source:ro",
+            "-v", f"{negative_base}:/target",
+            "alpine:3.20", "sh", "-ec",
+            "cp -a /source/. /target/; "
+            f"printf '%s\\n' \"restore_command = 'cp /wal-archive/%f %p'\" "
+            f"\"recovery_target_time = '{negative_time}'\" "
+            "\"recovery_target_inclusive = 'on'\" "
+            "\"recovery_target_action = 'promote'\" >> /target/postgresql.auto.conf; "
+            "touch /target/recovery.signal; chown -R 999:999 /target",
+        ], timeout=90)
+        try:
+            _run([
+                "docker", "run", "-d", "--name", negative_container,
+                "-e", f"POSTGRES_PASSWORD={password}",
+                "-p", f"127.0.0.1:{_free_port()}:5432",
+                "-v", f"{negative_base}:/var/lib/postgresql/data",
+                "-v", f"{negative_archive}:/wal-archive:ro",
+                "postgres:16",
+            ], timeout=90)
+            negative_deadline = time.monotonic() + 20
+            negative_ready = False
+            while time.monotonic() < negative_deadline:
+                probe = _run(
+                    ["docker", "exec", negative_container, "pg_isready", "-U", "postgres"],
+                    timeout=5, check=False,
+                )
+                if probe.returncode == 0:
+                    negative_ready = True
+                    break
+                time.sleep(0.5)
+            negative_logs = _run(
+                ["docker", "logs", negative_container], timeout=15, check=False
+            ).stdout + _run(
+                ["docker", "logs", negative_container], timeout=15, check=False
+            ).stderr
+            assert not negative_ready, "PITR unexpectedly became ready without its WAL archive"
+            assert ("restore" in negative_logs.lower() or "wal" in negative_logs.lower()), (
+                "negative recovery failed without an identifiable WAL/restore diagnostic"
+            )
+        finally:
+            _run(["docker", "rm", "-f", negative_container], timeout=30, check=False)
+
         data_dir = base_dir
         recovery_time = target_time.strftime("%Y-%m-%d %H:%M:%S.%f%z")
         _run([
