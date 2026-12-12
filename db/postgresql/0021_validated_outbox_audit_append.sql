@@ -13,6 +13,8 @@ ALTER ROLE nexora_audit_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 GRANT USAGE,CREATE ON SCHEMA nexora TO nexora_audit_owner;
+GRANT USAGE ON SCHEMA public TO nexora_audit_owner;
+GRANT EXECUTE ON FUNCTION public.digest(bytea,text) TO nexora_audit_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine,
     nexora.outbox_audit TO nexora_audit_owner;
 GRANT UPDATE (state) ON nexora.transactional_outbox TO nexora_audit_owner;
