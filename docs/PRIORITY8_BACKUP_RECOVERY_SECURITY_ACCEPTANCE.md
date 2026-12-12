@@ -182,3 +182,27 @@ The merged implementation now provides:
 5. Production RPO/RTO measurements, Staging, physical power-loss/storage failure tests and operational monitoring.
 
 **Boundary:** Stage 3 closure is not production readiness, regulatory approval, or permission for Live Trading. Paper Trading remains the default execution mode.
+
+
+## 16. Stage 4 — Worker Supervision, Retry and Recovery (2026-12-12)
+
+**Disposition: CLOSED for repository implementation and CI-verifiable behavior.**
+
+Merged PRs: #201, #202 and #203.
+
+Verified:
+- Bounded worker supervision and exponential restart/event retry policies.
+- Graceful shutdown, hard-kill lease recovery, stale-token fencing and PostgreSQL connection-loss recovery.
+- Real PostgreSQL 16 service restart with committed lease reclaim and exactly-once DB-local inbox effect.
+- Tenant-isolated immutable quarantine, separate worker/operations roles, scoped one-time release and evidence-digest-bound audit hash.
+- Signed backup/restore reconciliation includes the new outbox and quarantine state.
+- Fail-closed worker CLI, protected DSN credential-file support, structured lifecycle logs and hardened systemd template.
+- Exact PR #203 CI: six required workflows succeeded; NEXORA CI reported 924 passed and 93 skipped. Post-merge CI on main also succeeded.
+
+### Stage 4 external gates
+- Application-specific reviewed handler module is not yet implemented; the example is intentionally a placeholder.
+- No Linux host/systemd deployment or persistent Staging has been provisioned.
+- LOGIN database identities, role memberships, TLS/CA, metrics/alerting and independent human approval/evidence verification remain external.
+- Production KMS/HSM, immutable remote backup, off-site storage, measured RPO/RTO, physical failure drills and independent Security/Risk/Database sign-offs remain outstanding.
+
+**Boundary:** Stage 4 closure is not Production Readiness, regulatory approval, or permission for Live Trading. Paper Trading remains the default.
