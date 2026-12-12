@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from nexora.security.backup_encryption import (
+    BackupEncryptionError,
+    decrypt_backup_file,
+    encrypt_backup_file,
+)
+from nexora.security.storage_contracts import DataKey
+
+
+class FakeKMS:
+    """Test-only KMS simulator; never use as a production key provider."""
+
+    def __init__(self) -> None:
+        self._master_keys = {"tenant-a-key-v1": AESGCM.generate_key(bit_length=256)}
+        self._active_key = {"tenant-a": "tenant-a-key-v1"}
+        self._revoked: set[str] = set()
+
+    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
+        key_id = self._active_key[tenant_id]
+        plaintext = AESGCM.generate_key(bit_length=256)
+        nonce = os.urandom(12)
+        aad = f"{tenant_id}:{key_id}".encode()
+        wrapped = nonce + AESGCM(self._master_keys[key_id]).encrypt(nonce, plaintext, aad)
+        return DataKey(key_id, plaintext, wrapped, "AES-256-GCM")
+
+    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+        if key_id in self._revoked:
+            raise PermissionError("KMS key is revoked")
+        if key_id not in self._master_keys or self._active_key.get(tenant_id) is None:
+            raise PermissionError("KMS key is not authorized for tenant")
+        nonce, ciphertext = wrapped_key[:12], wrapped_key[12:]
+        aad = f"{tenant_id}:{key_id}".encode()
+        return AESGCM(self._master_keys[key_id]).decrypt(nonce, ciphertext, aad)
+
+    def rotate_key(self, *, tenant_id: str, key_id: str) -> str:
+        if self._active_key.get(tenant_id) != key_id:
+            raise ValueError("key is not the active tenant key")
+        new_id = f"{tenant_id}-key-v{len(self._master_keys) + 1}"
+        self._master_keys[new_id] = AESGCM.generate_key(bit_length=256)
+        self._active_key[tenant_id] = new_id
+        return new_id
+
+    def revoke_key(self, *, tenant_id: str, key_id: str) -> None:
+        if key_id not in self._master_keys:
+            raise KeyError(key_id)
+        self._revoked.add(key_id)
+
+
+def test_streaming_encrypted_backup_round_trip_and_tenant_binding(tmp_path: Path):
+    kms = FakeKMS()
+    original = os.urandom(2 * 1024 * 1024 + 37)
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "source.dump.nxenc"
+    restored = tmp_path / "restored.dump"
+    source.write_bytes(original)
+
+    metrics = encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-001", kms=kms)
+    assert metrics["algorithm"] == "AES-256-GCM"
+    assert metrics["plaintext_bytes"] == len(original)
+    assert encrypted.read_bytes() != original
+    assert encrypted.stat().st_mode & 0o777 == 0o600
+
+    with pytest.raises(BackupEncryptionError, match="tenant or identity"):
+        decrypt_backup_file(encrypted, restored, tenant_id="tenant-b", backup_id="backup-001", kms=kms)
+    assert not restored.exists()
+
+    result = decrypt_backup_file(encrypted, restored, tenant_id="tenant-a", backup_id="backup-001", kms=kms)
+    assert result["restored_bytes"] == len(original)
+    assert restored.read_bytes() == original
+    assert restored.stat().st_mode & 0o777 == 0o600
+
+
+def test_encrypted_backup_authentication_failure_never_publishes_plaintext(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "source.enc"
+    restored = tmp_path / "restored.dump"
+    source.write_bytes(b"synthetic database backup" * 100)
+    encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-002", kms=kms)
+
+    damaged = bytearray(encrypted.read_bytes())
+    damaged[-17] ^= 0x01
+    encrypted.write_bytes(damaged)
+    with pytest.raises(BackupEncryptionError, match="authentication failed"):
+        decrypt_backup_file(encrypted, restored, tenant_id="tenant-a", backup_id="backup-002", kms=kms)
+    assert not restored.exists()
+    assert not list(tmp_path.glob(".restored.dump.*.tmp"))
+
+
+def test_key_rotation_keeps_old_backup_decryptable_until_revocation(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    old_encrypted = tmp_path / "old.enc"
+    new_encrypted = tmp_path / "new.enc"
+    old_restored = tmp_path / "old-restored.dump"
+    source.write_bytes(b"rotation-test-backup")
+
+    old = encrypt_backup_file(source, old_encrypted, tenant_id="tenant-a", backup_id="backup-old", kms=kms)
+    new_key_id = kms.rotate_key(tenant_id="tenant-a", key_id=old["key_id"])
+    new = encrypt_backup_file(source, new_encrypted, tenant_id="tenant-a", backup_id="backup-new", kms=kms)
+    assert new["key_id"] == new_key_id
+    assert new["key_id"] != old["key_id"]
+
+    decrypt_backup_file(old_encrypted, old_restored, tenant_id="tenant-a", backup_id="backup-old", kms=kms)
+    assert old_restored.read_bytes() == source.read_bytes()
+
+    kms.revoke_key(tenant_id="tenant-a", key_id=old["key_id"])
+    denied = tmp_path / "denied.dump"
+    with pytest.raises(PermissionError, match="revoked"):
+        decrypt_backup_file(old_encrypted, denied, tenant_id="tenant-a", backup_id="backup-old", kms=kms)
+    assert not denied.exists()
+
+
+def test_encryption_rejects_source_destination_alias_and_existing_destination(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    source.write_bytes(b"data")
+    with pytest.raises(ValueError, match="must differ"):
+        encrypt_backup_file(source, source, tenant_id="tenant-a", backup_id="x", kms=kms)
+    target = tmp_path / "target.enc"
+    target.write_bytes(b"already exists")
+    with pytest.raises(FileExistsError):
+        encrypt_backup_file(source, target, tenant_id="tenant-a", backup_id="x", kms=kms)
