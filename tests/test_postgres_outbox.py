@@ -796,15 +796,22 @@ def test_restore_verifier_detects_broken_audit_chain():
         with conn.transaction():
             enqueue(conn, tenant_id=t, event_id=event, topic="restore.verify",
                     payload={"tenant_id": t}, occurred_at=start)
-            set_tenant(conn, t)
-            conn.execute(
-                """INSERT INTO nexora.outbox_audit
-                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                    previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
-                (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
-            )
+
+    # Simulate a database-owner/superuser compromise. Runtime roles cannot
+    # append or mutate audit rows, but restore verification must still detect
+    # privileged tampering performed outside the application trust boundary.
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(
+            """INSERT INTO nexora.outbox_audit
+               (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                previous_hash,entry_hash,recorded_at)
+               VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
+            (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
+        )
+
+    with db() as conn:
         with conn.transaction():
+            set_tenant(conn, t)
             report = verify_restored_database(
                 conn, tenant_id=t, expected_table_counts={"transactional_outbox": 1}
             )
@@ -1436,7 +1443,8 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert released[2] is not None
             audit_rows = conn.execute(
                 """SELECT action,worker_id,lease_token::text,payload_sha256,
-                          evidence_sha256,previous_hash,entry_hash,recorded_at
+                          evidence_sha256,previous_hash,entry_hash,recorded_at,
+                          entry_material::text
                    FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s
                    ORDER BY audit_id""",
                 (tenant_a, event),
@@ -1447,18 +1455,10 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert release_row[4] == "b" * 64
             assert release_row[5] == audit_rows[0][6]
             import hashlib
-            release_material = json.dumps({
-                "tenant_id": tenant_a,
-                "event_id": event,
-                "action": "released",
-                "worker_id": release_row[1],
-                "lease_token": release_row[2],
-                "payload_sha256": release_row[3],
-                "evidence_sha256": release_row[4],
-                "recorded_at": release_row[7].astimezone(timezone.utc).isoformat(),
-                "previous_hash": release_row[5],
-            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[6].strip()
+            assert release_row[8] is not None
+            material = json.loads(release_row[8])
+            assert material["evidence_sha256"] == "b" * 64
+            assert hashlib.sha256(release_row[8].encode("utf-8")).hexdigest() == release_row[6].strip()
 
     with pytest.raises(LookupError, match="unreleased"):
         store.release_quarantined_outbox(
