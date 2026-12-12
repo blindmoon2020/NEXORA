@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 import multiprocessing
 import os
 import json
+import subprocess
+import time
 from pathlib import Path
 import uuid
 
@@ -1571,6 +1573,71 @@ def test_postgres_connection_termination_leaves_lease_recoverable():
             )
             acknowledge(recovered_connection, recovered, now=start + timedelta(seconds=9))
             assert applied is True
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
+
+
+def test_z_postgres16_server_restart_recovers_committed_worker_lease():
+    container_id = os.getenv("NEXORA_PG16_CONTAINER_ID")
+    if not container_id:
+        pytest.skip("NEXORA_PG16_CONTAINER_ID is required for the service restart drill")
+
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.server_restart",
+                    payload={"event_id": event}, occurred_at=start)
+
+    stale_connection = db()
+    with stale_connection.transaction():
+        first = claim(
+            stale_connection, tenant_id=t, worker_id="pre-restart-worker",
+            now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
+        )[0]
+    stale_connection.execute("SELECT pg_backend_pid()").fetchone()
+
+    subprocess.run(
+        ["docker", "restart", container_id],
+        check=True, capture_output=True, text=True, timeout=45,
+    )
+    deadline = time.monotonic() + 45
+    while True:
+        try:
+            with psycopg.connect(DSN, connect_timeout=2) as ready:
+                assert ready.execute("SELECT 1").fetchone() == (1,)
+            break
+        except psycopg.OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+    with pytest.raises(psycopg.OperationalError):
+        stale_connection.execute("SELECT 1")
+    stale_connection.close()
+
+    with db() as conn:
+        with conn.transaction():
+            recovered = claim(
+                conn, tenant_id=t, worker_id="post-restart-worker",
+                now=start + timedelta(seconds=7), lease_seconds=15, limit=1,
+            )[0]
+            assert recovered.event_id == event
+            assert recovered.lease_token != first.lease_token
+            applied, _ = consume_once(
+                conn, recovered, consumer_name="post-restart-consumer",
+                now=start + timedelta(seconds=8),
+                handler=lambda connection, payload: {"recovered": True},
+            )
+            acknowledge(conn, recovered, now=start + timedelta(seconds=9))
+            assert applied is True
+
     with db() as conn:
         with conn.transaction():
             set_tenant(conn, t)
