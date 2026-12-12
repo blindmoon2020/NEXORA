@@ -54,3 +54,7 @@ jobs:
           python -m pip install -e ".[dev,postgres]"
       - name: Apply migration, verify RLS, and run backup/restore drill
         run: python -m pytest -q -s tests/test_postgres_integration.py tests/test_postgres_runtime_integration.py tests/test_phase11_runtime_role.py tests/test_postgres_migration_lifecycle.py tests/test_postgres_approval_races.py tests/test_postgres_backup_restore.py
+      - name: Run isolated PostgreSQL 16 WAL/PITR recovery drill
+        env:
+          NEXORA_ENABLE_WAL_PITR_DRILL: "1"
+        run: python -m pytest -q -s tests/test_postgres_wal_pitr.py
