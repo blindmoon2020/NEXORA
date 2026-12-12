@@ -185,3 +185,14 @@ NEXORA is a software development project and decision-support platform in develo
 - Exact-head PR checks: NEXORA CI **852 passed / 86 skipped**; Portfolio Optimizer **6 passed**; PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all succeeded.
 
 **Acceptance boundary:** this completes the new internal composition/worker implementation and its CI evidence, not deployment acceptance. Gateway probes are in-process DataGateway tests, not a probe of a deployed public/staging gateway. Production worker supervision, actual staging runtime grants/TLS/network, external backup/restore and measured RPO/RTO, and independent Security/Risk/Database reviews remain outstanding. Priority 7 and Issue #147 remain open. Paper Trading only; no broker dispatch or Live Trading.
+
+
+## 2026-12-12 — Backup/Recovery Stage 4: Worker Supervision and Recovery
+
+- Merged PRs #201, #202 and #203 add bounded worker supervision, exponential restart/event retry, durable tenant quarantine, one-time evidence-bound release, stale-lease fencing, PostgreSQL connection-loss and service-restart recovery, and a fail-closed worker CLI.
+- Worker and operations database roles are separate. The worker can INSERT quarantine records but cannot modify or release them. Release requires the `outbox:quarantine:release` scope and a SHA-256 evidence reference bound into the outbox audit hash chain.
+- The encrypted PostgreSQL 16 backup/restore reconciliation now includes `transactional_outbox` and `outbox_quarantine`; WAL/PITR integration remains part of the regression workflow.
+- PR #203 exact-head CI: all six required workflows succeeded. NEXORA CI reported **924 passed / 93 skipped**; skipped tests are not counted as passed. PostgreSQL 16 Integration performed a real service-container restart while a worker lease was committed.
+- Post-merge CI on main commit `6f255395e2ad39c1a28a309b147e4ce74b9ca00d` succeeded for NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security and OIDC/JWT.
+
+**Deployment boundary:** `nexora-worker`, the hardened systemd unit and role provisioning SQL are repository artifacts only. The sample handler factory is a placeholder and must be replaced with reviewed application-specific DB-local handlers. No Linux host, systemd service, LOGIN role membership, persistent Staging, TLS ingress, KMS/HSM, remote immutable backup, metrics backend or alert routing has been provisioned. Paper Trading only; Live Trading remains disabled.
