@@ -94,3 +94,59 @@ Production supervision still requires a provisioned Linux host/orchestrator, rea
 - Supervisor callbacks report degraded/recovered state, retry delay, batch counts and fatal error type. Logs omit exception messages, DSNs and payload data.
 - `ops/systemd/worker.env.example` intentionally contains placeholders. The sample handler module does not exist until the approved application-specific DB-local handlers are implemented; startup therefore fails closed until that dependency is supplied.
 - Static tests check deployment hardening and secret boundaries. The systemd unit has not been installed or started on a real Linux host; the user's Windows environment cannot run systemd directly.
+
+
+---
+
+## Final closure — 2026-12-12
+
+<badge color="success">Stage 4 repository/CI engineering scope complete</badge>
+
+**Disposition:** All nine Stage 4 acceptance criteria have implementation and test evidence in the NEXORA repository. This is a closure of the software/CI scope only; it is not a production deployment or Live Trading approval.
+
+### Merged implementation
+
+| Acceptance | Verified result | Evidence |
+|---|---|---|
+| 1. Worker supervision | Bounded restart budget, capped exponential restart delay, fail-fast privilege/configuration handling, health lifecycle callbacks | PR #201, #203 |
+| 2. Shutdown | Interruptible Event.wait, graceful current-batch completion, no subsequent batch; hard SIGKILL lease recovery retained from Stage 2 | PR #201; Stage 2 PR #171/#172 |
+| 3. Event retry | Persisted attempt-based capped exponential backoff; attempts and timing bounded | PR #201/#202 |
+| 4. Quarantine | Tenant-isolated immutable quarantine history; one-time scoped release; actor and evidence digest recorded in audit hash | PR #202 |
+| 5. Lease fencing | Stale worker cannot renew, acknowledge, reject or commit consumer effect after reclaim | PR #202 |
+| 6. Database recovery | Backend termination and actual PostgreSQL 16 service-container restart; new worker reclaims committed expired lease and delivers once | PR #202 |
+| 7. Concurrency/isolation | Independent connections use SKIP LOCKED; forced RLS, tenant isolation and idempotent inbox tests | Existing PostgreSQL suite + PR #202 |
+| 8. Regression/security | Exact-head CI, PostgreSQL 16 integration, backup/restore, Security, Browser E2E and OIDC/JWT all succeeded | PR #203 |
+| 9. Documentation/process | Worker CLI, systemd template, least-privilege role script, runbooks and this closure record | PR #203/#204 |
+
+### Exact CI evidence
+
+- PR #201 merged after all six required workflows succeeded on its exact head.
+- PR #202 merged after all six required workflows succeeded on its exact head. Its PostgreSQL 16 job performed the real service restart drill.
+- PR #203 exact tested head: `b97e0606880111021be7517a208dc5b4382f3537`; all six required workflows completed successfully: NEXORA CI, NEXORA PostgreSQL Integration, PostgreSQL 16 Integration, Security Checks, Browser E2E and OIDC/JWT Verification.
+- NEXORA CI on that exact head: **924 passed, 93 skipped**. Skipped tests are not counted as passed. The optional optimizer job also completed successfully.
+- The PostgreSQL integration workflow completed the encrypted custom-archive backup/restore reconciliation with `transactional_outbox` and `outbox_quarantine`, plus the WAL/PITR recovery drill.
+- The PostgreSQL 16 outbox workflow completed the backend-loss, committed-lease recovery, quarantine, fencing, graceful shutdown and actual PostgreSQL service restart tests.
+- Post-merge workflows on main commit `6f255395e2ad39c1a28a309b147e4ce74b9ca00d` also completed successfully for NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security and OIDC/JWT.
+
+**Measurement note:** 9/9 acceptance criteria have evidence; this is not a 99% source-line coverage claim. No source coverage percentage is claimed because no coverage measurement was run.
+
+### Repository deliverables
+
+- `PostgresOutboxWorker.serve()` uses the supervised loop with bounded transient restarts and interruptible stop.
+- Per-event retries use deterministic capped exponential backoff; terminal events enter durable quarantine.
+- Release requires `outbox:quarantine:release`, an authenticated actor and a SHA-256 evidence reference. The digest is included in the hash-linked audit event and restore verifier.
+- Worker and operations database roles are separate. The worker can INSERT quarantine rows but cannot UPDATE or release them.
+- `nexora-worker` CLI requires explicit tenant and reviewed handler factory; no default/no-op handler is provided.
+- systemd unit and DSN credential-file template are committed, but are not installed or activated on a host.
+
+### External gates — not completed
+
+1. **Application handlers:** `nexora.handlers.paper:build_handlers` in the sample environment is a placeholder. The reviewed business-specific DB-local handler module must be implemented before a worker can process real application events. CLI startup fails closed until supplied.
+2. **Host/process manager:** no Linux host or persistent Staging has been provisioned; the systemd template has not been installed or started. The user's Windows 10 environment cannot run systemd directly.
+3. **Database identities:** the SQL creates NOLOGIN roles only. Separate LOGIN identities, role memberships, secret custody and real TLS/CA verification have not been provisioned.
+4. **Observability:** structured logs and callback hooks exist; no production metrics backend, alert routing, on-call rotation or incident drill is connected.
+5. **Quarantine evidence:** the release service validates digest syntax and authorization scope, but does not independently retrieve or verify the external evidence object or a human approval signature/MFA.
+6. **Shared infrastructure:** production KMS/HSM, immutable remote object storage/Object Lock, off-site/cross-region backups, WAF/ingress, persistent Staging and independent credentials remain outstanding.
+7. **Operational acceptance:** production workload RPO/RTO, load/failover, physical host power-loss/storage failure tests and independent Security/Risk/Database sign-offs remain outstanding.
+
+**Final boundary:** Stage 4 is complete for repository implementation and CI-verifiable engineering behavior. It does not certify Production Readiness, regulatory compliance, customer-data hosting or Live Trading. Paper Trading remains the only permitted execution mode.
