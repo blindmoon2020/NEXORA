@@ -163,3 +163,101 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
         with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
             admin.execute(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)')
+
+
+
+def test_postgres16_restore_failure_rolls_back_all_prior_objects(tmp_path):
+    """A late restore conflict must roll back earlier objects under --single-transaction."""
+    psycopg = pytest.importorskip("psycopg")
+    container_id = os.getenv("NEXORA_PG16_CONTAINER_ID")
+    pg_dump = os.getenv("NEXORA_PG_DUMP_BIN") or shutil.which("pg_dump")
+    pg_restore = os.getenv("NEXORA_PG_RESTORE_BIN") or shutil.which("pg_restore")
+    suffix = uuid4().hex[:12]
+    source_db = f"nexora_restore_fault_src_{suffix}"
+    target_db = f"nexora_restore_fault_dst_{suffix}"
+    archive = tmp_path / f"{source_db}.dump"
+
+    if not container_id:
+        assert pg_dump and pg_restore, "PostgreSQL 16 client tools or service container are required"
+        dump_version = subprocess.run(
+            [pg_dump, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        restore_version = subprocess.run(
+            [pg_restore, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        assert " 16." in dump_version, dump_version
+        assert " 16." in restore_version, restore_version
+        safe_admin_dsn, env = _tool_environment(DSN)
+        source_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=source_db)
+        target_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=target_db)
+
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{source_db}"')
+        admin.execute(f'CREATE DATABASE "{target_db}"')
+
+    try:
+        with psycopg.connect(DSN, autocommit=True) as version_connection:
+            server_version = version_connection.execute("SHOW server_version").fetchone()[0]
+        assert server_version.startswith("16."), server_version
+
+        with psycopg.connect(psycopg.conninfo.make_conninfo(DSN, dbname=source_db)) as source:
+            source.execute("CREATE TABLE a_restore_probe (id integer PRIMARY KEY)")
+            source.execute("INSERT INTO a_restore_probe VALUES (1)")
+            source.execute("CREATE TABLE z_conflict_probe (id integer PRIMARY KEY)")
+            source.execute("INSERT INTO z_conflict_probe VALUES (2)")
+            source.commit()
+
+        with psycopg.connect(psycopg.conninfo.make_conninfo(DSN, dbname=target_db)) as target:
+            target.execute("CREATE TABLE z_conflict_probe (id integer PRIMARY KEY)")
+            target.commit()
+
+        if container_id:
+            with archive.open("wb") as stream:
+                subprocess.run(
+                    ["docker", "exec", container_id, "pg_dump", "--format=custom",
+                     "--no-owner", "--no-acl", "-U", "postgres", "-d", source_db],
+                    check=True, stdout=stream, stderr=subprocess.PIPE, timeout=120,
+                )
+            with archive.open("rb") as stream:
+                listing = subprocess.run(
+                    ["docker", "exec", "-i", container_id, "pg_restore", "--list"],
+                    check=True, stdin=stream, capture_output=True, timeout=30,
+                ).stdout.decode("utf-8", errors="strict")
+            ordered = [line for line in listing.splitlines()
+                       if "TABLE public a_restore_probe" in line or "TABLE public z_conflict_probe" in line]
+            assert len(ordered) == 2 and "a_restore_probe" in ordered[0] and "z_conflict_probe" in ordered[1]
+            with archive.open("rb") as stream:
+                failed = subprocess.run(
+                    ["docker", "exec", "-i", container_id, "pg_restore",
+                     "--no-owner", "--no-acl", "--exit-on-error", "--single-transaction",
+                     "-U", "postgres", "--dbname", target_db],
+                    stdin=stream, capture_output=True, timeout=120,
+                )
+        else:
+            subprocess.run(
+                [pg_dump, "--format=custom", "--no-owner", "--no-acl",
+                 "--file", str(archive), source_cli_dsn],
+                check=True, capture_output=True, text=True, env=env, timeout=120,
+            )
+            listing = subprocess.run(
+                [pg_restore, "--list", str(archive)],
+                check=True, capture_output=True, text=True, env=env, timeout=30,
+            ).stdout
+            ordered = [line for line in listing.splitlines()
+                       if "TABLE public a_restore_probe" in line or "TABLE public z_conflict_probe" in line]
+            assert len(ordered) == 2 and "a_restore_probe" in ordered[0] and "z_conflict_probe" in ordered[1]
+            failed = subprocess.run(
+                [pg_restore, "--no-owner", "--no-acl", "--exit-on-error",
+                 "--single-transaction", "--dbname", target_cli_dsn, str(archive)],
+                capture_output=True, text=True, env=env, timeout=120,
+            )
+
+        assert failed.returncode != 0, "restore should fail on the pre-existing z_conflict_probe"
+        with psycopg.connect(psycopg.conninfo.make_conninfo(DSN, dbname=target_db)) as target:
+            assert target.execute("SELECT to_regclass('public.a_restore_probe')").fetchone() == (None,)
+            assert target.execute("SELECT to_regclass('public.z_conflict_probe')").fetchone()[0] is not None
+            assert target.execute("SELECT count(*) FROM z_conflict_probe").fetchone() == (0,)
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
+            admin.execute(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)')
