@@ -66,3 +66,10 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - A PostgreSQL 16 integration test terminates the backend holding a committed lease. The stale connection fails; a fresh connection reclaims after expiry and completes the event.
 - Existing independent-connection concurrency tests claim disjoint event sets with `FOR UPDATE SKIP LOCKED`; tenant RLS tests continue to prove cross-tenant rows are invisible and writes are rejected.
 - The worker role can INSERT quarantine rows but cannot UPDATE or DELETE them. A separate `nexora_operations_runtime` role is used for evidence-bound release and has only the required tenant-scoped outbox/quarantine/audit permissions in CI.
+
+
+## Local free-tier infrastructure preparation
+
+- Adds `ops/staging/free/worker-roles.sql` and its runbook. The script provisions separate NOLOGIN least-privilege worker and operations roles after migrations; it creates no login users or passwords.
+- The worker role can claim/consume/ack and INSERT quarantine records but cannot release or modify them. The operations role can perform the evidence-bound release transaction but does not receive worker privileges.
+- This is a local PostgreSQL 16 provisioning template only. No local server, persistent Staging, TLS ingress, KMS/HSM, remote backup, process manager, alerting or external identity provider has been connected by this repository change.
