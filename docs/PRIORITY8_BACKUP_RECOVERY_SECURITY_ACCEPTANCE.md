@@ -90,3 +90,16 @@ This closure does not certify production deployment or external operational read
 6. Independent Security, Risk and Database sign-off.
 
 No customer data, production secrets, cloud KMS or remote object-storage credentials are present in this public repository. Paper Trading remains the only permitted execution mode.
+
+
+## 10. Crash/fault injection — PostgreSQL 16 worker recovery (2026-12-12)
+
+### Executable scenarios added on the dedicated Stage 2 branch
+
+- **SIGKILL during an open PostgreSQL consumer transaction:** a separate worker process writes a DB-local effect, signals the parent while the write is still uncommitted, and is forcibly killed. The test verifies PostgreSQL rolls back both the effect and inbox row, then a restarted worker reclaims the expired lease, applies the effect once and acknowledges it.
+- **SIGKILL after consumer commit but before outbox acknowledgement:** a separate worker commits the consumer effect and inbox record, then exits abruptly without acknowledging. A restarted worker reclaims the expired lease; the inbox suppresses the handler replay and the new worker safely acknowledges the event. The persisted effect count must remain exactly one.
+- Both scenarios use independent processes and PostgreSQL connections, the nexora_runtime non-superuser NOBYPASSRLS role, tenant-scoped rows and real PostgreSQL transaction/connection failure semantics. The PostgreSQL 16 GitHub Actions service is the execution environment.
+
+### Acceptance boundary
+
+These tests are submitted for exact-head PostgreSQL 16 CI; they are **not passed evidence until the workflow completes successfully**. They exercise worker/outbox transaction recovery, not remote object-storage upload interruption, real KMS/HSM outages, physical host power loss, production filesystem durability, or a production restore environment. Those fault boundaries remain open for subsequent Stage 2 items.
