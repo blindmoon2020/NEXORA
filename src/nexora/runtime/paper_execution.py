@@ -235,6 +235,7 @@ class PostgresOutboxWorker:
                             now=now,
                             retry_at=self._retry_at(now, lease.attempts),
                             max_attempts=self.max_attempts,
+                            reason_code="unsupported_topic",
                         )
                     if state == "dead":
                         dead += 1
@@ -264,6 +265,7 @@ class PostgresOutboxWorker:
                             now=now,
                             retry_at=self._retry_at(now, lease.attempts),
                             max_attempts=self.max_attempts,
+                            reason_code="handler_failure",
                         )
                     if state == "dead":
                         dead += 1
