@@ -11,14 +11,21 @@ import json
 import re
 from typing import Any, Mapping
 
-from psycopg import sql
-
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _psycopg_sql() -> Any:
+    """Load psycopg's SQL composer only when a PostgreSQL operation is invoked."""
+    try:
+        from psycopg import sql as psycopg_sql
+    except ImportError as exc:
+        raise RuntimeError("psycopg is required for PostgreSQL restore verification") from exc
+    return psycopg_sql
 
 
 def _identifier(value: str, field: str) -> str:
@@ -216,6 +223,7 @@ def tenant_table_digest(
     batch_size: int = 1000,
 ) -> TenantTableDigest:
     """Stream a deterministic SHA-256 digest of one tenant's rows ordered by PK."""
+    psycopg_sql = _psycopg_sql()
     if not isinstance(tenant_id, str) or not tenant_id or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a normalized non-empty string")
     schema = _identifier(schema, "schema")
@@ -265,11 +273,11 @@ def tenant_table_digest(
         digest.update(len(header).to_bytes(8, "big"))
         digest.update(header)
 
-        order_by = sql.SQL(", ").join(sql.Identifier(column) for column in primary_key)
-        query = sql.SQL(
+        order_by = psycopg_sql.SQL(", ").join(psycopg_sql.Identifier(column) for column in primary_key)
+        query = psycopg_sql.SQL(
             "SELECT row_to_json(row_data)::text FROM {}.{} AS row_data "
             "WHERE tenant_id = %s ORDER BY {}"
-        ).format(sql.Identifier(schema), sql.Identifier(table), order_by)
+        ).format(psycopg_sql.Identifier(schema), psycopg_sql.Identifier(table), order_by)
         row_count = 0
         with connection.cursor(name="nexora_restore_row_digest") as cursor:
             cursor.execute(query, (tenant_id,))
@@ -331,6 +339,7 @@ def capture_sequence_states(
     connection: Any, *, schema: str = "nexora"
 ) -> tuple[SequenceState, ...]:
     """Capture sequence configuration and live last_value/is_called state."""
+    psycopg_sql = _psycopg_sql()
     schema = _identifier(schema, "schema")
     with connection.transaction():
         names = connection.execute(
@@ -355,8 +364,8 @@ def capture_sequence_states(
             if config is None:
                 raise RestoreVerificationError(f"{schema}.{name}: sequence configuration is missing")
             live = connection.execute(
-                sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
-                    sql.Identifier(schema), sql.Identifier(name)
+                psycopg_sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
+                    psycopg_sql.Identifier(schema), psycopg_sql.Identifier(name)
                 )
             ).fetchone()
             states.append(SequenceState(
@@ -546,6 +555,7 @@ def verify_restored_database(
     evidence. Table names are strictly validated and every table must expose a
     tenant_id column before it is queried.
     """
+    psycopg_sql = _psycopg_sql()
     if not isinstance(tenant_id, str) or not tenant_id or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a normalized non-empty string")
     schema = _identifier(schema, "schema")
@@ -635,8 +645,8 @@ def verify_restored_database(
             if has_tenant is None:
                 issues.append(f"{table}: missing tenant_id column or table")
                 continue
-            query = sql.SQL("SELECT count(*) FROM {}.{} WHERE tenant_id = %s").format(
-                sql.Identifier(schema), sql.Identifier(table)
+            query = psycopg_sql.SQL("SELECT count(*) FROM {}.{} WHERE tenant_id = %s").format(
+                psycopg_sql.Identifier(schema), psycopg_sql.Identifier(table)
             )
             actual_count = int(connection.execute(query, (tenant_id,)).fetchone()[0])
             actual[table] = actual_count

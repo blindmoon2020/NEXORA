@@ -58,3 +58,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Requires every declared tenant table to exist, have RLS enabled and forced, have at least one policy, and grant the runtime role SELECT.
 - Adds behavioral PostgreSQL tests proving a tenant-scoped runtime session cannot read or insert another tenant's rows and cannot update another tenant's rows.
 - Restore verification can require the role and tenant-table checks; any failure blocks verified=true.
+
+
+## Item 6 — authenticated restore snapshot evidence
+
+- Adds a versioned immutable evidence object binding tenant ID, backup ID, capture timestamp, encrypted artifact SHA-256/size, schema fingerprint, table row counts and content digests, audit-chain head, and sequence states.
+- Canonical JSON serialization is deterministic; a provider-neutral signing protocol accepts a KMS/HSM-backed signer and verifier. No private key or secret is stored in the repository or evidence object.
+- Restore orchestration verifies signature, tenant/backup identity, encrypted artifact digest/size and optional evidence freshness before querying the restored database.
+- Only verified signed expectations are passed to schema, row digest, audit, sequence and runtime-RLS reconciliation.
+- CI uses an ephemeral HMAC test provider only. Production signing requires a separately provisioned asymmetric KMS/HSM adapter, key custody, rotation/revocation policy and independent key audit.
