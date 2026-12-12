@@ -103,3 +103,11 @@ No customer data, production secrets, cloud KMS or remote object-storage credent
 ### Acceptance boundary
 
 These tests are submitted for exact-head PostgreSQL 16 CI; they are **not passed evidence until the workflow completes successfully**. They exercise worker/outbox transaction recovery, not remote object-storage upload interruption, real KMS/HSM outages, physical host power loss, production filesystem durability, or a production restore environment. Those fault boundaries remain open for subsequent Stage 2 items.
+
+
+## 12. PostgreSQL 16 restore atomicity fault drill
+
+- Added an integration test that creates a real PostgreSQL 16 custom-format archive containing two ordered tables, then deliberately creates a conflicting later table in the restore target.
+- The pg_restore command uses exit-on-error and single-transaction behavior. It must fail at the injected conflict and roll back the earlier table creation and data. A fresh PostgreSQL connection verifies that the earlier object is absent and the pre-existing conflict table remains empty.
+- The test runs against the PostgreSQL 16 service container in GitHub Actions. It verifies transactional restore failure behavior; it does not simulate physical disk loss or validate a production restore host.
+- Exact-head CI is required before accepting this drill.
