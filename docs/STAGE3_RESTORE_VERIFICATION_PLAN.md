@@ -85,3 +85,11 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Creates a real custom pg_dump archive, encrypts it with the existing AES-256-GCM envelope layer, decrypts it, and restores into a separate target database.
 - Verifies the target against the signed source evidence, including encrypted artifact identity, schema fingerprint, row-level hashes, audit chain, sequence state, runtime-role privileges and RLS.
 - Uses ephemeral KMS/signature test providers only. This proves the CI integration path, not production KMS/HSM, off-site storage, or a production RPO/RTO.
+
+
+## Item 9 — post-restore tamper negative control
+
+- Extends the real PostgreSQL 16 encrypted restore drill with a negative control after a successful verification.
+- Changes a restored tenant row without changing its row count; the signed source digest must detect the content-only mismatch.
+- Confirms the resulting machine-readable report records the mismatch and the promotion gate raises RestorePromotionBlocked.
+- Persists both the successful and blocked reports atomically for audit evidence.
