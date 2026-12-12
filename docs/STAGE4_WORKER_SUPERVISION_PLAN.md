@@ -1,0 +1,44 @@
+# Stage 4 — Worker Supervision, Retry and Recovery
+
+## Objective
+
+Provide bounded, observable and recoverable PostgreSQL outbox workers. Workers remain tenant-scoped, least-privilege, paper-only and at-least-once at the delivery boundary. DB-local consumer effects must remain idempotent through the transactional inbox. No broker, webhook or live execution adapter is introduced.
+
+## Existing baseline audited on 2026-12-12
+
+Already present on `main`:
+- PostgreSQL `FOR UPDATE SKIP LOCKED` claims with unique lease tokens and expiry reclaim.
+- Lease renewal, expiry checks, stale-token rejection and append-only hash-linked outbox audit.
+- DB-local inbox idempotency and transactionally coupled handler writes.
+- Retry attempt counting and a terminal `dead` state after a configured maximum.
+- Runtime worker role checks for non-superuser, NOBYPASSRLS, NOINHERIT, no memberships and no tenant-table ownership.
+- Per-tenant worker polling and process-crash recovery tests.
+
+Gaps identified:
+- Worker polling terminated on transient connection/claim errors rather than applying a bounded supervision policy.
+- Retry delay was fixed rather than exponential and capped.
+- Idle polling used a generic sleeper and had no first-class interruptible wait in the supervision loop.
+- The terminal `dead` state was not yet backed by a separately queryable quarantine record with a controlled release workflow.
+- Need more real PostgreSQL 16 tests for retry timing, terminal quarantine, worker restart and multi-worker isolation.
+
+## Itemized acceptance
+
+1. Bounded worker supervision: retry transient infrastructure failures with capped exponential restart delay; fail fast on invalid configuration and privilege violations; stop after a configured consecutive-failure budget.
+2. Interruptible graceful stop: stop accepting new batches promptly on a stop signal; an in-flight transaction either commits atomically or rolls back. Hard process death leaves leases to expire and be reclaimed.
+3. Event retry policy: deterministic capped exponential backoff based on persisted attempt count; no retry before `available_at`; no unbounded attempt count.
+4. Quarantine/dead-letter: terminal failures are durable, tenant-isolated and auditable; replay/release requires a separate authorized operation and evidence.
+5. Lease fencing: expired/reclaimed worker tokens cannot renew, acknowledge, reject, or commit a consumer effect.
+6. PostgreSQL restart/connection loss: fresh connections recover work without duplicate DB-local effects; stale connections cannot acknowledge.
+7. Concurrency: multiple independent workers claim disjoint work; test tenant isolation under concurrent claims and recovery.
+8. Regression/security: full unit, PostgreSQL 16 integration, RLS, audit immutability, crash injection and runtime least-privilege suites.
+9. Documentation and closure: exact-head CI evidence, explicit external gates and no production-readiness overclaim.
+
+## First implementation slice
+
+- Adds `PostgresOutboxWorker.serve_supervised`: capped exponential restart delays for transient infrastructure failures, bounded consecutive failures, fail-fast configuration/privilege handling and interruptible stop waits.
+- Changes per-event retry delay from fixed to deterministic capped exponential backoff.
+- Adds unit tests for supervisor retry/reset/failure budget/fail-fast behavior and a real PostgreSQL 16 test for event retry progression and terminal dead-letter behavior.
+
+## Production boundary
+
+GitHub Actions PostgreSQL 16 containers prove repository behavior only. Production supervision still requires a deployed process manager/orchestrator, health checks, metrics/alerts, operational runbooks, real IAM and persistent Staging. Terminal `dead` state is not considered a complete quarantine workflow until a durable quarantine record and controlled release procedure are implemented and tested.
