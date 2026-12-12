@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from threading import Event
-from time import sleep
 from typing import Any, Callable, Mapping
 
 from nexora.data.gateway import DataGateway, MarketDataProvider
@@ -294,21 +293,30 @@ class PostgresOutboxWorker:
         poll_interval_seconds: float = 1.0,
         batch_limit: int = 10,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-        sleeper: Callable[[float], None] = sleep,
+        sleeper: Callable[[float], None] | None = None,
+        base_backoff_seconds: float = 1.0,
+        max_backoff_seconds: float = 30.0,
+        max_consecutive_failures: int = 5,
     ) -> None:
-        """Run until stopped; process termination leaves leases to expire/reclaim."""
-        if not isinstance(stop_event, Event):
-            raise TypeError("threading.Event stop_event is required")
-        if (isinstance(poll_interval_seconds, bool)
-                or not isinstance(poll_interval_seconds, (int, float))
-                or poll_interval_seconds <= 0):
-            raise ValueError("poll_interval_seconds must be positive")
-        while not stop_event.is_set():
-            result = self.run_once(
-                tenant_id=tenant_id, now=clock(), limit=batch_limit
-            )
-            if result.claimed == 0:
-                sleeper(float(poll_interval_seconds))
+        """Run the supervised worker until stopped.
+
+        A custom sleeper is retained as a deterministic test seam. Normal
+        operation uses Event.wait so SIGTERM-triggered stops interrupt waits.
+        """
+        waiter = stop_event.wait if sleeper is None else (
+            lambda delay: (sleeper(float(delay)), stop_event.is_set())[1]
+        )
+        self.serve_supervised(
+            tenant_id=tenant_id,
+            stop_event=stop_event,
+            poll_interval_seconds=poll_interval_seconds,
+            batch_limit=batch_limit,
+            clock=clock,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+            max_consecutive_failures=max_consecutive_failures,
+            waiter=waiter,
+        )
 
     def serve_supervised(
         self,
@@ -321,6 +329,7 @@ class PostgresOutboxWorker:
         base_backoff_seconds: float = 1.0,
         max_backoff_seconds: float = 30.0,
         max_consecutive_failures: int = 5,
+        waiter: Callable[[float], bool] | None = None,
     ) -> None:
         """Restart after transient infrastructure failures with bounded backoff.
 
@@ -345,6 +354,10 @@ class PostgresOutboxWorker:
                 or max_consecutive_failures < 1):
             raise ValueError("max_consecutive_failures must be positive")
 
+        if waiter is not None and not callable(waiter):
+            raise TypeError("waiter must be callable")
+        wait_for = waiter or stop_event.wait
+
         failures = 0
         while not stop_event.is_set():
             try:
@@ -363,10 +376,10 @@ class PostgresOutboxWorker:
                     ) from exc
                 delay = min(base_backoff_seconds * (2 ** (failures - 1)),
                             max_backoff_seconds)
-                if stop_event.wait(float(delay)):
+                if wait_for(float(delay)):
                     return
                 continue
 
             failures = 0
-            if result.claimed == 0 and stop_event.wait(float(poll_interval_seconds)):
+            if result.claimed == 0 and wait_for(float(poll_interval_seconds)):
                 return
