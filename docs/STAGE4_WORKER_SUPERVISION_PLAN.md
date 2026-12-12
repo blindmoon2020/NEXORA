@@ -57,3 +57,12 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - Deployment/IaC must provision these separate least-privilege roles; the migration does not silently grant privileges to pre-existing roles.
 
 **Boundary:** release evidence is a digest reference supplied by the authorized caller; the service does not independently validate the external evidence object. Independent evidence review and operator identity/MFA policy remain deployment controls.
+
+
+## Items 2, 5, 6 and 7 — shutdown, fencing, connection loss and concurrency
+
+- The public `serve()` entry point now delegates to the supervised loop; default waits use `threading.Event.wait` and are interruptible. Graceful shutdown completes the current synchronous batch and starts no further batch. Hard SIGKILL recovery remains covered by the existing PostgreSQL subprocess crash tests from Stage 2.
+- PostgreSQL 16 fencing tests prove an expired worker token cannot renew, acknowledge, reject, or run a DB-local consumer effect after another worker has reclaimed the lease. The new lease succeeds and applies its effect once.
+- A PostgreSQL 16 integration test terminates the backend holding a committed lease. The stale connection fails; a fresh connection reclaims after expiry and completes the event.
+- Existing independent-connection concurrency tests claim disjoint event sets with `FOR UPDATE SKIP LOCKED`; tenant RLS tests continue to prove cross-tenant rows are invisible and writes are rejected.
+- The worker role can INSERT quarantine rows but cannot UPDATE or DELETE them. A separate `nexora_operations_runtime` role is used for evidence-bound release and has only the required tenant-scoped outbox/quarantine/audit permissions in CI.
