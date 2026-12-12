@@ -1010,3 +1010,98 @@ def test_restore_verifier_includes_sequence_mismatch_in_fail_closed_report():
             )
     assert report.verified is False
     assert any("sequence state or configuration mismatch" in issue for issue in report.issues)
+
+
+def test_runtime_role_security_verifier_checks_least_privilege_and_forced_rls():
+    from nexora.security.restore_verification import verify_runtime_role_security
+
+    with psycopg.connect(DSN) as admin:
+        report = verify_runtime_role_security(
+            admin,
+            role_name="nexora_runtime",
+            schema="nexora",
+            tenant_tables=(
+                "transactional_outbox", "outbox_inbox",
+                "outbox_audit", "outbox_consumer_probe",
+            ),
+        )
+    assert report.verified is True
+    assert report.protected_tables == (
+        "transactional_outbox", "outbox_inbox",
+        "outbox_audit", "outbox_consumer_probe",
+    )
+    assert dict(report.role_flags) == {
+        "superuser": False, "bypassrls": False, "can_login": False,
+        "inherit": False, "create_role": False, "create_db": False,
+        "replication": False,
+    }
+    assert report.issues == ()
+
+
+def test_restored_runtime_role_cannot_read_or_write_another_tenant():
+    from psycopg.errors import InsufficientPrivilege
+
+    tenant_a = tenant()
+    tenant_b = tenant()
+    event_a = "rls-restore-a-" + uuid.uuid4().hex
+    event_b = "rls-restore-b-" + uuid.uuid4().hex
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
+            conn.execute(
+                """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+                   VALUES (%s,%s,1)""", (tenant_a, event_a)
+            )
+        with conn.transaction():
+            set_tenant(conn, tenant_b)
+            conn.execute(
+                """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+                   VALUES (%s,%s,1)""", (tenant_b, event_b)
+            )
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
+            visible = conn.execute(
+                "SELECT tenant_id,event_id FROM nexora.outbox_consumer_probe"
+            ).fetchall()
+            assert visible == [(uuid.UUID(tenant_a), event_a)]
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_consumer_probe WHERE tenant_id=%s",
+                (tenant_b,),
+            ).fetchone()[0] == 0
+            with pytest.raises(InsufficientPrivilege):
+                with conn.transaction():
+                    conn.execute(
+                        """INSERT INTO nexora.outbox_consumer_probe
+                           (tenant_id,event_id,applied_count) VALUES (%s,%s,99)""",
+                        (tenant_b, "cross-tenant-write-" + uuid.uuid4().hex),
+                    )
+            update = conn.execute(
+                """UPDATE nexora.outbox_consumer_probe SET applied_count=99
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_b, event_b),
+            )
+            assert update.rowcount == 0
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_b)
+            assert conn.execute(
+                """SELECT applied_count FROM nexora.outbox_consumer_probe
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_b, event_b),
+            ).fetchone()[0] == 1
+
+
+def test_restore_verifier_can_require_runtime_role_and_tenant_rls_tables():
+    from nexora.security.restore_verification import verify_restored_database
+
+    t = tenant()
+    with db() as conn:
+        with conn.transaction():
+            report = verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_tenant_tables=("transactional_outbox", "outbox_inbox",
+                                        "outbox_audit", "outbox_consumer_probe"),
+            )
+    assert report.verified is True
+    assert report.runtime_role_verified is True
