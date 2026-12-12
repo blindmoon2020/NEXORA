@@ -128,3 +128,69 @@ def test_encryption_rejects_source_destination_alias_and_existing_destination(tm
     target.write_bytes(b"already exists")
     with pytest.raises(FileExistsError):
         encrypt_backup_file(source, target, tenant_id="tenant-a", backup_id="x", kms=kms)
+
+
+def test_encryption_failure_after_first_chunk_removes_partial_artifact_and_temp(tmp_path: Path, monkeypatch):
+    import nexora.security.backup_encryption as encryption
+
+    kms = FakeKMS()
+    source = tmp_path / "large-source.dump"
+    encrypted = tmp_path / "partial.enc"
+    source.write_bytes(os.urandom(encryption._CHUNK_BYTES + 19))
+
+    real_cipher = encryption.Cipher
+
+    class FailingEncryptor:
+        def __init__(self, delegate):
+            self._delegate = delegate
+            self._updates = 0
+
+        def authenticate_additional_data(self, data):
+            self._delegate.authenticate_additional_data(data)
+
+        def update(self, data):
+            self._updates += 1
+            if self._updates == 2:
+                raise OSError("injected write-path failure")
+            return self._delegate.update(data)
+
+        def finalize(self):
+            return self._delegate.finalize()
+
+        @property
+        def tag(self):
+            return self._delegate.tag
+
+    class FailingCipher:
+        def __init__(self, *args, **kwargs):
+            self._delegate = real_cipher(*args, **kwargs)
+
+        def encryptor(self):
+            return FailingEncryptor(self._delegate.encryptor())
+
+    monkeypatch.setattr(encryption, "Cipher", FailingCipher)
+
+    with pytest.raises(OSError, match="injected write-path failure"):
+        encrypt_backup_file(
+            source, encrypted, tenant_id="tenant-a", backup_id="backup-fault", kms=kms
+        )
+
+    assert not encrypted.exists()
+    assert not list(tmp_path.glob(".partial.enc.*.tmp"))
+
+
+def test_encryption_rejects_invalid_kms_data_key_before_creating_artifact(tmp_path: Path):
+    class InvalidKMS(FakeKMS):
+        def generate_data_key(self, *, tenant_id: str, purpose: str):
+            from nexora.security.storage_contracts import DataKey
+            return DataKey("bad-key", b"short", b"wrapped", "AES-256-GCM")
+
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "invalid.enc"
+    source.write_bytes(b"synthetic backup")
+    with pytest.raises(ValueError, match="exactly 256 bits"):
+        encrypt_backup_file(
+            source, encrypted, tenant_id="tenant-a", backup_id="backup-invalid", kms=InvalidKMS()
+        )
+    assert not encrypted.exists()
+    assert not list(tmp_path.glob(".invalid.enc.*.tmp"))
