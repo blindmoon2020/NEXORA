@@ -93,7 +93,7 @@ def test_build_worker_normalizes_tenant_and_applies_bounded_settings():
         ("NEXORA_WORKER_BATCH_LIMIT", "501", "between 1 and 500"),
         ("NEXORA_WORKER_MAX_ATTEMPTS", "1001", "between 1 and 1000"),
         ("NEXORA_WORKER_MAX_BACKOFF_SECONDS", "nan", "finite and between"),
-        ("NEXORA_WORKER_MAX_RETRY_DELAY_SECONDS", "1", "must be >="),
+        ("NEXORA_WORKER_MAX_RETRY_DELAY_SECONDS", "1", "between retry_delay_seconds"),
     ],
 )
 def test_build_worker_rejects_unsafe_or_inconsistent_environment(key, value, message):
