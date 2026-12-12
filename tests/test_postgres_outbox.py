@@ -849,3 +849,81 @@ def test_schema_fingerprint_is_independent_of_table_select_grants():
         with runtime.transaction():
             runtime_fingerprint = schema_fingerprint(runtime, schema="nexora")
     assert runtime_fingerprint == admin_fingerprint
+
+
+def test_tenant_table_digest_detects_content_change_without_count_change():
+    from nexora.security.restore_verification import (
+        TableDigestExpectation,
+        tenant_table_digest,
+        verify_restored_database,
+    )
+
+    t = tenant()
+    event = "row-digest-" + uuid.uuid4().hex
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            conn.execute(
+                """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+                   VALUES (%s,%s,1)""",
+                (t, event),
+            )
+        with conn.transaction():
+            original = tenant_table_digest(
+                conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
+            )
+            report = verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_table_digests={
+                    "outbox_consumer_probe": TableDigestExpectation(
+                        row_count=original.row_count, sha256=original.sha256
+                    )
+                },
+            )
+        assert report.verified is True
+        assert report.table_row_counts["outbox_consumer_probe"] == 1
+        assert report.table_sha256["outbox_consumer_probe"] == original.sha256
+
+        with conn.transaction():
+            set_tenant(conn, t)
+            conn.execute(
+                """UPDATE nexora.outbox_consumer_probe SET applied_count=2
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (t, event),
+            )
+        with conn.transaction():
+            changed = tenant_table_digest(
+                conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
+            )
+            mismatch = verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_table_digests={
+                    "outbox_consumer_probe": TableDigestExpectation(
+                        row_count=original.row_count, sha256=original.sha256
+                    )
+                },
+            )
+    assert changed.row_count == original.row_count
+    assert changed.sha256 != original.sha256
+    assert mismatch.verified is False
+    assert any("tenant row digest mismatch" in issue for issue in mismatch.issues)
+
+
+def test_tenant_table_digest_rejects_tables_without_primary_key():
+    from nexora.security.restore_verification import RestoreVerificationError, tenant_table_digest
+
+    t = tenant()
+    with db() as conn:
+        with conn.transaction():
+            conn.execute(
+                """CREATE TEMP TABLE restore_digest_no_pk (
+                    tenant_id uuid NOT NULL, payload text NOT NULL
+                )"""
+            )
+            conn.execute(
+                "INSERT INTO restore_digest_no_pk VALUES (%s, 'value')", (t,)
+            )
+            with pytest.raises(RestoreVerificationError, match="primary key is required"):
+                tenant_table_digest(
+                    conn, tenant_id=t, table="restore_digest_no_pk", schema="pg_temp"
+                )
