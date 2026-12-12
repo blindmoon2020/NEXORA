@@ -93,8 +93,9 @@ def claim(
 ) -> list[OutboxLease]:
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise ValueError("worker_id is required")
-    if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
-        raise ValueError("lease_seconds must be a positive integer")
+    if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
+            or not 1 <= lease_seconds <= 86_400):
+        raise ValueError("lease_seconds must be between 1 and 86400")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500")
     now = _utc(now)
@@ -196,8 +197,9 @@ def reject(
     retry_at: datetime, max_attempts: int = 8,
     reason_code: str = "handler_failure",
 ) -> str:
-    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
-        raise ValueError("max_attempts must be positive")
+    if (isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+            or not 1 <= max_attempts <= 1000):
+        raise ValueError("max_attempts must be between 1 and 1000")
     import re
     if not isinstance(reason_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", reason_code):
         raise ValueError("reason_code must be a normalized lowercase code")
