@@ -14,7 +14,7 @@ Already present on `main`:
 - Runtime worker role checks for non-superuser, NOBYPASSRLS, NOINHERIT, no memberships and no tenant-table ownership.
 - Per-tenant worker polling and process-crash recovery tests.
 
-Gaps identified:
+Initial gaps identified (addressed in the merged Stage 4 implementation):
 - Worker polling terminated on transient connection/claim errors rather than applying a bounded supervision policy.
 - Retry delay was fixed rather than exponential and capped.
 - Idle polling used a generic sleeper and had no first-class interruptible wait in the supervision loop.
@@ -33,11 +33,11 @@ Gaps identified:
 8. Regression/security: full unit, PostgreSQL 16 integration, RLS, audit immutability, crash injection and runtime least-privilege suites.
 9. Documentation and closure: exact-head CI evidence, explicit external gates and no production-readiness overclaim.
 
-## First implementation slice
+## Implementation slices merged
 
-- Adds `PostgresOutboxWorker.serve_supervised`: capped exponential restart delays for transient infrastructure failures, bounded consecutive failures, fail-fast configuration/privilege handling and interruptible stop waits.
-- Changes per-event retry delay from fixed to deterministic capped exponential backoff.
-- Adds unit tests for supervisor retry/reset/failure budget/fail-fast behavior and a real PostgreSQL 16 test for event retry progression and terminal dead-letter behavior.
+- PR #201: adds `PostgresOutboxWorker.serve_supervised`, makes public `serve()` use the supervised loop, adds bounded restart delay, fail-fast privilege/configuration handling, interruptible waits and capped per-event exponential retry. Unit tests cover reset, exhaustion, fail-fast, callbacks and graceful stop; PostgreSQL 16 tests verify persisted retry times and terminal dead-letter.
+- PR #202: adds immutable tenant quarantine, separately privileged release operation, evidence digest in the hash-linked audit chain, stale-lease fencing, connection loss and actual PostgreSQL 16 service restart. It also extends signed backup/restore reconciliation to include outbox and quarantine state.
+- PR #203: adds the fail-closed `nexora-worker` CLI, protected DSN credential file, structured lifecycle callbacks, hardened systemd template, least-privilege role provisioning runbook and configuration tests.
 
 ## Production boundary
 
