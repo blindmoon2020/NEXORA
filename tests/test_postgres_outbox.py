@@ -1152,6 +1152,8 @@ def test_signed_restore_evidence_reconciles_real_postgres_state():
             schema="nexora", schema_sha256=schema_hash,
             encrypted_sha256=hashlib.sha256(artifact).hexdigest(),
             encrypted_bytes=len(artifact),
+            writes_quiesced=True,
+            sequence_quiesced=True,
             table_digests=(SnapshotTableDigest(
                 "outbox_consumer_probe", table_digest.row_count, table_digest.sha256
             ),),
