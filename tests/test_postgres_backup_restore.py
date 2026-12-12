@@ -261,3 +261,257 @@ def test_postgres16_restore_failure_rolls_back_all_prior_objects(tmp_path):
         with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
             admin.execute(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)')
+
+
+def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_path):
+    """Dump, encrypt, restore into a separate DB, then verify signed source evidence."""
+    psycopg = pytest.importorskip("psycopg")
+    from nexora.security.backup_encryption import decrypt_backup_file, encrypt_backup_file
+    from nexora.security.restore_evidence import (
+        SnapshotTableDigest, create_restore_snapshot_evidence,
+        verify_restore_from_evidence,
+    )
+    from nexora.security.restore_verification import (
+        capture_sequence_states, schema_fingerprint, tenant_table_digest,
+        verify_restored_database,
+    )
+    from nexora.security.storage_contracts import DataKey
+
+    class TestKMS:
+        def __init__(self):
+            self.keys = {}
+
+        def generate_data_key(self, *, tenant_id, purpose):
+            key = os.urandom(32)
+            key_id = "ephemeral-test-key"
+            self.keys[(tenant_id, key_id)] = key
+            return DataKey(
+                key_id=key_id, plaintext_key=key, wrapped_key=b"test-wrapped-key",
+                algorithm="AES-256-GCM",
+            )
+
+        def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
+            assert wrapped_key == b"test-wrapped-key"
+            return self.keys[(tenant_id, key_id)]
+
+        def rotate_key(self, *, tenant_id, key_id):
+            raise NotImplementedError("test KMS does not rotate keys")
+
+        def revoke_key(self, *, tenant_id, key_id):
+            raise NotImplementedError("test KMS does not revoke keys")
+
+    class TestSignatureProvider:
+        def __init__(self):
+            self.key = b"ephemeral-restore-evidence-test-key"
+
+        def sign(self, *, key_id, algorithm, payload):
+            return hmac.new(self.key, payload, hashlib.sha256).digest()
+
+        def verify(self, *, key_id, algorithm, payload, signature):
+            return hmac.compare_digest(
+                hmac.new(self.key, payload, hashlib.sha256).digest(), signature
+            )
+
+    import hmac
+
+    container_id = os.getenv("NEXORA_PG16_CONTAINER_ID")
+    pg_dump = os.getenv("NEXORA_PG_DUMP_BIN") or shutil.which("pg_dump")
+    pg_restore = os.getenv("NEXORA_PG_RESTORE_BIN") or shutil.which("pg_restore")
+    suffix = uuid4().hex[:12]
+    source_db = f"nexora_evidence_src_{suffix}"
+    target_db = f"nexora_evidence_dst_{suffix}"
+    tenant_id = str(uuid4())
+    backup_id = "backup-" + suffix
+    dump_path = tmp_path / f"{source_db}.dump"
+    encrypted_path = tmp_path / f"{source_db}.dump.enc"
+    restored_dump_path = tmp_path / f"{source_db}.restored.dump"
+    kms = TestKMS()
+    signature_provider = TestSignatureProvider()
+
+    if not container_id:
+        assert pg_dump and pg_restore, "PostgreSQL 16 client tools or service container are required"
+        dump_version = subprocess.run(
+            [pg_dump, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        restore_version = subprocess.run(
+            [pg_restore, "--version"], check=True, capture_output=True, text=True,
+        ).stdout
+        assert " 16." in dump_version, dump_version
+        assert " 16." in restore_version, restore_version
+        safe_admin_dsn, env = _tool_environment(DSN)
+        source_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=source_db)
+        target_cli_dsn = psycopg.conninfo.make_conninfo(safe_admin_dsn, dbname=target_db)
+    else:
+        env = os.environ.copy()
+
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(
+            """DO $$ BEGIN
+                CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+                    NOCREATEROLE NOCREATEDB NOREPLICATION;
+            EXCEPTION WHEN duplicate_object THEN NULL;
+            END $$"""
+        )
+        admin.execute(
+            """ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+               NOCREATEROLE NOCREATEDB NOREPLICATION"""
+        )
+        admin.execute(f'CREATE DATABASE "{source_db}"')
+        admin.execute(f'CREATE DATABASE "{target_db}"')
+
+    try:
+        source_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=source_db)
+        target_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=target_db)
+        with psycopg.connect(source_dsn) as source:
+            source.execute("CREATE SCHEMA nexora")
+            source.execute(
+                """CREATE TABLE nexora.restore_probe (
+                    tenant_id uuid NOT NULL,
+                    record_id text NOT NULL,
+                    payload jsonb NOT NULL,
+                    PRIMARY KEY (tenant_id, record_id)
+                )"""
+            )
+            source.execute(
+                """CREATE TABLE nexora.outbox_audit (
+                    audit_id bigserial PRIMARY KEY,
+                    tenant_id uuid NOT NULL,
+                    event_id text NOT NULL,
+                    action text NOT NULL,
+                    worker_id text NOT NULL,
+                    lease_token uuid NOT NULL,
+                    payload_sha256 text NOT NULL,
+                    previous_hash text NOT NULL,
+                    entry_hash text NOT NULL,
+                    recorded_at timestamptz NOT NULL
+                )"""
+            )
+            for table in ("restore_probe", "outbox_audit"):
+                source.execute(
+                    f"ALTER TABLE nexora.{table} ENABLE ROW LEVEL SECURITY"
+                )
+                source.execute(
+                    f"ALTER TABLE nexora.{table} FORCE ROW LEVEL SECURITY"
+                )
+                source.execute(
+                    f"""CREATE POLICY tenant_scope ON nexora.{table}
+                        USING (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid)"""
+                )
+            source.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
+            source.execute("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime")
+            source.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
+            source.execute(
+                """INSERT INTO nexora.restore_probe(tenant_id,record_id,payload)
+                   VALUES (%s,%s,%s::jsonb)""",
+                (tenant_id, "before-backup", json.dumps({"balance": 17, "status": "active"})),
+            )
+            source.commit()
+
+        # Capture source expectations in a single repeatable-read, read-only snapshot.
+        with psycopg.connect(source_dsn) as source:
+            with source.transaction():
+                source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                source.execute("SET LOCAL ROLE nexora_runtime")
+                source.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                )
+                schema_hash = schema_fingerprint(source, schema="nexora")
+                probe_digest = tenant_table_digest(
+                    source, tenant_id=tenant_id, table="restore_probe", schema="nexora"
+                )
+                audit_digest = tenant_table_digest(
+                    source, tenant_id=tenant_id, table="outbox_audit", schema="nexora"
+                )
+                sequence_states = capture_sequence_states(source, schema="nexora")
+                audit_report = verify_restored_database(
+                    source, tenant_id=tenant_id, expected_table_counts={}, schema="nexora"
+                )
+                assert audit_report.verified is True
+                audit_head = audit_report.audit_head_sha256
+
+        # Create a real PostgreSQL custom archive, then encrypt it with the existing envelope layer.
+        if container_id:
+            with dump_path.open("wb") as stream:
+                subprocess.run(
+                    ["docker", "exec", container_id, "pg_dump", "--format=custom",
+                     "-U", "postgres", "-d", source_db],
+                    check=True, stdout=stream, stderr=subprocess.PIPE, timeout=120,
+                )
+        else:
+            subprocess.run(
+                [pg_dump, "--format=custom", "--file", str(dump_path), source_cli_dsn],
+                check=True, capture_output=True, text=True, env=env, timeout=120,
+            )
+        encrypted_metadata = encrypt_backup_file(
+            dump_path, encrypted_path, tenant_id=tenant_id, backup_id=backup_id, kms=kms
+        )
+        decrypted_metadata = decrypt_backup_file(
+            encrypted_path, restored_dump_path, tenant_id=tenant_id, backup_id=backup_id, kms=kms
+        )
+        assert decrypted_metadata["plaintext_sha256"] == encrypted_metadata["plaintext_sha256"]
+        assert decrypted_metadata["plaintext_bytes"] == encrypted_metadata["plaintext_bytes"]
+
+        evidence = create_restore_snapshot_evidence(
+            tenant_id=tenant_id,
+            backup_id=backup_id,
+            captured_at=datetime.now(timezone.utc),
+            schema="nexora",
+            schema_sha256=schema_hash,
+            encrypted_sha256=encrypted_metadata["encrypted_sha256"],
+            encrypted_bytes=encrypted_metadata["encrypted_bytes"],
+            table_digests=(
+                SnapshotTableDigest("restore_probe", probe_digest.row_count, probe_digest.sha256),
+                SnapshotTableDigest("outbox_audit", audit_digest.row_count, audit_digest.sha256),
+            ),
+            audit_head_sha256=audit_head,
+            sequence_states=sequence_states,
+            signature_algorithm="HMAC-SHA256-TEST",
+            signer_key_id="ephemeral-test-key",
+            signature_provider=signature_provider,
+        )
+
+        # Restore the decrypted custom archive into a separate database.
+        if container_id:
+            with restored_dump_path.open("rb") as stream:
+                subprocess.run(
+                    ["docker", "exec", "-i", container_id, "pg_restore",
+                     "--exit-on-error", "--single-transaction", "-U", "postgres",
+                     "--dbname", target_db],
+                    check=True, stdin=stream, capture_output=True, timeout=120,
+                )
+        else:
+            subprocess.run(
+                [pg_restore, "--exit-on-error", "--single-transaction",
+                 "--dbname", target_cli_dsn, str(restored_dump_path)],
+                check=True, capture_output=True, text=True, env=env, timeout=120,
+            )
+
+        with psycopg.connect(target_dsn) as restored:
+            with restored.transaction():
+                restored.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                restored.execute("SET LOCAL ROLE nexora_runtime")
+                restored.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                )
+                result = verify_restore_from_evidence(
+                    restored,
+                    evidence,
+                    signature_provider=signature_provider,
+                    expected_tenant_id=tenant_id,
+                    expected_backup_id=backup_id,
+                    expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
+                    expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
+                    now=datetime.now(timezone.utc),
+                    expected_tenant_tables=("restore_probe", "outbox_audit"),
+                )
+        assert result.evidence_verified is True
+        assert result.verified is True
+        assert result.restore_report.table_row_counts == {
+            "outbox_audit": 0, "restore_probe": 1,
+        }
+        assert result.restore_report.table_sha256["restore_probe"] == probe_digest.sha256
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
+            admin.execute(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)')
