@@ -1372,14 +1372,14 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
     with db_ops() as conn:
         with conn.transaction():
             set_tenant(conn, tenant_a)
-            with conn.transaction():
-                with pytest.raises(psycopg.Error, match="immutable"):
+            with pytest.raises(psycopg.Error, match="immutable"):
+                with conn.transaction():
                     conn.execute(
                         "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",
                         (quarantine_id,),
                     )
-            with conn.transaction():
-                with pytest.raises(psycopg.Error):
+            with pytest.raises(psycopg.Error):
+                with conn.transaction():
                     conn.execute(
                         "DELETE FROM nexora.outbox_quarantine WHERE quarantine_id=%s",
                         (quarantine_id,),
