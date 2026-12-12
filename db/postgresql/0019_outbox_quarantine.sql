@@ -1,3 +1,7 @@
+ALTER TABLE nexora.outbox_audit
+    ADD COLUMN IF NOT EXISTS evidence_sha256 char(64)
+    CHECK (evidence_sha256 IS NULL OR evidence_sha256 ~ '^[0-9a-f]{64}$');
+
 -- NEXORA migration 0019: durable tenant-scoped outbox quarantine and audited release.
 ALTER TABLE nexora.outbox_audit
     DROP CONSTRAINT IF EXISTS outbox_audit_action_check;
