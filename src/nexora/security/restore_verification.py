@@ -664,14 +664,14 @@ def verify_restored_database(
         else:
             rows = connection.execute(
                 """SELECT event_id, action, worker_id, lease_token, payload_sha256,
-                          previous_hash, entry_hash, recorded_at
+                          evidence_sha256, previous_hash, entry_hash, recorded_at
                    FROM nexora.outbox_audit
                    WHERE tenant_id=%s ORDER BY audit_id""",
                 (tenant_id,),
             ).fetchall()
             previous = "0" * 64
             for index, row in enumerate(rows, start=1):
-                event_id, action, worker_id, lease_token, payload_sha256, stored_previous, entry_hash, recorded_at = row
+                event_id, action, worker_id, lease_token, payload_sha256, evidence_sha256, stored_previous, entry_hash, recorded_at = row
                 if stored_previous != previous:
                     issues.append(f"audit entry {index}: previous hash does not link to prior entry")
                 material = {
@@ -684,6 +684,8 @@ def verify_restored_database(
                     "recorded_at": recorded_at.isoformat(),
                     "previous_hash": stored_previous,
                 }
+                if evidence_sha256 is not None:
+                    material["evidence_sha256"] = evidence_sha256
                 calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
                 if calculated != entry_hash:
                     issues.append(f"audit entry {index}: entry hash mismatch")
