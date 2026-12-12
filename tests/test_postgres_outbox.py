@@ -27,23 +27,7 @@ def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
         for migration_file in sorted(MIGRATIONS.glob("*.sql")):
             conn.execute(migration_file.read_text(encoding="utf-8"))
-        role_exists=conn.execute("SELECT 1 FROM pg_roles WHERE rolname='nexora_runtime'").fetchone()
-        if not role_exists:
-            conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
-        conn.execute("ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
-        operations_role_exists = conn.execute(
-            "SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_runtime'"
-        ).fetchone()
-        if not operations_role_exists:
-            conn.execute(
-                "CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT"
-            )
-        conn.execute("ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
-        conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
-        conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime")
-        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
-        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime")
-        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime")
+        conn.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
         conn.execute("""
             CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
                 tenant_id uuid NOT NULL,
@@ -61,12 +45,6 @@ def schema():
             WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
         """)
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_consumer_probe TO nexora_runtime")
-        conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
-        conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
-        conn.execute("GRANT SELECT,UPDATE ON nexora.outbox_quarantine TO nexora_operations_runtime")
-        conn.execute("GRANT SELECT,UPDATE ON nexora.transactional_outbox TO nexora_operations_runtime")
-        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_operations_runtime")
-        conn.execute("GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_runtime")
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
@@ -1372,7 +1350,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
     with db_ops() as conn:
         with conn.transaction():
             set_tenant(conn, tenant_a)
-            with pytest.raises(psycopg.Error, match="immutable"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 with conn.transaction():
                     conn.execute(
                         "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",

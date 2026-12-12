@@ -163,7 +163,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         migration_dir = Path("db/postgresql")
         first = apply_migrations(target, migration_dir)
-        expected = tuple(f"{number:04d}" for number in range(1, 20))
+        expected = tuple(f"{number:04d}" for number in range(1, 21))
         assert first.applied_versions == expected
         assert first.already_applied_versions == ()
 
@@ -185,7 +185,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
             """SELECT
                  has_table_privilege('nexora_runtime','nexora.outbox_quarantine','INSERT'),
                  has_table_privilege('nexora_runtime','nexora.outbox_quarantine','UPDATE'),
-                 has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','UPDATE'),
+                 has_column_privilege('nexora_operations_runtime','nexora.outbox_quarantine','released_at','UPDATE'),
                  has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','INSERT')"""
         ).fetchone() == (True, False, True, False)
 

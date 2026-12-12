@@ -39,6 +39,7 @@ def runtime_db():
     connection = psycopg.connect(dsn, autocommit=True)
     for migration in sorted(Path("db/postgresql").glob("*.sql")):
         connection.execute(migration.read_text(encoding="utf-8"))
+    connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
 
     connection.execute(f"""
         DO $$
@@ -174,5 +175,188 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
             "SELECT tenant_id FROM nexora.portfolios"
         ).fetchall()
         assert visible == [(tenant_a,)]
+    finally:
+        runtime_db.execute("ROLLBACK")
+
+
+@pytest.mark.parametrize("role", ["nexora_runtime", "nexora_operations_runtime"])
+def test_deployed_worker_roles_are_non_login_non_privileged_and_have_no_memberships(runtime_db, role):
+    flags = runtime_db.execute(
+        "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
+        "FROM pg_roles WHERE rolname=%s", (role,)
+    ).fetchone()
+    assert flags == (False, False, False, False, False, False, False)
+    assert runtime_db.execute(
+        "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=%s",
+        (role,),
+    ).fetchone()[0] == 0
+    assert runtime_db.execute(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname='nexora' AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=%s)",
+        (role,),
+    ).fetchone()[0] == 0
+
+
+def test_worker_and_operations_roles_have_column_scoped_outbox_updates(runtime_db):
+    checks = (
+        ("nexora_runtime", "transactional_outbox", "state", True),
+        ("nexora_runtime", "transactional_outbox", "payload", False),
+        ("nexora_runtime", "transactional_outbox", "payload_sha256", False),
+        ("nexora_runtime", "transactional_outbox", "tenant_id", False),
+        ("nexora_operations_runtime", "transactional_outbox", "state", True),
+        ("nexora_operations_runtime", "transactional_outbox", "payload", False),
+        ("nexora_operations_runtime", "transactional_outbox", "event_id", False),
+        ("nexora_operations_runtime", "outbox_quarantine", "released_at", True),
+        ("nexora_operations_runtime", "outbox_quarantine", "attempts", False),
+        ("nexora_operations_runtime", "outbox_quarantine", "payload_sha256", False),
+    )
+    for role, table, column, expected in checks:
+        actual = runtime_db.execute(
+            "SELECT has_column_privilege(%s,%s,%s,'UPDATE')",
+            (role, f"nexora.{table}", column),
+        ).fetchone()[0]
+        assert actual is expected, f"{role} UPDATE {table}.{column}: expected {expected}, got {actual}"
+
+
+def test_worker_cannot_change_outbox_payload_even_for_an_empty_result_set(runtime_db):
+    import psycopg
+
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_runtime")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            runtime_db.execute(
+                "UPDATE nexora.transactional_outbox SET payload='{}'::jsonb WHERE false"
+            )
+    finally:
+        runtime_db.execute("ROLLBACK")
+
+
+def test_security_definer_routines_are_not_executable_by_public(runtime_db):
+    exposed = runtime_db.execute(
+        """
+        SELECT p.oid::regprocedure::text
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid=p.pronamespace
+          CROSS JOIN LATERAL aclexplode(
+              COALESCE(p.proacl,acldefault('f',p.proowner))
+          ) acl
+         WHERE n.nspname='nexora'
+           AND p.prosecdef
+           AND acl.grantee=0
+           AND acl.privilege_type='EXECUTE'
+         ORDER BY 1
+        """
+    ).fetchall()
+    assert exposed == [], f"SECURITY DEFINER routines executable by PUBLIC: {exposed}"
+
+
+def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db):
+    missing = runtime_db.execute(
+        """
+        SELECT c.relname
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname='nexora' AND c.relkind IN ('r','p')
+           AND c.relname <> 'tenants'
+           AND EXISTS (
+               SELECT 1 FROM pg_attribute a
+                WHERE a.attrelid=c.oid AND a.attname='tenant_id'
+                  AND a.attnum>0 AND NOT a.attisdropped
+           )
+           AND (
+               NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+               OR NOT EXISTS (
+                   SELECT 1 FROM pg_policy pol
+                    WHERE pol.polrelid=c.oid
+                      AND pg_get_expr(pol.polqual,pol.polrelid) ILIKE '%tenant_id%'
+                      AND pg_get_expr(pol.polwithcheck,pol.polrelid) ILIKE '%tenant_id%'
+               )
+           )
+         ORDER BY c.relname
+        """
+    ).fetchall()
+    assert missing == [], f"tenant-owned tables without forced tenant RLS: {missing}"
+
+
+def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtime_db):
+    """Red-team evidence: custom GUC RLS depends on the trusted application boundary."""
+    tenant_a, tenant_b = uuid4(), uuid4()
+    portfolio_a, portfolio_b = uuid4(), uuid4()
+    runtime_db.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,'Context A','DE'),(%s,%s,'Context B','DE')",
+        (tenant_a, f"context-{tenant_a}", tenant_b, f"context-{tenant_b}"),
+    )
+    runtime_db.execute(
+        "INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency) "
+        "VALUES (%s,%s,'Context A portfolio','EUR'),(%s,%s,'Context B portfolio','EUR')",
+        (tenant_a, portfolio_a, tenant_b, portfolio_b),
+    )
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_phase11_runtime_test")
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_a),)
+        )
+        assert runtime_db.execute(
+            "SELECT portfolio_id FROM nexora.portfolios"
+        ).fetchall() == [(portfolio_a,)]
+        # The shared runtime role can itself replace the custom GUC. This is
+        # deliberately recorded as a trust-boundary limitation, not as a
+        # tenant-isolation acceptance test.
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
+        )
+        assert runtime_db.execute(
+            "SELECT portfolio_id FROM nexora.portfolios"
+        ).fetchall() == [(portfolio_b,)]
+    finally:
+        runtime_db.execute("ROLLBACK")
+
+
+def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(runtime_db):
+    """Demonstrate that INSERT-only audit ACLs still permit forged chain entries."""
+    import hashlib
+    from datetime import datetime, timezone
+
+    tenant_id, event_id = uuid4(), "redteam-" + uuid4().hex
+    payload_hash = hashlib.sha256(b"legitimate-payload").hexdigest()
+    token = uuid4()
+    recorded_at = datetime.now(timezone.utc)
+    runtime_db.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,'Audit red-team','DE')",
+        (tenant_id, f"audit-redteam-{tenant_id}"),
+    )
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_runtime")
+        runtime_db.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        )
+        runtime_db.execute(
+            """
+            INSERT INTO nexora.transactional_outbox
+            (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+            VALUES (%s,%s,'audit.redteam','{}'::jsonb,%s,%s,'pending')
+            """,
+            (tenant_id, event_id, payload_hash, recorded_at),
+        )
+        # The row says "delivered" although its outbox event is still pending;
+        # the current table trigger only blocks UPDATE/DELETE, not this INSERT.
+        runtime_db.execute(
+            """
+            INSERT INTO nexora.outbox_audit
+            (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+             previous_hash,entry_hash,recorded_at)
+            VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
+            """,
+            (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
+        )
+        assert runtime_db.execute(
+            "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
+            (tenant_id, event_id),
+        ).fetchone() == ("delivered",)
     finally:
         runtime_db.execute("ROLLBACK")
