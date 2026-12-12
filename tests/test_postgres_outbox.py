@@ -230,14 +230,21 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
             assert len(rows)==1
             row=rows[0]
             assert row[6]=="0"*64
-            material=json.dumps({
-                "tenant_id":str(row[0]),"event_id":row[1],"action":row[2],
-                "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
-                "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
-                "previous_hash":row[6],
-            },sort_keys=True,separators=(",",":"),allow_nan=False)
-            import hashlib
-            assert hashlib.sha256(material.encode()).hexdigest()==row[7].strip()
+            valid_hash = conn.execute(
+                """SELECT entry_hash = encode(public.digest(convert_to(
+                       jsonb_build_object(
+                           'tenant_id',tenant_id::text,'event_id',event_id,
+                           'action',action,'worker_id',worker_id,
+                           'lease_token',lease_token::text,
+                           'payload_sha256',payload_sha256,
+                           'recorded_at',recorded_at,
+                           'previous_hash',previous_hash
+                       )::text,'UTF8'),'sha256'),'hex')
+                   FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (t,event),
+            ).fetchone()[0]
+            assert valid_hash
             with pytest.raises(psycopg.Error):
                 with conn.transaction():
                     conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
