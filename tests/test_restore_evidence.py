@@ -16,7 +16,7 @@ from nexora.security.restore_evidence import (
 )
 
 
-class TestOnlyHmacProvider:
+class EphemeralHmacProvider:
     """Ephemeral test signer; never use as a production KMS/HSM substitute."""
 
     def __init__(self):
@@ -51,7 +51,7 @@ def _evidence(provider, captured_at=None):
 
 
 def test_signed_restore_evidence_accepts_matching_artifact_identity():
-    provider = TestOnlyHmacProvider()
+    provider = EphemeralHmacProvider()
     evidence = _evidence(provider)
     artifact = b"synthetic-encrypted-backup"
     digest = verify_restore_snapshot_evidence(
@@ -74,7 +74,7 @@ def test_signed_restore_evidence_accepts_matching_artifact_identity():
     ],
 )
 def test_signed_restore_evidence_rejects_identity_or_artifact_tampering(overrides, message):
-    provider = TestOnlyHmacProvider()
+    provider = EphemeralHmacProvider()
     evidence = _evidence(provider)
     tampered = replace(evidence, **overrides)
     artifact = b"synthetic-encrypted-backup"
@@ -88,7 +88,7 @@ def test_signed_restore_evidence_rejects_identity_or_artifact_tampering(override
 
 
 def test_signed_restore_evidence_rejects_expired_snapshot_when_policy_requires_freshness():
-    provider = TestOnlyHmacProvider()
+    provider = EphemeralHmacProvider()
     evidence = _evidence(provider, datetime.now(timezone.utc) - timedelta(days=31))
     artifact = b"synthetic-encrypted-backup"
     with pytest.raises(RestoreEvidenceError, match="older than the allowed age"):
@@ -102,7 +102,7 @@ def test_signed_restore_evidence_rejects_expired_snapshot_when_policy_requires_f
 
 
 def test_signed_restore_evidence_rejects_invalid_signature():
-    provider = TestOnlyHmacProvider()
+    provider = EphemeralHmacProvider()
     evidence = _evidence(provider)
     tampered = replace(evidence, signature_b64="bm90LXRoZS1zaWduYXR1cmU=")
     artifact = b"synthetic-encrypted-backup"
