@@ -1348,16 +1348,18 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert quarantine is not None
             quarantine_id = quarantine[0]
             assert quarantine[1:] == ("handler_failure", 1, lease.payload_sha256, None)
-            with pytest.raises(psycopg.Error):
-                conn.execute(
-                    "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",
-                    (quarantine_id,),
-                )
-            with pytest.raises(psycopg.Error):
-                conn.execute(
-                    "DELETE FROM nexora.outbox_quarantine WHERE quarantine_id=%s",
-                    (quarantine_id,),
-                )
+            with conn.transaction():
+                with pytest.raises(psycopg.Error):
+                    conn.execute(
+                        "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",
+                        (quarantine_id,),
+                    )
+            with conn.transaction():
+                with pytest.raises(psycopg.Error):
+                    conn.execute(
+                        "DELETE FROM nexora.outbox_quarantine WHERE quarantine_id=%s",
+                        (quarantine_id,),
+                    )
 
     # RLS must hide the record from another tenant even when the row identifier is known.
     tenant_b = tenant()
