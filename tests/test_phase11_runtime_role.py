@@ -403,6 +403,10 @@ def test_outbox_audit_owner_is_constrained_and_runtime_roles_only_execute_append
         "has_sequence_privilege('nexora_audit_owner','nexora.outbox_audit_audit_id_seq','USAGE')"
     ).fetchone() == (False, True)
     assert runtime_db.execute(
+        "SELECT has_sequence_privilege('nexora_runtime','nexora.outbox_audit_audit_id_seq','SELECT'),"
+        "has_sequence_privilege('nexora_operations_runtime','nexora.outbox_audit_audit_id_seq','SELECT')"
+    ).fetchone() == (True, True)
+    assert runtime_db.execute(
         "SELECT has_schema_privilege('nexora_audit_owner','nexora','CREATE')"
     ).fetchone() == (False,)
     routine = runtime_db.execute(
