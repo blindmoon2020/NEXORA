@@ -62,3 +62,31 @@ Requires named reviewers independent of the implementation, documented scope, ev
 ## Release gate
 
 Priority 8 cannot be declared complete until stages 1–8 have evidence at the required environment and trust level. The software work in PR #165 may be merged only after exact-head tests and security checks pass. External gates 4, 6, 7 (production SLA) and 8 remain open until the required people and infrastructure are actually available.
+
+
+## 9. Backup encryption engineering foundation — implementation gate review (2026-12-12)
+
+### Merged implementation evidence
+
+- PR #168: deterministic fault injection for mid-stream encryption failure and invalid KMS data-key rejection; merged after exact-head checks.
+- PR #169: atomic no-clobber publication for encrypted and decrypted artifacts, directory fsync, source-file mutation detection during streaming encryption, and SHA-256 digests for plaintext and encrypted output; merged as `ce3fcde5b7fd175df5f878d6041f06e4cab6ecbf`.
+- PR #169 exact-head `4544a3b8cbaab801875170b2b2d8f5228a944ffd`: all 7 check-runs completed successfully: test, portfolio-optimizer, chromium-e2e, security, oidc-verification, postgres16 and postgres-integration.
+- Artifact publication uses a same-directory hard link and fails rather than replacing an artifact that appeared concurrently. Temporary files are created with restrictive permissions and cleaned on handled failures.
+- Encryption reports distinct plaintext and ciphertext SHA-256 values; storage manifest/provider contracts bind encrypted digest and byte size to provider receipts.
+- Decryption validates the GCM authentication tag before publishing plaintext. KMS unwrap errors fail closed and do not publish a restore artifact.
+- Unit tests cover round-trip encryption, tenant binding, tampered authentication tag, rotation/revocation behavior using FakeKMS, invalid key material, mid-stream injected failure, source mutation and destination-creation race.
+
+### Engineering-stage disposition
+
+**Status: CLOSED for repository-level implementation and CI-verifiable engineering scope only.**
+
+This closure does not certify production deployment or external operational readiness. The following remain explicitly outside this stage's completed scope and must be satisfied before production use:
+
+1. A real, approved KMS/HSM adapter, tenant IAM policies, key custody, rotation runbook, revocation/recovery policy and provider audit evidence. FakeKMS remains test-only.
+2. A real remote object-storage adapter with independently controlled credentials, immutable retention/Object Lock, versioning, off-site or cross-region replication and tested retrieval.
+3. Operational key zeroization guarantees beyond Python process memory handling; Python immutable byte objects cannot provide a reliable explicit zeroization guarantee.
+4. Production filesystem/platform validation for hard-link and directory-fsync semantics on the selected deployment platform; CI evidence is not a cross-platform guarantee.
+5. Independent restore witness, separately administered restore target, production workload restore drills and measured RPO/RTO.
+6. Independent Security, Risk and Database sign-off.
+
+No customer data, production secrets, cloud KMS or remote object-storage credentials are present in this public repository. Paper Trading remains the only permitted execution mode.
