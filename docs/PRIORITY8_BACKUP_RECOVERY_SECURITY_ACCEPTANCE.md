@@ -43,9 +43,11 @@
 
 The CI PITR drill restores into a separate disposable PostgreSQL container. This is not an independent human witness or a separate administrative trust domain. Acceptance requires a reviewer who did not implement the backup, a separately controlled restore target, signed evidence, integrity checks and tenant-scope verification.
 
-### 5. Crash recovery and failure injection — PARTIAL
+### 5. Crash recovery and failure injection — CLOSED for repository-level CI scope
 
-Existing worker lease/reclaim and process-restart integration coverage is separate from the PITR drill. Remaining work includes crash injection at every durable backup, archive, encryption, key-rotation, restore and promotion boundary, plus idempotent retry and cleanup verification.
+The repository-level Stage 2 fault-injection scope is closed for the scenarios listed in section 14. Exact-head GitHub Actions evidence passed for the merged worker crash, durable transaction boundary, backup archive publication, PostgreSQL restore atomicity and PITR missing-WAL negative-control changes.
+
+This is not a claim that every external failure mode has been exercised. Real remote upload interruption, cloud-provider receipt durability, KMS/HSM outages, physical host/power loss, production filesystem behavior and production restore topology remain external acceptance items.
 
 ### 6. Off-site encrypted immutable backup — NOT IMPLEMENTED
 
@@ -129,3 +131,29 @@ Added on the dedicated Stage 2 follow-up branch:
 - A hard process kill during archive generation cannot publish the final destination. It can leave a private temporary file; a read-only orphan-discovery helper identifies old candidates but never deletes them automatically.
 - The writer/validator callbacks are intended to wrap PostgreSQL `pg_dump` and `pg_restore --list`; the helper itself does not claim a production PostgreSQL invocation or remote storage integration.
 - Exact-head unit and integration CI is required. Manual review remains mandatory before deleting any discovered orphan because an old candidate could belong to a still-running long backup.
+
+
+## 14. Stage 2 — crash/fault injection closure (2026-12-12)
+
+**Disposition: CLOSED for repository-level implementation and CI-verifiable synthetic/ephemeral infrastructure scope.**
+
+### Merged implementation and test evidence
+
+- **PR #171** — PostgreSQL 16 worker hard-crash recovery: SIGKILL during an uncommitted consumer transaction; SIGKILL after consumer commit but before outbox acknowledgement; lease reclaim, inbox idempotency and single durable side effect. Exact-head workflows: 6/6 successful.
+- **PR #172** — PostgreSQL 16 durable boundaries: SIGKILL after acknowledgement SQL but before transaction commit, and after outbox insert but before commit; fresh-connection assertions prove rollback and no partial audit/event visibility. Exact-head workflows: 6/6 successful.
+- **PR #168 and PR #169** — encryption stream failure/invalid DEK rejection; no-clobber atomic publication, directory fsync, source mutation detection, digest verification and concurrent destination race. PR #169 exact-head workflows: 6/6 successful.
+- **PR #175** — crash-safe backup archive publication: private temporary file, validation before publication, fsync, no-replace atomic link, writer/validator failure cleanup, SIGKILL during generation and read-only orphan discovery. Exact-head workflows: 6/6 successful. Merged as `f2bf0599d5752c63959b729a3a6ccc1fe4ff7018`.
+- **PR #177** — PostgreSQL 16 atomic restore failure: injected later-object conflict under `pg_restore --exit-on-error --single-transaction`; fresh connection confirms earlier objects/data roll back and the pre-existing conflict object remains unchanged. Exact-head workflows: 6/6 successful. Merged as `900ba1a241f61e04782ecc864af79b49a1d39efd`.
+- **PR #178** — deterministic PITR missing-WAL negative control: checks final container exit and WAL/recovery diagnostics rather than treating transient read-only readiness as successful promotion. Exact-head workflows: 6/6 successful. Merged as `4393b31efd8680a4e57a8dcf385e5da3161e4cf9`.
+- Existing PostgreSQL outbox tests also cover bounded retry/dead-letter transitions, lease renewal/expiry, stale-token rejection, tenant RLS, append-only audit hash-chain behavior and worker supervision recovery.
+
+### Remaining external/non-CI gates
+
+1. Real object-storage upload interruption, multipart abort/resume, provider idempotency and immutable Object Lock behavior. No cloud provider is connected.
+2. Real KMS/HSM outage, rotation/revocation and key custody/IAM. FakeKMS is test-only.
+3. Physical host power loss, storage controller/cache failure and production filesystem durability.
+4. Off-site/cross-region encrypted backup, independently controlled credentials and independent restore target.
+5. Independent human restore witness and signed Security, Risk and Database reviews.
+6. Production workload RPO/RTO measurements and operational monitoring.
+
+**Boundary:** Stage 2 closure means the listed software paths have repository tests and exact-head CI evidence. It does not certify production readiness, customer-data hosting, independent sign-off, regulatory compliance or live trading. Paper Trading remains the permitted execution mode.
