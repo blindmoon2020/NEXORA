@@ -42,3 +42,17 @@ Gaps identified:
 ## Production boundary
 
 GitHub Actions PostgreSQL 16 containers prove repository behavior only. Production supervision still requires a deployed process manager/orchestrator, health checks, metrics/alerts, operational runbooks, real IAM and persistent Staging. Terminal `dead` state is not considered a complete quarantine workflow until a durable quarantine record and controlled release procedure are implemented and tested.
+
+
+## Item 4 — durable quarantine and controlled release
+
+- Migration `0019_outbox_quarantine.sql` adds a tenant-isolated quarantine history with a normalized failure code, terminal attempt count, payload digest and quarantine timestamp.
+- Quarantine metadata cannot be edited or deleted. Exactly one release attestation may be appended, including the authenticated actor and a SHA-256 reference to independent release evidence.
+- A terminal `dead` transition writes the quarantine record in the same PostgreSQL transaction as the outbox state change and hash-linked audit entry.
+- `PostgresOperationsStore.release_quarantined_outbox` requires the `outbox:quarantine:release` scope and a valid evidence digest. It atomically resets the dead event to pending, resets its retry counter, marks the quarantine record released and appends a hash-linked `released` audit action.
+- Releasing the same quarantine record twice is rejected. Cross-tenant visibility is constrained by forced RLS.
+- Worker failure codes are controlled values (`handler_failure`, `unsupported_topic`); exception messages and payloads are not copied into quarantine metadata.
+- CI tests cover tenant isolation, immutable quarantine metadata, denied release without scope, one-time evidence-bound release, retry counter reset and audit history.
+- Deployment/IaC must grant the worker role INSERT on quarantine and the authorized operations role SELECT/UPDATE; the migration does not silently grant privileges to pre-existing roles.
+
+**Boundary:** release evidence is a digest reference supplied by the authorized caller; the service does not independently validate the external evidence object. Independent evidence review and operator identity/MFA policy remain deployment controls.
