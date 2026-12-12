@@ -799,3 +799,23 @@ def test_restore_verifier_detects_broken_audit_chain():
             )
     assert report.verified is False
     assert any("audit entry 1" in issue for issue in report.issues)
+
+
+def test_restore_verifier_rejects_unsafe_identifiers_and_invalid_expectations():
+    from nexora.security.restore_verification import verify_restored_database
+
+    t = tenant()
+    with db() as conn:
+        with pytest.raises(ValueError, match="safe lowercase PostgreSQL identifier"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={"outbox_audit; DROP TABLE": 0}
+            )
+        with pytest.raises(ValueError, match="non-negative integer"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={"outbox_audit": True}
+            )
+        with pytest.raises(ValueError, match="SHA-256"):
+            verify_restored_database(
+                conn, tenant_id=t, expected_table_counts={},
+                expected_audit_head_sha256="not-a-digest",
+            )
