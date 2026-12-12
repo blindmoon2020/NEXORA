@@ -110,3 +110,21 @@ def test_build_worker_fails_closed_when_handler_factory_returns_no_handlers():
         build_worker_from_environment(
             base_env(), connect_factory=lambda: None, handlers={}
         )
+
+
+def test_worker_reads_database_dsn_from_protected_credential_file(tmp_path):
+    dsn_file = tmp_path / "worker-dsn"
+    dsn_file.write_text("postgresql://secret-value-not-logged", encoding="utf-8")
+    env = base_env()
+    env.pop("NEXORA_WORKER_DSN")
+    env["NEXORA_WORKER_DSN_FILE"] = str(dsn_file)
+
+    worker, tenant_id, _ = build_worker_from_environment(
+        env, connect_factory=lambda: None, handlers=handlers()
+    )
+    assert worker.worker_id == "worker-a"
+    assert tenant_id == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+    env["NEXORA_WORKER_DSN"] = "postgresql://another"
+    with pytest.raises(ValueError, match="exactly one"):
+        build_worker_from_environment(env, connect_factory=lambda: None, handlers=handlers())
