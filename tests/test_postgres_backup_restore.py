@@ -406,6 +406,33 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                    VALUES (%s,%s,%s::jsonb)""",
                 (tenant_id, "before-backup", json.dumps({"balance": 17, "status": "active"})),
             )
+            audit_event = "restore-audit-" + suffix
+            audit_worker = "restore-test-worker"
+            audit_lease = uuid4()
+            audit_payload_sha = hashlib.sha256(b"restore-audit-payload").hexdigest()
+            audit_time = datetime.now(timezone.utc)
+            audit_material = {
+                "tenant_id": tenant_id,
+                "event_id": audit_event,
+                "action": "delivered",
+                "worker_id": audit_worker,
+                "lease_token": str(audit_lease),
+                "payload_sha256": audit_payload_sha,
+                "recorded_at": audit_time.isoformat(),
+                "previous_hash": "0" * 64,
+            }
+            audit_entry_hash = hashlib.sha256(
+                json.dumps(audit_material, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                .encode("utf-8")
+            ).hexdigest()
+            source.execute(
+                """INSERT INTO nexora.outbox_audit(
+                       tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                       previous_hash,entry_hash,recorded_at
+                   ) VALUES (%s,%s,'delivered',%s,%s,%s,%s,%s,%s)""",
+                (tenant_id, audit_event, audit_worker, audit_lease, audit_payload_sha,
+                 "0" * 64, audit_entry_hash, audit_time),
+            )
             source.commit()
 
         # Capture source expectations in a single repeatable-read, read-only snapshot.
@@ -508,9 +535,11 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         assert result.evidence_verified is True
         assert result.verified is True
         assert result.restore_report.table_row_counts == {
-            "outbox_audit": 0, "restore_probe": 1,
+            "outbox_audit": 1, "restore_probe": 1,
         }
         assert result.restore_report.table_sha256["restore_probe"] == probe_digest.sha256
+        assert result.restore_report.audit_entries == 1
+        assert result.restore_report.audit_head_sha256 == audit_head
     finally:
         with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
