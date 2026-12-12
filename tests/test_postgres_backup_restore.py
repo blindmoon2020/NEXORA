@@ -436,6 +436,24 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             )
             source.commit()
 
+        with pytest.raises(RestoreEvidenceError, match="sequence writes must be quiesced"):
+            capture_restore_snapshot(
+                None, tenant_id=tenant_id, backup_id=backup_id,
+                tenant_tables=("restore_probe",), sequence_quiesced=False,
+            )
+        with psycopg.connect(source_dsn) as invalid_source:
+            with invalid_source.transaction():
+                invalid_source.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY")
+                invalid_source.execute("SET LOCAL ROLE nexora_runtime")
+                invalid_source.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                )
+                with pytest.raises(RestoreEvidenceError, match="REPEATABLE READ"):
+                    capture_restore_snapshot(
+                        invalid_source, tenant_id=tenant_id, backup_id=backup_id,
+                        tenant_tables=("restore_probe",), sequence_quiesced=True,
+                    )
+
         # Capture source expectations in one validated repeatable-read, read-only snapshot.
         with psycopg.connect(source_dsn) as source:
             with source.transaction():
