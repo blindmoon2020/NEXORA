@@ -18,6 +18,8 @@ from nexora.security.restore_verification import (
     RestoreVerificationReport,
     SequenceState,
     TableDigestExpectation,
+    capture_sequence_states,
+    tenant_table_digest,
     verify_restored_database,
 )
 
@@ -253,6 +255,128 @@ class SignedRestoreVerificationReport:
     restore_report: RestoreVerificationReport
     verified: bool
 
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreSnapshotCapture:
+    tenant_id: str
+    backup_id: str
+    captured_at: datetime
+    schema: str
+    schema_sha256: str
+    table_digests: tuple[SnapshotTableDigest, ...]
+    audit_head_sha256: str
+    sequence_states: tuple[SequenceState, ...]
+
+
+def capture_restore_snapshot(
+    connection: Any,
+    *,
+    tenant_id: str,
+    backup_id: str,
+    tenant_tables: tuple[str, ...] | list[str],
+    schema: str = "nexora",
+    runtime_role_name: str = "nexora_runtime",
+    sequence_quiesced: bool,
+    captured_at: datetime | None = None,
+) -> RestoreSnapshotCapture:
+    """Capture tenant expectations from an active REPEATABLE READ, READ ONLY session.
+
+    The caller must start the transaction, SET LOCAL ROLE to the runtime role,
+    and set the tenant context before calling. Sequence quiescence is an explicit
+    operational precondition because sequence values are not MVCC snapshots.
+    """
+    if sequence_quiesced is not True:
+        raise RestoreEvidenceError("sequence writes must be quiesced during snapshot capture")
+    if not isinstance(tenant_id, str) or not tenant_id or tenant_id != tenant_id.strip():
+        raise ValueError("tenant_id must be a normalized non-empty string")
+    if not isinstance(backup_id, str) or not backup_id or backup_id != backup_id.strip():
+        raise ValueError("backup_id must be a normalized non-empty string")
+    _identifier(schema, "schema")
+    _identifier(runtime_role_name, "runtime_role_name")
+    if not isinstance(tenant_tables, (tuple, list)) or not tenant_tables:
+        raise ValueError("tenant_tables must be a non-empty tuple or list")
+    tables = tuple(_identifier(table, "tenant table") for table in tenant_tables)
+    if len(set(tables)) != len(tables):
+        raise ValueError("tenant_tables must not contain duplicates")
+
+    isolation = str(connection.execute("SHOW transaction_isolation").fetchone()[0]).lower()
+    read_only = str(connection.execute("SHOW transaction_read_only").fetchone()[0]).lower()
+    current_role = connection.execute("SELECT current_user").fetchone()[0]
+    current_tenant = connection.execute(
+        "SELECT current_setting('nexora.tenant_id', true)"
+    ).fetchone()[0]
+    if isolation != "repeatable read":
+        raise RestoreEvidenceError("snapshot capture requires REPEATABLE READ isolation")
+    if read_only not in ("on", "true"):
+        raise RestoreEvidenceError("snapshot capture requires a READ ONLY transaction")
+    if current_role != runtime_role_name:
+        raise RestoreEvidenceError("snapshot capture must run as the configured runtime role")
+    if current_tenant != tenant_id:
+        raise RestoreEvidenceError("snapshot capture tenant context does not match tenant_id")
+
+    table_digests = []
+    for table in sorted(tables):
+        digest = tenant_table_digest(
+            connection, tenant_id=tenant_id, table=table, schema=schema
+        )
+        table_digests.append(
+            SnapshotTableDigest(table_name=table, row_count=digest.row_count, sha256=digest.sha256)
+        )
+
+    sequence_states = capture_sequence_states(connection, schema=schema)
+    audit_report = verify_restored_database(
+        connection,
+        tenant_id=tenant_id,
+        expected_table_counts={},
+        schema=schema,
+        expected_tenant_tables=tables,
+        runtime_role_name=runtime_role_name,
+    )
+    if not audit_report.verified:
+        raise RestoreEvidenceError(
+            "source snapshot failed pre-capture verification: " + "; ".join(audit_report.issues)
+        )
+    timestamp = _utc(captured_at or datetime.now(timezone.utc), "captured_at")
+    return RestoreSnapshotCapture(
+        tenant_id=tenant_id,
+        backup_id=backup_id,
+        captured_at=timestamp,
+        schema=schema,
+        schema_sha256=audit_report.schema_sha256,
+        table_digests=tuple(table_digests),
+        audit_head_sha256=audit_report.audit_head_sha256,
+        sequence_states=sequence_states,
+    )
+
+
+def sign_restore_snapshot_capture(
+    capture: RestoreSnapshotCapture,
+    *,
+    encrypted_sha256: str,
+    encrypted_bytes: int,
+    signature_algorithm: str,
+    signer_key_id: str,
+    signature_provider: SnapshotSignatureProvider,
+) -> RestoreSnapshotEvidence:
+    """Bind the completed encrypted artifact receipt to a previously captured DB snapshot."""
+    if not isinstance(capture, RestoreSnapshotCapture):
+        raise TypeError("capture must be RestoreSnapshotCapture")
+    return create_restore_snapshot_evidence(
+        tenant_id=capture.tenant_id,
+        backup_id=capture.backup_id,
+        captured_at=capture.captured_at,
+        schema=capture.schema,
+        schema_sha256=capture.schema_sha256,
+        encrypted_sha256=encrypted_sha256,
+        encrypted_bytes=encrypted_bytes,
+        table_digests=capture.table_digests,
+        audit_head_sha256=capture.audit_head_sha256,
+        sequence_states=capture.sequence_states,
+        signature_algorithm=signature_algorithm,
+        signer_key_id=signer_key_id,
+        signature_provider=signature_provider,
+    )
 
 def verify_restore_from_evidence(
     connection: Any,
