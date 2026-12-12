@@ -28,14 +28,14 @@
 - Ciphertext is written to a private temporary file; decryption output is published only after GCM authentication succeeds.
 - DEK generation and wrapping are delegated to the KMS provider contract.
 - No local production key store or fallback is implemented.
-- Status: PR #165 exact-head CI and security checks passed; merge approval is pending. No production KMS provider is configured.
+- Status: PR #165 merged at `408c35e8efee0631ca2d00b233a132e76a9a5bc8`; all 7 exact-head workflows and 5 post-merge workflows passed. No production KMS provider is configured.
 
 ### 3. Key management, rotation and revocation — contract and tests proposed in PR #165
 
 - KMS provider contract supplies data-key generation, unwrap, rotation and revocation.
 - Test-only FakeKMS exercises key rotation and fail-closed revocation.
 - Old backup decrypts while its key remains active; revocation blocks future decrypt.
-- Status: contract and test implementation passed CI in PR #165; no real KMS/HSM provider, IAM policy, key custody or cloud audit evidence exists.
+- Status: contract and test implementation merged in PR #165; exact-head and post-merge CI passed. No real KMS/HSM provider, IAM policy, key custody or cloud audit evidence exists.
 
 ## Remaining acceptance gates
 
