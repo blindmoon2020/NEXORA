@@ -113,7 +113,7 @@ Production supervision still requires a provisioned Linux host/orchestrator, rea
 | 3. Event retry | Persisted attempt-based capped exponential backoff; attempts and timing bounded | PR #201/#202 |
 | 4. Quarantine | Tenant-isolated immutable quarantine history; one-time scoped release; actor and evidence digest recorded in audit hash | PR #202 |
 | 5. Lease fencing | Stale worker cannot renew, acknowledge, reject or commit consumer effect after reclaim | PR #202 |
-| 6. Database recovery | Backend termination and actual PostgreSQL 16 service-container restart; new worker reclaims committed expired lease and delivers once | PR #202 |
+| 6. Database recovery | Backend termination and actual PostgreSQL 16 service-container restart; new worker reclaims committed expired lease and completes one idempotent inbox/ACK; separate fencing tests prove stale workers cannot repeat DB-local probe effects | PR #202 |
 | 7. Concurrency/isolation | Independent connections use SKIP LOCKED; forced RLS, tenant isolation and idempotent inbox tests | Existing PostgreSQL suite + PR #202 |
 | 8. Regression/security | Exact-head CI, PostgreSQL 16 integration, backup/restore, Security, Browser E2E and OIDC/JWT all succeeded | PR #203 |
 | 9. Documentation/process | Worker CLI, systemd template, least-privilege role script, runbooks and this closure record | PR #203/#204 |
