@@ -6,6 +6,7 @@ restored database when verified is false.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timezone
 import hashlib
 import json
 import re
@@ -681,7 +682,7 @@ def verify_restored_database(
                     "worker_id": str(worker_id),
                     "lease_token": str(lease_token),
                     "payload_sha256": payload_sha256,
-                    "recorded_at": recorded_at.isoformat(),
+                    "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
                     "previous_hash": stored_previous,
                 }
                 if evidence_sha256 is not None:
