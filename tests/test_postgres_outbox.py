@@ -222,30 +222,33 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
     with db() as conn:
         with conn.transaction():
             lease=claim(conn,tenant_id=t,worker_id="chain-worker",now=start+timedelta(seconds=1),limit=1)[0]
+            renew(conn,lease,now=start+timedelta(seconds=1,microseconds=500000),lease_seconds=20)
             acknowledge(conn,lease,now=start+timedelta(seconds=2))
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
             rows=conn.execute("SELECT tenant_id,event_id,action,worker_id,lease_token::text,payload_sha256,previous_hash,entry_hash,recorded_at FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id",(t,)).fetchall()
-            assert len(rows)==1
-            row=rows[0]
-            assert row[6]=="0"*64
-            valid_hash = conn.execute(
-                """SELECT entry_hash = encode(public.digest(convert_to(
-                       jsonb_build_object(
-                           'tenant_id',tenant_id::text,'event_id',event_id,
-                           'action',action,'worker_id',worker_id,
-                           'lease_token',lease_token::text,
-                           'payload_sha256',payload_sha256,
-                           'evidence_sha256',evidence_sha256,
-                           'recorded_at',recorded_at,
-                           'previous_hash',previous_hash
-                       )::text,'UTF8'),'sha256'),'hex')
+            assert len(rows)==2
+            assert [row[2] for row in rows] == ["renewed","delivered"]
+            assert rows[0][6] == "0"*64
+            assert rows[1][6] == rows[0][7]
+            valid = conn.execute(
+                """SELECT count(*),
+                          bool_and(entry_hash = encode(public.digest(convert_to(
+                              jsonb_build_object(
+                                  'tenant_id',tenant_id::text,'event_id',event_id,
+                                  'action',action,'worker_id',worker_id,
+                                  'lease_token',lease_token::text,
+                                  'payload_sha256',payload_sha256,
+                                  'evidence_sha256',evidence_sha256,
+                                  'recorded_at',recorded_at,
+                                  'previous_hash',previous_hash
+                              )::text,'UTF8'),'sha256'),'hex'))
                    FROM nexora.outbox_audit
                    WHERE tenant_id=%s AND event_id=%s""",
                 (t,event),
-            ).fetchone()[0]
-            assert valid_hash
+            ).fetchone()
+            assert valid == (2, True)
             with pytest.raises(psycopg.Error):
                 with conn.transaction():
                     conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
