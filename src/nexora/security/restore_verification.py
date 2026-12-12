@@ -11,6 +11,8 @@ import json
 import re
 from typing import Any, Mapping
 
+from psycopg import sql
+
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -112,7 +114,9 @@ def verify_restored_database(
             if has_tenant is None:
                 issues.append(f"{table}: missing tenant_id column or table")
                 continue
-            query = f'SELECT count(*) FROM "{schema}"."{table}" WHERE tenant_id = %s'
+            query = sql.SQL("SELECT count(*) FROM {}.{} WHERE tenant_id = %s").format(
+                sql.Identifier(schema), sql.Identifier(table)
+            )
             actual_count = int(connection.execute(query, (tenant_id,)).fetchone()[0])
             actual[table] = actual_count
             if actual_count != expected_count:
