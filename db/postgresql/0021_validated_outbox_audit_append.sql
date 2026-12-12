@@ -12,6 +12,9 @@ $role$;
 ALTER ROLE nexora_audit_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
+ALTER TABLE nexora.outbox_audit
+    ADD COLUMN IF NOT EXISTS entry_material jsonb;
+
 GRANT USAGE,CREATE ON SCHEMA nexora TO nexora_audit_owner;
 GRANT EXECUTE ON FUNCTION nexora.digest(bytea,text) TO nexora_audit_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine,
@@ -124,10 +127,10 @@ BEGIN
 
     INSERT INTO nexora.outbox_audit(
         tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-        evidence_sha256,previous_hash,entry_hash,recorded_at
+        evidence_sha256,previous_hash,entry_hash,recorded_at,entry_material
     ) VALUES (
         p_tenant_id,p_event_id,p_action,p_worker_id,p_lease_token,p_payload_sha256,
-        p_evidence_sha256,v_previous_hash,v_entry_hash,p_recorded_at
+        p_evidence_sha256,v_previous_hash,v_entry_hash,p_recorded_at,v_material
     );
     RETURN v_entry_hash;
 END;
