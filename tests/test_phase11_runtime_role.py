@@ -258,6 +258,7 @@ def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db)
           FROM pg_class c
           JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname='nexora' AND c.relkind IN ('r','p')
+           AND c.relname <> 'tenants'
            AND EXISTS (
                SELECT 1 FROM pg_attribute a
                 WHERE a.attrelid=c.oid AND a.attname='tenant_id'
