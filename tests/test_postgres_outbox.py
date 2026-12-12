@@ -237,6 +237,7 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
                            'action',action,'worker_id',worker_id,
                            'lease_token',lease_token::text,
                            'payload_sha256',payload_sha256,
+                           'evidence_sha256',evidence_sha256,
                            'recorded_at',recorded_at,
                            'previous_hash',previous_hash
                        )::text,'UTF8'),'sha256'),'hex')
