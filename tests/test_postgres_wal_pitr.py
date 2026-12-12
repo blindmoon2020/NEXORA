@@ -185,14 +185,15 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
                 "postgres:16",
             ], timeout=90)
             negative_deadline = time.monotonic() + 20
-            negative_ready = False
+            negative_recovery_state = None
             while time.monotonic() < negative_deadline:
                 probe = _run(
-                    ["docker", "exec", negative_container, "pg_isready", "-U", "postgres"],
+                    ["docker", "exec", negative_container, "psql", "-U", "postgres",
+                     "-d", "postgres", "-Atc", "SELECT pg_is_in_recovery()"],
                     timeout=5, check=False,
                 )
-                if probe.returncode == 0:
-                    negative_ready = True
+                if probe.returncode == 0 and probe.stdout.strip() in {"t", "f"}:
+                    negative_recovery_state = probe.stdout.strip()
                     break
                 time.sleep(0.5)
             negative_logs = _run(
@@ -200,7 +201,13 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             ).stdout + _run(
                 ["docker", "logs", negative_container], timeout=15, check=False
             ).stderr
-            assert not negative_ready, "PITR unexpectedly became ready without its WAL archive"
+            # PostgreSQL may accept read-only connections while waiting for WAL.
+            # The safety assertion is that it must remain in recovery, not that
+            # pg_isready must fail.
+            assert negative_recovery_state == "t", (
+                "PITR unexpectedly promoted without its required WAL archive; "
+                f"observed recovery state={negative_recovery_state!r}; logs={negative_logs[-6000:]}"
+            )
             assert ("restore" in negative_logs.lower() or "wal" in negative_logs.lower()), (
                 "negative recovery failed without an identifiable WAL/restore diagnostic"
             )
