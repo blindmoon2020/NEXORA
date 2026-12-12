@@ -188,7 +188,7 @@ def test_encryption_rejects_invalid_kms_data_key_before_creating_artifact(tmp_pa
     source = tmp_path / "source.dump"
     encrypted = tmp_path / "invalid.enc"
     source.write_bytes(b"synthetic backup")
-    with pytest.raises(BackupEncryptionError, match="256-bit data key"):
+    with pytest.raises(ValueError, match="exactly 256 bits"):
         encrypt_backup_file(
             source, encrypted, tenant_id="tenant-a", backup_id="backup-invalid", kms=InvalidKMS()
         )
