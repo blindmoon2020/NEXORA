@@ -113,6 +113,11 @@ def test_supervisor_validates_backoff_and_failure_budget():
             tenant_id="tenant-a", stop_event=stop,
             max_consecutive_failures=0,
         )
+    with pytest.raises(ValueError, match="max_consecutive_failures"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop,
+            max_consecutive_failures=1001,
+        )
 
 
 def test_retry_delay_is_exponential_and_capped():
@@ -209,11 +214,11 @@ def test_worker_rejects_unbounded_or_ambiguous_runtime_configuration():
 def test_worker_rejects_non_finite_supervision_timers_and_invalid_batch_before_connect():
     worker = make_worker()
     stop = Event()
-    with pytest.raises(ValueError, match="finite and positive"):
+    with pytest.raises(ValueError, match="finite and between"):
         worker.serve_supervised(
             tenant_id="tenant-a", stop_event=stop, base_backoff_seconds=float("nan")
         )
-    with pytest.raises(ValueError, match="finite and positive"):
+    with pytest.raises(ValueError, match="finite and between"):
         worker.serve_supervised(
             tenant_id="tenant-a", stop_event=stop, max_backoff_seconds=float("inf")
         )
