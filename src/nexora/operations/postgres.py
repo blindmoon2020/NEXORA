@@ -301,6 +301,7 @@ class PostgresOperationsStore:
                 "worker_id": principal.subject,
                 "lease_token": lease_token,
                 "payload_sha256": payload_sha256,
+                "evidence_sha256": release_evidence_sha256,
                 "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
                 "previous_hash": previous_hash,
             }, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -308,9 +309,10 @@ class PostgresOperationsStore:
             db.execute(
                 """INSERT INTO nexora.outbox_audit
                    (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                    previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s)""",
+                    evidence_sha256,previous_hash,entry_hash,recorded_at)
+                   VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s,%s)""",
                 (principal.tenant_id, event_id, principal.subject, lease_token,
-                 payload_sha256, previous_hash, entry_hash, recorded_at),
+                 payload_sha256, release_evidence_sha256, previous_hash,
+                 entry_hash, recorded_at),
             )
             return event_id
