@@ -1410,6 +1410,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                 with connection.transaction():
                     set_tenant(connection, tenant_a)
                     yield connection, principal
+                connection.commit()
             finally:
                 connection.close()
 
