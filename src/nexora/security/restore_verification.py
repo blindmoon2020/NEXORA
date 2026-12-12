@@ -37,11 +37,19 @@ def schema_fingerprint(connection: Any, *, schema: str = "nexora") -> str:
     """Hash ordered column metadata for a schema, independent of row data."""
     schema = _identifier(schema, "schema")
     rows = connection.execute(
-        """SELECT table_name, ordinal_position, column_name, data_type,
-                  is_nullable, COALESCE(column_default, '')
-           FROM information_schema.columns
-           WHERE table_schema=%s
-           ORDER BY table_name, ordinal_position""",
+        """SELECT c.relname, c.relkind, a.attnum, a.attname,
+                  pg_catalog.format_type(a.atttypid, a.atttypmod),
+                  a.attnotnull,
+                  COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '')
+           FROM pg_catalog.pg_class AS c
+           JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+           JOIN pg_catalog.pg_attribute AS a ON a.attrelid=c.oid
+           LEFT JOIN pg_catalog.pg_attrdef AS d
+             ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+           WHERE n.nspname=%s
+             AND c.relkind IN ('r','p','v','m','f')
+             AND a.attnum > 0 AND NOT a.attisdropped
+           ORDER BY c.relname, a.attnum""",
         (schema,),
     ).fetchall()
     material = [list(row) for row in rows]
