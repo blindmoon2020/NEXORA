@@ -384,10 +384,37 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     payload_sha256 text NOT NULL,
                     previous_hash text NOT NULL,
                     entry_hash text NOT NULL,
+                    evidence_sha256 char(64),
                     recorded_at timestamptz NOT NULL
                 )"""
             )
-            for table in ("restore_probe", "outbox_audit"):
+            source.execute(
+                """CREATE TABLE nexora.transactional_outbox (
+                    tenant_id uuid NOT NULL,
+                    event_id text NOT NULL,
+                    state text NOT NULL,
+                    attempts integer NOT NULL,
+                    payload_sha256 char(64) NOT NULL,
+                    PRIMARY KEY (tenant_id,event_id)
+                )"""
+            )
+            source.execute(
+                """CREATE TABLE nexora.outbox_quarantine (
+                    quarantine_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    tenant_id uuid NOT NULL,
+                    event_id text NOT NULL,
+                    reason_code text NOT NULL,
+                    attempts integer NOT NULL,
+                    payload_sha256 char(64) NOT NULL,
+                    quarantined_at timestamptz NOT NULL,
+                    released_at timestamptz,
+                    released_by text,
+                    release_evidence_sha256 char(64),
+                    FOREIGN KEY (tenant_id,event_id)
+                        REFERENCES nexora.transactional_outbox(tenant_id,event_id)
+                )"""
+            )
+            for table in ("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"):
                 source.execute(
                     f"ALTER TABLE nexora.{table} ENABLE ROW LEVEL SECURITY"
                 )
@@ -407,18 +434,34 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                    VALUES (%s,%s,%s::jsonb)""",
                 (tenant_id, "before-backup", json.dumps({"balance": 17, "status": "active"})),
             )
-            audit_event = "restore-audit-" + suffix
-            audit_worker = "restore-test-worker"
+            audit_event = "quarantined-event-" + suffix
+            audit_worker = "restore-test-operator"
             audit_lease = uuid4()
-            audit_payload_sha = hashlib.sha256(b"restore-audit-payload").hexdigest()
+            audit_payload_sha = "c" * 64
+            release_evidence_sha = "d" * 64
             audit_time = datetime.now(timezone.utc)
+            source.execute(
+                """INSERT INTO nexora.transactional_outbox
+                   (tenant_id,event_id,state,attempts,payload_sha256)
+                   VALUES (%s,%s,'pending',0,%s)""",
+                (tenant_id, audit_event, audit_payload_sha),
+            )
+            source.execute(
+                """INSERT INTO nexora.outbox_quarantine
+                   (tenant_id,event_id,reason_code,attempts,payload_sha256,quarantined_at,
+                    released_at,released_by,release_evidence_sha256)
+                   VALUES (%s,%s,'handler_failure',3,%s,%s,%s,%s,%s)""",
+                (tenant_id, audit_event, audit_payload_sha, audit_time,
+                 audit_time, audit_worker, release_evidence_sha),
+            )
             audit_material = {
                 "tenant_id": tenant_id,
                 "event_id": audit_event,
-                "action": "delivered",
+                "action": "released",
                 "worker_id": audit_worker,
                 "lease_token": str(audit_lease),
                 "payload_sha256": audit_payload_sha,
+                "evidence_sha256": release_evidence_sha,
                 "recorded_at": audit_time.isoformat(),
                 "previous_hash": "0" * 64,
             }
@@ -429,10 +472,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             source.execute(
                 """INSERT INTO nexora.outbox_audit(
                        tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                       previous_hash,entry_hash,recorded_at
-                   ) VALUES (%s,%s,'delivered',%s,%s,%s,%s,%s,%s)""",
+                       evidence_sha256,previous_hash,entry_hash,recorded_at
+                   ) VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s,%s)""",
                 (tenant_id, audit_event, audit_worker, audit_lease, audit_payload_sha,
-                 "0" * 64, audit_entry_hash, audit_time),
+                 release_evidence_sha, "0" * 64, audit_entry_hash, audit_time),
             )
             source.commit()
 
@@ -473,7 +516,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     source,
                     tenant_id=tenant_id,
                     backup_id=backup_id,
-                    tenant_tables=("restore_probe", "outbox_audit"),
+                    tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
                     schema="nexora",
                     runtime_role_name="nexora_runtime",
                     writes_quiesced=True,
@@ -548,18 +591,24 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
                     expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
                     now=datetime.now(timezone.utc),
-                    expected_tenant_tables=("restore_probe", "outbox_audit"),
+                    expected_tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
                 )
         assert result.evidence_verified is True
         assert result.verified is True
         assert result.restore_report.table_row_counts == {
-            "outbox_audit": 1, "restore_probe": 1,
+            "outbox_audit": 1, "outbox_quarantine": 1,
+            "restore_probe": 1, "transactional_outbox": 1,
         }
         expected_probe_digest = next(
             item for item in snapshot_capture.table_digests
             if item.table_name == "restore_probe"
         )
         assert result.restore_report.table_sha256["restore_probe"] == expected_probe_digest.sha256
+        expected_quarantine_digest = next(
+            item for item in snapshot_capture.table_digests
+            if item.table_name == "outbox_quarantine"
+        )
+        assert result.restore_report.table_sha256["outbox_quarantine"] == expected_quarantine_digest.sha256
         assert result.restore_report.audit_entries == 1
         assert result.restore_report.audit_head_sha256 == snapshot_capture.audit_head_sha256
 
@@ -599,7 +648,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
                     expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
                     now=datetime.now(timezone.utc),
-                    expected_tenant_tables=("restore_probe", "outbox_audit"),
+                    expected_tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
                 )
         assert tampered_result.verified is False
         assert any(

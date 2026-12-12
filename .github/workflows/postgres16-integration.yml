@@ -41,5 +41,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres]"
+      - name: Capture PostgreSQL 16 service container ID
+        run: |
+          container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
+          test -n "$container_id"
+          echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
       - name: Run PostgreSQL 16 outbox integration tests
         run: python -m pytest -q tests/test_postgres_outbox.py

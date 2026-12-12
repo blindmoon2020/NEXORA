@@ -41,9 +41,10 @@ def test_supervisor_restarts_transient_failures_with_capped_exponential_backoff(
 
     def run_once(**kwargs):
         calls.append(kwargs)
-        if len(calls) <= 3:
+        if len(calls) in (1, 2, 4):
             raise OSError("transient PostgreSQL connection failure")
-        stop.set()
+        if len(calls) == 5:
+            stop.set()
         return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
 
     worker.run_once = run_once
@@ -55,8 +56,8 @@ def test_supervisor_restarts_transient_failures_with_capped_exponential_backoff(
         max_consecutive_failures=5,
     )
 
-    assert len(calls) == 4
-    assert stop.delays == [1.0, 2.0, 4.0]
+    assert len(calls) == 5
+    assert stop.delays == [1.0, 2.0, 1.0]
 
 
 def test_supervisor_stops_after_bounded_consecutive_infrastructure_failures():
@@ -112,6 +113,11 @@ def test_supervisor_validates_backoff_and_failure_budget():
             tenant_id="tenant-a", stop_event=stop,
             max_consecutive_failures=0,
         )
+    with pytest.raises(ValueError, match="max_consecutive_failures"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop,
+            max_consecutive_failures=1001,
+        )
 
 
 def test_retry_delay_is_exponential_and_capped():
@@ -122,3 +128,102 @@ def test_retry_delay_is_exponential_and_capped():
     assert worker._retry_at(now, 2).timestamp() - now.timestamp() == 2
     assert worker._retry_at(now, 3).timestamp() - now.timestamp() == 4
     assert worker._retry_at(now, 50).timestamp() - now.timestamp() == 4
+
+
+def test_public_serve_entrypoint_uses_supervision_and_interruptible_waits():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise OSError("database temporarily unavailable")
+        stop.set()
+        return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
+
+    worker.run_once = run_once
+    worker.serve(
+        tenant_id="tenant-a",
+        stop_event=stop,
+        base_backoff_seconds=0.25,
+        max_backoff_seconds=1,
+    )
+
+    assert len(calls) == 2
+    assert stop.delays == [0.25]
+
+
+def test_graceful_stop_finishes_current_batch_and_starts_no_new_batch():
+    from threading import Thread
+
+    worker = make_worker()
+    stop = Event()
+    started = Event()
+    finish_batch = Event()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        started.set()
+        assert finish_batch.wait(timeout=5)
+        return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
+
+    worker.run_once = run_once
+    thread = Thread(
+        target=worker.serve,
+        kwargs={"tenant_id": "tenant-a", "stop_event": stop},
+        daemon=True,
+    )
+    thread.start()
+    assert started.wait(timeout=5)
+    stop.set()
+    finish_batch.set()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) == 1
+
+
+def test_worker_rejects_unbounded_or_ambiguous_runtime_configuration():
+    with pytest.raises(ValueError, match="max_attempts"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            max_attempts=1001,
+        )
+    with pytest.raises(ValueError, match="lease_seconds"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            lease_seconds=86_401,
+        )
+    with pytest.raises(ValueError, match="max_retry_delay_seconds"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            max_retry_delay_seconds=86_401,
+        )
+    with pytest.raises(ValueError, match="normalized topic"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={" paper.fill": lambda connection, payload: None},
+        )
+
+
+def test_worker_rejects_non_finite_supervision_timers_and_invalid_batch_before_connect():
+    worker = make_worker()
+    stop = Event()
+    with pytest.raises(ValueError, match="finite and between"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop, base_backoff_seconds=float("nan")
+        )
+    with pytest.raises(ValueError, match="finite and between"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop, max_backoff_seconds=float("inf")
+        )
+    with pytest.raises(ValueError, match="limit"):
+        worker.run_once(
+            tenant_id="tenant-a", now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+            limit=0,
+        )
