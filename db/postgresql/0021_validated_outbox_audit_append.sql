@@ -12,7 +12,7 @@ $role$;
 ALTER ROLE nexora_audit_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
-GRANT USAGE ON SCHEMA nexora TO nexora_audit_owner;
+GRANT USAGE,CREATE ON SCHEMA nexora TO nexora_audit_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine,
     nexora.outbox_audit TO nexora_audit_owner;
 GRANT INSERT ON nexora.outbox_audit TO nexora_audit_owner;
@@ -135,3 +135,5 @@ ALTER FUNCTION nexora.append_outbox_audit(uuid,text,text,text,uuid,char,timestam
 REVOKE ALL PRIVILEGES ON FUNCTION
     nexora.append_outbox_audit(uuid,text,text,text,uuid,char,timestamptz,char)
     FROM PUBLIC;
+
+REVOKE CREATE ON SCHEMA nexora FROM nexora_audit_owner;
