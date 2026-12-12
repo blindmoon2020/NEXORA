@@ -13,8 +13,7 @@ ALTER ROLE nexora_audit_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 GRANT USAGE,CREATE ON SCHEMA nexora TO nexora_audit_owner;
-GRANT USAGE ON SCHEMA public TO nexora_audit_owner;
-GRANT EXECUTE ON FUNCTION public.digest(bytea,text) TO nexora_audit_owner;
+GRANT EXECUTE ON FUNCTION nexora.digest(bytea,text) TO nexora_audit_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine,
     nexora.outbox_audit TO nexora_audit_owner;
 GRANT UPDATE (state) ON nexora.transactional_outbox TO nexora_audit_owner;
@@ -121,7 +120,7 @@ BEGIN
         'recorded_at',p_recorded_at,
         'previous_hash',v_previous_hash
     );
-    v_entry_hash := encode(public.digest(convert_to(v_material::text,'UTF8'),'sha256'),'hex');
+    v_entry_hash := encode(nexora.digest(convert_to(v_material::text,'UTF8'),'sha256'),'hex');
 
     INSERT INTO nexora.outbox_audit(
         tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
