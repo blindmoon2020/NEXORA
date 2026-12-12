@@ -64,6 +64,9 @@ def test_streaming_encrypted_backup_round_trip_and_tenant_binding(tmp_path: Path
     metrics = encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-001", kms=kms)
     assert metrics["algorithm"] == "AES-256-GCM"
     assert metrics["plaintext_bytes"] == len(original)
+    import hashlib
+    assert metrics["plaintext_sha256"] == hashlib.sha256(original).hexdigest()
+    assert metrics["encrypted_sha256"] == hashlib.sha256(encrypted.read_bytes()).hexdigest()
     assert encrypted.read_bytes() != original
     assert encrypted.stat().st_mode & 0o777 == 0o600
 
@@ -194,3 +197,76 @@ def test_encryption_rejects_invalid_kms_data_key_before_creating_artifact(tmp_pa
         )
     assert not encrypted.exists()
     assert not list(tmp_path.glob(".invalid.enc.*.tmp"))
+
+
+def test_source_mutation_during_encryption_fails_closed_and_cleans_temp(tmp_path: Path, monkeypatch):
+    import nexora.security.backup_encryption as encryption
+
+    kms = FakeKMS()
+    source = tmp_path / "changing-source.dump"
+    encrypted = tmp_path / "changing.enc"
+    source.write_bytes(os.urandom(encryption._CHUNK_BYTES * 2))
+    real_cipher = encryption.Cipher
+
+    class MutatingEncryptor:
+        def __init__(self, delegate):
+            self._delegate = delegate
+            self._mutated = False
+
+        def authenticate_additional_data(self, data):
+            self._delegate.authenticate_additional_data(data)
+
+        def update(self, data):
+            result = self._delegate.update(data)
+            if not self._mutated:
+                self._mutated = True
+                with source.open("r+b") as stream:
+                    stream.seek(0)
+                    stream.write(b"X")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            return result
+
+        def finalize(self):
+            return self._delegate.finalize()
+
+        @property
+        def tag(self):
+            return self._delegate.tag
+
+    class MutatingCipher:
+        def __init__(self, *args, **kwargs):
+            self._delegate = real_cipher(*args, **kwargs)
+
+        def encryptor(self):
+            return MutatingEncryptor(self._delegate.encryptor())
+
+    monkeypatch.setattr(encryption, "Cipher", MutatingCipher)
+    with pytest.raises(BackupEncryptionError, match="changed during encryption"):
+        encrypt_backup_file(
+            source, encrypted, tenant_id="tenant-a", backup_id="backup-mutating", kms=kms
+        )
+    assert not encrypted.exists()
+    assert not list(tmp_path.glob(".changing.enc.*.tmp"))
+
+
+def test_atomic_publish_never_overwrites_destination_created_after_preflight(tmp_path: Path, monkeypatch):
+    import nexora.security.backup_encryption as encryption
+
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    destination = tmp_path / "raced.enc"
+    source.write_bytes(b"backup payload")
+    original_publish = encryption._publish_no_replace
+
+    def create_racing_destination(temp_path, target_path):
+        target_path.write_bytes(b"pre-existing concurrent artifact")
+        return original_publish(temp_path, target_path)
+
+    monkeypatch.setattr(encryption, "_publish_no_replace", create_racing_destination)
+    with pytest.raises(FileExistsError):
+        encrypt_backup_file(
+            source, destination, tenant_id="tenant-a", backup_id="backup-race", kms=kms
+        )
+    assert destination.read_bytes() == b"pre-existing concurrent artifact"
+    assert not list(tmp_path.glob(".raced.enc.*.tmp"))
