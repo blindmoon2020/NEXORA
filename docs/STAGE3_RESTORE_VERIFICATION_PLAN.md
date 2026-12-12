@@ -49,3 +49,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - The verifier does not call nextval or setval. It is read-only and does not advance restored sequences.
 - Snapshot capture must be coordinated with backup consistency/write quiescence because sequence increments are not MVCC snapshots.
 - Sequence current values are data state and are checked separately from the schema fingerprint, which only covers sequence definitions.
+
+
+## Item 5 — runtime role and tenant isolation verification
+
+- Adds static checks for the runtime role's least-privilege flags: NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT, NOCREATEROLE, NOCREATEDB and NOREPLICATION.
+- Rejects unexpected role memberships.
+- Requires every declared tenant table to exist, have RLS enabled and forced, have at least one policy, and grant the runtime role SELECT.
+- Adds behavioral PostgreSQL tests proving a tenant-scoped runtime session cannot read or insert another tenant's rows and cannot update another tenant's rows.
+- Restore verification can require the role and tenant-table checks; any failure blocks verified=true.
