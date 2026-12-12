@@ -923,7 +923,10 @@ def test_tenant_table_digest_rejects_tables_without_primary_key():
             conn.execute(
                 "INSERT INTO restore_digest_no_pk VALUES (%s, 'value')", (t,)
             )
+            temp_schema = conn.execute(
+                "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid=pg_catalog.pg_my_temp_schema()"
+            ).fetchone()[0]
             with pytest.raises(RestoreVerificationError, match="primary key is required"):
                 tenant_table_digest(
-                    conn, tenant_id=t, table="restore_digest_no_pk", schema="pg_temp"
+                    conn, tenant_id=t, table="restore_digest_no_pk", schema=temp_schema
                 )
