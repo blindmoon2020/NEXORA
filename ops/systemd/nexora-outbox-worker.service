@@ -12,6 +12,7 @@ Group=nexora-worker
 EnvironmentFile=/etc/nexora/worker.env
 LoadCredential=worker-dsn:/etc/nexora/worker-dsn
 Environment=NEXORA_WORKER_DSN_FILE=%d/worker-dsn
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/nexora/venv/bin/nexora-worker
 Restart=on-failure
 RestartSec=5
