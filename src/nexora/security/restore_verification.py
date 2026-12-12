@@ -273,11 +273,11 @@ def tenant_table_digest(
         digest.update(len(header).to_bytes(8, "big"))
         digest.update(header)
 
-        order_by = psycopg_sql.SQL(", ").join(psycopg_sql.Identifier(column) for column in primary_key)
+        order_by = psycopg_sql.SQL(", ").join(psycopg_psycopg_sql.Identifier(column) for column in primary_key)
         query = psycopg_sql.SQL(
             "SELECT row_to_json(row_data)::text FROM {}.{} AS row_data "
             "WHERE tenant_id = %s ORDER BY {}"
-        ).format(sql.Identifier(schema), sql.Identifier(table), order_by)
+        ).format(psycopg_sql.Identifier(schema), psycopg_sql.Identifier(table), order_by)
         row_count = 0
         with connection.cursor(name="nexora_restore_row_digest") as cursor:
             cursor.execute(query, (tenant_id,))
@@ -365,7 +365,7 @@ def capture_sequence_states(
                 raise RestoreVerificationError(f"{schema}.{name}: sequence configuration is missing")
             live = connection.execute(
                 psycopg_sql.SQL("SELECT last_value, is_called FROM {}.{}").format(
-                    sql.Identifier(schema), sql.Identifier(name)
+                    psycopg_sql.Identifier(schema), psycopg_sql.Identifier(name)
                 )
             ).fetchone()
             states.append(SequenceState(
@@ -646,7 +646,7 @@ def verify_restored_database(
                 issues.append(f"{table}: missing tenant_id column or table")
                 continue
             query = psycopg_sql.SQL("SELECT count(*) FROM {}.{} WHERE tenant_id = %s").format(
-                psycopg_sql.Identifier(schema), psycopg_sql.Identifier(table)
+                psycopg_psycopg_sql.Identifier(schema), psycopg_psycopg_sql.Identifier(table)
             )
             actual_count = int(connection.execute(query, (tenant_id,)).fetchone()[0])
             actual[table] = actual_count
