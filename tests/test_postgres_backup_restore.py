@@ -384,6 +384,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     payload_sha256 text NOT NULL,
                     previous_hash text NOT NULL,
                     entry_hash text NOT NULL,
+                    evidence_sha256 char(64),
                     recorded_at timestamptz NOT NULL
                 )"""
             )
