@@ -268,16 +268,13 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
     psycopg = pytest.importorskip("psycopg")
     from nexora.security.backup_encryption import decrypt_backup_file, encrypt_backup_file
     from nexora.security.restore_evidence import (
-        SnapshotTableDigest, create_restore_snapshot_evidence,
+        capture_restore_snapshot, sign_restore_snapshot_capture,
         verify_restore_from_evidence,
     )
+    from nexora.security.restore_evidence import RestoreEvidenceError
     from nexora.security.restore_report import (
         RestorePromotionBlocked, create_restore_verification_artifact,
         require_restore_promotion_allowed, write_restore_verification_artifact,
-    )
-    from nexora.security.restore_verification import (
-        capture_sequence_states, schema_fingerprint, tenant_table_digest,
-        verify_restored_database,
     )
     from nexora.security.storage_contracts import DataKey
 
@@ -439,7 +436,32 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             )
             source.commit()
 
-        # Capture source expectations in a single repeatable-read, read-only snapshot.
+        with pytest.raises(RestoreEvidenceError, match="sequence writes must be quiesced"):
+            capture_restore_snapshot(
+                None, tenant_id=tenant_id, backup_id=backup_id,
+                tenant_tables=("restore_probe",), writes_quiesced=True,
+                sequence_quiesced=False,
+            )
+        with pytest.raises(RestoreEvidenceError, match="application writes must remain quiesced"):
+            capture_restore_snapshot(
+                None, tenant_id=tenant_id, backup_id=backup_id,
+                tenant_tables=("restore_probe",), writes_quiesced=False,
+                sequence_quiesced=True,
+            )
+        with psycopg.connect(source_dsn) as invalid_source:
+            with invalid_source.transaction():
+                invalid_source.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY")
+                invalid_source.execute("SET LOCAL ROLE nexora_runtime")
+                invalid_source.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                )
+                with pytest.raises(RestoreEvidenceError, match="REPEATABLE READ"):
+                    capture_restore_snapshot(
+                        invalid_source, tenant_id=tenant_id, backup_id=backup_id,
+                        tenant_tables=("restore_probe",), writes_quiesced=True, sequence_quiesced=True,
+                    )
+
+        # Capture source expectations in one validated repeatable-read, read-only snapshot.
         with psycopg.connect(source_dsn) as source:
             with source.transaction():
                 source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -447,19 +469,17 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                 source.execute(
                     "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
                 )
-                schema_hash = schema_fingerprint(source, schema="nexora")
-                probe_digest = tenant_table_digest(
-                    source, tenant_id=tenant_id, table="restore_probe", schema="nexora"
+                snapshot_capture = capture_restore_snapshot(
+                    source,
+                    tenant_id=tenant_id,
+                    backup_id=backup_id,
+                    tenant_tables=("restore_probe", "outbox_audit"),
+                    schema="nexora",
+                    runtime_role_name="nexora_runtime",
+                    writes_quiesced=True,
+                    sequence_quiesced=True,
+                    captured_at=datetime.now(timezone.utc),
                 )
-                audit_digest = tenant_table_digest(
-                    source, tenant_id=tenant_id, table="outbox_audit", schema="nexora"
-                )
-                sequence_states = capture_sequence_states(source, schema="nexora")
-                audit_report = verify_restored_database(
-                    source, tenant_id=tenant_id, expected_table_counts={}, schema="nexora"
-                )
-                assert audit_report.verified is True
-                audit_head = audit_report.audit_head_sha256
 
         # Create a real PostgreSQL custom archive, then encrypt it with the existing envelope layer.
         if container_id:
@@ -487,20 +507,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                 restored_digest.update(chunk)
         assert restored_digest.hexdigest() == encrypted_metadata["plaintext_sha256"]
 
-        evidence = create_restore_snapshot_evidence(
-            tenant_id=tenant_id,
-            backup_id=backup_id,
-            captured_at=datetime.now(timezone.utc),
-            schema="nexora",
-            schema_sha256=schema_hash,
+        evidence = sign_restore_snapshot_capture(
+            snapshot_capture,
             encrypted_sha256=encrypted_metadata["encrypted_sha256"],
             encrypted_bytes=encrypted_metadata["encrypted_bytes"],
-            table_digests=(
-                SnapshotTableDigest("restore_probe", probe_digest.row_count, probe_digest.sha256),
-                SnapshotTableDigest("outbox_audit", audit_digest.row_count, audit_digest.sha256),
-            ),
-            audit_head_sha256=audit_head,
-            sequence_states=sequence_states,
             signature_algorithm="HMAC-SHA256-TEST",
             signer_key_id="ephemeral-test-key",
             signature_provider=signature_provider,
@@ -545,9 +555,13 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         assert result.restore_report.table_row_counts == {
             "outbox_audit": 1, "restore_probe": 1,
         }
-        assert result.restore_report.table_sha256["restore_probe"] == probe_digest.sha256
+        expected_probe_digest = next(
+            item for item in snapshot_capture.table_digests
+            if item.table_name == "restore_probe"
+        )
+        assert result.restore_report.table_sha256["restore_probe"] == expected_probe_digest.sha256
         assert result.restore_report.audit_entries == 1
-        assert result.restore_report.audit_head_sha256 == audit_head
+        assert result.restore_report.audit_head_sha256 == snapshot_capture.audit_head_sha256
 
         successful_artifact = create_restore_verification_artifact(
             result, decided_at=datetime.now(timezone.utc)

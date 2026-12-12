@@ -93,3 +93,12 @@ The expanded schema fingerprint now includes namespace ownership/ACL, relation o
 - Changes a restored tenant row without changing its row count; the signed source digest must detect the content-only mismatch.
 - Confirms the resulting machine-readable report records the mismatch and the promotion gate raises RestorePromotionBlocked.
 - Persists both the successful and blocked reports atomically for audit evidence.
+
+
+## Item 10 — validated source snapshot capture API
+
+- Adds a source-side capture orchestrator that requires an active REPEATABLE READ, READ ONLY transaction, the expected runtime role, and matching tenant session context.
+- Captures table digests, schema fingerprint, audit-chain head and sequence state from that validated transaction.
+- Requires explicit application-write quiescence through pg_dump and sequence-write quiescence because sequence increments are not MVCC-consistent. These are operational attestations, not conditions the database can independently prove.
+- Separates snapshot capture from signing: the database snapshot is captured before/during the backup window, then the encrypted artifact digest and byte count are bound and signed after encryption completes. The caller must keep writes quiesced until the archive is complete; production orchestration should use an exported PostgreSQL snapshot when concurrent writes cannot be paused.
+- Adds negative tests for missing sequence-quiescence attestation and incorrect transaction isolation.
