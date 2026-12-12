@@ -26,7 +26,7 @@ Acceptance areas:
 | ID | Severity | Finding | Evidence / status |
 |---|---|---|---|
 | ST5-001 | High | `nexora.tenant_id` is a caller-settable PostgreSQL custom GUC. A shared role with table SELECT can replace it and read another tenant's rows. RLS therefore protects against accidental query omissions but is not an independent boundary against a compromised shared DB credential or arbitrary SQL under that role. | Reproduced by the explicitly named red-team test in PR #205. Not fixed. |
-| ST5-002 | High | Worker role has INSERT on `outbox_audit`; the current trigger rejects UPDATE/DELETE but does not validate that an inserted action matches the outbox state or that the supplied hash extends the current chain. | Reproduced by a PostgreSQL red-team test that inserts a false `delivered` audit row while the event remains `pending`. Not fixed. |
+| ST5-002 | High | Worker role had direct INSERT on `outbox_audit`; the original trigger did not validate action/state correspondence or chain continuity. | Reproduced in PR #205. Remediated in PR #206 by removing direct INSERT and routing appends through a constrained SECURITY DEFINER function that validates event state, payload digest, lease/release evidence and serializes hash-chain appends. Awaiting exact-head CI. |
 | ST5-003 | Medium/High | Worker and operations roles had table-wide UPDATE on `transactional_outbox`; operations had table-wide UPDATE on quarantine. This exceeds least privilege. | Remediated in PR #205 by revoking broad grants and granting only required update columns. Awaiting exact-head CI. |
 | ST5-004 | Medium | PostgreSQL grants EXECUTE on new routines to PUBLIC by default unless revoked. A SECURITY DEFINER trigger routine did not have an explicit PUBLIC revoke in its original migration. | Remediated by migration 0020 in PR #205; runtime test checks all NEXORA SECURITY DEFINER routines. Awaiting exact-head CI. |
 | ST5-005 | High (external) | A hash chain stored only in the same database is not tamper-proof against database superuser/schema-owner compromise; an attacker with sufficient privilege can rewrite the chain and its head. | Requires independently held signing key and off-database immutable/WORM anchor plus external verification. Not available in current free local/CI infrastructure. |
@@ -73,3 +73,14 @@ Run all applicable PostgreSQL 16, Security, OIDC/JWT, unit, integration and brow
 ## Production boundary
 
 No production tenant credentials, real KMS/HSM, external WORM audit anchor, independent Security sign-off or persistent Staging environment is connected. A successful CI result demonstrates behavior in ephemeral PostgreSQL 16 with synthetic fixtures; it is not independent production certification. Paper Trading remains the only permitted execution mode.
+
+
+## Validated audit append — PR #206
+
+- Migration `0021_validated_outbox_audit_append.sql` creates `nexora_audit_owner`, a NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT function-owner role with no table ownership or role memberships.
+- Runtime and operations roles no longer have direct INSERT or sequence privileges on `outbox_audit`; they can only execute `nexora.append_outbox_audit`.
+- The SECURITY DEFINER routine has a pinned search path, no PUBLIC EXECUTE, and validates the transaction-local tenant, event identity, payload digest, legal event state/action correspondence, lease identity for renewals, and release evidence for quarantine releases.
+- A per-tenant advisory transaction lock serializes chain appends. The routine reads the current chain head, builds canonical JSONB hash material inside PostgreSQL, includes the release evidence digest, computes SHA-256 and inserts the immutable audit record.
+- Duplicate terminal delivered/released entries and false action/state combinations are rejected.
+- Python outbox and operations services now call the database append routine; they no longer calculate or insert audit chain entries directly.
+- PostgreSQL 16 red-team tests assert direct INSERT is denied and a forged delivery append for a still-pending event is rejected. Existing integration tests exercise legitimate retry, delivery, renewal and release paths.
