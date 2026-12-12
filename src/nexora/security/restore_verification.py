@@ -153,10 +153,10 @@ def verify_restored_database(
                     issues.append(f"audit entry {index}: previous hash does not link to prior entry")
                 material = {
                     "tenant_id": tenant_id,
-                    "event_id": event_id,
+                    "event_id": str(event_id),
                     "action": action,
-                    "worker_id": worker_id,
-                    "lease_token": lease_token,
+                    "worker_id": str(worker_id),
+                    "lease_token": str(lease_token),
                     "payload_sha256": payload_sha256,
                     "recorded_at": recorded_at.isoformat(),
                     "previous_hash": stored_previous,
