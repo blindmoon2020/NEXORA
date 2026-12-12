@@ -178,3 +178,47 @@ def test_graceful_stop_finishes_current_batch_and_starts_no_new_batch():
 
     assert not thread.is_alive()
     assert len(calls) == 1
+
+
+def test_worker_rejects_unbounded_or_ambiguous_runtime_configuration():
+    with pytest.raises(ValueError, match="max_attempts"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            max_attempts=1001,
+        )
+    with pytest.raises(ValueError, match="lease_seconds"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            lease_seconds=86_401,
+        )
+    with pytest.raises(ValueError, match="max_retry_delay_seconds"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={"paper.fill": lambda connection, payload: None},
+            max_retry_delay_seconds=86_401,
+        )
+    with pytest.raises(ValueError, match="normalized topic"):
+        PostgresOutboxWorker(
+            connect=lambda: None, worker_id="worker", consumer_name="consumer",
+            handlers={" paper.fill": lambda connection, payload: None},
+        )
+
+
+def test_worker_rejects_non_finite_supervision_timers_and_invalid_batch_before_connect():
+    worker = make_worker()
+    stop = Event()
+    with pytest.raises(ValueError, match="finite and positive"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop, base_backoff_seconds=float("nan")
+        )
+    with pytest.raises(ValueError, match="finite and positive"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop, max_backoff_seconds=float("inf")
+        )
+    with pytest.raises(ValueError, match="limit"):
+        worker.run_once(
+            tenant_id="tenant-a", now=datetime(2026, 12, 12, tzinfo=timezone.utc),
+            limit=0,
+        )
