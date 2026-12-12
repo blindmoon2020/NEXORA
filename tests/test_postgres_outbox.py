@@ -31,6 +31,7 @@ def schema():
         conn.execute("ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_quarantine TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
@@ -1313,3 +1314,117 @@ def test_worker_exponential_backoff_and_dead_letter_on_real_postgres():
                 "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
                 (t, event),
             ).fetchall() == [("pending",), ("pending",), ("dead",)]
+
+
+def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from nexora.operations.postgres import PostgresOperationsStore
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    tenant_a = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=tenant_a, event_id=event, topic="paper.fill",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(conn, tenant_id=tenant_a, worker_id="quarantine-worker",
+                          now=start + timedelta(seconds=1), limit=1)[0]
+            assert reject(conn, lease, now=start + timedelta(seconds=2),
+                          retry_at=start + timedelta(seconds=2), max_attempts=1,
+                          reason_code="handler_failure") == "dead"
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
+            quarantine = conn.execute(
+                """SELECT quarantine_id,reason_code,attempts,payload_sha256,released_at
+                   FROM nexora.outbox_quarantine WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_a, event),
+            ).fetchone()
+            assert quarantine is not None
+            quarantine_id = quarantine[0]
+            assert quarantine[1:] == ("handler_failure", 1, lease.payload_sha256, None)
+            with pytest.raises(psycopg.Error):
+                conn.execute(
+                    "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",
+                    (quarantine_id,),
+                )
+            with pytest.raises(psycopg.Error):
+                conn.execute(
+                    "DELETE FROM nexora.outbox_quarantine WHERE quarantine_id=%s",
+                    (quarantine_id,),
+                )
+
+    # RLS must hide the record from another tenant even when the row identifier is known.
+    tenant_b = tenant()
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_b)
+            assert conn.execute(
+                "SELECT quarantine_id FROM nexora.outbox_quarantine WHERE quarantine_id=%s",
+                (quarantine_id,),
+            ).fetchall() == []
+
+    def make_store(scopes):
+        database = object.__new__(PostgresTenantDatabase)
+        principal = SimpleNamespace(
+            tenant_id=tenant_a, subject="risk-operator",
+            scopes=frozenset(scopes),
+        )
+
+        @contextmanager
+        def tenant_transaction(*, bearer_token, requested_tenant_id, now_ts):
+            assert requested_tenant_id == tenant_a
+            connection = db()
+            try:
+                with connection.transaction():
+                    set_tenant(connection, tenant_a)
+                    yield connection, principal
+            finally:
+                connection.close()
+
+        database.tenant_transaction = tenant_transaction
+        return PostgresOperationsStore(database)
+
+    unauthorized = make_store({"outbox:quarantine:read"})
+    with pytest.raises(PermissionError, match="outbox:quarantine:release"):
+        unauthorized.release_quarantined_outbox(
+            bearer_token="opaque-test-token", tenant_id=tenant_a, now_ts=int(start.timestamp()),
+            quarantine_id=quarantine_id, release_evidence_sha256="a" * 64,
+        )
+
+    store = make_store({"outbox:quarantine:release"})
+    released_event = store.release_quarantined_outbox(
+        bearer_token="opaque-test-token", tenant_id=tenant_a, now_ts=int(start.timestamp()),
+        quarantine_id=quarantine_id, release_evidence_sha256="b" * 64,
+    )
+    assert released_event == event
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
+            assert conn.execute(
+                "SELECT state,attempts FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (tenant_a, event),
+            ).fetchone() == ("pending", 0)
+            released = conn.execute(
+                """SELECT released_by,release_evidence_sha256,released_at
+                   FROM nexora.outbox_quarantine WHERE tenant_id=%s AND quarantine_id=%s""",
+                (tenant_a, quarantine_id),
+            ).fetchone()
+            assert released[0:2] == ("risk-operator", "b" * 64)
+            assert released[2] is not None
+            assert conn.execute(
+                "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
+                (tenant_a, event),
+            ).fetchall() == [("dead",), ("released",)]
+
+    with pytest.raises(LookupError, match="unreleased"):
+        store.release_quarantined_outbox(
+            bearer_token="opaque-test-token", tenant_id=tenant_a, now_ts=int(start.timestamp()),
+            quarantine_id=quarantine_id, release_evidence_sha256="c" * 64,
+        )
