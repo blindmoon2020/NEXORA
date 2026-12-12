@@ -434,30 +434,34 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                    VALUES (%s,%s,%s::jsonb)""",
                 (tenant_id, "before-backup", json.dumps({"balance": 17, "status": "active"})),
             )
+            audit_event = "quarantined-event-" + suffix
+            audit_worker = "restore-test-operator"
+            audit_lease = uuid4()
+            audit_payload_sha = "c" * 64
+            release_evidence_sha = "d" * 64
+            audit_time = datetime.now(timezone.utc)
             source.execute(
                 """INSERT INTO nexora.transactional_outbox
                    (tenant_id,event_id,state,attempts,payload_sha256)
-                   VALUES (%s,%s,'dead',3,%s)""",
-                (tenant_id, "quarantined-event-" + suffix, "c" * 64),
+                   VALUES (%s,%s,'pending',0,%s)""",
+                (tenant_id, audit_event, audit_payload_sha),
             )
             source.execute(
                 """INSERT INTO nexora.outbox_quarantine
-                   (tenant_id,event_id,reason_code,attempts,payload_sha256,quarantined_at)
-                   VALUES (%s,%s,'handler_failure',3,%s,%s)""",
-                (tenant_id, "quarantined-event-" + suffix, "c" * 64, datetime.now(timezone.utc)),
+                   (tenant_id,event_id,reason_code,attempts,payload_sha256,quarantined_at,
+                    released_at,released_by,release_evidence_sha256)
+                   VALUES (%s,%s,'handler_failure',3,%s,%s,%s,%s,%s)""",
+                (tenant_id, audit_event, audit_payload_sha, audit_time,
+                 audit_time, audit_worker, release_evidence_sha),
             )
-            audit_event = "restore-audit-" + suffix
-            audit_worker = "restore-test-worker"
-            audit_lease = uuid4()
-            audit_payload_sha = hashlib.sha256(b"restore-audit-payload").hexdigest()
-            audit_time = datetime.now(timezone.utc)
             audit_material = {
                 "tenant_id": tenant_id,
                 "event_id": audit_event,
-                "action": "delivered",
+                "action": "released",
                 "worker_id": audit_worker,
                 "lease_token": str(audit_lease),
                 "payload_sha256": audit_payload_sha,
+                "evidence_sha256": release_evidence_sha,
                 "recorded_at": audit_time.isoformat(),
                 "previous_hash": "0" * 64,
             }
@@ -468,10 +472,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             source.execute(
                 """INSERT INTO nexora.outbox_audit(
                        tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                       previous_hash,entry_hash,recorded_at
-                   ) VALUES (%s,%s,'delivered',%s,%s,%s,%s,%s,%s)""",
+                       evidence_sha256,previous_hash,entry_hash,recorded_at
+                   ) VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s,%s)""",
                 (tenant_id, audit_event, audit_worker, audit_lease, audit_payload_sha,
-                 "0" * 64, audit_entry_hash, audit_time),
+                 release_evidence_sha, "0" * 64, audit_entry_hash, audit_time),
             )
             source.commit()
 
