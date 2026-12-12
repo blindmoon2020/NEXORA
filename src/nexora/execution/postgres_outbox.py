@@ -194,9 +194,13 @@ def acknowledge(connection: Any, lease: OutboxLease, *, now: datetime) -> None:
 def reject(
     connection: Any, lease: OutboxLease, *, now: datetime,
     retry_at: datetime, max_attempts: int = 8,
+    reason_code: str = "handler_failure",
 ) -> str:
     if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
         raise ValueError("max_attempts must be positive")
+    import re
+    if not isinstance(reason_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", reason_code):
+        raise ValueError("reason_code must be a normalized lowercase code")
     now, retry_at = _utc(now), _utc(retry_at)
     if retry_at < now:
         raise ValueError("retry_at cannot precede now")
@@ -211,6 +215,14 @@ def reject(
            RETURNING state""",
         (state, retry_at, now),
     )
+    if state == "dead":
+        connection.execute(
+            """INSERT INTO nexora.outbox_quarantine
+               (tenant_id,event_id,reason_code,attempts,payload_sha256)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (lease.tenant_id, lease.event_id, reason_code,
+             lease.attempts, lease.payload_sha256),
+        )
     return state
 
 
