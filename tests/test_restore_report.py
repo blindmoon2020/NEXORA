@@ -95,3 +95,22 @@ def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
     )
     with pytest.raises(ValueError, match="artifact digest mismatch"):
         write_restore_verification_artifact(tmp_path / "tampered.json", tampered)
+
+
+def test_restore_promotion_gate_rejects_rehashed_artifact_with_stale_report_digest():
+    artifact = create_restore_verification_artifact(
+        _report(), decided_at=datetime.now(timezone.utc)
+    )
+    decoded = json.loads(artifact.content)
+    decoded["report"]["restore"]["verified"] = False
+    tampered_content = json.dumps(
+        decoded, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    tampered = type(artifact)(
+        content=tampered_content,
+        report_sha256=artifact.report_sha256,
+        artifact_sha256=hashlib.sha256(tampered_content).hexdigest(),
+        decision=artifact.decision,
+    )
+    with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
+        require_restore_promotion_allowed(tampered)
