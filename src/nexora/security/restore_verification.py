@@ -183,11 +183,123 @@ def schema_fingerprint(connection: Any, *, schema: str = "nexora") -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class TableDigestExpectation:
+    row_count: int
+    sha256: str
+
+    def __post_init__(self) -> None:
+        if isinstance(self.row_count, bool) or not isinstance(self.row_count, int) or self.row_count < 0:
+            raise ValueError("table digest row_count must be a non-negative integer")
+        _digest(self.sha256, "table digest sha256")
+
+
+@dataclass(frozen=True, slots=True)
+class TenantTableDigest:
+    tenant_id: str
+    schema: str
+    table_name: str
+    primary_key_columns: tuple[str, ...]
+    row_count: int
+    sha256: str
+
+
+class RestoreVerificationError(RuntimeError):
+    """Raised when a table cannot be safely reconciled."""
+
+
+def tenant_table_digest(
+    connection: Any,
+    *,
+    tenant_id: str,
+    table: str,
+    schema: str = "nexora",
+    batch_size: int = 1000,
+) -> TenantTableDigest:
+    """Stream a deterministic SHA-256 digest of one tenant's rows ordered by PK."""
+    if not isinstance(tenant_id, str) or not tenant_id or tenant_id != tenant_id.strip():
+        raise ValueError("tenant_id must be a normalized non-empty string")
+    schema = _identifier(schema, "schema")
+    table = _identifier(table, "table name")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 10000:
+        raise ValueError("batch_size must be an integer between 1 and 10000")
+
+    with connection.transaction():
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+        )
+        tenant_column = connection.execute(
+            """SELECT 1
+               FROM pg_catalog.pg_class AS c
+               JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+               JOIN pg_catalog.pg_attribute AS a ON a.attrelid=c.oid
+               WHERE n.nspname=%s AND c.relname=%s
+                 AND a.attname='tenant_id' AND a.attnum > 0 AND NOT a.attisdropped""",
+            (schema, table),
+        ).fetchone()
+        if tenant_column is None:
+            raise RestoreVerificationError(f"{schema}.{table}: tenant_id column or table is missing")
+
+        pk_rows = connection.execute(
+            """SELECT a.attname
+               FROM pg_catalog.pg_index AS i
+               JOIN pg_catalog.pg_class AS c ON c.oid=i.indrelid
+               JOIN pg_catalog.pg_namespace AS n ON n.oid=c.relnamespace
+               CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS key(attnum, ord)
+               JOIN pg_catalog.pg_attribute AS a
+                 ON a.attrelid=c.oid AND a.attnum=key.attnum
+               WHERE n.nspname=%s AND c.relname=%s AND i.indisprimary
+               ORDER BY key.ord""",
+            (schema, table),
+        ).fetchall()
+        primary_key = tuple(row[0] for row in pk_rows)
+        if not primary_key:
+            raise RestoreVerificationError(f"{schema}.{table}: primary key is required for stable row hashing")
+
+        digest = hashlib.sha256()
+        header = _canonical({
+            "tenant_id": tenant_id,
+            "schema": schema,
+            "table": table,
+            "primary_key_columns": primary_key,
+        }).encode("utf-8")
+        digest.update(len(header).to_bytes(8, "big"))
+        digest.update(header)
+
+        order_by = sql.SQL(", ").join(sql.Identifier(column) for column in primary_key)
+        query = sql.SQL(
+            "SELECT row_to_json(row_data)::text FROM {}.{} AS row_data "
+            "WHERE tenant_id = %s ORDER BY {}"
+        ).format(sql.Identifier(schema), sql.Identifier(table), order_by)
+        row_count = 0
+        with connection.cursor(name="nexora_restore_row_digest") as cursor:
+            cursor.execute(query, (tenant_id,))
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for (row_json,) in batch:
+                    payload = row_json.encode("utf-8")
+                    digest.update(len(payload).to_bytes(8, "big"))
+                    digest.update(payload)
+                    row_count += 1
+
+    return TenantTableDigest(
+        tenant_id=tenant_id,
+        schema=schema,
+        table_name=table,
+        primary_key_columns=primary_key,
+        row_count=row_count,
+        sha256=digest.hexdigest(),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class RestoreVerificationReport:
     tenant_id: str
     schema: str
     schema_sha256: str
     table_row_counts: dict[str, int]
+    table_sha256: dict[str, str]
     audit_entries: int
     audit_head_sha256: str
     verified: bool
@@ -202,6 +314,7 @@ def verify_restored_database(
     schema: str = "nexora",
     expected_schema_sha256: str | None = None,
     expected_audit_head_sha256: str | None = None,
+    expected_table_digests: Mapping[str, TableDigestExpectation] | None = None,
 ) -> RestoreVerificationReport:
     """Reconcile tenant row counts, schema fingerprint and outbox audit hash chain.
 
@@ -226,8 +339,20 @@ def verify_restored_database(
             raise ValueError(f"expected row count for {table} must be a non-negative integer")
         expected[table] = count
 
+    if expected_table_digests is None:
+        expected_table_digests = {}
+    if not isinstance(expected_table_digests, Mapping):
+        raise TypeError("expected_table_digests must be a mapping")
+    digest_expectations: dict[str, TableDigestExpectation] = {}
+    for table, expectation in expected_table_digests.items():
+        table = _identifier(table, "table name")
+        if not isinstance(expectation, TableDigestExpectation):
+            raise TypeError(f"expected digest for {table} must be TableDigestExpectation")
+        digest_expectations[table] = expectation
+
     issues: list[str] = []
     actual: dict[str, int] = {}
+    actual_digests: dict[str, str] = {}
     audit_entries = 0
     audit_head = "0" * 64
 
@@ -239,7 +364,32 @@ def verify_restored_database(
         if expected_schema_sha256 is not None and schema_hash != expected_schema_sha256:
             issues.append("schema fingerprint mismatch")
 
-        for table, expected_count in sorted(expected.items()):
+        for table in sorted(set(expected) | set(digest_expectations)):
+            if table in digest_expectations:
+                try:
+                    actual_digest = tenant_table_digest(
+                        connection, tenant_id=tenant_id, table=table, schema=schema
+                    )
+                except RestoreVerificationError as exc:
+                    issues.append(str(exc))
+                    continue
+                actual[table] = actual_digest.row_count
+                actual_digests[table] = actual_digest.sha256
+                expected_digest = digest_expectations[table]
+                if actual_digest.row_count != expected_digest.row_count:
+                    issues.append(
+                        f"{table}: digest evidence expected {expected_digest.row_count} rows, "
+                        f"found {actual_digest.row_count}"
+                    )
+                if actual_digest.sha256 != expected_digest.sha256:
+                    issues.append(f"{table}: tenant row digest mismatch")
+                if table in expected and actual_digest.row_count != expected[table]:
+                    issues.append(
+                        f"{table}: expected {expected[table]} rows for tenant, "
+                        f"found {actual_digest.row_count}"
+                    )
+                continue
+
             has_tenant = connection.execute(
                 """SELECT 1 FROM information_schema.columns
                    WHERE table_schema=%s AND table_name=%s AND column_name='tenant_id'""",
@@ -253,9 +403,9 @@ def verify_restored_database(
             )
             actual_count = int(connection.execute(query, (tenant_id,)).fetchone()[0])
             actual[table] = actual_count
-            if actual_count != expected_count:
+            if actual_count != expected[table]:
                 issues.append(
-                    f"{table}: expected {expected_count} rows for tenant, found {actual_count}"
+                    f"{table}: expected {expected[table]} rows for tenant, found {actual_count}"
                 )
 
         audit_table = connection.execute(
@@ -302,6 +452,7 @@ def verify_restored_database(
         schema=schema,
         schema_sha256=schema_hash,
         table_row_counts=actual,
+        table_sha256=actual_digests,
         audit_entries=audit_entries,
         audit_head_sha256=audit_head,
         verified=not issues,
