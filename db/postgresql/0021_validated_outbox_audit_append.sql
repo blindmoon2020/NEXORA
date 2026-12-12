@@ -74,11 +74,11 @@ BEGIN
             RAISE EXCEPTION 'delivery audit does not match the durable outbox state';
         END IF;
     ELSIF p_action='pending' THEN
-        IF v_event.state<>'pending' THEN
-            RAISE EXCEPTION 'retry audit does not match pending outbox state';
+        IF v_event.state<>'pending' OR v_event.attempts<1 THEN
+            RAISE EXCEPTION 'retry audit does not match a previously attempted pending outbox event';
         END IF;
     ELSIF p_action='dead' THEN
-        IF v_event.state<>'dead' THEN
+        IF v_event.state<>'dead' OR v_event.attempts<1 THEN
             RAISE EXCEPTION 'dead-letter audit does not match terminal outbox state';
         END IF;
     ELSIF p_action='released' THEN
@@ -130,10 +130,10 @@ BEGIN
 END;
 $append$;
 
-ALTER FUNCTION nexora.append_outbox_audit(uuid,text,text,text,uuid,char,timestamptz,char)
+ALTER FUNCTION nexora.append_outbox_audit(uuid,text,text,text,uuid,character,timestamptz,character)
     OWNER TO nexora_audit_owner;
 REVOKE ALL PRIVILEGES ON FUNCTION
-    nexora.append_outbox_audit(uuid,text,text,text,uuid,char,timestamptz,char)
+    nexora.append_outbox_audit(uuid,text,text,text,uuid,character,timestamptz,character)
     FROM PUBLIC;
 
 REVOKE CREATE ON SCHEMA nexora FROM nexora_audit_owner;
