@@ -951,6 +951,7 @@ def test_sequence_state_capture_and_restore_verification_detects_setval_mismatch
                 f'SELECT nextval(\'nexora."{sequence_name}"\'::regclass)'
             )
             expected = capture_sequence_states(admin, schema="nexora")
+            admin.commit()  # Make the new sequence visible to the separate runtime connection.
             with db() as runtime:
                 with runtime.transaction():
                     matched = verify_sequence_states(
@@ -961,6 +962,7 @@ def test_sequence_state_capture_and_restore_verification_detects_setval_mismatch
             admin.execute(
                 f"SELECT setval('nexora.\"{sequence_name}\"'::regclass, 19, true)"
             )
+            admin.commit()  # Runtime verifier must observe the committed sequence state.
             with db() as runtime:
                 with runtime.transaction():
                     mismatch = verify_sequence_states(
