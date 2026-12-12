@@ -1449,3 +1449,110 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             bearer_token="opaque-test-token", tenant_id=tenant_a, now_ts=int(start.timestamp()),
             quarantine_id=quarantine_id, release_evidence_sha256="c" * 64,
         )
+
+
+def test_stale_worker_is_fenced_from_renew_ack_reject_and_consume():
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.fenced",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            stale = claim(conn, tenant_id=t, worker_id="old-worker",
+                          now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
+    with db() as conn:
+        with conn.transaction():
+            current = claim(conn, tenant_id=t, worker_id="new-worker",
+                            now=start + timedelta(seconds=7), lease_seconds=20, limit=1)[0]
+    assert current.lease_token != stale.lease_token
+
+    def forbidden_effect(connection, payload):
+        connection.execute(
+            "INSERT INTO nexora.outbox_consumer_probe (tenant_id,event_id,applied_count) VALUES (%s,%s,1)",
+            (t, payload["event_id"]),
+        )
+        return {"applied": True}
+
+    with db() as conn:
+        with conn.transaction():
+            with pytest.raises(LeaseLost):
+                renew(conn, stale, now=start + timedelta(seconds=8), lease_seconds=30)
+    with db() as conn:
+        with conn.transaction():
+            with pytest.raises(LeaseLost):
+                acknowledge(conn, stale, now=start + timedelta(seconds=8))
+    with db() as conn:
+        with conn.transaction():
+            with pytest.raises(LeaseLost):
+                reject(conn, stale, now=start + timedelta(seconds=8),
+                       retry_at=start + timedelta(seconds=9), max_attempts=1)
+    with db() as conn:
+        with conn.transaction():
+            with pytest.raises(LeaseLost):
+                consume_once(conn, stale, consumer_name="fenced-consumer",
+                             now=start + timedelta(seconds=8), handler=forbidden_effect)
+
+    with db() as conn:
+        with conn.transaction():
+            applied, _ = consume_once(
+                conn, current, consumer_name="fenced-consumer",
+                now=start + timedelta(seconds=9), handler=forbidden_effect,
+            )
+            acknowledge(conn, current, now=start + timedelta(seconds=10))
+            assert applied is True
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (1,)
+
+
+def test_postgres_connection_termination_leaves_lease_recoverable():
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.connection",
+                    payload={"event_id": event}, occurred_at=start)
+
+    stale_connection = db()
+    with stale_connection.transaction():
+        first = claim(
+            stale_connection, tenant_id=t, worker_id="connection-lost-worker",
+            now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
+        )[0]
+    backend_pid = stale_connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        assert admin.execute("SELECT pg_terminate_backend(%s)", (backend_pid,)).fetchone() == (True,)
+    with pytest.raises(psycopg.OperationalError):
+        stale_connection.execute("SELECT 1")
+    stale_connection.close()
+
+    with db() as recovered_connection:
+        with recovered_connection.transaction():
+            recovered = claim(
+                recovered_connection, tenant_id=t, worker_id="connection-recovery-worker",
+                now=start + timedelta(seconds=7), lease_seconds=15, limit=1,
+            )[0]
+            assert recovered.event_id == event
+            assert recovered.lease_token != first.lease_token
+            applied, _ = consume_once(
+                recovered_connection, recovered, consumer_name="connection-recovery",
+                now=start + timedelta(seconds=8),
+                handler=lambda connection, payload: {"recovered": True},
+            )
+            acknowledge(recovered_connection, recovered, now=start + timedelta(seconds=9))
+            assert applied is True
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
