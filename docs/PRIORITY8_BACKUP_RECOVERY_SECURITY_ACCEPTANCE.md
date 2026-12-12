@@ -103,3 +103,14 @@ No customer data, production secrets, cloud KMS or remote object-storage credent
 ### Acceptance boundary
 
 These tests are submitted for exact-head PostgreSQL 16 CI; they are **not passed evidence until the workflow completes successfully**. They exercise worker/outbox transaction recovery, not remote object-storage upload interruption, real KMS/HSM outages, physical host power loss, production filesystem durability, or a production restore environment. Those fault boundaries remain open for subsequent Stage 2 items.
+
+
+## 11. Additional PostgreSQL 16 durable-boundary fault drills
+
+Added on the dedicated Stage 2 follow-up branch:
+
+- **SIGKILL after acknowledgement SQL but before transaction COMMIT:** verifies PostgreSQL rolls back both the delivered state and the delivered audit row. The event remains leased, the old lease token is superseded after expiry, and a restarted worker performs the only durable acknowledgement.
+- **SIGKILL after outbox INSERT but before transaction COMMIT:** verifies an uncommitted event and its audit evidence are not visible after the database backend is killed.
+- Both drills use spawned worker processes, independent PostgreSQL sessions, explicit synchronization pipes and hard process termination. The assertions inspect durable rows from a fresh connection after process death.
+- These tests supplement the merged PR #171 scenarios for a killed consumer transaction and a crash after consumer commit but before acknowledgement.
+- Exact-head PostgreSQL 16 CI is the acceptance authority; no passing result is claimed before the required checks complete.
