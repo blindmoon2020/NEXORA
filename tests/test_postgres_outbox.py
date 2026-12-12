@@ -1420,10 +1420,29 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             ).fetchone()
             assert released[0:2] == ("risk-operator", "b" * 64)
             assert released[2] is not None
-            assert conn.execute(
-                "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
+            audit_rows = conn.execute(
+                """SELECT action,worker_id,lease_token::text,payload_sha256,
+                          previous_hash,entry_hash,recorded_at
+                   FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s
+                   ORDER BY audit_id""",
                 (tenant_a, event),
-            ).fetchall() == [("dead",), ("released",)]
+            ).fetchall()
+            assert [row[0] for row in audit_rows] == ["dead", "released"]
+            release_row = audit_rows[-1]
+            assert release_row[1] == "risk-operator"
+            assert release_row[4] == audit_rows[0][5]
+            import hashlib
+            release_material = json.dumps({
+                "tenant_id": tenant_a,
+                "event_id": event,
+                "action": "released",
+                "worker_id": release_row[1],
+                "lease_token": release_row[2],
+                "payload_sha256": release_row[3],
+                "recorded_at": release_row[6].astimezone(timezone.utc).isoformat(),
+                "previous_hash": release_row[4],
+            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[5].strip()
 
     with pytest.raises(LookupError, match="unreleased"):
         store.release_quarantined_outbox(
