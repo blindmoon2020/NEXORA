@@ -1,0 +1,124 @@
+from datetime import datetime, timezone
+from threading import Event
+
+import pytest
+
+from nexora.runtime.paper_execution import (
+    PostgresOutboxWorker,
+    WorkerBatchResult,
+    WorkerUnavailable,
+)
+
+
+class RecordingEvent(Event):
+    def __init__(self, stop_after_waits=None):
+        super().__init__()
+        self.delays = []
+        self.stop_after_waits = stop_after_waits
+
+    def wait(self, timeout=None):
+        self.delays.append(timeout)
+        if self.stop_after_waits is not None and len(self.delays) >= self.stop_after_waits:
+            self.set()
+        return self.is_set()
+
+
+def make_worker():
+    return PostgresOutboxWorker(
+        connect=lambda: None,
+        worker_id="supervision-test",
+        consumer_name="supervision-test",
+        handlers={"paper.fill": lambda connection, payload: None},
+        retry_delay_seconds=1,
+        max_retry_delay_seconds=4,
+    )
+
+
+def test_supervisor_restarts_transient_failures_with_capped_exponential_backoff():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        if len(calls) <= 3:
+            raise OSError("transient PostgreSQL connection failure")
+        stop.set()
+        return WorkerBatchResult(claimed=1, delivered=1, retried=0, dead_lettered=0)
+
+    worker.run_once = run_once
+    worker.serve_supervised(
+        tenant_id="tenant-a",
+        stop_event=stop,
+        base_backoff_seconds=1,
+        max_backoff_seconds=4,
+        max_consecutive_failures=5,
+    )
+
+    assert len(calls) == 4
+    assert stop.delays == [1.0, 2.0, 4.0]
+
+
+def test_supervisor_stops_after_bounded_consecutive_infrastructure_failures():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        raise OSError("database unavailable")
+
+    worker.run_once = run_once
+    with pytest.raises(WorkerUnavailable, match="3 consecutive"):
+        worker.serve_supervised(
+            tenant_id="tenant-a",
+            stop_event=stop,
+            base_backoff_seconds=0.5,
+            max_backoff_seconds=1,
+            max_consecutive_failures=3,
+        )
+
+    assert len(calls) == 3
+    assert stop.delays == [0.5, 1.0]
+
+
+def test_supervisor_never_retries_worker_privilege_or_configuration_failures():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        raise PermissionError("worker role violates least privilege")
+
+    worker.run_once = run_once
+    with pytest.raises(PermissionError, match="least privilege"):
+        worker.serve_supervised(tenant_id="tenant-a", stop_event=stop)
+
+    assert len(calls) == 1
+    assert stop.delays == []
+
+
+def test_supervisor_validates_backoff_and_failure_budget():
+    worker = make_worker()
+    stop = RecordingEvent()
+    with pytest.raises(ValueError, match="max_backoff_seconds"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop,
+            base_backoff_seconds=2, max_backoff_seconds=1,
+        )
+    with pytest.raises(ValueError, match="max_consecutive_failures"):
+        worker.serve_supervised(
+            tenant_id="tenant-a", stop_event=stop,
+            max_consecutive_failures=0,
+        )
+
+
+def test_retry_delay_is_exponential_and_capped():
+    worker = make_worker()
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+
+    assert worker._retry_at(now, 1).timestamp() - now.timestamp() == 1
+    assert worker._retry_at(now, 2).timestamp() - now.timestamp() == 2
+    assert worker._retry_at(now, 3).timestamp() - now.timestamp() == 4
+    assert worker._retry_at(now, 50).timestamp() - now.timestamp() == 4

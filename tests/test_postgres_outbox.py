@@ -1248,3 +1248,68 @@ def test_signed_restore_evidence_produces_persistable_fail_closed_gate(tmp_path)
     assert decision.allowed is True
     assert output.exists()
     assert output.read_bytes() == report_artifact.content
+
+
+def test_worker_exponential_backoff_and_dead_letter_on_real_postgres():
+    from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+    t = tenant()
+    event = "evt-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.retry",
+                    payload={"event_id": event}, occurred_at=start)
+
+    def fail_handler(connection, payload):
+        connection.execute(
+            "INSERT INTO nexora.outbox_consumer_probe (tenant_id,event_id,applied_count) VALUES (%s,%s,1)",
+            (t, payload["event_id"]),
+        )
+        raise RuntimeError("deterministic retry fault")
+
+    worker = PostgresOutboxWorker(
+        connect=db, worker_id="phase4-backoff-worker", consumer_name="phase4-backoff",
+        handlers={"paper.fill.retry": fail_handler}, lease_seconds=30,
+        max_attempts=3, retry_delay_seconds=1, max_retry_delay_seconds=2,
+    )
+
+    first = worker.run_once(tenant_id=t, now=start + timedelta(seconds=1), limit=1)
+    assert (first.claimed, first.retried, first.dead_lettered) == (1, 1, 0)
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            available_1 = conn.execute(
+                "SELECT available_at FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()[0]
+            assert available_1 == start + timedelta(seconds=2)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (0,)
+
+    second = worker.run_once(tenant_id=t, now=start + timedelta(seconds=2), limit=1)
+    assert (second.claimed, second.retried, second.dead_lettered) == (1, 1, 0)
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            available_2 = conn.execute(
+                "SELECT available_at FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()[0]
+            assert available_2 == start + timedelta(seconds=4)
+
+    third = worker.run_once(tenant_id=t, now=start + timedelta(seconds=4), limit=1)
+    assert (third.claimed, third.retried, third.dead_lettered) == (1, 0, 1)
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT state,attempts FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("dead", 3)
+            assert conn.execute(
+                "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
+                (t, event),
+            ).fetchall() == [("pending",), ("pending",), ("dead",)]
