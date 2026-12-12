@@ -284,35 +284,13 @@ class PostgresOperationsStore:
                  principal.tenant_id, quarantine_id),
             )
 
-            db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
-                       (str(principal.tenant_id),))
-            previous = db.execute(
-                """SELECT entry_hash FROM nexora.outbox_audit
-                   WHERE tenant_id=%s ORDER BY audit_id DESC LIMIT 1""",
-                (principal.tenant_id,),
-            ).fetchone()
-            previous_hash = previous[0] if previous else "0" * 64
             recorded_at = db.execute("SELECT clock_timestamp()").fetchone()[0]
             lease_token = str(uuid4())
-            material = json.dumps({
-                "tenant_id": str(principal.tenant_id),
-                "event_id": event_id,
-                "action": "released",
-                "worker_id": principal.subject,
-                "lease_token": lease_token,
-                "payload_sha256": payload_sha256,
-                "evidence_sha256": release_evidence_sha256,
-                "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
-                "previous_hash": previous_hash,
-            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            entry_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
             db.execute(
-                """INSERT INTO nexora.outbox_audit
-                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                    evidence_sha256,previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s,%s)""",
+                """SELECT nexora.append_outbox_audit(
+                       %s,%s,'released',%s,%s,%s,%s,%s
+                   )""",
                 (principal.tenant_id, event_id, principal.subject, lease_token,
-                 payload_sha256, release_evidence_sha256, previous_hash,
-                 entry_hash, recorded_at),
+                 payload_sha256, recorded_at, release_evidence_sha256),
             )
             return event_id
