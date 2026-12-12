@@ -65,10 +65,10 @@ def schema():
         conn.execute("GRANT SELECT,UPDATE ON nexora.transactional_outbox TO nexora_operations_runtime")
         conn.execute("GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_operations_runtime")
         conn.execute("GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_runtime")
-        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
+        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
-        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
+        conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
 
 
 def db():
