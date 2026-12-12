@@ -414,3 +414,194 @@ def test_supervised_outbox_worker_rolls_back_handler_failure_and_releases_for_re
                 "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
                 (t, event),
             ).fetchone() == ("pending",)
+
+
+def _crash_during_consumer_transaction(dsn, lease, tenant_id, event_id, pipe):
+    """Write inside consume_once, signal parent, then block until SIGKILL."""
+    import psycopg as child_psycopg
+
+    conn = child_psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+
+    def handler(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+               VALUES (%s,%s,1)""",
+            (tenant_id, payload["event_id"]),
+        )
+        pipe.send("write_is_uncommitted")
+        pipe.recv()
+        return {"applied": True}
+
+    with conn.transaction():
+        consume_once(
+            conn, lease, consumer_name="phase2-hard-crash",
+            now=lease.lease_until - timedelta(seconds=4), handler=handler,
+        )
+    os._exit(32)
+
+
+def _crash_after_consumer_commit_before_ack(dsn, lease, tenant_id, pipe):
+    """Commit consumer effect+inbox, then die before outbox acknowledgement."""
+    import psycopg as child_psycopg
+
+    conn = child_psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+
+    def handler(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+               VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id)
+               DO UPDATE SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (tenant_id, payload["event_id"]),
+        )
+        return {"applied": True}
+
+    with conn.transaction():
+        consume_once(
+            conn, lease, consumer_name="phase2-commit-before-ack",
+            now=lease.lease_until - timedelta(seconds=4), handler=handler,
+        )
+    pipe.send("consumer_transaction_committed")
+    os._exit(33)
+
+
+def test_sigkill_during_postgres_consumer_transaction_rolls_back_and_worker_recovers():
+    """A real process death must roll back uncommitted DB effects before lease recovery."""
+    t = tenant()
+    event = "hard-crash-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(conn, tenant_id=t, worker_id="pre-crash-worker",
+                          now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=True)
+    process = context.Process(
+        target=_crash_during_consumer_transaction,
+        args=(DSN, lease, t, event, child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "write_is_uncommitted"
+    process.kill()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == -9
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (0,)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_inbox WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s",
+                (t, "phase2-hard-crash", event),
+            ).fetchone() == (0,)
+
+    restarted = start + timedelta(seconds=7)
+    with db() as conn:
+        with conn.transaction():
+            recovered = claim(conn, tenant_id=t, worker_id="restarted-worker",
+                              now=restarted, lease_seconds=10, limit=1)[0]
+    assert recovered.event_id == event
+    assert recovered.lease_token != lease.lease_token
+
+    def apply_after_restart(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe(tenant_id,event_id,applied_count)
+               VALUES (%s,%s,1)""",
+            (t, payload["event_id"]),
+        )
+        return {"applied": True}
+
+    with db() as conn:
+        with conn.transaction():
+            applied, _ = consume_once(
+                conn, recovered, consumer_name="phase2-hard-crash",
+                now=restarted + timedelta(seconds=1), handler=apply_after_restart,
+            )
+            acknowledge(conn, recovered, now=restarted + timedelta(seconds=2))
+    assert applied is True
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (1,)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
+
+
+def test_sigkill_after_consumer_commit_before_ack_replays_without_duplicate_effect():
+    """A real worker death after DB commit but before ack must use inbox idempotency."""
+    t = tenant()
+    event = "commit-before-ack-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(conn, tenant_id=t, worker_id="commit-worker",
+                          now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_crash_after_consumer_commit_before_ack,
+        args=(DSN, lease, t, child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "consumer_transaction_committed"
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == 33
+
+    restarted = start + timedelta(seconds=7)
+    with db() as conn:
+        with conn.transaction():
+            recovered = claim(conn, tenant_id=t, worker_id="post-commit-recovery",
+                              now=restarted, lease_seconds=10, limit=1)[0]
+    assert recovered.event_id == event
+    assert recovered.lease_token != lease.lease_token
+
+    def must_not_run_again(connection, payload):
+        raise AssertionError("inbox replay must suppress the duplicate database side effect")
+
+    with db() as conn:
+        with conn.transaction():
+            applied, result = consume_once(
+                conn, recovered, consumer_name="phase2-commit-before-ack",
+                now=restarted + timedelta(seconds=1), handler=must_not_run_again,
+            )
+            acknowledge(conn, recovered, now=restarted + timedelta(seconds=2))
+    assert applied is False
+    assert result == {"applied": True}
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT applied_count FROM nexora.outbox_consumer_probe WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (1,)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
