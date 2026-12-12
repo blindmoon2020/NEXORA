@@ -29,9 +29,18 @@ def schema():
         if not role_exists:
             conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
+        conn.execute("""
+            DO $ BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_runtime') THEN
+                CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+              END IF;
+            END $;
+        """)
+        conn.execute("ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
+        conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.transactional_outbox TO nexora_runtime")
-        conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_quarantine TO nexora_runtime")
+        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
@@ -52,6 +61,9 @@ def schema():
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_consumer_probe TO nexora_runtime")
         conn.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.outbox_audit TO nexora_runtime")
         conn.execute("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
+        conn.execute("GRANT SELECT,UPDATE ON nexora.outbox_quarantine TO nexora_operations_runtime")
+        conn.execute("GRANT SELECT,UPDATE ON nexora.transactional_outbox TO nexora_operations_runtime")
+        conn.execute("GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_operations_runtime")
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
@@ -61,6 +73,12 @@ def schema():
 def db():
     conn = psycopg.connect(DSN)
     conn.execute("SET ROLE nexora_runtime")
+    return conn
+
+
+def db_ops():
+    conn = psycopg.connect(DSN)
+    conn.execute("SET ROLE nexora_operations_runtime")
     return conn
 
 
@@ -1348,8 +1366,11 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert quarantine is not None
             quarantine_id = quarantine[0]
             assert quarantine[1:] == ("handler_failure", 1, lease.payload_sha256, None)
+    with db_ops() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
             with conn.transaction():
-                with pytest.raises(psycopg.Error):
+                with pytest.raises(psycopg.Error, match="immutable"):
                     conn.execute(
                         "UPDATE nexora.outbox_quarantine SET reason_code='forged' WHERE quarantine_id=%s",
                         (quarantine_id,),
@@ -1381,7 +1402,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
         @contextmanager
         def tenant_transaction(*, bearer_token, requested_tenant_id, now_ts):
             assert requested_tenant_id == tenant_a
-            connection = db()
+            connection = db_ops()
             try:
                 with connection.transaction():
                     set_tenant(connection, tenant_a)
