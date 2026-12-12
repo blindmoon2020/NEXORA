@@ -185,25 +185,35 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
                 "postgres:16",
             ], timeout=90)
             negative_deadline = time.monotonic() + 20
-            negative_ready = False
+            negative_container_running = None
             while time.monotonic() < negative_deadline:
-                probe = _run(
-                    ["docker", "exec", negative_container, "pg_isready", "-U", "postgres"],
+                state = _run(
+                    ["docker", "inspect", "--format", "{{.State.Running}}", negative_container],
                     timeout=5, check=False,
                 )
-                if probe.returncode == 0:
-                    negative_ready = True
+                if state.returncode == 0 and state.stdout.strip().lower() == "false":
+                    negative_container_running = False
                     break
+                if state.returncode == 0 and state.stdout.strip().lower() == "true":
+                    negative_container_running = True
                 time.sleep(0.5)
             negative_logs = _run(
                 ["docker", "logs", negative_container], timeout=15, check=False
             ).stdout + _run(
                 ["docker", "logs", negative_container], timeout=15, check=False
             ).stderr
-            assert not negative_ready, "PITR unexpectedly became ready without its WAL archive"
-            assert ("restore" in negative_logs.lower() or "wal" in negative_logs.lower()), (
-                "negative recovery failed without an identifiable WAL/restore diagnostic"
+            # PostgreSQL can briefly accept read-only connections after reaching a
+            # consistent state, then terminate when the requested target cannot be
+            # reached without the missing WAL. The final container state is decisive.
+            assert negative_container_running is False, (
+                "PITR did not fail closed without its required WAL archive; "
+                f"container_running={negative_container_running!r}; logs={negative_logs[-6000:]}"
             )
+            assert (
+                "restore" in negative_logs.lower()
+                or "wal" in negative_logs.lower()
+                or "recovery ended before configured recovery target" in negative_logs.lower()
+            ), "negative recovery failed without an identifiable WAL/restore diagnostic"
         finally:
             _run(["docker", "rm", "-f", negative_container], timeout=30, check=False)
 
