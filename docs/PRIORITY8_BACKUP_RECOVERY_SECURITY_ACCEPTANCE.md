@@ -193,7 +193,7 @@ Merged PRs: #201, #202 and #203.
 Verified:
 - Bounded worker supervision and exponential restart/event retry policies.
 - Graceful shutdown, hard-kill lease recovery, stale-token fencing and PostgreSQL connection-loss recovery.
-- Real PostgreSQL 16 service restart with committed lease reclaim and exactly-once DB-local inbox effect.
+- Real PostgreSQL 16 service restart with committed lease reclaim and a single idempotent inbox/ACK; separate stale-token tests prove a reclaimed lease cannot repeat a DB-local probe effect.
 - Tenant-isolated immutable quarantine, separate worker/operations roles, scoped one-time release and evidence-digest-bound audit hash.
 - Signed backup/restore reconciliation includes the new outbox and quarantine state.
 - Fail-closed worker CLI, protected DSN credential-file support, structured lifecycle logs and hardened systemd template.
