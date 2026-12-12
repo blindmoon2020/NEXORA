@@ -439,7 +439,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         with pytest.raises(RestoreEvidenceError, match="sequence writes must be quiesced"):
             capture_restore_snapshot(
                 None, tenant_id=tenant_id, backup_id=backup_id,
-                tenant_tables=("restore_probe",), writes_quiesced=False,
+                tenant_tables=("restore_probe",), writes_quiesced=True,
                 sequence_quiesced=False,
             )
         with pytest.raises(RestoreEvidenceError, match="application writes must remain quiesced"):
