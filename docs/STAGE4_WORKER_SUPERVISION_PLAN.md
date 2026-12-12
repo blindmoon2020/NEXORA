@@ -41,7 +41,9 @@ Gaps identified:
 
 ## Production boundary
 
-GitHub Actions PostgreSQL 16 containers prove repository behavior only. Production supervision still requires a deployed process manager/orchestrator, health checks, metrics/alerts, operational runbooks, real IAM and persistent Staging. Terminal `dead` state is not considered a complete quarantine workflow until a durable quarantine record and controlled release procedure are implemented and tested.
+GitHub Actions PostgreSQL 16 containers prove repository behavior only. The repository now includes a fail-closed `nexora-worker` process entry point, structured lifecycle logging callbacks, a hardened systemd unit template, and a protected DSN credential-file path. These are deployment artifacts, not a deployed process manager or persistent Staging service.
+
+Production supervision still requires a provisioned Linux host/orchestrator, real process-manager activation, health/metrics backend and alert routing, operational runbooks, real IAM and persistent Staging. The durable quarantine and controlled release implementation is present in repository scope, but external release-evidence validation and independent operator identity/MFA remain deployment controls.
 
 
 ## Item 4 — durable quarantine and controlled release
@@ -82,3 +84,13 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - The PostgreSQL 16 encrypted backup/restore reconciliation drill now includes both `transactional_outbox` and `outbox_quarantine` in the signed tenant table allowlist.
 - The test captures and verifies the quarantine row digest, row count, forced RLS, and the quarantine identity sequence across custom-archive backup, AES-256-GCM envelope encryption, separate-database restore and signed evidence verification.
 - This prevents the new Stage 4 state from being silently omitted from the Stage 3 restore verification contract.
+
+
+## Process entrypoint, observability and systemd deployment template
+
+- Registers the `nexora-worker` console command in `pyproject.toml`.
+- `worker_cli.py` requires an explicit tenant UUID, worker ID, consumer name, PostgreSQL DSN and a handler factory imported only from a `nexora.*` package module. It refuses to run with missing configuration, an empty handler registry, an unapproved database role or invalid bounded settings. No no-op handler or tenant discovery exists.
+- PostgreSQL credentials can be read from a systemd credential file via `NEXORA_WORKER_DSN_FILE`; the DSN is not written to logs. The systemd unit uses a dedicated OS identity, credential loading, SIGTERM, bounded restart policy, filesystem hardening and a 0600 umask.
+- Supervisor callbacks report degraded/recovered state, retry delay, batch counts and fatal error type. Logs omit exception messages, DSNs and payload data.
+- `ops/systemd/worker.env.example` intentionally contains placeholders. The sample handler module does not exist until the approved application-specific DB-local handlers are implemented; startup therefore fails closed until that dependency is supplied.
+- Static tests check deployment hardening and secret boundaries. The systemd unit has not been installed or started on a real Linux host; the user's Windows environment cannot run systemd directly.
