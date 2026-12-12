@@ -38,17 +38,19 @@ def _wait_ready(container: str, *, timeout: float = 60.0) -> None:
     raise AssertionError(f"PostgreSQL container did not become ready: {logs}")
 
 
-def _wait_archived(archive_dir: Path, *, timeout: float = 45.0) -> list[str]:
+def _wait_archived_count(container: str, previous_count: int, *, timeout: float = 45.0) -> int:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        segments = sorted(
-            item.name for item in archive_dir.iterdir()
-            if len(item.name) == 24 and all(ch in "0123456789ABCDEF" for ch in item.name)
-        )
-        if segments:
-            return segments
+        result = _run([
+            "docker", "exec", container, "psql", "-U", "postgres", "-d", "postgres",
+            "-Atc", "SELECT archived_count FROM pg_stat_archiver",
+        ], timeout=10, check=False)
+        if result.returncode == 0 and result.stdout.strip().isdigit():
+            count = int(result.stdout.strip())
+            if count > previous_count:
+                return count
         time.sleep(0.25)
-    raise AssertionError("WAL archive remained empty after forced WAL switch")
+    raise AssertionError("pg_stat_archiver did not confirm a new WAL segment after forced switch")
 
 
 def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
@@ -61,6 +63,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
     archive_dir = tmp_path / "wal-archive"
     base_dir = tmp_path / "base-backup"
     archive_dir.mkdir()
+    archive_dir.chmod(0o777)
     base_dir.mkdir()
     source_port = _free_port()
     recovery_port = _free_port()
@@ -108,6 +111,9 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             host="127.0.0.1", port=source_port, dbname="postgres",
             user="postgres", password=password, connect_timeout=5,
         ) as conn:
+            archived_before = conn.execute(
+                "SELECT archived_count FROM pg_stat_archiver"
+            ).fetchone()[0]
             conn.execute(
                 "INSERT INTO pitr_probe VALUES (%s, clock_timestamp())", ("B",)
             )
@@ -124,18 +130,19 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             conn.execute("SELECT pg_switch_wal()")
             conn.commit()
 
-        _wait_archived(archive_dir)
+        archived_after = _wait_archived_count(source, archived_before)
         _run(["docker", "stop", source], timeout=60)
         source_duration = time.monotonic() - source_started
 
         data_dir = base_dir
-        auto_conf = data_dir / "postgresql.auto.conf"
-        with auto_conf.open("a", encoding="utf-8") as handle:
-            handle.write("\\nrestore_command = 'cp /wal-archive/%f %p'\\n")
-            handle.write(f"recovery_target_time = '{target_time.strftime('%Y-%m-%d %H:%M:%S.%f%z')}'\\n")
-            handle.write("recovery_target_inclusive = 'on'\\n")
-            handle.write("recovery_target_action = 'promote'\\n")
-        (data_dir / "recovery.signal").write_text("", encoding="utf-8")
+        recovery_time = target_time.strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        _run([
+            "docker", "run", "--rm",
+            "-v", f"{data_dir}:/mnt",
+            "alpine:3.20", "sh", "-ec",
+            "printf \\n\\nrestore_command = 'cp /wal-archive/%f %p'\\nrecovery_target_time = '%s'\\nrecovery_target_inclusive = 'on'\\nrecovery_target_action = 'promote'\\n >> /mnt/postgresql.auto.conf; touch /mnt/recovery.signal; chown -R 999:999 /mnt"
+            % recovery_time,
+        ], timeout=60)
         _run(["docker", "run", "-d", "--name", recovery,
               "-e", f"POSTGRES_PASSWORD={password}",
               "-p", f"127.0.0.1:{recovery_port}:5432",
@@ -164,7 +171,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "server_version": recovered_version,
             "archive_mode": "on",
             "wal_level": "replica",
-            "archived_wal_segments": len(list(archive_dir.iterdir())),
+            "archived_wal_segments": archived_after,
             "base_backup_bytes": sum(p.stat().st_size for p in data_dir.rglob("*") if p.is_file()),
             "source_setup_and_base_backup_seconds": round(source_duration, 6),
             "recovery_start_to_query_seconds": round(recovery_duration, 6),
