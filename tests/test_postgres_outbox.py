@@ -605,3 +605,127 @@ def test_sigkill_after_consumer_commit_before_ack_replays_without_duplicate_effe
                 "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
                 (t, event),
             ).fetchone() == ("delivered",)
+
+
+def _crash_during_ack_transaction(dsn, lease, pipe):
+    """Perform acknowledgement SQL, then block before PostgreSQL COMMIT."""
+    import psycopg as child_psycopg
+
+    conn = child_psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+    with conn.transaction():
+        acknowledge(conn, lease, now=lease.lease_until - timedelta(seconds=1))
+        pipe.send("ack_sql_executed_uncommitted")
+        pipe.recv()
+    os._exit(34)
+
+
+def _crash_after_outbox_enqueue_before_commit(dsn, tenant_id, event_id, occurred_at, pipe):
+    """Insert an outbox event in an open transaction and wait for forced process death."""
+    import psycopg as child_psycopg
+
+    conn = child_psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+    with conn.transaction():
+        enqueue(
+            conn, tenant_id=tenant_id, event_id=event_id, topic="phase2.crash.probe",
+            payload={"event_id": event_id}, occurred_at=occurred_at,
+        )
+        pipe.send("outbox_insert_uncommitted")
+        pipe.recv()
+    os._exit(35)
+
+
+def test_sigkill_after_ack_sql_before_commit_rolls_back_ack_and_audit_then_recovers():
+    """A crash between ack SQL and commit must not create a false durable acknowledgement."""
+    t = tenant()
+    event = "ack-crash-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(conn, tenant_id=t, worker_id="ack-crash-worker",
+                          now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=True)
+    process = context.Process(target=_crash_during_ack_transaction, args=(DSN, lease, child_pipe))
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "ack_sql_executed_uncommitted"
+    process.kill()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == -9
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            row = conn.execute(
+                "SELECT state, delivered_at FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()
+            assert row == ("leased", None)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s AND action='delivered'",
+                (t, event),
+            ).fetchone() == (0,)
+
+    restarted = start + timedelta(seconds=7)
+    with db() as conn:
+        with conn.transaction():
+            recovered = claim(conn, tenant_id=t, worker_id="ack-recovery-worker",
+                              now=restarted, lease_seconds=10, limit=1)[0]
+    assert recovered.event_id == event
+    assert recovered.lease_token != lease.lease_token
+    with db() as conn:
+        with conn.transaction():
+            acknowledge(conn, recovered, now=restarted + timedelta(seconds=1))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == ("delivered",)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s AND action='delivered'",
+                (t, event),
+            ).fetchone() == (1,)
+
+
+def test_sigkill_after_outbox_insert_before_commit_leaves_no_visible_event():
+    """An uncommitted outbox insert must vanish when its worker process is killed."""
+    t = tenant()
+    event = "enqueue-crash-" + uuid.uuid4().hex
+    occurred_at = now()
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=True)
+    process = context.Process(
+        target=_crash_after_outbox_enqueue_before_commit,
+        args=(DSN, t, event, occurred_at, child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "outbox_insert_uncommitted"
+    process.kill()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == -9
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (0,)
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone() == (0,)
