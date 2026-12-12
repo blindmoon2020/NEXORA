@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import subprocess
 import time
@@ -183,7 +182,8 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "archive_mode": "on",
             "wal_level": "replica",
             "archived_wal_segments": archived_after,
-            "base_backup_bytes": sum(p.stat().st_size for p in data_dir.rglob("*") if p.is_file()),
+            "base_backup_bytes": base_backup_bytes,
+            "base_backup_manifest_verified": True,
             "source_setup_and_base_backup_seconds": round(source_duration, 6),
             "recovery_start_to_query_seconds": round(recovery_duration, 6),
             "target_time_utc": target_time.isoformat(),
