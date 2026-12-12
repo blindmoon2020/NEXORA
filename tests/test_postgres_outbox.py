@@ -29,13 +29,13 @@ def schema():
         if not role_exists:
             conn.execute("CREATE ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
-        conn.execute("""
-            DO $ BEGIN
-              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_runtime') THEN
-                CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
-              END IF;
-            END $;
-        """)
+        operations_role_exists = conn.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_runtime'"
+        ).fetchone()
+        if not operations_role_exists:
+            conn.execute(
+                "CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT"
+            )
         conn.execute("ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
         conn.execute("GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime")
