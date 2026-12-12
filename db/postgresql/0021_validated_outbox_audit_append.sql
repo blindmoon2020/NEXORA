@@ -15,6 +15,7 @@ ALTER ROLE nexora_audit_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
 GRANT USAGE,CREATE ON SCHEMA nexora TO nexora_audit_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine,
     nexora.outbox_audit TO nexora_audit_owner;
+GRANT UPDATE (state) ON nexora.transactional_outbox TO nexora_audit_owner;
 GRANT INSERT ON nexora.outbox_audit TO nexora_audit_owner;
 GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_audit_owner;
 
@@ -114,6 +115,7 @@ BEGIN
         'worker_id',p_worker_id,
         'lease_token',p_lease_token::text,
         'payload_sha256',p_payload_sha256,
+        'evidence_sha256',p_evidence_sha256,
         'recorded_at',p_recorded_at,
         'previous_hash',v_previous_hash
     );
