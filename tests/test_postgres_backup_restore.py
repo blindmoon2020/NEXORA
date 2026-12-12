@@ -439,7 +439,14 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         with pytest.raises(RestoreEvidenceError, match="sequence writes must be quiesced"):
             capture_restore_snapshot(
                 None, tenant_id=tenant_id, backup_id=backup_id,
-                tenant_tables=("restore_probe",), sequence_quiesced=False,
+                tenant_tables=("restore_probe",), writes_quiesced=False,
+                sequence_quiesced=False,
+            )
+        with pytest.raises(RestoreEvidenceError, match="application writes must remain quiesced"):
+            capture_restore_snapshot(
+                None, tenant_id=tenant_id, backup_id=backup_id,
+                tenant_tables=("restore_probe",), writes_quiesced=False,
+                sequence_quiesced=True,
             )
         with psycopg.connect(source_dsn) as invalid_source:
             with invalid_source.transaction():
@@ -451,7 +458,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                 with pytest.raises(RestoreEvidenceError, match="REPEATABLE READ"):
                     capture_restore_snapshot(
                         invalid_source, tenant_id=tenant_id, backup_id=backup_id,
-                        tenant_tables=("restore_probe",), sequence_quiesced=True,
+                        tenant_tables=("restore_probe",), writes_quiesced=True, sequence_quiesced=True,
                     )
 
         # Capture source expectations in one validated repeatable-read, read-only snapshot.
@@ -469,6 +476,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     tenant_tables=("restore_probe", "outbox_audit"),
                     schema="nexora",
                     runtime_role_name="nexora_runtime",
+                    writes_quiesced=True,
                     sequence_quiesced=True,
                     captured_at=datetime.now(timezone.utc),
                 )
