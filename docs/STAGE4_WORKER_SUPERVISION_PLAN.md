@@ -100,7 +100,7 @@ Production supervision still requires a provisioned Linux host/orchestrator, rea
 
 ## Final closure — 2026-12-12
 
-<badge color="success">Stage 4 repository/CI engineering scope complete</badge>
+**Status: COMPLETE — repository/CI engineering scope.**
 
 **Disposition:** All nine Stage 4 acceptance criteria have implementation and test evidence in the NEXORA repository. This is a closure of the software/CI scope only; it is not a production deployment or Live Trading approval.
 
@@ -125,7 +125,7 @@ Production supervision still requires a provisioned Linux host/orchestrator, rea
 - PR #203 exact tested head: `b97e0606880111021be7517a208dc5b4382f3537`; all six required workflows completed successfully: NEXORA CI, NEXORA PostgreSQL Integration, PostgreSQL 16 Integration, Security Checks, Browser E2E and OIDC/JWT Verification.
 - NEXORA CI on that exact head: **924 passed, 93 skipped**. Skipped tests are not counted as passed. The optional optimizer job also completed successfully.
 - The PostgreSQL integration workflow completed the encrypted custom-archive backup/restore reconciliation with `transactional_outbox` and `outbox_quarantine`, plus the WAL/PITR recovery drill.
-- The PostgreSQL 16 outbox workflow completed the backend-loss, committed-lease recovery, quarantine, fencing, graceful shutdown and actual PostgreSQL service restart tests.
+- The PostgreSQL 16 outbox workflow completed backend-loss, committed-lease recovery, quarantine, fencing and actual PostgreSQL service restart tests. Graceful-stop behavior is covered by the unit suite.
 - Post-merge workflows on main commit `6f255395e2ad39c1a28a309b147e4ce74b9ca00d` also completed successfully for NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security and OIDC/JWT.
 
 **Measurement note:** 9/9 acceptance criteria have evidence; this is not a 99% source-line coverage claim. No source coverage percentage is claimed because no coverage measurement was run.
