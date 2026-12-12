@@ -271,6 +271,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         SnapshotTableDigest, create_restore_snapshot_evidence,
         verify_restore_from_evidence,
     )
+    from nexora.security.restore_report import (
+        RestorePromotionBlocked, create_restore_verification_artifact,
+        require_restore_promotion_allowed, write_restore_verification_artifact,
+    )
     from nexora.security.restore_verification import (
         capture_sequence_states, schema_fingerprint, tenant_table_digest,
         verify_restored_database,
@@ -544,6 +548,60 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         assert result.restore_report.table_sha256["restore_probe"] == probe_digest.sha256
         assert result.restore_report.audit_entries == 1
         assert result.restore_report.audit_head_sha256 == audit_head
+
+        successful_artifact = create_restore_verification_artifact(
+            result, decided_at=datetime.now(timezone.utc)
+        )
+        successful_decision = require_restore_promotion_allowed(successful_artifact)
+        success_path = write_restore_verification_artifact(
+            tmp_path / "restore-verification-success.json", successful_artifact
+        )
+        assert successful_decision.allowed is True
+        assert success_path.is_file()
+
+        # Tamper with restored tenant data after verification: same row count,
+        # different row digest. The second verification must block promotion.
+        with psycopg.connect(target_dsn) as tamper:
+            tamper.execute(
+                """UPDATE nexora.restore_probe SET payload=%s::jsonb
+                   WHERE tenant_id=%s AND record_id='before-backup'""",
+                (json.dumps({"balance": 18, "status": "active"}), tenant_id),
+            )
+            tamper.commit()
+
+        with psycopg.connect(target_dsn) as restored:
+            with restored.transaction():
+                restored.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                restored.execute("SET LOCAL ROLE nexora_runtime")
+                restored.execute(
+                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                )
+                tampered_result = verify_restore_from_evidence(
+                    restored,
+                    evidence,
+                    signature_provider=signature_provider,
+                    expected_tenant_id=tenant_id,
+                    expected_backup_id=backup_id,
+                    expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
+                    expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
+                    now=datetime.now(timezone.utc),
+                    expected_tenant_tables=("restore_probe", "outbox_audit"),
+                )
+        assert tampered_result.verified is False
+        assert any(
+            "tenant row digest mismatch" in issue
+            for issue in tampered_result.restore_report.issues
+        )
+        blocked_artifact = create_restore_verification_artifact(
+            tampered_result, decided_at=datetime.now(timezone.utc)
+        )
+        assert blocked_artifact.decision.allowed is False
+        with pytest.raises(RestorePromotionBlocked, match="restore promotion blocked"):
+            require_restore_promotion_allowed(blocked_artifact)
+        failed_path = write_restore_verification_artifact(
+            tmp_path / "restore-verification-blocked.json", blocked_artifact
+        )
+        assert failed_path.is_file()
     finally:
         with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
