@@ -303,6 +303,10 @@ class PostgresOutboxWorker:
         A custom sleeper is retained as a deterministic test seam. Normal
         operation uses Event.wait so SIGTERM-triggered stops interrupt waits.
         """
+        if not isinstance(stop_event, Event):
+            raise TypeError("threading.Event stop_event is required")
+        if sleeper is not None and not callable(sleeper):
+            raise TypeError("sleeper must be callable")
         waiter = stop_event.wait if sleeper is None else (
             lambda delay: (sleeper(float(delay)), stop_event.is_set())[1]
         )
