@@ -1,9 +1,11 @@
 """Authenticated tenant-scoped PostgreSQL persistence for Phase 9 controls."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
+import json
 import re
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from nexora.operations.resilience import (
     ControlState, ReconciliationBreak, RecoveryEvidence,
@@ -225,3 +227,90 @@ class PostgresOperationsStore:
                 (principal.tenant_id, current.key_id, current.provider,
                  current.algorithm, current.version, reason),
             )
+
+
+    def release_quarantined_outbox(
+        self,
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+        quarantine_id: int,
+        release_evidence_sha256: str,
+    ) -> str:
+        """Release one dead-letter event after scoped authorization and evidence.
+
+        The original quarantine record remains immutable except for its single
+        release attestation. Attempts are reset only as part of this atomic
+        release transaction; the append-only outbox audit records the actor.
+        """
+        if (isinstance(quarantine_id, bool) or not isinstance(quarantine_id, int)
+                or quarantine_id < 1):
+            raise ValueError("quarantine_id must be a positive integer")
+        if not isinstance(release_evidence_sha256, str) or not _HASH.fullmatch(release_evidence_sha256):
+            raise ValueError("release evidence must be a SHA-256 digest")
+
+        with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
+                               now_ts=now_ts) as (db, principal):
+            self._require_scope(principal, "outbox:quarantine:release")
+            row = db.execute(
+                """SELECT event_id,payload_sha256
+                   FROM nexora.outbox_quarantine
+                   WHERE tenant_id=%s AND quarantine_id=%s AND released_at IS NULL
+                   FOR UPDATE""",
+                (principal.tenant_id, quarantine_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("unreleased tenant quarantine record not found")
+            event_id, payload_sha256 = row
+            changed = db.execute(
+                """UPDATE nexora.transactional_outbox
+                   SET state='pending',available_at=clock_timestamp(),attempts=0,
+                       worker_id=NULL,lease_token=NULL,lease_until=NULL,
+                       updated_at=clock_timestamp()
+                   WHERE tenant_id=%s AND event_id=%s AND state='dead'
+                   RETURNING event_id""",
+                (principal.tenant_id, event_id),
+            ).fetchone()
+            if changed is None:
+                raise RuntimeError("quarantined event is not in the dead state")
+
+            db.execute(
+                """UPDATE nexora.outbox_quarantine
+                   SET released_at=clock_timestamp(),released_by=%s,
+                       release_evidence_sha256=%s
+                   WHERE tenant_id=%s AND quarantine_id=%s AND released_at IS NULL""",
+                (principal.subject, release_evidence_sha256,
+                 principal.tenant_id, quarantine_id),
+            )
+
+            db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
+                       (str(principal.tenant_id),))
+            previous = db.execute(
+                """SELECT entry_hash FROM nexora.outbox_audit
+                   WHERE tenant_id=%s ORDER BY audit_id DESC LIMIT 1""",
+                (principal.tenant_id,),
+            ).fetchone()
+            previous_hash = previous[0] if previous else "0" * 64
+            recorded_at = db.execute("SELECT clock_timestamp()").fetchone()[0]
+            lease_token = str(uuid4())
+            material = json.dumps({
+                "tenant_id": str(principal.tenant_id),
+                "event_id": event_id,
+                "action": "released",
+                "worker_id": principal.subject,
+                "lease_token": lease_token,
+                "payload_sha256": payload_sha256,
+                "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
+                "previous_hash": previous_hash,
+            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            entry_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
+            db.execute(
+                """INSERT INTO nexora.outbox_audit
+                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                    previous_hash,entry_hash,recorded_at)
+                   VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s)""",
+                (principal.tenant_id, event_id, principal.subject, lease_token,
+                 payload_sha256, previous_hash, entry_hash, recorded_at),
+            )
+            return event_id
