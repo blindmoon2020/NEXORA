@@ -74,3 +74,10 @@ GitHub Actions PostgreSQL 16 containers prove repository behavior only. Producti
 - Adds `ops/staging/free/worker-roles.sql` and its runbook. The script provisions separate NOLOGIN least-privilege worker and operations roles after migrations; it creates no login users or passwords.
 - The worker role can claim/consume/ack and INSERT quarantine records but cannot release or modify them. The operations role can perform the evidence-bound release transaction but does not receive worker privileges.
 - This is a local PostgreSQL 16 provisioning template only. No local server, persistent Staging, TLS ingress, KMS/HSM, remote backup, process manager, alerting or external identity provider has been connected by this repository change.
+
+
+## Backup/restore integration for the new quarantine state
+
+- The PostgreSQL 16 encrypted backup/restore reconciliation drill now includes both `transactional_outbox` and `outbox_quarantine` in the signed tenant table allowlist.
+- The test captures and verifies the quarantine row digest, row count, forced RLS, and the quarantine identity sequence across custom-archive backup, AES-256-GCM envelope encryption, separate-database restore and signed evidence verification.
+- This prevents the new Stage 4 state from being silently omitted from the Stage 3 restore verification contract.
