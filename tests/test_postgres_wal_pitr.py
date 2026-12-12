@@ -140,8 +140,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "docker", "run", "--rm",
             "-v", f"{data_dir}:/mnt",
             "alpine:3.20", "sh", "-ec",
-            "printf \\n\\nrestore_command = 'cp /wal-archive/%f %p'\\nrecovery_target_time = '%s'\\nrecovery_target_inclusive = 'on'\\nrecovery_target_action = 'promote'\\n >> /mnt/postgresql.auto.conf; touch /mnt/recovery.signal; chown -R 999:999 /mnt"
-            % recovery_time,
+            f"printf '%s\\n' \"restore_command = 'cp /wal-archive/%f %p'\" \"recovery_target_time = '{recovery_time}'\" \"recovery_target_inclusive = 'on'\" \"recovery_target_action = 'promote'\" >> /mnt/postgresql.auto.conf; touch /mnt/recovery.signal; chown -R 999:999 /mnt",
         ], timeout=60)
         _run(["docker", "run", "-d", "--name", recovery,
               "-e", f"POSTGRES_PASSWORD={password}",
@@ -152,16 +151,28 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
 
         recovery_started = time.monotonic()
         _wait_ready(recovery, timeout=90)
-        with psycopg.connect(
-            host="127.0.0.1", port=recovery_port, dbname="postgres",
-            user="postgres", password=password, connect_timeout=5,
-        ) as conn:
-            markers = [row[0] for row in conn.execute(
-                "SELECT marker FROM pitr_probe ORDER BY marker"
-            ).fetchall()]
-            in_recovery = conn.execute("SELECT pg_is_in_recovery()").fetchone()[0]
-            recovered_version = conn.execute("SHOW server_version").fetchone()[0]
+        deadline = time.monotonic() + 90
+        markers: list[str] = []
+        in_recovery = True
+        recovered_version = ""
+        while time.monotonic() < deadline:
+            try:
+                with psycopg.connect(
+                    host="127.0.0.1", port=recovery_port, dbname="postgres",
+                    user="postgres", password=password, connect_timeout=3,
+                ) as conn:
+                    in_recovery = conn.execute("SELECT pg_is_in_recovery()").fetchone()[0]
+                    if not in_recovery:
+                        markers = [row[0] for row in conn.execute(
+                            "SELECT marker FROM pitr_probe ORDER BY marker"
+                        ).fetchall()]
+                        recovered_version = conn.execute("SHOW server_version").fetchone()[0]
+                        break
+            except psycopg.OperationalError:
+                pass
+            time.sleep(0.5)
         recovery_duration = time.monotonic() - recovery_started
+        assert in_recovery is False, "recovery did not reach promotion before timeout"
 
         assert markers == ["A", "B"], f"expected recovery through B and before C, got {markers}"
         assert in_recovery is False, "recovery did not promote the restored instance"
