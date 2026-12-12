@@ -30,3 +30,13 @@ A database process starting successfully is not proof of a valid restore. Before
 ## Known scope limits
 
 The expanded schema fingerprint now includes namespace ownership/ACL, relation ownership/ACL and RLS flags, columns/defaults/identity attributes, constraints, indexes, row-security policies, triggers, function/procedure definitions and security attributes, sequence definitions, extension versions, and default privileges. Sequence current values, cluster-level roles, external extension binaries, server configuration, physical tablespace layout and independently signed snapshot provenance remain separate checks. Authenticated snapshot creation/signing and independent restore witness are also separate acceptance items.
+
+
+## Item 3 — tenant row-level content reconciliation
+
+- Adds deterministic, streaming SHA-256 row digests for tenant-owned tables, ordered by the table's declared primary key.
+- Digest input is length-prefixed canonical PostgreSQL row JSON plus tenant/schema/table/primary-key identity metadata. This prevents ambiguous concatenation and detects content changes even when row counts remain unchanged.
+- The verifier accepts authenticated per-table row-count and digest expectations and fails closed on either mismatch.
+- Tables without a primary key are rejected for row-level hashing rather than assigned an unstable order.
+- The implementation uses server-side cursors and bounded fetch batches; no full-table materialization in application memory.
+- Snapshot expectations must be captured and authenticated before backup. Recomputing expected values from the restored target would not provide independent verification.
