@@ -819,3 +819,33 @@ def test_restore_verifier_rejects_unsafe_identifiers_and_invalid_expectations():
                 conn, tenant_id=t, expected_table_counts={},
                 expected_audit_head_sha256="not-a-digest",
             )
+
+
+def test_schema_fingerprint_is_deterministic_and_tracks_schema_ddl():
+    from nexora.security.restore_verification import schema_fingerprint
+
+    with psycopg.connect(DSN) as admin:
+        before = schema_fingerprint(admin, schema="nexora")
+        assert schema_fingerprint(admin, schema="nexora") == before
+        admin.execute(
+            """CREATE TABLE nexora.restore_fingerprint_probe (
+                tenant_id uuid NOT NULL,
+                probe_id integer PRIMARY KEY
+            )"""
+        )
+        after_create = schema_fingerprint(admin, schema="nexora")
+        assert after_create != before
+        admin.execute("DROP TABLE nexora.restore_fingerprint_probe")
+        after_drop = schema_fingerprint(admin, schema="nexora")
+        assert after_drop == before
+
+
+def test_schema_fingerprint_is_independent_of_table_select_grants():
+    from nexora.security.restore_verification import schema_fingerprint
+
+    with psycopg.connect(DSN) as admin:
+        admin_fingerprint = schema_fingerprint(admin, schema="nexora")
+    with db() as runtime:
+        with runtime.transaction():
+            runtime_fingerprint = schema_fingerprint(runtime, schema="nexora")
+    assert runtime_fingerprint == admin_fingerprint
