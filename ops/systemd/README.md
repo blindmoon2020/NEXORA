@@ -1,0 +1,43 @@
+# NEXORA worker process deployment template
+
+This runbook prepares a Linux systemd deployment. It does not mean a worker host or Staging environment has been provisioned.
+
+## What is included
+
+- `nexora-worker` console entry point, installed from the NEXORA Python package.
+- Explicit tenant UUID and handler-factory configuration; there is no tenant discovery and no default/no-op handler.
+- Database connection secret loaded from a systemd credential file rather than a committed environment variable.
+- SIGTERM/SIGINT graceful-stop handling.
+- Structured lifecycle logs for degraded state, retry scheduling, recovery, batch results and fatal failures.
+- A hardened systemd unit with a bounded restart policy, restricted filesystem, no-new-privileges and a dedicated OS account.
+
+## Prerequisites before activation
+
+1. A Linux host with Python 3.12+, systemd and network access to the approved PostgreSQL endpoint.
+2. NEXORA migrations applied and the separate `nexora_runtime` worker DB role provisioned using the reviewed role script.
+3. A dedicated LOGIN identity granted membership only in `nexora_runtime`; do not reuse the operations login.
+4. An application-owned `nexora.*` handler module exposing `build_handlers()`. Each handler must perform only DB-local work on the supplied connection and must be idempotent through the transactional inbox. The example `nexora.handlers.paper:build_handlers` is a placeholder until that module is implemented and reviewed; without it the worker exits fail-closed.
+5. A legally approved tenant UUID. The example UUID in `worker.env.example` is a placeholder, not a real tenant.
+
+## Installation outline
+
+1. Create a dedicated OS account `nexora-worker` with no interactive login.
+2. Create the virtual environment at `/opt/nexora/venv` and install the reviewed NEXORA package with its PostgreSQL extra.
+3. Install `worker.env.example` as `/etc/nexora/worker.env`, replace every placeholder, and set ownership to root with mode 0600.
+4. Create `/etc/nexora/worker-dsn` containing the PostgreSQL DSN for the worker-only LOGIN identity. Set root ownership and mode 0600. Never commit or paste this file.
+5. Install `nexora-outbox-worker.service` under `/etc/systemd/system/`.
+6. Run `systemctl daemon-reload`, then enable/start the service only after the handler module and role membership have been reviewed.
+7. Review JSON lifecycle events with `journalctl -u nexora-outbox-worker`. Verify graceful stop and process restart in a non-customer environment before Staging acceptance.
+
+## Operational behavior
+
+- Transient PostgreSQL/claim failures use capped in-process exponential backoff and a bounded failure budget.
+- After the budget is exhausted the process exits non-zero; systemd applies its restart policy and start-rate limit.
+- SIGTERM stops new polling and allows the current synchronous batch to finish. If the process is forcibly killed or exceeds the 30-second systemd stop timeout, the committed lease is recovered by another worker after expiry.
+- Handler failures are retried with persisted exponential backoff. Terminal failures enter the tenant-scoped immutable quarantine.
+- Quarantine release is a separate operations action and requires the `outbox:quarantine:release` scope and a SHA-256 reference to reviewed release evidence.
+- This worker is paper-only. No live broker, external side-effect handler or live trading path is configured.
+
+## Not provided by this template
+
+No Linux host, systemd service, PostgreSQL endpoint, TLS certificate, WAF, KMS/HSM, remote immutable storage, cross-region backup, metrics backend, alert routing, independent Security/Risk/Database sign-off or production RPO/RTO has been provisioned. The repository includes configuration and tests only. Windows 10 does not run this systemd unit; it requires a Linux host or Linux VM.

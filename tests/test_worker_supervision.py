@@ -227,3 +227,53 @@ def test_worker_rejects_non_finite_supervision_timers_and_invalid_batch_before_c
             tenant_id="tenant-a", now=datetime(2026, 12, 12, tzinfo=timezone.utc),
             limit=0,
         )
+
+
+def test_supervisor_emits_degraded_recovered_and_batch_callbacks():
+    worker = make_worker()
+    stop = RecordingEvent()
+    calls = []
+    retries = []
+    recoveries = []
+    batches = []
+
+    def run_once(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise OSError("connection reset")
+        stop.set()
+        return WorkerBatchResult(claimed=2, delivered=1, retried=1, dead_lettered=0)
+
+    worker.run_once = run_once
+    worker.serve(
+        tenant_id="tenant-a",
+        stop_event=stop,
+        base_backoff_seconds=0.25,
+        max_backoff_seconds=1,
+        on_retry=lambda count, delay, error: retries.append((count, delay, error)),
+        on_recovered=lambda count: recoveries.append(count),
+        on_batch_result=batches.append,
+    )
+
+    assert retries == [(1, 0.25, "OSError")]
+    assert recoveries == [1]
+    assert len(batches) == 1
+    assert (batches[0].claimed, batches[0].delivered, batches[0].retried) == (2, 1, 1)
+
+
+def test_supervisor_emits_fatal_callback_without_retrying_privilege_errors():
+    worker = make_worker()
+    stop = Event()
+    fatal = []
+
+    def run_once(**kwargs):
+        raise PermissionError("worker role has invalid privileges")
+
+    worker.run_once = run_once
+    with pytest.raises(PermissionError):
+        worker.serve(
+            tenant_id="tenant-a", stop_event=stop,
+            on_fatal_failure=fatal.append,
+        )
+
+    assert fatal == ["PermissionError"]

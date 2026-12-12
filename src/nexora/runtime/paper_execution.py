@@ -310,6 +310,10 @@ class PostgresOutboxWorker:
         base_backoff_seconds: float = 1.0,
         max_backoff_seconds: float = 30.0,
         max_consecutive_failures: int = 5,
+        on_retry: Callable[[int, float, str], None] | None = None,
+        on_recovered: Callable[[int], None] | None = None,
+        on_batch_result: Callable[[WorkerBatchResult], None] | None = None,
+        on_fatal_failure: Callable[[str], None] | None = None,
     ) -> None:
         """Run the supervised worker until stopped.
 
@@ -333,6 +337,10 @@ class PostgresOutboxWorker:
             max_backoff_seconds=max_backoff_seconds,
             max_consecutive_failures=max_consecutive_failures,
             waiter=waiter,
+            on_retry=on_retry,
+            on_recovered=on_recovered,
+            on_batch_result=on_batch_result,
+            on_fatal_failure=on_fatal_failure,
         )
 
     def serve_supervised(
@@ -347,6 +355,10 @@ class PostgresOutboxWorker:
         max_backoff_seconds: float = 30.0,
         max_consecutive_failures: int = 5,
         waiter: Callable[[float], bool] | None = None,
+        on_retry: Callable[[int, float, str], None] | None = None,
+        on_recovered: Callable[[int], None] | None = None,
+        on_batch_result: Callable[[WorkerBatchResult], None] | None = None,
+        on_fatal_failure: Callable[[str], None] | None = None,
     ) -> None:
         """Restart after transient infrastructure failures with bounded backoff.
 
@@ -375,6 +387,12 @@ class PostgresOutboxWorker:
 
         if waiter is not None and not callable(waiter):
             raise TypeError("waiter must be callable")
+        for name, callback in (
+            ("on_retry", on_retry), ("on_recovered", on_recovered),
+            ("on_batch_result", on_batch_result), ("on_fatal_failure", on_fatal_failure),
+        ):
+            if callback is not None and not callable(callback):
+                raise TypeError(f"{name} must be callable")
         wait_for = waiter or stop_event.wait
 
         failures = 0
@@ -383,22 +401,32 @@ class PostgresOutboxWorker:
                 result = self.run_once(
                     tenant_id=tenant_id, now=clock(), limit=batch_limit
                 )
-            except (TypeError, ValueError, PermissionError):
+            except (TypeError, ValueError, PermissionError) as exc:
                 # Invalid configuration, bad inputs and privilege failures
                 # require operator intervention; retrying could hide a breach.
+                if on_fatal_failure is not None:
+                    on_fatal_failure(type(exc).__name__)
                 raise
             except Exception as exc:
                 failures += 1
                 if failures >= max_consecutive_failures:
+                    if on_fatal_failure is not None:
+                        on_fatal_failure(type(exc).__name__)
                     raise WorkerUnavailable(
                         f"worker exhausted {failures} consecutive infrastructure failures"
                     ) from exc
                 delay = min(base_backoff_seconds * (2 ** min(failures - 1, 30)),
                             max_backoff_seconds)
+                if on_retry is not None:
+                    on_retry(failures, float(delay), type(exc).__name__)
                 if wait_for(float(delay)):
                     return
                 continue
 
+            if failures and on_recovered is not None:
+                on_recovered(failures)
             failures = 0
+            if on_batch_result is not None:
+                on_batch_result(result)
             if result.claimed == 0 and wait_for(float(poll_interval_seconds)):
                 return
