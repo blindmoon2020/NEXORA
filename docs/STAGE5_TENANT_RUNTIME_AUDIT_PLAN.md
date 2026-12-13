@@ -89,9 +89,8 @@ The database superuser, database host administrator and compromise of the truste
 
 Migration `0023_stage5_tenant_context_hardening.sql` extends the signed-context design without weakening the legacy-GUC boundary:
 
-- Normal read-write transactions use the protected `nexora_private.tenant_contexts` row, bound to backend PID and PostgreSQL `xid8`.
-- REPEATABLE READ READ ONLY restore snapshots cannot insert a context row. They now receive a signed assertion in transaction-local GUCs; `verified_tenant_context()` re-verifies its HMAC, backend PID, transaction ID, issue-time-at-establishment, key status, scopes and canonical payload on every RLS lookup. A forged or replayed assertion returns no tenant context.
-- The original issue-time window is checked when the assertion is established. The signed, transaction-bound assertion remains valid for the duration of a long-running snapshot; it cannot be replayed into another backend or transaction.
+- Every transaction uses a signed assertion in transaction-local GUCs; `verified_tenant_context()` re-verifies its HMAC, backend PID, transaction ID, key status, scopes and canonical payload on every RLS lookup. The original issue-time window is checked when the assertion is established. The transaction-bound assertion remains valid for the duration of a long-running transaction and cannot be replayed into another backend or transaction.
+- Normal read-write transactions also record a private `nexora_private.tenant_contexts` row for one-context enforcement and bounded cleanup. REPEATABLE READ READ ONLY restore snapshots cannot insert that row, so they rely on the same cryptographically verified assertion without a database write. A forged or replayed assertion returns no tenant context.
 - Completed read-write context rows are pruned in bounded batches using PostgreSQL transaction status, preventing unbounded context-table growth.
 - The `nexora.tenants` registry itself now has ENABLE + FORCE RLS and a signed-context tenant policy. It is included in the tenant-owned relation inventory.
 - Migration 0023 rewrites any remaining application routine that reads the legacy mutable `nexora.tenant_id` GUC, then fails migration if any such routine remains.
