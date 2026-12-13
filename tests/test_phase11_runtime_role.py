@@ -71,7 +71,7 @@ def runtime_db():
     connection.execute(f"GRANT USAGE ON SCHEMA nexora TO {RUNTIME_ROLE}")
     # The only table grant needed by the RLS behavior test is SELECT on portfolios.
     connection.execute(
-        f"GRANT SELECT ON TABLE nexora.portfolios TO {RUNTIME_ROLE}"
+        f"GRANT SELECT ON TABLE nexora.portfolios,nexora.tenants TO {RUNTIME_ROLE}"
     )
     connection.execute(f"GRANT USAGE ON SCHEMA nexora_private TO {RUNTIME_ROLE}")
     connection.execute(
@@ -185,6 +185,9 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
         assert runtime_db.execute(
             "SELECT tenant_id FROM nexora.portfolios"
+        ).fetchall() == []
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
         ).fetchall() == []
         from nexora.security.tenant_context import establish_tenant_context
         establish_tenant_context(
@@ -344,12 +347,18 @@ def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
         ).fetchall() == [(portfolio_a,)]
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
+        ).fetchall() == [(tenant_a,)]
         runtime_db.execute(
             "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
         )
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
         ).fetchall() == [(portfolio_a,)]
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
+        ).fetchall() == [(tenant_a,)]
         assert runtime_db.execute(
             "SELECT nexora_private.current_tenant_id()"
         ).fetchone() == (str(tenant_a),)
