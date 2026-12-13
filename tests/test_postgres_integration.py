@@ -654,6 +654,8 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -826,6 +828,8 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -1248,6 +1252,8 @@ def _make_real_postgres_operations_store(connection, tenant_id, scopes):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -2817,6 +2823,8 @@ def _make_pooled_postgres_order_store(tenant_id):
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
@@ -3364,6 +3372,8 @@ def _make_pooled_postgres_approval_store(tenant_id):
             verifier=TokenVerifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
