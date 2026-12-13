@@ -4198,3 +4198,69 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
     )
     assert current_tenant_id(connection) == tenant_id
     connection.execute("ROLLBACK")
+
+
+
+def test_egress_audit_is_tenant_isolated_and_append_only(postgres):
+    import psycopg
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
+        (tenant_a, f"egress-a-{tenant_a}", "Egress A",
+         tenant_b, f"egress-b-{tenant_b}", "Egress B"),
+    )
+
+    _tenant_transaction(connection, tenant_a)
+    audit_id = connection.execute(
+        """INSERT INTO nexora.egress_audit_events
+           (tenant_id,request_id,actor_id,provider_id,classification,
+            destination,allowed,reasons,occurred_at)
+           VALUES (%s,'req-a','actor-a','provider-a','public',
+                   'external_ai',true,'["licensed_public_data"]'::jsonb,
+                   clock_timestamp())
+           RETURNING audit_id""",
+        (tenant_a,),
+    ).fetchone()[0]
+    assert connection.execute(
+        "SELECT audit_id FROM nexora.egress_audit_events"
+    ).fetchall() == [(audit_id,)]
+    connection.execute("ROLLBACK")
+
+    _tenant_transaction(connection, tenant_a)
+    assert connection.execute(
+        "SELECT audit_id FROM nexora.egress_audit_events WHERE tenant_id=%s",
+        (tenant_b,),
+    ).fetchall() == []
+    with pytest.raises(psycopg.Error) as cross_tenant:
+        connection.execute(
+            """INSERT INTO nexora.egress_audit_events
+               (tenant_id,request_id,actor_id,provider_id,classification,
+                destination,allowed,reasons,occurred_at)
+               VALUES (%s,'req-b','actor-b','provider-b','public',
+                       'external_ai',true,'[]'::jsonb,clock_timestamp())""",
+            (tenant_b,),
+        )
+    assert cross_tenant.value.sqlstate == "42501"
+    connection.execute("ROLLBACK")
+
+    for statement in (
+        "UPDATE nexora.egress_audit_events SET allowed=false WHERE audit_id=%s",
+        "DELETE FROM nexora.egress_audit_events WHERE audit_id=%s",
+    ):
+        _tenant_transaction(connection, tenant_a)
+        with pytest.raises(psycopg.Error) as mutation:
+            connection.execute(statement, (audit_id,))
+        assert mutation.value.sqlstate == "42501"
+        connection.execute("ROLLBACK")
+
+    # Grant TRUNCATE only to this disposable integration-test role so the
+    # database trigger itself, not merely a missing ACL, is exercised.
+    connection.execute("GRANT TRUNCATE ON nexora.egress_audit_events TO nexora_runtime_test")
+    _tenant_transaction(connection, tenant_a)
+    with pytest.raises(psycopg.Error) as truncate:
+        connection.execute("TRUNCATE nexora.egress_audit_events")
+    assert truncate.value.sqlstate == "42501"
+    connection.execute("ROLLBACK")
