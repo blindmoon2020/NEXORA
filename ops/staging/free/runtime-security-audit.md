@@ -9,6 +9,19 @@ This operator check verifies the deployed PostgreSQL catalog and ACL state after
 - A separate audit LOGIN identity with CONNECT permission and catalog visibility. It must not be a superuser, database owner, or member of an application runtime role. The script only reads pg_catalog metadata and effective privilege functions.
 - A protected DSN supplied through the operator's secret manager or environment. Do not commit credentials or paste them into project files.
 
+## Provision the audit LOGIN
+
+Run as the database bootstrap administrator, replacing the database name:
+
+```sql
+CREATE ROLE nexora_security_audit
+  LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+  NOCREATEROLE NOCREATEDB NOREPLICATION;
+GRANT CONNECT ON DATABASE nexora_staging TO nexora_security_audit;
+```
+
+Set its password interactively with psql's `\\password nexora_security_audit` command, or configure the approved certificate/IAM authentication method. Do not place a password in SQL files, GitHub, or this repository. The audit identity needs no membership in application roles, no schema USAGE, and no table/sequence grants; the integration test exercises it as a non-superuser LOGIN.
+
 ## Run
 
 From the repository root, set `NEXORA_SECURITY_AUDIT_DSN` in the shell from the secret manager, then run:
@@ -30,7 +43,7 @@ Exit code 0 and the NOTICE message mean all checks in this script passed. Any mi
 - No legacy mutable tenant-GUC identity in policies or database routines.
 - SECURITY DEFINER owners, pinned search_path and no PUBLIC EXECUTE.
 - No runtime access to private tenant-context keys/assertions.
-- No direct runtime mutation/sequence advancement of the outbox audit chain or append-only evidence tables.
+- No direct runtime INSERT/UPDATE/DELETE/TRUNCATE or sequence advancement of the outbox audit chain or append-only evidence tables; private context schema/table ownership is also checked.
 - Exact worker outbox and operations quarantine-release UPDATE column allow-lists.
 - Security-invoker views and no runtime reads of materialized views.
 
