@@ -10,6 +10,11 @@ from nexora.security.data_policy import (DataClassification as EgressClassificat
 from nexora.security.egress import EgressGateway
 
 
+class ApprovedForTest:
+    def verify(self, **kwargs):
+        return True
+
+
 class AuditSink:
     def __init__(self):
         self.records = []
@@ -112,7 +117,7 @@ def test_orchestrator_rejects_future_model_response_without_promoting_it():
     orchestrator = MultiModelOrchestrator(
         ModelRegistry([adapter]),
         ModelPolicy(("provider-a",)),
-        EgressGateway(sink),
+        EgressGateway(sink, approval_verifier=ApprovedForTest()),
     )
 
     result = orchestrator.review(

@@ -25,8 +25,13 @@ class AuditSink:
         self.records.append(record)
 
 
+class ApprovedForTest:
+    def verify(self, **kwargs):
+        return True
+
+
 def gateway(sink=None):
-    return EgressGateway(sink or AuditSink())
+    return EgressGateway(sink or AuditSink(), approval_verifier=ApprovedForTest())
 
 
 def public_context():
@@ -258,6 +263,7 @@ def test_postgres_composition_persists_audit_before_model_adapter():
         database,
         bearer_token="trusted-server-token",
         clock=lambda: 100,
+        approval_verifier=ApprovedForTest(),
     )
     result = orchestrator.review(
         ModelRequest("risk_review", "public data", correlation_id="audit-first"),
@@ -296,6 +302,7 @@ def test_postgres_composition_denies_adapter_when_durable_audit_fails():
         Database(),
         bearer_token="trusted-server-token",
         clock=lambda: 100,
+        approval_verifier=ApprovedForTest(),
     )
     with pytest.raises(EgressDenied, match="durable egress audit unavailable"):
         orchestrator.review(

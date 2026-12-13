@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from nexora.security.egress import EgressGateway
+from nexora.security.egress import EgressApprovalVerifier, EgressGateway
 from nexora.security.postgres_egress_audit import PostgresEgressAuditSink
 from nexora.storage.postgres import PostgresTenantDatabase
 
@@ -23,6 +23,7 @@ def build_postgres_multi_model_orchestrator(
     *,
     bearer_token: str,
     clock: Callable[[], int],
+    approval_verifier: EgressApprovalVerifier,
 ) -> MultiModelOrchestrator:
     """Build an AI orchestrator whose egress gate persists audit to PostgreSQL."""
     if not isinstance(registry, ModelRegistry):
@@ -35,6 +36,8 @@ def build_postgres_multi_model_orchestrator(
         raise ValueError("trusted request bearer token is required")
     if not callable(clock):
         raise TypeError("clock must be callable")
+    if not callable(getattr(approval_verifier, "verify", None)):
+        raise TypeError("trusted approval_verifier must implement verify()")
 
     sink = PostgresEgressAuditSink(
         database,
@@ -44,5 +47,5 @@ def build_postgres_multi_model_orchestrator(
     return MultiModelOrchestrator(
         registry=registry,
         policy=policy,
-        egress_gateway=EgressGateway(sink),
+        egress_gateway=EgressGateway(sink, approval_verifier=approval_verifier),
     )
