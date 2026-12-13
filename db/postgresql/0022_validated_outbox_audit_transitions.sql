@@ -23,6 +23,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_quarantine_open_event
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine
     TO nexora_security_owner;
 GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_security_owner;
+GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_security_owner;
+REVOKE USAGE ON SEQUENCE nexora.outbox_audit_audit_id_seq
+    FROM nexora_runtime,nexora_operations_runtime;
+GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq
+    TO nexora_runtime,nexora_operations_runtime;
 GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
               delivered_at,updated_at)
     ON nexora.transactional_outbox TO nexora_security_owner;
