@@ -98,6 +98,12 @@ Migration `0023_stage5_tenant_context_hardening.sql` extends the signed-context 
 - SECURITY DEFINER search paths are pinned without the `public` schema; helper execution is not granted to PUBLIC. Runtime roles cannot CREATE objects in trusted application schemas.
 - Regression inventory now covers every permissive RLS policy, tenant-data views (security-invoker required), materialized-view runtime access, role membership direction, SECURITY DEFINER owner flags, and direct audit INSERT/UPDATE/DELETE/TRUNCATE/sequence privileges.
 
+### Identity and key-custody boundary
+
+The signed tenant context proves that a trusted NEXORA signer authorized a tenant/subject/scope assertion for this exact PostgreSQL transaction. It is **not** a substitute for user authentication or tenant-membership verification. The API `AuthenticationBoundary` must validate token signature, issuer, audience, expiry, subject and active tenant membership before it asks the signer to issue the context.
+
+The current PostgreSQL HMAC verifier protects against ordinary runtime roles that cannot read the private key table. A database superuser/administrator can read that shared secret and forge a context. The CI key is synthetic; before any customer-data deployment, production key custody must move to a separately controlled KMS/HSM or an asymmetric signing/verification design in which the database does not store the signing secret. Independent Security approval is required.
+
 ### Audit evidence boundary
 
 The PostgreSQL 16 transition trigger remains the sole normal application append path for outbox audit version 2. It derives audit facts from validated row transitions and records the database LOGIN actor separately from application worker/subject labels. Restore verification checks both hash versions and chain continuity. This protects against compromised ordinary runtime roles; it does not make same-database audit rows immutable against a superuser or database administrator. Independent off-database immutable anchoring and KMS/HSM custody remain production gates.
