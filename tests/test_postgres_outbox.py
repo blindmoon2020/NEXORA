@@ -1749,7 +1749,7 @@ def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
     payload = {"value": "pending"}
     with db() as connection:
         with connection.transaction():
-            enqueue(connection, tenant_id, event_id, "paper.fill.recorded", payload, NOW)
+            enqueue(connection, tenant_id=tenant_id, event_id=event_id, topic="paper.fill.recorded", payload=payload, occurred_at=NOW)
         with connection.transaction():
             set_tenant(connection, tenant_id)
             with pytest.raises(psycopg.errors.CheckViolation):
@@ -1787,7 +1787,7 @@ def test_operations_login_cannot_update_outbox_state_directly():
     event_id = "operations-direct-update-" + uuid4().hex
     with db() as connection:
         with connection.transaction():
-            enqueue(connection, tenant_id, event_id, "paper.fill.recorded", {"v": 1}, NOW)
+            enqueue(connection, tenant_id=tenant_id, event_id=event_id, topic="paper.fill.recorded", payload={"v": 1}, occurred_at=NOW)
     with db_ops() as connection:
         with connection.transaction():
             set_tenant(connection, tenant_id, subject_id="operations-operator")
@@ -1809,8 +1809,8 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
         with connection.transaction():
             for event_id in event_ids:
                 enqueue(
-                    connection, tenant_id, event_id,
-                    "paper.fill.recorded", {"event": event_id}, NOW,
+                    connection, tenant_id=tenant_id, event_id=event_id,
+                    topic="paper.fill.recorded", payload={"event": event_id}, occurred_at=NOW,
                 )
 
     def claim_one(index):
