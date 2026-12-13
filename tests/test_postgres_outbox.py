@@ -1805,12 +1805,14 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
 
     tenant_id = tenant()
     event_ids = ["audit-concurrent-" + uuid4().hex for _ in range(8)]
+    claim_time = datetime.now(timezone.utc) + timedelta(seconds=5)
+    occurred_at = claim_time - timedelta(seconds=10)
     with db() as connection:
         with connection.transaction():
             for event_id in event_ids:
                 enqueue(
                     connection, tenant_id=tenant_id, event_id=event_id,
-                    topic="paper.fill.recorded", payload={"event": event_id}, occurred_at=NOW,
+                    topic="paper.fill.recorded", payload={"event": event_id}, occurred_at=occurred_at,
                 )
 
     def claim_one(index):
@@ -1819,7 +1821,7 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
                 return claim(
                     connection, tenant_id=tenant_id,
                     worker_id=f"parallel-worker-{index}",
-                    now=NOW + timedelta(seconds=1), limit=1,
+                    now=claim_time, limit=1,
                 )
 
     with ThreadPoolExecutor(max_workers=8) as executor:
