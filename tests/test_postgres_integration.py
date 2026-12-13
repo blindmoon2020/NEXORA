@@ -946,8 +946,9 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
         with raw_pool.connection() as raw:
             with raw.transaction():
                 raw.execute("SET LOCAL ROLE nexora_runtime_test")
-                raw.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
+                _bind_test_tenant(
+                    raw, tenant_a, subject_id="nexora-api-rate-limiter",
+                    scopes=("api:rate-limit",),
                 )
                 visible = raw.execute(
                     "SELECT tenant_id FROM nexora.tenant_rate_limits ORDER BY tenant_id"
@@ -976,9 +977,7 @@ def test_phase9_atomic_approval_order_function_is_idempotent(postgres):
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-    )
+    _bind_test_tenant(connection, tenant_id)
     args = (
         approval_id, "user-1", "d" * 64, "paper_order:create",
         "phase9-atomic-order-01", portfolio_id, instrument_id, "buy", Decimal("1.5"),
@@ -1764,9 +1763,7 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
         with pool.connection() as conn:
             with conn.transaction():
                 conn.execute("SET LOCAL ROLE nexora_runtime_test")
-                conn.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-                )
+                _bind_test_tenant(conn, tenant_id)
                 return conn.execute(
                     """SELECT nexora.record_paper_fill_and_accounting(
                          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -1969,9 +1966,7 @@ def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
 
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
-    )
+    _bind_test_tenant(connection, tenant_a, scopes=("api:rate-limit",))
     visible = connection.execute(
         "SELECT tenant_id, request_count FROM nexora.tenant_rate_limits ORDER BY tenant_id"
     ).fetchall()
@@ -2023,8 +2018,10 @@ class _RiskTestDatabase:
         self.connection.execute("BEGIN")
         try:
             self.connection.execute("SET LOCAL ROLE nexora_runtime_test")
-            self.connection.execute(
-                "SELECT set_config('nexora.tenant_id', %s, true)", (str(self.tenant_id),)
+            _bind_test_tenant(
+                self.connection, self.tenant_id,
+                subject_id=_RiskTestPrincipal.subject,
+                scopes=_RiskTestPrincipal.scopes,
             )
             yield _RiskTestConnection(self.connection, fail_audit=self.fail_audit), _RiskTestPrincipal(self.tenant_id)
             self.connection.execute("COMMIT")
@@ -2720,9 +2717,6 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
         idempotency_key="phase6-unaccounted-order", decision_hash="d" * 64,
         side="buy", quantity=Decimal("1"),
     )
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id',%s,false)", (str(tenant_id),)
-    )
     try:
         # Simulate a privileged/manual data defect: a fill exists without the
         # accounting transaction. Runtime roles cannot write this table directly.
@@ -2734,7 +2728,7 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
             (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
         )
     finally:
-        connection.execute("SELECT set_config('nexora.tenant_id','',false)")
+        pass
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
         bearer_token="integration-token", tenant_id=str(tenant_id),
