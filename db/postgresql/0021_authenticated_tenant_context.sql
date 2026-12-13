@@ -458,6 +458,43 @@ BEGIN
     END IF;
 END
 $policies$;
+
+-- Replace legacy tenant-GUC reads in all pre-existing application routines.
+-- Preserve each routine's owner, ACL, volatility, and SECURITY DEFINER attributes.
+DO $routines$
+DECLARE
+    routine_row record;
+    v_definition text;
+BEGIN
+    FOR routine_row IN
+        SELECT procedure.oid
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.prosrc LIKE '%current_setting(%nexora.tenant_id%'
+    LOOP
+        v_definition := pg_get_functiondef(routine_row.oid);
+        v_definition := replace(v_definition,
+            'current_setting(''nexora.tenant_id''::text, true)',
+            'nexora_private.current_tenant_id()');
+        v_definition := replace(v_definition,
+            'current_setting(''nexora.tenant_id'', true)',
+            'nexora_private.current_tenant_id()');
+        EXECUTE v_definition;
+    END LOOP;
+
+    IF EXISTS (
+        SELECT 1
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.prosrc LIKE '%current_setting(%nexora.tenant_id%'
+    ) THEN
+        RAISE EXCEPTION 'NEXORA routine still trusts the mutable tenant GUC';
+    END IF;
+END
+$routines$;
+
  THEN
         RETURN;
     END IF;
