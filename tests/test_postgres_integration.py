@@ -2717,6 +2717,8 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
     )
     # Simulate a privileged/manual data defect: a fill exists without the
     # accounting transaction. Runtime roles cannot write this table directly.
+    connection.execute("BEGIN")
+    _bind_test_tenant(connection, tenant_id)
     connection.execute(
         """INSERT INTO nexora.paper_fills
            (tenant_id,fill_id,order_id,execution_price,executed_quantity,
@@ -2724,6 +2726,7 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
            VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
         (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
     )
+    connection.execute("COMMIT")
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
         bearer_token="integration-token", tenant_id=str(tenant_id),
@@ -4157,7 +4160,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         "SELECT pg_backend_pid(),pg_current_xact_id()::text"
     ).fetchone()
     issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    nonce = uuid4()
+    nonce = str(uuid4())
     context = sign_tenant_context(
         tenant_id=tenant_id,
         subject_id="postgres-integration-test",
