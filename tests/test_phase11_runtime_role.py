@@ -426,3 +426,21 @@ def test_runtime_role_cannot_read_or_mutate_private_tenant_context_storage(runti
         assert exc.type.__name__ == "InsufficientPrivilege"
     finally:
         runtime_db.execute("ROLLBACK")
+
+
+def test_runtime_roles_cannot_insert_audit_or_advance_audit_sequence(runtime_db):
+    for role in ("nexora_runtime", "nexora_operations_runtime"):
+        assert runtime_db.execute(
+            "SELECT has_table_privilege(%s,'nexora.outbox_audit','INSERT'), "
+            "has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE')",
+            (role, role),
+        ).fetchone() == (False, False)
+
+
+def test_worker_cannot_attest_quarantine_release(runtime_db):
+    assert runtime_db.execute(
+        "SELECT has_column_privilege('nexora_runtime',"
+        "'nexora.outbox_quarantine','released_at','UPDATE'), "
+        "has_column_privilege('nexora_runtime',"
+        "'nexora.outbox_quarantine','release_evidence_sha256','UPDATE')"
+    ).fetchone() == (False, False)
