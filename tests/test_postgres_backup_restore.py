@@ -367,6 +367,20 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
 
         with psycopg.connect(source_dsn, autocommit=True) as source_admin:
             for migration_file in sorted(Path("db/postgresql").glob("*.sql")):
+                # The isolated synthetic restore database has no legal/contract records.
+                # Seed explicit test-only retention and territory values before the
+                # migrations that intentionally refuse to infer these production facts.
+                if migration_file.name.startswith("0008_"):
+                    source_admin.execute(
+                        """UPDATE nexora.data_entitlements
+                           SET retention_until=valid_until
+                           WHERE retention_until IS NULL"""
+                    )
+                if migration_file.name.startswith("0011_"):
+                    source_admin.execute(
+                        """UPDATE nexora.tenants SET territory_code='DE'
+                           WHERE territory_code IS NULL"""
+                    )
                 source_admin.execute(migration_file.read_text(encoding="utf-8"))
             source_admin.execute(
                 Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8")
