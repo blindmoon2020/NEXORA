@@ -4380,3 +4380,84 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
 class NeverRevoked:
     def is_revoked(self, *, issuer: str, token_id: str) -> bool:
         return False
+
+
+
+def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(postgres):
+    from datetime import datetime, timedelta, timezone
+
+    from nexora.security.postgres_identity import (
+        PostgresTenantMembershipStore, PostgresTokenRevocationStore,
+    )
+    from nexora.security.tenant_context import establish_tenant_context
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"identity-{tenant_id}", "Identity Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships
+           (tenant_id,subject_id,role_code,status,scopes)
+           VALUES (%s,'identity-user','analyst','active',%s)""",
+        (tenant_id, ["market_data:read", "portfolio:read"]),
+    )
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield connection
+
+        def close(self):
+            return None
+
+    pool = RuntimePool()
+    membership_store = PostgresTenantMembershipStore(
+        pool=pool,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    membership = membership_store.get_membership(
+        subject="identity-user", tenant_id=str(tenant_id)
+    )
+    assert membership is not None
+    assert membership.active is True
+    assert membership.roles == frozenset({"analyst"})
+    assert membership.scopes == frozenset({"market_data:read", "portfolio:read"})
+    assert membership_store.get_membership(
+        subject="not-a-member", tenant_id=str(tenant_id)
+    ) is None
+
+    token_store = PostgresTokenRevocationStore(pool=pool)
+    assert token_store.is_revoked(
+        issuer="https://issuer.example", token_id="jti-to-revoke"
+    ) is False
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_api_runtime")
+    establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id="identity-admin",
+        scopes=("identity:session:revoke",),
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    revoked = token_store.revoke_in_transaction(
+        connection,
+        issuer="https://issuer.example",
+        token_id="jti-to-revoke",
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        reason="administrator session revocation",
+    )
+    assert revoked is True
+    connection.execute("COMMIT")
+
+    assert token_store.is_revoked(
+        issuer="https://issuer.example", token_id="jti-to-revoke"
+    ) is True
+    assert token_store.is_revoked(
+        issuer="https://other-issuer.example", token_id="jti-to-revoke"
+    ) is False
