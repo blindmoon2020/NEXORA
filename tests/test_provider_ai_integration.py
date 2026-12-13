@@ -302,6 +302,7 @@ def test_postgres_composition_denies_adapter_when_durable_audit_fails():
         Database(),
         bearer_token="trusted-server-token",
         clock=lambda: 100,
+        approval_verifier=ApprovedForTest(),
     )
     with pytest.raises(EgressDenied, match="durable egress audit unavailable"):
         orchestrator.review(
