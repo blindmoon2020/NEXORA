@@ -50,7 +50,10 @@ def test_profile_policy_rejects_unknown_ids_and_invalid_numeric_inputs():
 
 
 def test_liquidity_need_is_mandatory_and_never_uses_unapproved_numeric_cutoffs():
-    missing = assess_profiles(mandate(liquidity_need_days=None))
+    missing = assess_profiles(mandate(
+        liquidity_need_days=None, capacity_drawdown_pct=40,
+        tolerance_drawdown_pct=40, horizon_months=60,
+    ))
     assert all(item.status is ProfileSuitabilityStatus.UNASSESSED for item in missing)
     assert all(any("liquidity_need" in reason for reason in item.reasons) for item in missing)
 
