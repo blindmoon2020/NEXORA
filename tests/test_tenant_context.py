@@ -9,7 +9,7 @@ from nexora.security.tenant_context import sign_tenant_context
 
 KEY = bytes(range(32))
 BASE = {
-    "tenant_id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+    "tenant_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     "subject_id": "user-1",
     "backend_pid": 123,
     "transaction_id": "456",
@@ -32,7 +32,7 @@ def test_tenant_context_signature_is_hmac_sha256_and_normalizes_uuid():
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
-        ("tenant_id", "not-a-uuid", "tenant_id must be a UUID"),
+        ("tenant_id", "tenant id with spaces", "tenant_id must be a normalized identifier"),
         ("subject_id", " user ", "normalized"),
         ("backend_pid", 0, "positive integer"),
         ("transaction_id", "xid", "decimal"),
