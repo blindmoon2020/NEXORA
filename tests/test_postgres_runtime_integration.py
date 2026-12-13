@@ -218,7 +218,7 @@ def test_real_postgres_rejects_replay_of_context_from_prior_transaction(
             with connection.transaction():
                 connection.execute(
                     """SELECT nexora_private.establish_tenant_context(
-                           %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+                           %s::text,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
                        )""",
                     (
                         original.tenant_id, original.subject_id, list(original.scopes),
@@ -295,7 +295,7 @@ def test_real_postgres_rejects_null_tenant_assertion_fields(
                 values[null_field] = None
                 connection.execute(
                     """SELECT nexora_private.establish_tenant_context(
-                           %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+                           %s::text,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
                        )""",
                     (
                         RUNTIME_TENANT_ID, "runtime-test-user", [],
