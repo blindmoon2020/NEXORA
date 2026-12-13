@@ -39,8 +39,9 @@ def boundary(claims_value=None, membership=None):
         memberships=FakeMemberships((None if membership is False else membership) or TenantMembership(
             "user-1", "tenant-a", frozenset({"analyst"}),
             frozenset({"portfolio:read"}), True)),
-        issuer="https://issuer.example", audience="nexora-api")
+        issuer="https://issuer.example", audience="nexora-api",
         revocations=NeverRevoked(),
+    )
 
 
 def test_authentication_derives_permissions_from_server_membership():
