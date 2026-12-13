@@ -139,8 +139,15 @@ BEGIN
        OR p_subject_id <> btrim(p_subject_id)
        OR p_subject_id ~ E'[\\r\\n]'
        OR p_scopes IS NULL OR cardinality(p_scopes) > 128
-       OR EXISTS (SELECT 1 FROM unnest(p_scopes) AS scope
-                   WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127} '^[A-Za-z0-9._-]{1,64}$'
+       OR EXISTS (
+           SELECT 1 FROM unnest(p_scopes) AS scope
+            WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127}$'
+       )
+       OR cardinality(p_scopes) <> (
+           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope
+       )
+       OR p_nonce IS NULL OR p_key_id IS NULL
+       OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
        OR p_signature_hex IS NULL
        OR p_signature_hex !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION 'invalid tenant context assertion' USING ERRCODE='22023';
