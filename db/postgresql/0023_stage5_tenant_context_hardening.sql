@@ -3,6 +3,24 @@
 -- repeatable-read restore snapshot cannot INSERT that context, so this migration adds
 -- a signed transaction-bound GUC fallback which is re-verified on every RLS lookup.
 
+-- IF NOT EXISTS does not relocate an already-installed extension. Normalize pgcrypto
+-- into public so the schema-qualified HMAC/digest calls below are deterministic.
+DO $crypto$
+DECLARE
+    extension_schema name;
+BEGIN
+    SELECT namespace.nspname INTO extension_schema
+      FROM pg_extension AS extension
+      JOIN pg_namespace AS namespace ON namespace.oid=extension.extnamespace
+     WHERE extension.extname='pgcrypto';
+    IF extension_schema IS NULL THEN
+        CREATE EXTENSION pgcrypto WITH SCHEMA public;
+    ELSIF extension_schema<>'public' THEN
+        EXECUTE 'ALTER EXTENSION pgcrypto SET SCHEMA public';
+    END IF;
+END
+$crypto$;
+
 CREATE OR REPLACE FUNCTION nexora_private.verified_tenant_context()
 RETURNS TABLE(tenant_id text,subject_id text,scopes text[])
 LANGUAGE plpgsql
