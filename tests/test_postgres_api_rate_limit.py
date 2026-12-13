@@ -238,3 +238,51 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
             "nexora_private.current_subject_id(),"
             "nexora_private.current_has_scope('api:rate-limit')"
         ).fetchone() == (tenant_a, "stage5-api-subject", True)
+        assertion_hex, signature_hex = connection.execute(
+            "SELECT current_setting('nexora.tenant_assertion'),"
+            "current_setting('nexora.tenant_signature')"
+        ).fetchone()
+        assertion_fields = bytes.fromhex(assertion_hex).decode("utf-8").split("\\n")
+        assert len(assertion_fields) == 8
+
+        # Mutating the signed tenant or scope while retaining the signature must
+        # fail closed at the database RLS helper, even though custom GUCs are mutable.
+        for field_index, forged_value in (
+            (0, tenant_b),
+            (1, "attacker-subject"),
+            (2, "api:rate-limit,tenant:admin"),
+        ):
+            forged_fields = list(assertion_fields)
+            forged_fields[field_index] = forged_value
+            forged_hex = bytes("\\n".join(forged_fields), "utf-8").hex()
+            connection.execute(
+                "SELECT set_config('nexora.tenant_assertion',%s,true)",
+                (forged_hex,),
+            )
+            assert connection.execute(
+                "SELECT nexora_private.current_tenant_id(),"
+                "nexora_private.current_has_scope('api:rate-limit'),"
+                "nexora_private.current_has_scope('tenant:admin')"
+            ).fetchone() == (None, False, False)
+            assert connection.execute(
+                "SELECT tenant_id FROM nexora.tenant_rate_limits"
+            ).fetchall() == []
+            connection.execute(
+                "SELECT set_config('nexora.tenant_assertion',%s,true)",
+                (assertion_hex,),
+            )
+
+        connection.execute(
+            "SELECT set_config('nexora.tenant_signature',%s,true)",
+            ("0" * 64,),
+        )
+        assert connection.execute(
+            "SELECT nexora_private.current_tenant_id()"
+        ).fetchone() == (None,)
+        connection.execute(
+            "SELECT set_config('nexora.tenant_signature',%s,true)",
+            (signature_hex,),
+        )
+        assert connection.execute(
+            "SELECT nexora_private.current_tenant_id()"
+        ).fetchone() == (tenant_a,)
