@@ -193,10 +193,10 @@ BEGIN
 
     SELECT COALESCE(string_agg(scope,',' ORDER BY scope),'') INTO v_scopes
       FROM unnest(p_scopes) AS scopes(scope);
-    v_material := p_tenant_id || E'\\n' || p_subject_id || E'\\n' ||
-        v_scopes || E'\\n' || p_backend_pid::text || E'\\n' ||
-        p_transaction_id::text || E'\\n' || p_issued_at_ms::text ||
-        E'\\n' || p_nonce::text || E'\\n' || p_key_id;
+    v_material := p_tenant_id || E'\n' || p_subject_id || E'\n' ||
+        v_scopes || E'\n' || p_backend_pid::text || E'\n' ||
+        p_transaction_id::text || E'\n' || p_issued_at_ms::text ||
+        E'\n' || p_nonce::text || E'\n' || p_key_id;
     v_expected_signature := public.hmac(
         convert_to(v_material,'UTF8'),v_secret,'sha256'
     );
