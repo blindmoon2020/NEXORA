@@ -249,7 +249,11 @@ def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     with pytest.raises(ValueError):
         PostgresPaperOrderStore(database, **kwargs)
 
@@ -336,7 +340,11 @@ def make_accounting_store(connection, scopes):
         verifier=Verifier(), memberships=AccountingMemberships(scopes),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 
