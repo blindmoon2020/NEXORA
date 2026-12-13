@@ -16,12 +16,18 @@ class _UnusedMemberships:
         raise AssertionError("unknown execution routes must not resolve memberships")
 
 
+class _NeverRevoked:
+    def is_revoked(self, *, issuer, token_id):
+        raise AssertionError("unknown execution routes must not check revocations")
+
+
 def _app():
     auth = AuthenticationBoundary(
         verifier=_UnusedVerifier(),
         memberships=_UnusedMemberships(),
         issuer="https://issuer.invalid",
         audience="nexora-test",
+        revocations=_NeverRevoked(),
     )
     return NexoraAPI(auth, clock=lambda: 1)
 
