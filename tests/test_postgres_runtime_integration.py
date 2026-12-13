@@ -304,3 +304,34 @@ def test_real_postgres_rejects_null_tenant_assertion_fields(
                         "0" * 64,
                     ),
                 )
+
+
+def test_completed_transaction_contexts_are_pruned_on_subsequent_establishment(
+    real_postgres_tenant_database,
+):
+    from nexora.security.tenant_context import establish_tenant_context
+
+    database = real_postgres_tenant_database
+    with database._pool.connection() as connection:
+        with connection.transaction():
+            first = establish_tenant_context(
+                connection,
+                tenant_id=RUNTIME_TENANT_ID,
+                subject_id="context-prune-test",
+                signing_key=TEST_CONTEXT_KEY,
+                key_id=TEST_CONTEXT_KEY_ID,
+            )
+        with connection.transaction():
+            establish_tenant_context(
+                connection,
+                tenant_id=RUNTIME_TENANT_ID,
+                subject_id="context-prune-test",
+                signing_key=TEST_CONTEXT_KEY,
+                key_id=TEST_CONTEXT_KEY_ID,
+            )
+            stale_count = connection.execute(
+                """SELECT count(*) FROM nexora_private.tenant_contexts
+                   WHERE backend_pid=%s AND transaction_id=%s::xid8""",
+                (first.backend_pid, first.transaction_id),
+            ).fetchone()[0]
+            assert stale_count == 0
