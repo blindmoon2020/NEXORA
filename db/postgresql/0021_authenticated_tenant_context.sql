@@ -154,7 +154,7 @@ RETURNS boolean
 LANGUAGE plpgsql
 VOLATILE
 SECURITY DEFINER
-SET search_path = pg_catalog,nexora_private,public
+SET search_path = pg_catalog,nexora_private
 AS $function$
 DECLARE
     v_secret bytea;
