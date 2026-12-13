@@ -83,3 +83,27 @@ The database superuser, database host administrator and compromise of the truste
 - Report exact successful/failed/skipped test counts from exact-head CI.
 - Measure source coverage only when an actual coverage report is generated; test pass count is not line coverage.
 - Do not claim production security, 99% coverage, regulatory compliance or Live Trading approval from ephemeral CI alone.
+
+
+## Stage 5 hardening addendum — read-only context and complete relation inventory
+
+Migration `0023_stage5_tenant_context_hardening.sql` extends the signed-context design without weakening the legacy-GUC boundary:
+
+- Normal read-write transactions use the protected `nexora_private.tenant_contexts` row, bound to backend PID and PostgreSQL `xid8`.
+- REPEATABLE READ READ ONLY restore snapshots cannot insert a context row. They now receive a signed assertion in transaction-local GUCs; `verified_tenant_context()` re-verifies its HMAC, backend PID, transaction ID, issue-time-at-establishment, key status, scopes and canonical payload on every RLS lookup. A forged or replayed assertion returns no tenant context.
+- The original issue-time window is checked when the assertion is established. The signed, transaction-bound assertion remains valid for the duration of a long-running snapshot; it cannot be replayed into another backend or transaction.
+- Completed read-write context rows are pruned in bounded batches using PostgreSQL transaction status, preventing unbounded context-table growth.
+- The `nexora.tenants` registry itself now has ENABLE + FORCE RLS and a signed-context tenant policy. It is included in the tenant-owned relation inventory.
+- Migration 0023 rewrites any remaining application routine that reads the legacy mutable `nexora.tenant_id` GUC, then fails migration if any such routine remains.
+- SECURITY DEFINER search paths are pinned without the `public` schema; helper execution is not granted to PUBLIC. Runtime roles cannot CREATE objects in trusted application schemas.
+- Regression inventory now covers every permissive RLS policy, tenant-data views (security-invoker required), materialized-view runtime access, role membership direction, SECURITY DEFINER owner flags, and direct audit INSERT/UPDATE/DELETE/TRUNCATE/sequence privileges.
+
+### Audit evidence boundary
+
+The PostgreSQL 16 transition trigger remains the sole normal application append path for outbox audit version 2. It derives audit facts from validated row transitions and records the database LOGIN actor separately from application worker/subject labels. Restore verification checks both hash versions and chain continuity. This protects against compromised ordinary runtime roles; it does not make same-database audit rows immutable against a superuser or database administrator. Independent off-database immutable anchoring and KMS/HSM custody remain production gates.
+
+### Read-only restore integration
+
+The PostgreSQL backup/restore integration test now provisions the complete migration set in an isolated source database, captures a signed tenant snapshot under a real REPEATABLE READ READ ONLY transaction, restores the custom archive into a separate database, verifies the signed tenant digest, and detects same-row-count tampering after restore. The test does not use a mutable tenant GUC as an identity substitute.
+
+**Current status remains IMPLEMENTATION IN PROGRESS until all required checks on the latest PR head complete successfully and the adversarial PostgreSQL 16 suite is green.** No 99% line-coverage claim is made without a generated coverage report.
