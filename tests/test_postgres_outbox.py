@@ -18,6 +18,8 @@ from nexora.execution.postgres_outbox import (
 )
 
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+WORKER_DSN = DSN
+OPS_DSN = DSN
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
 MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
@@ -28,6 +30,32 @@ def schema():
         for migration_file in sorted(MIGRATIONS.glob("*.sql")):
             conn.execute(migration_file.read_text(encoding="utf-8"))
         conn.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+        conn.execute("""
+            DO $test_roles$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_worker_ci') THEN
+                    CREATE ROLE nexora_worker_ci LOGIN PASSWORD 'nexora-worker-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                ELSE
+                    ALTER ROLE nexora_worker_ci LOGIN PASSWORD 'nexora-worker-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_ci') THEN
+                    CREATE ROLE nexora_operations_ci LOGIN PASSWORD 'nexora-operations-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                ELSE
+                    ALTER ROLE nexora_operations_ci LOGIN PASSWORD 'nexora-operations-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                END IF;
+            END
+            $test_roles$
+        """)
+        conn.execute("GRANT nexora_runtime TO nexora_worker_ci")
+        conn.execute("GRANT nexora_operations_runtime TO nexora_operations_ci")
+        from psycopg.conninfo import make_conninfo
+        global WORKER_DSN, OPS_DSN
+        WORKER_DSN = make_conninfo(DSN, user="nexora_worker_ci", password="nexora-worker-ci-only")
+        OPS_DSN = make_conninfo(DSN, user="nexora_operations_ci", password="nexora-operations-ci-only")
         test_context_key = bytes.fromhex("33" * 32)
         conn.execute(
             """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
@@ -63,13 +91,13 @@ def schema():
 
 
 def db():
-    conn = psycopg.connect(DSN)
+    conn = psycopg.connect(WORKER_DSN)
     conn.execute("SET ROLE nexora_runtime")
     return conn
 
 
 def db_ops():
-    conn = psycopg.connect(DSN)
+    conn = psycopg.connect(OPS_DSN)
     conn.execute("SET ROLE nexora_operations_runtime")
     return conn
 
@@ -149,7 +177,7 @@ def test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_a
     parent_pipe,child_pipe=context.Pipe(duplex=False)
     process=context.Process(
         target=_crash_worker_after_lease,
-        args=(DSN,t,event,start+timedelta(seconds=1),child_pipe),
+        args=(WORKER_DSN,t,event,start+timedelta(seconds=1),child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -728,7 +756,7 @@ def test_sigkill_after_outbox_insert_before_commit_leaves_no_visible_event():
     parent_pipe, child_pipe = context.Pipe(duplex=True)
     process = context.Process(
         target=_crash_after_outbox_enqueue_before_commit,
-        args=(DSN, t, event, occurred_at, child_pipe),
+        args=(WORKER_DSN, t, event, occurred_at, child_pipe),
     )
     process.start()
     child_pipe.close()
