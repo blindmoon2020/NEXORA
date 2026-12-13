@@ -284,6 +284,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RolePool(), authentication=boundary,
@@ -401,6 +402,7 @@ def _make_real_postgres_order_store(connection, tenant_id):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -658,6 +660,7 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -832,6 +835,7 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -1257,6 +1261,7 @@ def _make_real_postgres_operations_store(connection, tenant_id, scopes):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -2602,6 +2607,7 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         authentication=AuthenticationBoundary(
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -2833,6 +2839,7 @@ def _make_pooled_postgres_order_store(tenant_id):
         authentication=AuthenticationBoundary(
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -3382,6 +3389,7 @@ def _make_pooled_postgres_approval_store(tenant_id):
         authentication=AuthenticationBoundary(
             verifier=TokenVerifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -4328,6 +4336,7 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -4366,3 +4375,8 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
     assert stored[6] == ["public_data_external_use_is_license_permitted"]
     assert stored[7] is not None
     database.close()
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
