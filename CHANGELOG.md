@@ -104,3 +104,10 @@ This release is not production or regulatory certification. External identity/KY
 - Added real PostgreSQL 16 tests for clean installation, repeat application, checksum drift, untracked schema rejection, and fail-closed legacy backfills for entitlement retention and tenant territory.
 - Added a live RLS negative-write test for tenant rate-limit rows.
 - External staging role grants, vendor/legal backfills, TLS/CA verification, backup/restore and load/failover evidence remain open.
+
+## Unreleased — Stage 5 tenant isolation, runtime permissions and audit integrity
+
+- Merged PR #205 and #207: authenticated transaction-bound tenant context, database-verified HMAC assertions, tenant-registry forced RLS, narrowed worker/operations permissions, database-enforced outbox transitions and trigger-generated version-2 audit hashes.
+- Added adversarial PostgreSQL 16 tests for every runtime role's private context access, direct audit mutation and sequence advancement, and attempts to assume the security-owner identity.
+- Added an application-level PostgreSQL integration test using a distinct non-superuser API LOGIN and PostgresTenantDatabase; it verifies tenant isolation, signed-context tampering rejection and cross-tenant write denial.
+- Stage 5 remains in progress pending exact-head CI and independent evidence. Production KMS/HSM, LOGIN/IAM custody, TLS, external immutable audit anchoring, Staging and independent sign-offs remain outstanding.
