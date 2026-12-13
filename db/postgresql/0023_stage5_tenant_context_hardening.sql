@@ -88,7 +88,7 @@ BEGIN
                SELECT count(DISTINCT item.scope) FROM unnest(v_scopes) AS item(scope)
            )
            OR COALESCE((
-               SELECT string_agg(item.scope,',' ORDER BY item.scope)
+               SELECT string_agg(item.scope,',' ORDER BY item.scope COLLATE "C")
                  FROM unnest(v_scopes) AS item(scope)
            ),'') <> v_fields[3] THEN
             RETURN;
@@ -249,7 +249,7 @@ BEGIN
             USING ERRCODE='28000';
     END IF;
 
-    SELECT COALESCE(string_agg(scope,',' ORDER BY scope),'') INTO v_scopes
+    SELECT COALESCE(string_agg(scope,',' ORDER BY scope COLLATE "C"),'') INTO v_scopes
       FROM unnest(p_scopes) AS item(scope);
     v_material := p_tenant_id || E'\n' || p_subject_id || E'\n' ||
         v_scopes || E'\n' || p_backend_pid::text || E'\n' ||
