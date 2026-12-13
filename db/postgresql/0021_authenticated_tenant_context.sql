@@ -140,7 +140,7 @@ BEGIN
        OR p_subject_id ~ E'[\\r\\n]'
        OR p_scopes IS NULL OR cardinality(p_scopes) > 128
        OR EXISTS (
-           SELECT 1 FROM unnest(p_scopes) AS scopes(scope)s(scope)
+           SELECT 1 FROM unnest(p_scopes) AS scopes(scope)
             WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127}$'
        )
        OR cardinality(p_scopes) <> (
