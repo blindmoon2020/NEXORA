@@ -79,15 +79,6 @@ REVOKE ALL ON nexora_private.tenant_contexts FROM PUBLIC,nexora_runtime,
 CREATE INDEX IF NOT EXISTS tenant_contexts_created_at_idx
     ON nexora_private.tenant_contexts(created_at);
 
--- The tenant registry is also tenant-scoped: a runtime identity must not enumerate
--- other customers even if a future migration grants it SELECT on this relation.
-ALTER TABLE nexora.tenants ENABLE ROW LEVEL SECURITY;
-ALTER TABLE nexora.tenants FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenants_authenticated_isolation ON nexora.tenants;
-CREATE POLICY tenants_authenticated_isolation ON nexora.tenants
-USING (tenant_id::text = nexora_private.current_tenant_id())
-WITH CHECK (tenant_id::text = nexora_private.current_tenant_id());
-
 CREATE OR REPLACE FUNCTION nexora_private.current_tenant_id()
 RETURNS text
 LANGUAGE plpgsql
@@ -107,6 +98,16 @@ END
 $function$;
 ALTER FUNCTION nexora_private.current_tenant_id() OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.current_tenant_id() FROM PUBLIC;
+
+-- The tenant registry is also tenant-scoped: a runtime identity must not enumerate
+-- other customers even if a future migration grants it SELECT on this relation.
+ALTER TABLE nexora.tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE nexora.tenants FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenants_authenticated_isolation ON nexora.tenants;
+CREATE POLICY tenants_authenticated_isolation ON nexora.tenants
+USING (tenant_id::text = nexora_private.current_tenant_id())
+WITH CHECK (tenant_id::text = nexora_private.current_tenant_id());
+
 
 CREATE OR REPLACE FUNCTION nexora_private.current_subject_id()
 RETURNS text
