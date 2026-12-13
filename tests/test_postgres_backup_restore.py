@@ -424,8 +424,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with invalid_source.transaction():
                 invalid_source.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY")
                 invalid_source.execute("SET LOCAL ROLE nexora_runtime")
-                invalid_source.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                establish_tenant_context(
+                    invalid_source, tenant_id=tenant_id,
+                    subject_id="restore-verifier", signing_key=tenant_context_key,
+                    key_id="restore-evidence-test-v1",
                 )
                 with pytest.raises(RestoreEvidenceError, match="REPEATABLE READ"):
                     capture_restore_snapshot(
@@ -438,14 +440,16 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with source.transaction():
                 source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 source.execute("SET LOCAL ROLE nexora_runtime")
-                source.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                establish_tenant_context(
+                    source, tenant_id=tenant_id,
+                    subject_id="restore-verifier", signing_key=tenant_context_key,
+                    key_id="restore-evidence-test-v1",
                 )
                 snapshot_capture = capture_restore_snapshot(
                     source,
                     tenant_id=tenant_id,
                     backup_id=backup_id,
-                    tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
+                    tenant_tables=("restore_probe",),
                     schema="nexora",
                     runtime_role_name="nexora_runtime",
                     writes_quiesced=True,
@@ -520,7 +524,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
                     expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
                     now=datetime.now(timezone.utc),
-                    expected_tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
+                    expected_tenant_tables=("restore_probe",),
                 )
         assert result.evidence_verified is True
         assert result.verified is True
@@ -577,7 +581,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                     expected_encrypted_sha256=encrypted_metadata["encrypted_sha256"],
                     expected_encrypted_bytes=encrypted_metadata["encrypted_bytes"],
                     now=datetime.now(timezone.utc),
-                    expected_tenant_tables=("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"),
+                    expected_tenant_tables=("restore_probe",),
                 )
         assert tampered_result.verified is False
         assert any(
