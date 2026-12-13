@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timezone
 import hashlib
+import os
+from pathlib import Path
 import json
 import re
 from typing import Any, Mapping
@@ -59,6 +61,39 @@ def _identifier(value: str, field: str) -> str:
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ValueError(f"{field} must be a safe lowercase PostgreSQL identifier")
     return value
+
+
+def _ensure_authenticated_tenant_context(connection: Any, tenant_id: str) -> None:
+    from nexora.security.tenant_context import current_tenant_id, establish_tenant_context
+
+    active_tenant = current_tenant_id(connection)
+    if active_tenant is not None:
+        if active_tenant != tenant_id:
+            raise RestoreVerificationError("restore verifier connection is bound to another tenant")
+        return
+
+    key_file = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE")
+    key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
+    try:
+        if key_file:
+            key_hex = Path(key_file).read_text(encoding="ascii").strip()
+        signing_key = bytes.fromhex(key_hex)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise RestoreVerificationError("authenticated tenant context signing key is unavailable") from exc
+    key_id = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
+    subject_id = os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
+    if not key_id or not subject_id:
+        raise RestoreVerificationError("restore verifier subject and signing key ID are required")
+    try:
+        establish_tenant_context(
+            connection,
+            tenant_id=tenant_id,
+            subject_id=subject_id,
+            signing_key=signing_key,
+            key_id=key_id,
+        )
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        raise RestoreVerificationError("could not establish authenticated restore tenant context") from exc
 
 
 def _digest(value: str, field: str) -> str:
@@ -631,9 +666,7 @@ def verify_restored_database(
     runtime_role_verified: bool | None = None
 
     with connection.transaction():
-        connection.execute(
-            "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
-        )
+        _ensure_authenticated_tenant_context(connection, tenant_id)
         schema_hash = schema_fingerprint(connection, schema=schema)
         if expected_schema_sha256 is not None and schema_hash != expected_schema_sha256:
             issues.append("schema fingerprint mismatch")
