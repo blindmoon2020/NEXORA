@@ -242,7 +242,7 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
             "SELECT current_setting('nexora.tenant_assertion'),"
             "current_setting('nexora.tenant_signature')"
         ).fetchone()
-        assertion_fields = bytes.fromhex(assertion_hex).decode("utf-8").split("\\n")
+        assertion_fields = bytes.fromhex(assertion_hex).decode("utf-8").split("\n")
         assert len(assertion_fields) == 8
 
         # Mutating the signed tenant or scope while retaining the signature must
@@ -254,7 +254,7 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         ):
             forged_fields = list(assertion_fields)
             forged_fields[field_index] = forged_value
-            forged_hex = bytes("\\n".join(forged_fields), "utf-8").hex()
+            forged_hex = bytes("\n".join(forged_fields), "utf-8").hex()
             connection.execute(
                 "SELECT set_config('nexora.tenant_assertion',%s,true)",
                 (forged_hex,),
