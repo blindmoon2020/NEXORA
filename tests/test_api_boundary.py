@@ -39,6 +39,7 @@ def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_r
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     return NexoraAPI(
         boundary, clock=lambda: 1000,
@@ -386,3 +387,8 @@ def test_api_rejects_all_unconsumed_request_bodies_and_unknown_length_streams():
     assert body["body"] == {"error": "request_body_not_supported"}
     assert unknown["status"] == "411 Length Required"
     assert unknown["body"] == {"error": "content_length_required"}
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
