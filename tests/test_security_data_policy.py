@@ -15,19 +15,49 @@ def context(**changes):
     return DataEgressContext(**values)
 
 
-def test_confidential_external_ai_requires_all_strict_controls():
-    assert evaluate_data_egress(context()).allowed
-    for field in ("deidentified","no_retention_contract","deletion_verified",
-                  "customer_approved","security_approved","nda_or_dpa"):
-        assert not evaluate_data_egress(context(**{field:False})).allowed
+@pytest.mark.parametrize("classification", [
+    DataClassification.INTERNAL,
+    DataClassification.CONFIDENTIAL,
+    DataClassification.RESTRICTED,
+])
+@pytest.mark.parametrize("destination", [
+    ProcessingDestination.EXTERNAL_VENDOR,
+    ProcessingDestination.EXTERNAL_AI,
+])
+def test_non_public_external_processing_is_denied_even_when_caller_flags_are_true(
+    classification, destination
+):
+    decision = evaluate_data_egress(context(
+        classification=classification,
+        destination=destination,
+        customer_approved=True,
+        security_approved=True,
+        nda_or_dpa=True,
+        deidentified=True,
+        no_retention_contract=True,
+        deletion_verified=True,
+    ))
+    assert decision.allowed is False
+    assert decision.reasons == (
+        "non_public_external_processing_requires_trusted_approval_provenance",
+    )
 
 
-def test_restricted_data_requires_explicit_customer_and_security_approval():
-    assert not evaluate_data_egress(context(classification=DataClassification.RESTRICTED,
-        deidentified=False,no_retention_contract=False,deletion_verified=False,
-        security_approved=False)).allowed
-    assert evaluate_data_egress(context(classification=DataClassification.RESTRICTED,
-        deidentified=False,no_retention_contract=False,deletion_verified=False)).allowed
+def test_public_external_processing_remains_license_bounded():
+    public = DataEgressContext(
+        DataClassification.PUBLIC,
+        ProcessingDestination.EXTERNAL_AI,
+        "public market research",
+        True,
+    )
+    assert evaluate_data_egress(public).allowed
+    unlicensed = DataEgressContext(
+        DataClassification.PUBLIC,
+        ProcessingDestination.EXTERNAL_AI,
+        "public market research",
+        False,
+    )
+    assert not evaluate_data_egress(unlicensed).allowed
 
 
 def test_internal_data_is_need_to_know_and_public_data_is_license_bounded():
