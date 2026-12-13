@@ -188,11 +188,13 @@ class PostgresRiskStateStore:
             ).fetchone()
             if row is None:
                 return None
-            payload = _json_value(row[0])
             stored_hash, version = row[1], row[2]
-            if not isinstance(payload, dict) or not isinstance(stored_hash, str):
-                raise RiskStateIntegrityError("stored risk snapshot has an invalid shape")
+            if not isinstance(stored_hash, str):
+                raise RiskStateIntegrityError("stored risk snapshot hash has an invalid shape")
             try:
+                payload = _json_value(row[0])
+                if not isinstance(payload, dict):
+                    raise TypeError("snapshot payload must be an object")
                 computed_hash = _digest(_canonical(payload))
                 state = RiskState(**payload)
             except (TypeError, ValueError, KeyError) as exc:
