@@ -9,6 +9,10 @@ from nexora.security.identity import (
 )
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("88" * 32)
+TEST_CONTEXT_KEY_ID = "composition-test-v1"
+
+
 class Pool:
     def connection(self):
         raise AssertionError("composition must not connect before runtime startup")
@@ -48,6 +52,8 @@ def test_composition_wires_all_paper_services_to_one_authenticated_database():
     runtime = build_paper_execution_runtime(
         pool=Pool(), authentication=authentication,
         risk_gate=RiskGate(RiskLimits()), approval_verifier=ApprovalVerifier(),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
     )
     stores = (
         runtime.approvals._database,
@@ -66,4 +72,6 @@ def test_composition_rejects_missing_trusted_verifier_and_authentication():
         build_paper_execution_runtime(
             pool=Pool(), authentication=object(), risk_gate=RiskGate(RiskLimits()),
             approval_verifier=ApprovalVerifier(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         )
