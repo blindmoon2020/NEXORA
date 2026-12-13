@@ -326,16 +326,22 @@ BEGIN
     ) THEN
         v_violations := array_append(v_violations,'operations role can UPDATE transactional_outbox');
     END IF;
-    SELECT array_agg(attribute.attname ORDER BY attribute.attname)
-      INTO v_actual_columns
-      FROM pg_attribute attribute
-      JOIN pg_class relation ON relation.oid=attribute.attrelid
+    SELECT relation.oid INTO v_relation_oid
+      FROM pg_class relation
       JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
-     WHERE namespace.nspname='nexora' AND relation.relname='outbox_quarantine'
-       AND attribute.attnum>0 AND NOT attribute.attisdropped
-       AND has_column_privilege('nexora_operations_runtime',relation.oid,attribute.attnum,'UPDATE');
-    IF v_actual_columns IS DISTINCT FROM v_expected_release_columns THEN
-        v_violations := array_append(v_violations,'operations quarantine release UPDATE allow-list drifted');
+     WHERE namespace.nspname='nexora' AND relation.relname='outbox_quarantine';
+    IF v_relation_oid IS NULL THEN
+        v_violations := array_append(v_violations,'missing outbox_quarantine table');
+    ELSE
+        SELECT array_agg(attribute.attname ORDER BY attribute.attname)
+          INTO v_actual_columns
+          FROM pg_attribute attribute
+         WHERE attribute.attrelid=v_relation_oid
+           AND attribute.attnum>0 AND NOT attribute.attisdropped
+           AND has_column_privilege('nexora_operations_runtime',v_relation_oid,attribute.attnum,'UPDATE');
+        IF v_actual_columns IS DISTINCT FROM v_expected_release_columns THEN
+            v_violations := array_append(v_violations,'operations quarantine release UPDATE allow-list drifted');
+        END IF;
     END IF;
     IF EXISTS (
         SELECT 1 FROM pg_attribute attribute
