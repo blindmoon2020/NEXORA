@@ -1708,3 +1708,57 @@ def test_z_postgres16_server_restart_recovers_committed_worker_lease():
                 "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
                 (t, event),
             ).fetchone() == ("delivered",)
+
+
+def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
+    tenant_id = tenant()
+    event_id = "forged-transition-" + uuid4().hex
+    payload = {"value": "pending"}
+    with db() as connection:
+        with connection.transaction():
+            enqueue(connection, tenant_id, event_id, "paper.fill.recorded", payload, NOW)
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                connection.execute(
+                    """UPDATE nexora.transactional_outbox
+                       SET state='delivered',delivered_at=%s,updated_at=%s
+                       WHERE tenant_id=%s AND event_id=%s""",
+                    (NOW,NOW,tenant_id,event_id),
+                )
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                connection.execute(
+                    """INSERT INTO nexora.outbox_quarantine
+                       (tenant_id,event_id,reason_code,attempts,payload_sha256)
+                       SELECT tenant_id,event_id,'forged',attempts,payload_sha256
+                         FROM nexora.transactional_outbox
+                        WHERE tenant_id=%s AND event_id=%s""",
+                    (tenant_id,event_id),
+                )
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            row = connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id,event_id),
+            ).fetchone()
+            assert row == ("pending",)
+
+
+def test_operations_login_cannot_update_outbox_state_directly():
+    tenant_id = tenant()
+    event_id = "operations-direct-update-" + uuid4().hex
+    with db() as connection:
+        with connection.transaction():
+            enqueue(connection, tenant_id, event_id, "paper.fill.recorded", {"v": 1}, NOW)
+    with db_ops() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id, subject_id="operations-operator")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    """UPDATE nexora.transactional_outbox SET state='dead'
+                       WHERE tenant_id=%s AND event_id=%s""",
+                    (tenant_id,event_id),
+                )
