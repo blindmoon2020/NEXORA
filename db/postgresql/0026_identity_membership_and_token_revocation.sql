@@ -34,7 +34,7 @@ CREATE OR REPLACE FUNCTION nexora_private.is_token_revoked(
 )
 RETURNS boolean
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private
 AS $function$
