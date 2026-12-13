@@ -1,8 +1,8 @@
 # Stage 6 — Comprehensive File-by-File Audit of Priorities 1–8
 
-**Status:** IN PROGRESS — baseline established; source inventory and per-file evidence review are pending.  
+**Status:** IN PROGRESS — repository inventory complete; focused Priority 1–8 audit slices recorded; exhaustive 331-file disposition and remediation verification remain open.  
 **Started:** 2026-12-13  
-**Base:** `main` at `f1c3ce0dbcebd0d9666a9439f44f40b1ff36b8dd`  
+**Latest audit base:** `main` at `9c18265484590ada2482fa058908037d4822fded`  
 **Audit branch:** `audit/stage6-priority1-8-file-audit`  
 **Policy:** no direct edits to `main`; no destructive changes; paper execution only; no customer data, production secrets, or paid services assumed.
 
@@ -38,14 +38,14 @@ Tests must be real and reproducible in the declared environment. PostgreSQL-spec
 
 | Priority | Audit focus | Initial disposition |
 |---|---|---|
-| 1 | Cybersecurity, client-data protection, identity/security foundations | Source inventory and file-level audit pending |
-| 2 | Identity verification, authentication, authorization and onboarding controls | Source inventory and file-level audit pending |
-| 3 | Investor suitability, behavioral/psychological profiling and consent/data governance | Source inventory and file-level audit pending |
-| 4 | Market data, technical/fundamental/quantitative research, provenance, FX/calendar and validation | Previously documented as not accepted at 99%; independent Quant/Security review, approved free/licensed provider and Staging evidence remain unverified |
-| 5 | Concurrency, transactions, tenant isolation, runtime permissions and audit integrity | Stage 5 repository/CI scope documented closed; independently re-audit implementation and regression dependencies |
-| 6 | Portfolio/order/fill lifecycle, accounting and reconciliation | Previously documented backend-core acceptance is not assumed to equal end-to-end product acceptance; re-audit application workflow wiring and accounting lifecycle |
-| 7 | Risk Gate, approvals, kill switch, suitability propagation and paper execution admission | Re-audit all entry points, persistence/workflow wiring, race/revocation/dual-control behavior and independent Risk/Security gates |
-| 8 | Backup, encryption, key lifecycle, restore, crash recovery and operational resilience | Repository CI scope has substantial evidence; production/external gates remain open as documented |
+| 1 | Cybersecurity, client-data protection, identity/security foundations | Focused audit recorded; 6 findings; NOT ACCEPTED |
+| 2 | Identity verification, authentication, authorization and onboarding controls | Focused audit recorded; production IdP/directory/revocation gates OPEN |
+| 3 | Investor suitability, behavioral/psychological profiling and consent/data governance | Focused audit recorded; liquidity logic and validated instrument gates OPEN |
+| 4 | Market data, technical/fundamental/quantitative research, provenance, FX/calendar and validation | Focused audit recorded; licensed data, Staging and independent Quant gates OPEN |
+| 5 | Concurrency, transactions, tenant isolation, runtime permissions and audit integrity | Focused re-audit recorded; production key custody and external audit anchoring OPEN |
+| 6 | Portfolio/order/fill lifecycle, accounting and reconciliation | Focused re-audit recorded; runtime composition and correction/reversal gates OPEN |
+| 7 | Risk Gate, approvals, kill switch, suitability propagation and paper execution admission | Focused re-audit recorded; independent Risk/Security sign-off and policy governance OPEN |
+| 8 | Backup, encryption, key lifecycle, restore, crash recovery and operational resilience | Focused re-audit recorded; real KMS/HSM, immutable off-site storage and witnessed RPO/RTO OPEN |
 
 ## 5. Audit sequence
 
@@ -72,17 +72,17 @@ No file-level finding is recorded as confirmed yet. Findings will be added only 
 
 The recursive Git tree was retrieved directly from GitHub for `main`; GitHub returned `truncated=false`.
 
-- Tree SHA: `b414de993c141ca2bb8821274dcd2cf29dfeef6d` (tree root).
-- Total entries: **360** = **325 files (blobs)** + **35 directories**.
-- Top-level file counts: `.github` 7; benchmarks 2; database/migrations 24; docs 90; education 8; ops 9; scripts 1; source 91; tests 84; web 3; root files 6.
+- Tree SHA: `9c18265484590ada2482fa058908037d4822fded` (tree root after five audit-report merges).
+- Total entries: **366** = **331 files (blobs)** + **35 directories**.
+- Top-level file counts: `.github` 7; benchmarks 2; database/migrations 24; docs 96; education 8; ops 9; scripts 1; source 91; tests 84; web 3; root files 6.
 - Source inventory: 91 files under `src/`.
 - Test inventory: 84 files under `tests/`.
-- Documentation inventory: 90 files under `docs/`.
+- Documentation inventory: 96 files under `docs/`.
 - PostgreSQL SQL inventory: 24 files under `db/` (includes migration SQL).
 - CI workflows: 6 files under `.github/workflows/`.
 - Root files include `.env.example`, `.gitignore`, `CHANGELOG.md`, `README.md`, `SECURITY.md`, and `pyproject.toml`.
 
-The complete file list is available from the GitHub tree response for the base commit. Inventory completion does **not** mean all 325 files have been individually reviewed.
+The complete file list is available from the GitHub recursive tree response for this commit. Inventory completion does **not** mean all 331 files have been individually reviewed.
 
 ## 9. Preliminary file-level observations (not final findings)
 
@@ -105,10 +105,29 @@ These observations are limited to the exact files fetched during the initial aud
 
 ## 10. Current blockers to full audit execution
 
-- The recursive repository inventory is now complete, but 325 individual files still require systematic disposition; the initial slice above is not exhaustive.
-- Need a dependency-aware mapping from all source files to all tests, migrations, workflows and priorities.
-- Need exact test runs for uncovered behavior and independent evidence for all external gates. This connected GitHub surface can inspect source and GitHub Actions evidence, but it does not provide a local PostgreSQL instance or independent human reviewer.
-- The PR #213 exact-head Actions workflows have not started/returned yet; no PR CI pass is claimed.
+- The recursive inventory is complete (331 files), but the current reports are focused slices, not a file-by-file disposition for every file. Source, tests, SQL migrations, workflows, operations, web and education paths still need an explicit per-file owner/status/test mapping.
+- Five audit reports have been merged: Priority 1, Priority 2, Priority 3, Priority 4, and the Priority 5–8 cross-module re-audit. The merged PRs are #213–#218 (all documentation-only; each exact PR head had 7/7 Actions workflows successful before merge).
+- Priority 1–4 reports cover key implementation slices; Priority 5–8 report is a focused re-audit against existing detailed records. They do not prove every file in those areas was independently re-read.
+- Confirmed/recorded items include caller-asserted egress approval flags, missing durable egress sink evidence, restricted-data safeguards, missing production membership/revocation evidence, unused `liquidity_need_days`, lack of validated psychometric instrument, no licensed real-data Staging, and external KMS/HSM/off-site recovery gates.
+- The exact-head PR workflows verify documentation changes and repository CI, not remediation of the recorded code-level findings. No source-code remediation has been merged in Stage 6 yet.
+- Need a dependency-aware mapping of all 91 source files and 84 tests to priorities, migrations, workflows and runtime entry points; review all 24 SQL files and 6 workflows file-by-file; then add targeted regression tests and code fixes on isolated branches.
+- Current main post-merge workflows for commit `9c18265484590ada2482fa058908037d4822fded` were still running at the last observation. Do not report main post-merge CI complete until all finish successfully.
 
 ---
 **Last updated:** 2026-12-13 — recursive inventory completed; initial cross-priority source review started.
+
+
+## 11. Stage 6 audit reports merged
+
+- **PR #213** — Stage 6 master audit register; merge commit `b6d37465790103c15d50ee67d566a9cd8d177963`.
+- **PR #214** — Priority 1 cybersecurity/client-data audit; merge commit `41b511c772e98af287124ff0d2436af2f3304c85`.
+- **PR #215** — Priority 2 identity/authentication audit; merge commit `d7fea2da4845e26f148bb2ca9692aa9155a6403e`.
+- **PR #216** — Priority 3 suitability/behavioral audit; merge commit `5d6f45b278d78958b7c30152b79ca37cc7aa8f6d`.
+- **PR #217** — Priority 4 data/quant audit; merge commit `7742a5ea35decf6c6bce3c1f7c10ce7c98331a56`.
+- **PR #218** — Priority 5–8 cross-module re-audit; merge commit `9c18265484590ada2482fa058908037d4822fded`.
+
+## 12. Current Stage 6 decision
+
+Stage 6 is **NOT COMPLETE**. The audit register and priority findings are now durable in `main`, but exhaustive per-file disposition, corrective implementation, targeted adversarial regression, independent reviews and exact-main verification remain. No 99% engineering completion claim is justified yet.
+
+**Next execution order:** close P1-F-001 through P1-F-003 with trusted evidence and durable audit implementation; then P2 revocation/membership; P3 liquidity policy; P4 licensed data/Quant; then verify P5–P8 deployment gates. All source changes must use dedicated branches and PRs.
