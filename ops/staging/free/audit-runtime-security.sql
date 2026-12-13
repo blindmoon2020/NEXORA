@@ -11,6 +11,8 @@ DECLARE
     v_role text;
     v_table text;
     v_sequence text;
+    v_relation_oid oid;
+    v_sequence_oid oid;
     v_violations text[] := ARRAY[]::text[];
     v_actual_columns text[];
     v_expected_worker_columns text[] := ARRAY[
@@ -197,43 +199,79 @@ BEGIN
     END IF;
 
     -- Context keys and signed assertions are private to the security owner.
-    FOREACH v_role IN ARRAY v_runtime_roles LOOP
-        IF has_table_privilege(v_role,'nexora_private.tenant_context_keys','SELECT')
-           OR has_table_privilege(v_role,'nexora_private.tenant_context_keys','INSERT')
-           OR has_table_privilege(v_role,'nexora_private.tenant_context_keys','UPDATE')
-           OR has_table_privilege(v_role,'nexora_private.tenant_context_keys','DELETE')
-           OR has_table_privilege(v_role,'nexora_private.tenant_context_keys','TRUNCATE')
-           OR has_table_privilege(v_role,'nexora_private.tenant_contexts','SELECT')
-           OR has_table_privilege(v_role,'nexora_private.tenant_contexts','INSERT')
-           OR has_table_privilege(v_role,'nexora_private.tenant_contexts','UPDATE')
-           OR has_table_privilege(v_role,'nexora_private.tenant_contexts','DELETE')
-           OR has_table_privilege(v_role,'nexora_private.tenant_contexts','TRUNCATE') THEN
-            v_violations := array_append(v_violations,format('%s can access private tenant context storage',v_role));
-        END IF;
-    END LOOP;
+    SELECT relation.oid INTO v_relation_oid
+      FROM pg_class relation
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora_private' AND relation.relname='tenant_context_keys';
+    IF v_relation_oid IS NULL THEN
+        v_violations := array_append(v_violations,'missing private tenant_context_keys table');
+    ELSE
+        FOREACH v_role IN ARRAY v_runtime_roles LOOP
+            IF has_table_privilege(v_role,v_relation_oid,'SELECT')
+               OR has_table_privilege(v_role,v_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_relation_oid,'TRUNCATE') THEN
+                v_violations := array_append(v_violations,format('%s can access private tenant_context_keys',v_role));
+            END IF;
+        END LOOP;
+    END IF;
+    SELECT relation.oid INTO v_relation_oid
+      FROM pg_class relation
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora_private' AND relation.relname='tenant_contexts';
+    IF v_relation_oid IS NULL THEN
+        v_violations := array_append(v_violations,'missing private tenant_contexts table');
+    ELSE
+        FOREACH v_role IN ARRAY v_runtime_roles LOOP
+            IF has_table_privilege(v_role,v_relation_oid,'SELECT')
+               OR has_table_privilege(v_role,v_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_relation_oid,'TRUNCATE') THEN
+                v_violations := array_append(v_violations,format('%s can access private tenant_contexts',v_role));
+            END IF;
+        END LOOP;
+    END IF;
 
     -- Audit ledger is database-append-only for every application runtime role.
-    FOREACH v_role IN ARRAY v_runtime_roles LOOP
-        IF has_table_privilege(v_role,'nexora.outbox_audit','INSERT')
-           OR has_table_privilege(v_role,'nexora.outbox_audit','UPDATE')
-           OR has_table_privilege(v_role,'nexora.outbox_audit','DELETE')
-           OR has_table_privilege(v_role,'nexora.outbox_audit','TRUNCATE')
-           OR has_sequence_privilege(v_role,'nexora.outbox_audit_audit_id_seq','USAGE')
-           OR has_sequence_privilege(v_role,'nexora.outbox_audit_audit_id_seq','UPDATE') THEN
-            v_violations := array_append(v_violations,format('%s can mutate or advance the outbox audit ledger',v_role));
-        END IF;
-    END LOOP;
+    SELECT relation.oid INTO v_relation_oid
+      FROM pg_class relation
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora' AND relation.relname='outbox_audit';
+    SELECT seq.oid INTO v_sequence_oid
+      FROM pg_class seq
+      JOIN pg_namespace namespace ON namespace.oid=seq.relnamespace
+     WHERE namespace.nspname='nexora' AND seq.relname='outbox_audit_audit_id_seq';
+    IF v_relation_oid IS NULL OR v_sequence_oid IS NULL THEN
+        v_violations := array_append(v_violations,'missing outbox audit ledger or sequence');
+    ELSE
+        FOREACH v_role IN ARRAY v_runtime_roles LOOP
+            IF has_table_privilege(v_role,v_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_relation_oid,'TRUNCATE')
+               OR has_sequence_privilege(v_role,v_sequence_oid,'USAGE')
+               OR has_sequence_privilege(v_role,v_sequence_oid,'UPDATE') THEN
+                v_violations := array_append(v_violations,format('%s can mutate or advance the outbox audit ledger',v_role));
+            END IF;
+        END LOOP;
+    END IF;
 
     -- All other append-only evidence tables and their serial/identity sequences
     -- must be non-mutable by application runtime roles.
     FOREACH v_role IN ARRAY v_runtime_roles LOOP
         FOREACH v_table IN ARRAY v_append_only_tables LOOP
-            IF to_regclass(format('nexora.%I',v_table)) IS NULL THEN
+            SELECT relation.oid INTO v_relation_oid
+              FROM pg_class relation
+              JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+             WHERE namespace.nspname='nexora' AND relation.relname=v_table;
+            IF v_relation_oid IS NULL THEN
                 v_violations := array_append(v_violations,format('missing append-only evidence table nexora.%s',v_table));
-            ELSIF has_table_privilege(v_role,format('nexora.%I',v_table),'INSERT')
-               OR has_table_privilege(v_role,format('nexora.%I',v_table),'UPDATE')
-               OR has_table_privilege(v_role,format('nexora.%I',v_table),'DELETE')
-               OR has_table_privilege(v_role,format('nexora.%I',v_table),'TRUNCATE') THEN
+            ELSIF has_table_privilege(v_role,v_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_relation_oid,'TRUNCATE') THEN
                 v_violations := array_append(v_violations,format('%s has direct write rights on append-only table %s',v_role,v_table));
             END IF;
         END LOOP;
