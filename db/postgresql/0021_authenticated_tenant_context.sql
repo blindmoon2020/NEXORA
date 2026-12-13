@@ -233,6 +233,17 @@ BEGIN
             USING ERRCODE='28000';
     END IF;
 
+    -- Context rows are transaction-bound and become unusable after COMMIT/ROLLBACK.
+    -- Reclaim completed contexts in bounded batches to prevent request-volume growth.
+    DELETE FROM nexora_private.tenant_contexts AS stale
+     WHERE stale.ctid IN (
+         SELECT candidate.ctid
+           FROM nexora_private.tenant_contexts AS candidate
+          WHERE pg_xact_status(candidate.transaction_id) IS DISTINCT FROM 'in progress'
+          ORDER BY candidate.created_at
+          LIMIT 256
+     );
+
     INSERT INTO nexora_private.tenant_contexts(
         backend_pid,transaction_id,tenant_id,subject_id,scopes,nonce,key_id
     ) VALUES (
