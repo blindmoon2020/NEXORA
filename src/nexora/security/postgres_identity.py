@@ -1,0 +1,156 @@
+"""PostgreSQL-backed tenant membership and JWT revocation stores.
+
+Membership is read only after cryptographic token verification and inside a
+signed tenant context. Revocation lookup runs before membership and fails closed
+if PostgreSQL is unavailable. Raw JWT identifiers are never stored.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+import hashlib
+import re
+from typing import Any
+from uuid import UUID
+
+from nexora.security.identity import TenantMembership
+from nexora.security.tenant_context import establish_tenant_context
+
+
+_SCOPE = re.compile(r"^[a-z][a-z0-9:_-]{0,127}$")
+_ALLOWED_ROLES = frozenset({
+    "viewer", "analyst", "portfolio_manager", "risk_officer", "tenant_admin",
+})
+
+
+def _required_text(name: str, value: object, *, maximum: int) -> str:
+    if (not isinstance(value, str) or not value.strip()
+            or value != value.strip() or len(value) > maximum):
+        raise ValueError(f"{name} must be a normalized non-empty string")
+    return value
+
+
+def _token_digest(token_id: str) -> str:
+    normalized = _required_text("token_id", token_id, maximum=256)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+class PostgresTenantMembershipStore:
+    """Resolve one tenant membership under signed PostgreSQL RLS context."""
+
+    def __init__(
+        self,
+        *,
+        pool: Any,
+        tenant_context_signing_key: bytes,
+        tenant_context_key_id: str,
+        database_role: str = "nexora_api_runtime",
+    ) -> None:
+        if not callable(getattr(pool, "connection", None)):
+            raise TypeError("pool must provide connection()")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant_context_key_id is required")
+        if database_role != "nexora_api_runtime":
+            raise ValueError("membership lookup must use nexora_api_runtime")
+        self._pool = pool
+        self._signing_key = tenant_context_signing_key
+        self._key_id = tenant_context_key_id
+        self._role = database_role
+
+    def get_membership(self, *, subject: str, tenant_id: str) -> TenantMembership | None:
+        subject = _required_text("subject", subject, maximum=255)
+        try:
+            tenant_uuid = UUID(tenant_id)
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("tenant_id must be a UUID") from exc
+
+        with self._pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_api_runtime")
+                establish_tenant_context(
+                    connection,
+                    tenant_id=str(tenant_uuid),
+                    subject_id=subject,
+                    scopes=("identity:membership:read",),
+                    signing_key=self._signing_key,
+                    key_id=self._key_id,
+                )
+                row = connection.execute(
+                    """SELECT role_code,scopes,status
+                       FROM nexora.tenant_memberships
+                       WHERE tenant_id=%s AND subject_id=%s""",
+                    (tenant_uuid, subject),
+                ).fetchone()
+
+        if row is None:
+            return None
+        role_code, raw_scopes, status = row
+        if role_code not in _ALLOWED_ROLES or status not in {"active", "disabled"}:
+            raise ValueError("stored tenant membership is malformed")
+        if not isinstance(raw_scopes, (list, tuple)):
+            raise ValueError("stored tenant membership scopes are malformed")
+        scopes = frozenset(raw_scopes)
+        if any(not isinstance(scope, str) or not _SCOPE.fullmatch(scope) for scope in scopes):
+            raise ValueError("stored tenant membership contains invalid scopes")
+        if len(scopes) != len(raw_scopes):
+            raise ValueError("stored tenant membership contains duplicate scopes")
+        return TenantMembership(
+            subject=subject,
+            tenant_id=str(tenant_uuid),
+            roles=frozenset({role_code}),
+            scopes=scopes,
+            active=(status == "active"),
+        )
+
+
+class PostgresTokenRevocationStore:
+    """Query and append revocations through private PostgreSQL functions."""
+
+    def __init__(self, *, pool: Any, database_role: str = "nexora_api_runtime") -> None:
+        if not callable(getattr(pool, "connection", None)):
+            raise TypeError("pool must provide connection()")
+        if database_role != "nexora_api_runtime":
+            raise ValueError("token revocation lookup must use nexora_api_runtime")
+        self._pool = pool
+
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        issuer = _required_text("issuer", issuer, maximum=512)
+        digest = _token_digest(token_id)
+        with self._pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_api_runtime")
+                row = connection.execute(
+                    "SELECT nexora_private.is_token_revoked(%s,%s)",
+                    (issuer, digest),
+                ).fetchone()
+        if row is None or type(row[0]) is not bool:
+            raise RuntimeError("token revocation store returned an invalid result")
+        return row[0]
+
+    @staticmethod
+    def revoke_in_transaction(
+        connection: Any,
+        *,
+        issuer: str,
+        token_id: str,
+        expires_at: datetime,
+        reason: str,
+    ) -> bool:
+        """Revoke within an already authenticated tenant transaction.
+
+        The database function independently enforces the signed
+        identity:session:revoke scope and derives the revoker from that context.
+        """
+        issuer = _required_text("issuer", issuer, maximum=512)
+        digest = _token_digest(token_id)
+        if not isinstance(expires_at, datetime) or expires_at.tzinfo is None:
+            raise ValueError("expires_at must be a timezone-aware datetime")
+        reason = _required_text("reason", reason, maximum=500)
+        row = connection.execute(
+            "SELECT nexora_private.revoke_token(%s,%s,%s,%s)",
+            (issuer, digest, expires_at, reason),
+        ).fetchone()
+        if row is None or type(row[0]) is not bool:
+            raise RuntimeError("token revocation function returned an invalid result")
+        return row[0]
