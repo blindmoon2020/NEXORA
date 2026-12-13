@@ -4143,3 +4143,50 @@ def test_postgres_tenant_admin_signed_approval_revoke_and_order_consumption_e2e(
     finally:
         order_pool.close()
         approval_pool.close()
+
+
+def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres):
+    import hmac
+    from nexora.security.tenant_context import current_tenant_id, sign_tenant_context
+
+    connection = postgres
+    tenant_id = str(uuid4())
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    backend_pid, transaction_id = connection.execute(
+        "SELECT pg_backend_pid(),pg_current_xact_id()::text"
+    ).fetchone()
+    issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    nonce = uuid4()
+    context = sign_tenant_context(
+        tenant_id=tenant_id,
+        subject_id="postgres-integration-test",
+        scopes=TEST_CONTEXT_SCOPES,
+        backend_pid=backend_pid,
+        transaction_id=transaction_id,
+        issued_at_ms=issued_at_ms,
+        nonce=nonce,
+        key_id=TEST_CONTEXT_KEY_ID,
+        signing_key=TEST_CONTEXT_KEY,
+    )
+    material = "\\n".join((
+        tenant_id,
+        "postgres-integration-test",
+        ",".join(sorted(TEST_CONTEXT_SCOPES)),
+        str(backend_pid),
+        str(transaction_id),
+        str(issued_at_ms),
+        str(nonce),
+        TEST_CONTEXT_KEY_ID,
+    ))
+    stored_key = connection.execute(
+        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
+        (TEST_CONTEXT_KEY_ID,),
+    ).fetchone()[0]
+    assert stored_key == TEST_CONTEXT_KEY
+    sql_signature = connection.execute(
+        "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
+        (material, TEST_CONTEXT_KEY),
+    ).fetchone()[0]
+    assert sql_signature == context.signature
+    connection.execute("ROLLBACK")
