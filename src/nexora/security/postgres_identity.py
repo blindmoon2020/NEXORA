@@ -154,3 +154,45 @@ class PostgresTokenRevocationStore:
         if row is None or type(row[0]) is not bool:
             raise RuntimeError("token revocation function returned an invalid result")
         return row[0]
+
+
+
+def build_postgres_authentication_boundary(
+    *,
+    pool: Any,
+    issuer: str,
+    audience: str,
+    jwks_url: str,
+    tenant_context_signing_key: bytes,
+    tenant_context_key_id: str,
+    clock_skew_seconds: int = 60,
+    maximum_token_age_seconds: int = 3600,
+    jwks_timeout_seconds: int = 5,
+    jwks_cache_lifespan_seconds: int = 300,
+):
+    """Compose cryptographic OIDC, PostgreSQL membership and revocation checks."""
+    from nexora.security.identity import AuthenticationBoundary
+    from nexora.security.oidc import PyJWTJWKSVerifier
+
+    verifier = PyJWTJWKSVerifier.from_jwks_url(
+        jwks_url,
+        clock_skew_seconds=clock_skew_seconds,
+        maximum_token_age_seconds=maximum_token_age_seconds,
+        timeout_seconds=jwks_timeout_seconds,
+        cache_lifespan_seconds=jwks_cache_lifespan_seconds,
+    )
+    memberships = PostgresTenantMembershipStore(
+        pool=pool,
+        tenant_context_signing_key=tenant_context_signing_key,
+        tenant_context_key_id=tenant_context_key_id,
+    )
+    revocations = PostgresTokenRevocationStore(pool=pool)
+    return AuthenticationBoundary(
+        verifier=verifier,
+        memberships=memberships,
+        issuer=issuer,
+        audience=audience,
+        revocations=revocations,
+        clock_skew_seconds=clock_skew_seconds,
+        maximum_token_age_seconds=maximum_token_age_seconds,
+    )
