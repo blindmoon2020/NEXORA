@@ -173,3 +173,17 @@ def establish_tenant_context(
 def current_tenant_id(connection: Any) -> str | None:
     row = connection.execute("SELECT nexora_private.current_tenant_id()").fetchone()
     return None if row is None or row[0] is None else str(row[0])
+
+
+def current_subject_id(connection: Any) -> str | None:
+    row = connection.execute("SELECT nexora_private.current_subject_id()").fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
+def current_has_scope(connection: Any, scope: str) -> bool:
+    if not isinstance(scope, str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{0,127}", scope):
+        raise ValueError("scope must be a normalized permission scope")
+    row = connection.execute(
+        "SELECT nexora_private.current_has_scope(%s)", (scope,)
+    ).fetchone()
+    return bool(row and row[0])
