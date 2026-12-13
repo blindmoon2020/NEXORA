@@ -4227,7 +4227,7 @@ def test_egress_audit_is_tenant_isolated_and_append_only(postgres):
     assert connection.execute(
         "SELECT audit_id FROM nexora.egress_audit_events"
     ).fetchall() == [(audit_id,)]
-    connection.execute("ROLLBACK")
+    connection.execute("COMMIT")
 
     _tenant_transaction(connection, tenant_a)
     assert connection.execute(
