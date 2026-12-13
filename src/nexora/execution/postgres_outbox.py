@@ -45,8 +45,8 @@ def set_tenant(
 ) -> None:
     """Require one authenticated tenant context per transaction.
 
-    The legacy custom GUC is set only for old trigger compatibility; RLS uses
-    the protected backend/transaction-bound context established below.
+    The legacy tenant GUC is only a compatibility hint; all RLS policies and
+    database routines use the protected signed context established below.
     """
     if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a normalized non-empty string")
