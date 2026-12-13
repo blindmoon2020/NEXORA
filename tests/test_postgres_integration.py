@@ -4151,6 +4151,11 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
     connection = postgres
     tenant_id = str(uuid4())
     connection.execute("BEGIN")
+    stored_key = connection.execute(
+        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
+        (TEST_CONTEXT_KEY_ID,),
+    ).fetchone()[0]
+    assert stored_key == TEST_CONTEXT_KEY
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
     backend_pid, transaction_id = connection.execute(
         "SELECT pg_backend_pid(),pg_current_xact_id()::text"
@@ -4178,14 +4183,20 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         str(nonce),
         TEST_CONTEXT_KEY_ID,
     ))
-    stored_key = connection.execute(
-        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
-        (TEST_CONTEXT_KEY_ID,),
-    ).fetchone()[0]
-    assert stored_key == TEST_CONTEXT_KEY
     sql_signature = connection.execute(
         "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
         (material, TEST_CONTEXT_KEY),
     ).fetchone()[0]
     assert sql_signature == context.signature
+    connection.execute(
+        """SELECT nexora_private.establish_tenant_context(
+               %s,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+           )""",
+        (
+            context.tenant_id,context.subject_id,list(context.scopes),
+            context.backend_pid,context.transaction_id,context.issued_at_ms,
+            context.nonce,context.key_id,context.signature,
+        ),
+    )
+    assert current_tenant_id(connection) == tenant_id
     connection.execute("ROLLBACK")
