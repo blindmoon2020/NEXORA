@@ -58,6 +58,12 @@ def schema():
         global WORKER_DSN, OPS_DSN
         WORKER_DSN = make_conninfo(DSN, user="nexora_worker_ci", password="nexora-worker-ci-only")
         OPS_DSN = make_conninfo(DSN, user="nexora_operations_ci", password="nexora-operations-ci-only")
+        context_env_keys = (
+            "NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX",
+            "NEXORA_TENANT_CONTEXT_KEY_ID",
+            "NEXORA_TENANT_CONTEXT_SUBJECT_ID",
+        )
+        previous_context_env = {key: os.environ.get(key) for key in context_env_keys}
         test_context_key = bytes.fromhex("33" * 32)
         conn.execute(
             """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
@@ -90,6 +96,11 @@ def schema():
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
+    for key, value in previous_context_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def db():
