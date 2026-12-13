@@ -138,3 +138,101 @@ def test_api_rate_limit_role_has_no_bypass_or_unrelated_privileges(api_pool):
             "has_table_privilege('nexora_api_runtime','nexora.outbox_audit','INSERT'), "
             "has_table_privilege('nexora_api_runtime','nexora.transactional_outbox','UPDATE')"
         ).fetchone() == (True, False, False)
+
+
+class _ApiTokenVerifier:
+    def verify(self, token, *, issuer, audience, now_ts):
+        from nexora.security.identity import VerifiedTokenClaims
+
+        assert token == "stage5-api-token"
+        return VerifiedTokenClaims(
+            subject="stage5-api-subject",
+            issuer=issuer,
+            audiences=(audience,),
+            issued_at=now_ts - 1,
+            not_before=now_ts - 1,
+            expires_at=now_ts + 300,
+            token_id="stage5-api-jti",
+        )
+
+
+class _ApiMembershipStore:
+    def get_membership(self, *, subject, tenant_id):
+        from nexora.security.identity import TenantMembership
+
+        if subject != "stage5-api-subject" or tenant_id != self.tenant_id:
+            return None
+        return TenantMembership(
+            subject=subject,
+            tenant_id=tenant_id,
+            roles=frozenset({"api-client"}),
+            scopes=frozenset({"api:rate-limit"}),
+            active=True,
+        )
+
+
+def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api_pool, rate_limit_store):
+    from nexora.security.identity import AuthenticationBoundary
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    tenant_a = "stage5-a-" + uuid.uuid4().hex
+    tenant_b = "stage5-b-" + uuid.uuid4().hex
+    policy = RateLimitPolicy(requests=10, window_seconds=60)
+    rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
+    rate_limit_store.consume(tenant_b, 1_800_000_000, policy)
+
+    memberships = _ApiMembershipStore()
+    memberships.tenant_id = tenant_a
+    authentication = AuthenticationBoundary(
+        verifier=_ApiTokenVerifier(),
+        memberships=memberships,
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=api_pool,
+        authentication=authentication,
+        tenant_context_signing_key=CONTEXT_KEY,
+        tenant_context_key_id=CONTEXT_KEY_ID,
+    )
+
+    with database.tenant_transaction(
+        bearer_token="stage5-api-token",
+        requested_tenant_id=tenant_a,
+        now_ts=1_800_000_010,
+    ) as (connection, principal):
+        assert principal.subject == "stage5-api-subject"
+        assert principal.tenant_id == tenant_a
+        assert connection.execute(
+            "SELECT session_user,current_user,rolsuper,rolbypassrls,rolinherit "
+            "FROM pg_roles JOIN pg_roles AS current_role ON current_role.rolname=current_user "
+            "WHERE pg_roles.rolname=session_user"
+        ).fetchone() == ("nexora_api_ci", "nexora_api_runtime", False, False, False)
+
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (tenant_b,)
+        )
+        visible = connection.execute(
+            "SELECT tenant_id FROM nexora.tenant_rate_limits ORDER BY tenant_id"
+        ).fetchall()
+        assert visible == [(tenant_a,)]
+
+        hidden_update = connection.execute(
+            "UPDATE nexora.tenant_rate_limits SET request_count=99 WHERE tenant_id=%s",
+            (tenant_b,),
+        )
+        assert hidden_update.rowcount == 0
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """INSERT INTO nexora.tenant_rate_limits
+                   (tenant_id,window_started_at,request_count,last_seen_at)
+                   VALUES (%s,now(),1,now())""",
+                (tenant_b,),
+            )
+
+        assert connection.execute(
+            "SELECT nexora_private.current_tenant_id(),"
+            "nexora_private.current_subject_id(),"
+            "nexora_private.current_has_scope('api:rate-limit')"
+        ).fetchone() == (tenant_a, "stage5-api-subject", True)
