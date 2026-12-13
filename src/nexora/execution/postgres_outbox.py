@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
+from pathlib import Path
 from typing import Any, Callable
 
 from nexora.security.tenant_context import establish_tenant_context, current_tenant_id
@@ -56,10 +57,13 @@ def set_tenant(
         return
 
     if signing_key is None:
+        key_file = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE")
         key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
         try:
+            if key_file:
+                key_hex = Path(key_file).read_text(encoding="ascii").strip()
             signing_key = bytes.fromhex(key_hex)
-        except ValueError as exc:
+        except (OSError, UnicodeError, ValueError) as exc:
             raise RuntimeError("tenant context signing key is not configured correctly") from exc
     selected_key_id = key_id or os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
     selected_subject = subject_id or os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
