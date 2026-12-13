@@ -187,6 +187,7 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         verifier=_ApiTokenVerifier(),
         memberships=memberships,
         issuer="https://issuer.example",
+        revocations=NeverRevoked(),
         audience="nexora-api",
     )
     database = PostgresTenantDatabase(
@@ -302,3 +303,8 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         assert connection.execute(
             "SELECT nexora_private.current_tenant_id()"
         ).fetchone() == (tenant_a,)
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

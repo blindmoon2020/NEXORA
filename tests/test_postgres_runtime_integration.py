@@ -82,6 +82,7 @@ def real_postgres_tenant_database():
         verifier=_Verifier(),
         memberships=_Memberships(),
         issuer="https://issuer.example",
+        revocations=NeverRevoked(),
         audience="nexora-api",
     )
     database = PostgresTenantDatabase(
@@ -471,3 +472,8 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
             assert current_tenant_id(connection) == tenant_a
             assert current_has_scope(connection, "backup:verify") is True
             assert current_has_scope(connection, "tenant:admin") is False
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

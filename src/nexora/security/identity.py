@@ -57,6 +57,11 @@ class TenantMembershipStore(Protocol):
         """Resolve active tenant membership and permissions from trusted storage."""
 
 
+class TokenRevocationStore(Protocol):
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        """Return whether the issuer-scoped token identifier has been revoked."""
+
+
 class AuthenticationBoundary:
     def __init__(
         self,
@@ -64,6 +69,7 @@ class AuthenticationBoundary:
         verifier: TokenVerifier,
         memberships: TenantMembershipStore,
         issuer: str,
+        revocations: TokenRevocationStore | None = None,
         audience: str,
         clock_skew_seconds: int = 60,
         maximum_token_age_seconds: int = 3600,
@@ -78,10 +84,17 @@ class AuthenticationBoundary:
                 raise ValueError(f"{name} must be a non-negative integer")
         self._verifier = verifier
         self._memberships = memberships
+        self._revocations = revocations
         self._issuer = issuer
         self._audience = audience
         self._skew = clock_skew_seconds
         self._max_age = maximum_token_age_seconds
+
+    @property
+    def revocation_enforced(self) -> bool:
+        return self._revocations is not None and callable(
+            getattr(self._revocations, "is_revoked", None)
+        )
 
     def authenticate(self, bearer_token: str, *, requested_tenant_id: str, now_ts: int) -> AuthenticatedPrincipal:
         if not isinstance(bearer_token, str) or not bearer_token.strip():
@@ -98,8 +111,12 @@ class AuthenticationBoundary:
             raise AuthenticationError("token verification failed") from exc
         if not isinstance(claims, VerifiedTokenClaims):
             raise AuthenticationError("token verifier returned an invalid claims object")
-        if not isinstance(claims.subject, str) or not claims.subject.strip() or not isinstance(claims.token_id, str) or not claims.token_id.strip():
-            raise AuthenticationError("required token identity claims are missing")
+        if (not isinstance(claims.subject, str) or not claims.subject.strip()
+                or claims.subject != claims.subject.strip()
+                or not isinstance(claims.token_id, str) or not claims.token_id.strip()
+                or claims.token_id != claims.token_id.strip()
+                or len(claims.token_id) > 256):
+            raise AuthenticationError("required token identity claims are missing or invalid")
         if not isinstance(claims.issuer, str) or not isinstance(claims.audiences, tuple) or any(not isinstance(a, str) for a in claims.audiences):
             raise AuthenticationError("token issuer or audience claims are invalid")
         if claims.issuer != self._issuer or self._audience not in claims.audiences:
@@ -119,9 +136,27 @@ class AuthenticationBoundary:
             or mfa_ts < 0 or mfa_ts > now_ts + self._skew
         ):
             raise AuthenticationError("MFA authentication timestamp is invalid")
-        membership = self._memberships.get_membership(
-            subject=claims.subject, tenant_id=requested_tenant_id
-        )
+        # A missing or unavailable revocation store is an authentication
+        # failure, never an implicit "not revoked" result.
+        if self._revocations is None:
+            raise AuthenticationError("token revocation store is not configured")
+        try:
+            revoked = self._revocations.is_revoked(
+                issuer=claims.issuer, token_id=claims.token_id
+            )
+        except Exception as exc:
+            raise AuthenticationError("token revocation check is unavailable") from exc
+        if type(revoked) is not bool:
+            raise AuthenticationError("token revocation store returned an invalid result")
+        if revoked:
+            raise AuthenticationError("token has been revoked")
+
+        try:
+            membership = self._memberships.get_membership(
+                subject=claims.subject, tenant_id=requested_tenant_id
+            )
+        except Exception as exc:
+            raise AuthenticationError("tenant membership lookup is unavailable") from exc
         if not isinstance(membership, TenantMembership):
             raise AuthenticationError("tenant membership is not established")
         if not membership.active or membership.subject != claims.subject or membership.tenant_id != requested_tenant_id:

@@ -107,6 +107,7 @@ def make_store(rows, *, scopes=frozenset({"market_data:read"})):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=ScopedMemberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=Pool(connection), authentication=authentication,
@@ -227,3 +228,8 @@ def test_market_observation_store_rejects_invalid_entitlement_purpose():
             purpose="portfolio_analysis",
         )
     assert not any("FROM nexora.market_observations" in query for query, _ in connection.queries)
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

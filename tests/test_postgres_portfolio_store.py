@@ -75,6 +75,7 @@ def make_store(rows, *, scopes=frozenset({"portfolio:read"})):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=Pool(connection), authentication=authentication,
@@ -141,3 +142,8 @@ def test_portfolio_store_rejects_unbounded_page_sizes(page_size):
 def test_portfolio_cursor_rejects_naive_datetime():
     with pytest.raises(ValueError):
         PortfolioCursor(datetime.now(), uuid4())
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

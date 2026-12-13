@@ -48,6 +48,7 @@ def test_composition_wires_all_paper_services_to_one_authenticated_database():
     authentication = AuthenticationBoundary(
         verifier=TokenVerifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     runtime = build_paper_execution_runtime(
         pool=Pool(), authentication=authentication,
@@ -75,3 +76,8 @@ def test_composition_rejects_missing_trusted_verifier_and_authentication():
             tenant_context_signing_key=TEST_CONTEXT_KEY,
             tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         )
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

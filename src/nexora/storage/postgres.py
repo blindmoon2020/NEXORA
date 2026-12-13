@@ -50,6 +50,8 @@ class PostgresTenantDatabase:
             raise TypeError("pool must provide close()")
         if not isinstance(authentication, AuthenticationBoundary):
             raise TypeError("a configured AuthenticationBoundary is mandatory")
+        if not authentication.revocation_enforced:
+            raise TypeError("PostgreSQL tenant storage requires a token revocation store")
         if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
             raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
         if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():

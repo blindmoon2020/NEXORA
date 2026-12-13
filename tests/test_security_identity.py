@@ -39,7 +39,9 @@ def boundary(claims_value=None, membership=None):
         memberships=FakeMemberships((None if membership is False else membership) or TenantMembership(
             "user-1", "tenant-a", frozenset({"analyst"}),
             frozenset({"portfolio:read"}), True)),
-        issuer="https://issuer.example", audience="nexora-api")
+        issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
 
 
 def test_authentication_derives_permissions_from_server_membership():
@@ -74,3 +76,80 @@ def test_authentication_rejects_missing_or_inactive_tenant_membership():
 def test_authentication_rejects_missing_token():
     with pytest.raises(AuthenticationError):
         boundary().authenticate("", requested_tenant_id="tenant-a", now_ts=1000)
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
+
+
+
+def test_authentication_rejects_revoked_token_before_membership_lookup():
+    class Revoked:
+        def is_revoked(self, *, issuer, token_id):
+            assert issuer == "https://issuer.example"
+            assert token_id == "jti-1"
+            return True
+
+    auth = AuthenticationBoundary(
+        verifier=FakeVerifier(claims()),
+        memberships=FakeMemberships(TenantMembership(
+            "user-1", "tenant-a", frozenset({"analyst"}),
+            frozenset({"portfolio:read"}), True,
+        )),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=Revoked(),
+    )
+    with pytest.raises(AuthenticationError, match="revoked"):
+        auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
+
+
+def test_authentication_fails_closed_when_revocation_store_is_missing_or_unavailable():
+    auth = AuthenticationBoundary(
+        verifier=FakeVerifier(claims()),
+        memberships=FakeMemberships(TenantMembership(
+            "user-1", "tenant-a", frozenset({"analyst"}),
+            frozenset({"portfolio:read"}), True,
+        )),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+    with pytest.raises(AuthenticationError, match="revocation store is not configured"):
+        auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
+
+    class Unavailable:
+        def is_revoked(self, *, issuer, token_id):
+            raise OSError("database unavailable")
+
+    unavailable = AuthenticationBoundary(
+        verifier=FakeVerifier(claims()),
+        memberships=FakeMemberships(TenantMembership(
+            "user-1", "tenant-a", frozenset({"analyst"}),
+            frozenset({"portfolio:read"}), True,
+        )),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=Unavailable(),
+    )
+    with pytest.raises(AuthenticationError, match="revocation check is unavailable"):
+        unavailable.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
+
+
+def test_authentication_requires_strict_boolean_revocation_result():
+    class InvalidResult:
+        def is_revoked(self, *, issuer, token_id):
+            return 0
+
+    auth = AuthenticationBoundary(
+        verifier=FakeVerifier(claims()),
+        memberships=FakeMemberships(TenantMembership(
+            "user-1", "tenant-a", frozenset({"analyst"}),
+            frozenset({"portfolio:read"}), True,
+        )),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=InvalidResult(),
+    )
+    with pytest.raises(AuthenticationError, match="invalid result"):
+        auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)

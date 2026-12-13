@@ -110,6 +110,7 @@ def make_store(connection, *, allow_legacy_unsigned_approval_rows=True):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=Pool(connection), authentication=boundary,
@@ -248,6 +249,7 @@ def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=Pool(connection), authentication=boundary,
@@ -341,6 +343,7 @@ def make_accounting_store(connection, scopes):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=AccountingMemberships(scopes),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=Pool(connection), authentication=boundary,
@@ -421,3 +424,8 @@ def test_unsigned_approval_rows_are_rejected_by_default():
             side="buy", quantity=Decimal("1"),
         )
     assert connection.queries == []
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False

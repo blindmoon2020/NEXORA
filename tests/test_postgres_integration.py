@@ -284,6 +284,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
     boundary = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RolePool(), authentication=boundary,
@@ -401,6 +402,7 @@ def _make_real_postgres_order_store(connection, tenant_id):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -658,6 +660,7 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -832,6 +835,7 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -1257,6 +1261,7 @@ def _make_real_postgres_operations_store(connection, tenant_id, scopes):
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -2602,6 +2607,7 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
         authentication=AuthenticationBoundary(
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -2833,6 +2839,7 @@ def _make_pooled_postgres_order_store(tenant_id):
         authentication=AuthenticationBoundary(
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -3382,6 +3389,7 @@ def _make_pooled_postgres_approval_store(tenant_id):
         authentication=AuthenticationBoundary(
             verifier=TokenVerifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
+            revocations=NeverRevoked(),
         ),
         tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
@@ -4328,6 +4336,7 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
     authentication = AuthenticationBoundary(
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
@@ -4366,3 +4375,149 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
     assert stored[6] == ["public_data_external_use_is_license_permitted"]
     assert stored[7] is not None
     database.close()
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
+
+
+
+def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(postgres):
+    from contextlib import contextmanager
+    from datetime import datetime, timedelta, timezone
+
+    from nexora.security.postgres_identity import (
+        PostgresTenantMembershipStore, PostgresTokenRevocationStore,
+    )
+    from nexora.security.tenant_context import establish_tenant_context
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"identity-{tenant_id}", "Identity Tenant"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.tenant_memberships
+           (tenant_id,subject_id,role_code,status,scopes)
+           VALUES (%s,'identity-user','analyst','active',%s)""",
+        (tenant_id, ["market_data:read", "portfolio:read"]),
+    )
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield connection
+
+        def close(self):
+            return None
+
+    pool = RuntimePool()
+    membership_store = PostgresTenantMembershipStore(
+        pool=pool,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    membership = membership_store.get_membership(
+        subject="identity-user", tenant_id=str(tenant_id)
+    )
+    assert membership is not None
+    assert membership.active is True
+    assert membership.roles == frozenset({"analyst"})
+    assert membership.scopes == frozenset({"market_data:read", "portfolio:read"})
+    assert membership_store.get_membership(
+        subject="not-a-member", tenant_id=str(tenant_id)
+    ) is None
+
+    token_store = PostgresTokenRevocationStore(pool=pool)
+
+    class IdentityVerifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "valid-identity-token"
+            return VerifiedTokenClaims(
+                subject="identity-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 1, not_before=now_ts - 1,
+                expires_at=now_ts + 600, token_id="jti-to-revoke",
+            )
+
+    from nexora.security.identity import AuthenticationBoundary, AuthenticationError, VerifiedTokenClaims
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    boundary = AuthenticationBoundary(
+        verifier=IdentityVerifier(),
+        memberships=membership_store,
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=token_store,
+    )
+    principal = boundary.authenticate(
+        "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
+    )
+    assert principal.subject == "identity-user"
+    assert token_store.is_revoked(
+        issuer="https://issuer.example", token_id="jti-to-revoke"
+    ) is False
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_api_runtime")
+    establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id="identity-admin",
+        scopes=("identity:session:revoke",),
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    revoked = token_store.revoke_in_transaction(
+        connection,
+        issuer="https://issuer.example",
+        token_id="jti-to-revoke",
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        reason="administrator session revocation",
+    )
+    assert revoked is True
+    connection.execute("COMMIT")
+
+    assert token_store.is_revoked(
+        issuer="https://issuer.example", token_id="jti-to-revoke"
+    ) is True
+    with pytest.raises(AuthenticationError, match="revoked"):
+        boundary.authenticate(
+            "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
+        )
+    assert token_store.is_revoked(
+        issuer="https://other-issuer.example", token_id="jti-to-revoke"
+    ) is False
+
+    import hashlib
+    import psycopg
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_api_runtime")
+    establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id="ordinary-analyst",
+        scopes=("market_data:read",),
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        token_store.revoke_in_transaction(
+            connection,
+            issuer="https://issuer.example",
+            token_id="jti-must-not-be-revoked",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            reason="unauthorized revocation attempt",
+        )
+    connection.execute("ROLLBACK")
+
+    token_hash = hashlib.sha256(b"jti-to-revoke").hexdigest()
+    with pytest.raises(psycopg.Error) as mutation:
+        connection.execute(
+            """UPDATE nexora_private.revoked_tokens SET reason='tampered'
+               WHERE issuer='https://issuer.example' AND token_id_sha256=%s""",
+            (token_hash,),
+        )
+    assert mutation.value.sqlstate == "42501"
