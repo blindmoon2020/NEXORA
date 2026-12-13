@@ -241,12 +241,13 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         assert hidden_update.rowcount == 0
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            connection.execute(
-                """INSERT INTO nexora.tenant_rate_limits
-                   (tenant_id,window_started_at,request_count,last_seen_at)
-                   VALUES (%s,now(),1,now())""",
-                (tenant_b,),
-            )
+            with connection.transaction():
+                connection.execute(
+                    """INSERT INTO nexora.tenant_rate_limits
+                       (tenant_id,window_started_at,request_count,last_seen_at)
+                       VALUES (%s,now(),1,now())""",
+                    (tenant_b,),
+                )
 
         assert connection.execute(
             "SELECT nexora_private.current_tenant_id(),"
