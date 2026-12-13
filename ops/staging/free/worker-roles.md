@@ -15,3 +15,6 @@ The worker must connect with `current_user=nexora_runtime`; the API quota servic
 The operations service and database trigger both require the signed `outbox:quarantine:release` scope, the authenticated subject, and a release-evidence SHA-256 reference. The trigger atomically requeues the event and appends the audit record. Outbox state transitions also append audit entries from database triggers; `actor_principal` records the PostgreSQL `session_user` LOGIN identity.
 
 The SQL file contains no passwords, login users, cloud credentials or customer data. It does not configure TLS certificates, network ingress, a process manager, backups, KMS/HSM or monitoring. Those remain separate deployment gates. Do not expose this local PostgreSQL port to the public internet.
+
+
+After role provisioning, run the read-only Stage 5 catalog/ACL audit described in `ops/staging/free/runtime-security-audit.md`. The audit checks all tenant-owned forced-RLS relations, signed-context policies, runtime/security-owner role flags and memberships, SECURITY DEFINER ownership/search_path/PUBLIC grants, private context storage, append-only evidence mutation privileges, sequence privileges and the exact worker/operations column allow-lists. It must pass before any service LOGIN is allowed to connect to Staging.
