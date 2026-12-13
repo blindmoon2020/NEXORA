@@ -144,12 +144,6 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
             reasons.append("required_drawdown_budget_exceeds_client_capacity_or_tolerance")
         if mandate.horizon_months is not None and mandate.horizon_months < profile.minimum_horizon_months:
             reasons.append("investment_horizon_below_profile_minimum")
-        if mandate.liquidity_need_days is not None:
-            # No numeric profile liquidity thresholds have approved governance
-            # evidence. Do not invent a cutoff: preserve the client input and
-            # force explicit human liquidity review for every profile.
-            reasons.append("liquidity_requirement_requires_approved_policy_and_human_review")
-
         if reasons:
             status = ProfileSuitabilityStatus.NOT_ELIGIBLE
         elif missing:
@@ -158,6 +152,11 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
         else:
             status = ProfileSuitabilityStatus.ELIGIBLE_FOR_HUMAN_REVIEW
             reasons.append("hard_gates_passed_human_review_still_required")
+        if mandate.liquidity_need_days is not None:
+            # No numeric profile liquidity thresholds have approved governance
+            # evidence. Do not invent a cutoff: preserve the client input and
+            # force explicit human liquidity review for every profile.
+            reasons.append("liquidity_requirement_requires_approved_policy_and_human_review")
         results.append(ProfileAssessment(profile, status, tuple(reasons), effective))
     return tuple(results)
 
