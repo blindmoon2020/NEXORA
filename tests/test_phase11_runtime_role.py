@@ -512,10 +512,16 @@ def test_runtime_roles_cannot_assume_security_owner_identity(runtime_db, role):
     runtime_db.execute("BEGIN")
     try:
         runtime_db.execute(f"SET LOCAL ROLE {role}")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            runtime_db.execute("SET LOCAL ROLE nexora_security_owner")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            runtime_db.execute("SET SESSION AUTHORIZATION nexora_security_owner")
+        for index, statement in enumerate((
+            "SET LOCAL ROLE nexora_security_owner",
+            "SET SESSION AUTHORIZATION nexora_security_owner",
+        )):
+            savepoint = f"identity_escalation_{index}"
+            runtime_db.execute(f"SAVEPOINT {savepoint}")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                runtime_db.execute(statement)
+            runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
     finally:
         runtime_db.execute("ROLLBACK")
 
