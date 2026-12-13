@@ -139,7 +139,7 @@ All listed PRs were merged only after the required exact-head CI workflows succe
 
 See [P5–P8 Final Verification](audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) for the focused source review and operational blockers.
 
-- **P5 — Tenant isolation/runtime:** PR #232 closes pool-allocation leakage on invalid configuration and PR #235 closes P5-F-004 by verifying stored RiskState digests before read; production HMAC key custody in KMS/HSM, actual deployed role grants/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
+- **P5 — Tenant isolation/runtime:** PR #232 closes pool-allocation leakage on invalid configuration, PR #235 closes P5-F-004 by verifying stored RiskState digests before read, and PR #237 closes P5-F-005 by rejecting future-dated risk snapshots; production HMAC key custody in KMS/HSM, actual deployed role grants/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
 - **P6 — Paper execution/accounting:** PR #233 closes P6-F-004 by enforcing signed worker subject/scope at Python and PostgreSQL trigger boundaries. Still prove deployed API/worker composition cannot instantiate legacy SQLite execution; complete immutable correction/reversal lifecycle and independent reconciliation evidence.
 - **P7 — Risk Gate/human approval:** independent Risk/Security sign-off and signed/versioned risk-policy governance remain open. Paper-only; live trading stays disabled.
 - **P8 — Backup/recovery/security operations:** production KMS/HSM, offsite immutable backup, measured RPO/RTO, independent restore witness, worker supervision, TLS/network controls, monitoring and incident-response exercise remain open.
