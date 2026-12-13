@@ -186,8 +186,13 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         assert runtime_db.execute(
             "SELECT tenant_id FROM nexora.portfolios"
         ).fetchall() == []
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_a),)
+        from nexora.security.tenant_context import establish_tenant_context
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_a),
+            subject_id="phase11-isolation-subject",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         visible = runtime_db.execute(
             "SELECT tenant_id FROM nexora.portfolios"
