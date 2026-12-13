@@ -265,22 +265,36 @@ BEGIN
     END IF;
 
     -- Verify the narrow worker and operations UPDATE column allow-lists.
-    SELECT array_agg(column_name ORDER BY column_name)
+    SELECT array_agg(attribute.attname ORDER BY attribute.attname)
       INTO v_actual_columns
-      FROM information_schema.columns
-     WHERE table_schema='nexora' AND table_name='transactional_outbox'
-       AND has_column_privilege('nexora_runtime','nexora.transactional_outbox',column_name,'UPDATE');
+      FROM pg_attribute attribute
+      JOIN pg_class relation ON relation.oid=attribute.attrelid
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora' AND relation.relname='transactional_outbox'
+       AND attribute.attnum>0 AND NOT attribute.attisdropped
+       AND has_column_privilege('nexora_runtime',relation.oid,attribute.attnum,'UPDATE');
     IF v_actual_columns IS DISTINCT FROM v_expected_worker_columns THEN
         v_violations := array_append(v_violations,'worker transactional_outbox UPDATE allow-list drifted');
     END IF;
-    IF has_table_privilege('nexora_operations_runtime','nexora.transactional_outbox','UPDATE') THEN
+    IF EXISTS (
+        SELECT 1
+          FROM pg_attribute attribute
+          JOIN pg_class relation ON relation.oid=attribute.attrelid
+          JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora' AND relation.relname='transactional_outbox'
+           AND attribute.attnum>0 AND NOT attribute.attisdropped
+           AND has_column_privilege('nexora_operations_runtime',relation.oid,attribute.attnum,'UPDATE')
+    ) THEN
         v_violations := array_append(v_violations,'operations role can UPDATE transactional_outbox');
     END IF;
-    SELECT array_agg(column_name ORDER BY column_name)
+    SELECT array_agg(attribute.attname ORDER BY attribute.attname)
       INTO v_actual_columns
-      FROM information_schema.columns
-     WHERE table_schema='nexora' AND table_name='outbox_quarantine'
-       AND has_column_privilege('nexora_operations_runtime','nexora.outbox_quarantine',column_name,'UPDATE');
+      FROM pg_attribute attribute
+      JOIN pg_class relation ON relation.oid=attribute.attrelid
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora' AND relation.relname='outbox_quarantine'
+       AND attribute.attnum>0 AND NOT attribute.attisdropped
+       AND has_column_privilege('nexora_operations_runtime',relation.oid,attribute.attnum,'UPDATE');
     IF v_actual_columns IS DISTINCT FROM v_expected_release_columns THEN
         v_violations := array_append(v_violations,'operations quarantine release UPDATE allow-list drifted');
     END IF;
