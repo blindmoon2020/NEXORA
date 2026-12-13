@@ -234,24 +234,27 @@ def reject(
     if retry_at < now:
         raise ValueError("retry_at cannot precede now")
     state = "dead" if lease.attempts >= max_attempts else "pending"
-    _owned_update(
-        connection, lease, now,
-        """UPDATE nexora.transactional_outbox
-           SET state=%s,available_at=%s,updated_at=%s,
-               worker_id=NULL,lease_token=NULL,lease_until=NULL
-           WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
-             AND state='leased' AND lease_until>%s
-           RETURNING state""",
-        (state, retry_at, now),
-    )
-    if state == "dead":
-        connection.execute(
-            """INSERT INTO nexora.outbox_quarantine
-               (tenant_id,event_id,reason_code,attempts,payload_sha256)
-               VALUES (%s,%s,%s,%s,%s)""",
-            (lease.tenant_id, lease.event_id, reason_code,
-             lease.attempts, lease.payload_sha256),
+    # The state transition, database audit trigger and optional quarantine row
+    # must commit or roll back as one unit, including for autocommit callers.
+    with connection.transaction():
+        _owned_update(
+            connection, lease, now,
+            """UPDATE nexora.transactional_outbox
+               SET state=%s,available_at=%s,updated_at=%s,
+                   worker_id=NULL,lease_token=NULL,lease_until=NULL
+               WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
+                 AND state='leased' AND lease_until>%s
+               RETURNING state""",
+            (state, retry_at, now),
         )
+        if state == "dead":
+            connection.execute(
+                """INSERT INTO nexora.outbox_quarantine
+                   (tenant_id,event_id,reason_code,attempts,payload_sha256)
+                   VALUES (%s,%s,%s,%s,%s)""",
+                (lease.tenant_id, lease.event_id, reason_code,
+                 lease.attempts, lease.payload_sha256),
+            )
     return state
 
 
