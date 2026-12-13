@@ -363,121 +363,50 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
     try:
         source_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=source_db)
         target_dsn = psycopg.conninfo.make_conninfo(DSN, dbname=target_db)
-        with psycopg.connect(source_dsn) as source:
-            source.execute("CREATE SCHEMA nexora")
-            source.execute(
+        from nexora.security.tenant_context import establish_tenant_context
+
+        with psycopg.connect(source_dsn, autocommit=True) as source_admin:
+            for migration_file in sorted(Path("db/postgresql").glob("*.sql")):
+                source_admin.execute(migration_file.read_text(encoding="utf-8"))
+            source_admin.execute(
+                Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8")
+            )
+            source_admin.execute(
+                """INSERT INTO nexora.tenants
+                   (tenant_id,tenant_key,display_name,territory_code)
+                   VALUES (%s,%s,'Restore Evidence Tenant','DE')""",
+                (tenant_id, f"restore-{tenant_id}"),
+            )
+            tenant_context_key = bytes.fromhex("44" * 32)
+            source_admin.execute(
+                """INSERT INTO nexora_private.tenant_context_keys
+                   (key_id,secret,active,revoked_at)
+                   VALUES ('restore-evidence-test-v1',%s,true,NULL)""",
+                (tenant_context_key,),
+            )
+            source_admin.execute(
                 """CREATE TABLE nexora.restore_probe (
                     tenant_id uuid NOT NULL,
                     record_id text NOT NULL,
                     payload jsonb NOT NULL,
-                    PRIMARY KEY (tenant_id, record_id)
+                    PRIMARY KEY (tenant_id,record_id)
                 )"""
             )
-            source.execute(
-                """CREATE TABLE nexora.outbox_audit (
-                    audit_id bigserial PRIMARY KEY,
-                    tenant_id uuid NOT NULL,
-                    event_id text NOT NULL,
-                    action text NOT NULL,
-                    worker_id text NOT NULL,
-                    lease_token uuid NOT NULL,
-                    payload_sha256 text NOT NULL,
-                    previous_hash text NOT NULL,
-                    entry_hash text NOT NULL,
-                    evidence_sha256 char(64),
-                    recorded_at timestamptz NOT NULL
-                )"""
+            source_admin.execute("ALTER TABLE nexora.restore_probe ENABLE ROW LEVEL SECURITY")
+            source_admin.execute("ALTER TABLE nexora.restore_probe FORCE ROW LEVEL SECURITY")
+            source_admin.execute(
+                """CREATE POLICY tenant_scope ON nexora.restore_probe
+                   USING (tenant_id::text=nexora_private.current_tenant_id())
+                   WITH CHECK (tenant_id::text=nexora_private.current_tenant_id())"""
             )
-            source.execute(
-                """CREATE TABLE nexora.transactional_outbox (
-                    tenant_id uuid NOT NULL,
-                    event_id text NOT NULL,
-                    state text NOT NULL,
-                    attempts integer NOT NULL,
-                    payload_sha256 char(64) NOT NULL,
-                    PRIMARY KEY (tenant_id,event_id)
-                )"""
-            )
-            source.execute(
-                """CREATE TABLE nexora.outbox_quarantine (
-                    quarantine_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                    tenant_id uuid NOT NULL,
-                    event_id text NOT NULL,
-                    reason_code text NOT NULL,
-                    attempts integer NOT NULL,
-                    payload_sha256 char(64) NOT NULL,
-                    quarantined_at timestamptz NOT NULL,
-                    released_at timestamptz,
-                    released_by text,
-                    release_evidence_sha256 char(64),
-                    FOREIGN KEY (tenant_id,event_id)
-                        REFERENCES nexora.transactional_outbox(tenant_id,event_id)
-                )"""
-            )
-            for table in ("restore_probe", "outbox_audit", "transactional_outbox", "outbox_quarantine"):
-                source.execute(
-                    f"ALTER TABLE nexora.{table} ENABLE ROW LEVEL SECURITY"
-                )
-                source.execute(
-                    f"ALTER TABLE nexora.{table} FORCE ROW LEVEL SECURITY"
-                )
-                source.execute(
-                    f"""CREATE POLICY tenant_scope ON nexora.{table}
-                        USING (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid)
-                        WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid)"""
-                )
-            source.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime")
-            source.execute("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime")
-            source.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime")
-            source.execute(
+            source_admin.execute("GRANT SELECT ON TABLE nexora.restore_probe TO nexora_runtime")
+            source_admin.execute(
                 """INSERT INTO nexora.restore_probe(tenant_id,record_id,payload)
                    VALUES (%s,%s,%s::jsonb)""",
                 (tenant_id, "before-backup", json.dumps({"balance": 17, "status": "active"})),
             )
-            audit_event = "quarantined-event-" + suffix
-            audit_worker = "restore-test-operator"
-            audit_lease = uuid4()
-            audit_payload_sha = "c" * 64
-            release_evidence_sha = "d" * 64
-            audit_time = datetime.now(timezone.utc)
-            source.execute(
-                """INSERT INTO nexora.transactional_outbox
-                   (tenant_id,event_id,state,attempts,payload_sha256)
-                   VALUES (%s,%s,'pending',0,%s)""",
-                (tenant_id, audit_event, audit_payload_sha),
-            )
-            source.execute(
-                """INSERT INTO nexora.outbox_quarantine
-                   (tenant_id,event_id,reason_code,attempts,payload_sha256,quarantined_at,
-                    released_at,released_by,release_evidence_sha256)
-                   VALUES (%s,%s,'handler_failure',3,%s,%s,%s,%s,%s)""",
-                (tenant_id, audit_event, audit_payload_sha, audit_time,
-                 audit_time, audit_worker, release_evidence_sha),
-            )
-            audit_material = {
-                "tenant_id": tenant_id,
-                "event_id": audit_event,
-                "action": "released",
-                "worker_id": audit_worker,
-                "lease_token": str(audit_lease),
-                "payload_sha256": audit_payload_sha,
-                "evidence_sha256": release_evidence_sha,
-                "recorded_at": audit_time.isoformat(),
-                "previous_hash": "0" * 64,
-            }
-            audit_entry_hash = hashlib.sha256(
-                json.dumps(audit_material, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                .encode("utf-8")
-            ).hexdigest()
-            source.execute(
-                """INSERT INTO nexora.outbox_audit(
-                       tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                       evidence_sha256,previous_hash,entry_hash,recorded_at
-                   ) VALUES (%s,%s,'released',%s,%s,%s,%s,%s,%s,%s)""",
-                (tenant_id, audit_event, audit_worker, audit_lease, audit_payload_sha,
-                 release_evidence_sha, "0" * 64, audit_entry_hash, audit_time),
-            )
-            source.commit()
+
+        tenant_context_key = bytes.fromhex("44" * 32)
 
         with pytest.raises(RestoreEvidenceError, match="sequence writes must be quiesced"):
             capture_restore_snapshot(
