@@ -90,6 +90,12 @@ class AuthenticationBoundary:
         self._skew = clock_skew_seconds
         self._max_age = maximum_token_age_seconds
 
+    @property
+    def revocation_enforced(self) -> bool:
+        return self._revocations is not None and callable(
+            getattr(self._revocations, "is_revoked", None)
+        )
+
     def authenticate(self, bearer_token: str, *, requested_tenant_id: str, now_ts: int) -> AuthenticatedPrincipal:
         if not isinstance(bearer_token, str) or not bearer_token.strip():
             raise AuthenticationError("bearer token is required")
