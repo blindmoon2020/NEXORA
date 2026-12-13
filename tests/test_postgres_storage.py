@@ -123,7 +123,11 @@ def test_postgres_tenant_transaction_sets_verified_rls_context_first():
 
 def test_postgres_tenant_transaction_rejects_unverified_membership_before_checkout():
     pool = FakePool()
-    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+    database = PostgresTenantDatabase(
+        pool=pool, authentication=make_auth(),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
 
     with pytest.raises(AuthenticationError):
         with database.tenant_transaction(
@@ -136,7 +140,11 @@ def test_postgres_tenant_transaction_rejects_unverified_membership_before_checko
 
 def test_postgres_pool_close_is_forwarded():
     pool = FakePool()
-    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+    database = PostgresTenantDatabase(
+        pool=pool, authentication=make_auth(),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     database.close()
     assert pool.closed
 
