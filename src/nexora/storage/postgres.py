@@ -145,6 +145,7 @@ class PostgresTenantDatabase:
                     connection,
                     tenant_id=principal.tenant_id,
                     subject_id=principal.subject,
+                    scopes=tuple(sorted(principal.scopes)),
                     signing_key=self._tenant_context_signing_key,
                     key_id=self._tenant_context_key_id,
                 )
