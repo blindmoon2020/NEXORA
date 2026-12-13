@@ -218,10 +218,10 @@ def test_real_postgres_rejects_replay_of_context_from_prior_transaction(
             with connection.transaction():
                 connection.execute(
                     """SELECT nexora_private.establish_tenant_context(
-                           %s::uuid,%s,%s,%s::xid8,%s,%s::uuid,%s,%s
+                           %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
                        )""",
                     (
-                        original.tenant_id, original.subject_id,
+                        original.tenant_id, original.subject_id, list(original.scopes),
                         original.backend_pid, original.transaction_id,
                         original.issued_at_ms, original.nonce,
                         original.key_id, original.signature_hex,
