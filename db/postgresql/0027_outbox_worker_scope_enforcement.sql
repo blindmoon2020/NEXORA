@@ -15,15 +15,16 @@ BEGIN
     v_tenant := nexora_private.current_tenant_id();
     v_subject := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_subject IS NULL
-       OR v_tenant IS DISTINCT FROM NEW.tenant_id::text
-       OR (
-            NOT nexora_private.current_has_scope('outbox:worker')
-            AND NOT (
-                TG_TABLE_NAME='transactional_outbox'
-                AND OLD.state='dead' AND NEW.state='pending'
-                AND nexora_private.current_has_scope('outbox:quarantine:release')
-            )
-       ) THEN
+       OR v_tenant IS DISTINCT FROM NEW.tenant_id::text THEN
+        RAISE EXCEPTION 'authenticated tenant context is required for outbox mutation'
+            USING ERRCODE='42501';
+    END IF;
+    IF NOT nexora_private.current_has_scope('outbox:worker') THEN
+        IF TG_OP='UPDATE' AND TG_TABLE_NAME='transactional_outbox'
+           AND OLD.state='dead' AND NEW.state='pending'
+           AND nexora_private.current_has_scope('outbox:quarantine:release') THEN
+            RETURN NEW;
+        END IF;
         RAISE EXCEPTION 'authenticated tenant outbox:worker scope is required'
             USING ERRCODE='42501';
     END IF;
