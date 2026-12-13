@@ -11,6 +11,10 @@ BEGIN
         CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
             NOCREATEROLE NOCREATEDB NOREPLICATION;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_api_runtime') THEN
+        CREATE ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+            NOCREATEROLE NOCREATEDB NOREPLICATION;
+    END IF;
 END
 $nexora$;
 
@@ -18,11 +22,15 @@ ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
+ALTER ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+    NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
 REVOKE ALL PRIVILEGES ON nexora.transactional_outbox,nexora.outbox_inbox,
     nexora.outbox_audit,nexora.outbox_quarantine
     FROM nexora_runtime,nexora_operations_runtime;
+REVOKE ALL PRIVILEGES ON nexora.tenant_rate_limits
+    FROM nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq,
     nexora.outbox_quarantine_quarantine_id_seq
     FROM nexora_runtime,nexora_operations_runtime;
@@ -50,6 +58,9 @@ GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_operations_r
 -- roles do not receive USAGE on this accounting sequence and cannot advance it.
 GRANT SELECT ON SEQUENCE nexora.paper_accounting_audit_audit_sequence_seq
     TO nexora_runtime,nexora_operations_runtime;
+
+GRANT USAGE ON SCHEMA nexora TO nexora_api_runtime;
+GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.tenant_rate_limits TO nexora_api_runtime;
 
 -- Deliberately do not grant role membership to a login here. A separately
 -- provisioned service identity may SET ROLE only to its own runtime role.
