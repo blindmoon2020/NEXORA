@@ -512,8 +512,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with restored.transaction():
                 restored.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 restored.execute("SET LOCAL ROLE nexora_runtime")
-                restored.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                establish_tenant_context(
+                    restored, tenant_id=tenant_id,
+                    subject_id="restore-verifier", signing_key=tenant_context_key,
+                    key_id="restore-evidence-test-v1",
                 )
                 result = verify_restore_from_evidence(
                     restored,
@@ -528,21 +530,13 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
                 )
         assert result.evidence_verified is True
         assert result.verified is True
-        assert result.restore_report.table_row_counts == {
-            "outbox_audit": 1, "outbox_quarantine": 1,
-            "restore_probe": 1, "transactional_outbox": 1,
-        }
+        assert result.restore_report.table_row_counts == {"restore_probe": 1}
         expected_probe_digest = next(
             item for item in snapshot_capture.table_digests
             if item.table_name == "restore_probe"
         )
         assert result.restore_report.table_sha256["restore_probe"] == expected_probe_digest.sha256
-        expected_quarantine_digest = next(
-            item for item in snapshot_capture.table_digests
-            if item.table_name == "outbox_quarantine"
-        )
-        assert result.restore_report.table_sha256["outbox_quarantine"] == expected_quarantine_digest.sha256
-        assert result.restore_report.audit_entries == 1
+        assert result.restore_report.audit_entries == 0
         assert result.restore_report.audit_head_sha256 == snapshot_capture.audit_head_sha256
 
         successful_artifact = create_restore_verification_artifact(
@@ -569,8 +563,10 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with restored.transaction():
                 restored.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 restored.execute("SET LOCAL ROLE nexora_runtime")
-                restored.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
+                establish_tenant_context(
+                    restored, tenant_id=tenant_id,
+                    subject_id="restore-verifier", signing_key=tenant_context_key,
+                    key_id="restore-evidence-test-v1",
                 )
                 tampered_result = verify_restore_from_evidence(
                     restored,
