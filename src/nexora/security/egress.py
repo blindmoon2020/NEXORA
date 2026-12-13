@@ -32,6 +32,15 @@ class EgressAuditSink(Protocol):
         """Durably append an immutable allow/deny event before outbound transport."""
 
 
+class EgressApprovalVerifier(Protocol):
+    def verify(
+        self, *, tenant_id: str, actor_id: str, provider_id: str,
+        classification: DataClassification, destination: ProcessingDestination,
+        purpose: str, now_ts: int,
+    ) -> bool:
+        """Verify server-held, provider-specific approval and entitlement evidence."""
+
+
 class EgressGateway:
     """Fail-closed gate to be invoked immediately before every external transmission."""
 
@@ -42,8 +51,20 @@ class EgressGateway:
         3: DataClassification.RESTRICTED,
     }
 
-    def __init__(self, audit_sink: EgressAuditSink) -> None:
+    def __init__(
+        self,
+        audit_sink: EgressAuditSink,
+        *,
+        approval_verifier: EgressApprovalVerifier | None = None,
+    ) -> None:
+        if not callable(getattr(audit_sink, "append", None)):
+            raise TypeError("audit_sink must implement append()")
+        if approval_verifier is not None and not callable(
+            getattr(approval_verifier, "verify", None)
+        ):
+            raise TypeError("approval_verifier must implement verify()")
         self._audit_sink = audit_sink
+        self._approval_verifier = approval_verifier
 
     def authorize_model_request(
         self,
@@ -69,6 +90,31 @@ class EgressGateway:
         if context.classification is not expected or context.destination is not ProcessingDestination.EXTERNAL_AI:
             raise EgressDenied("request classification or destination does not match approved context")
         decision = evaluate_data_egress(context)
+        if decision.allowed:
+            # Caller-supplied booleans are never sufficient evidence of vendor
+            # approval or data-use rights. A trusted server-side verifier is
+            # mandatory even for PUBLIC data.
+            if self._approval_verifier is None:
+                decision = DataEgressDecision(
+                    False, ("trusted_external_approval_verifier_missing",)
+                )
+            else:
+                try:
+                    verified = self._approval_verifier.verify(
+                        tenant_id=tenant_id,
+                        actor_id=actor_id,
+                        provider_id=provider_id,
+                        classification=context.classification,
+                        destination=context.destination,
+                        purpose=context.purpose,
+                        now_ts=now_ts,
+                    )
+                except Exception:
+                    verified = False
+                if verified is not True:
+                    decision = DataEgressDecision(
+                        False, ("trusted_external_approval_not_verified",)
+                    )
         record = EgressAuditRecord(
             request_id=request_id, tenant_id=tenant_id, actor_id=actor_id,
             provider_id=provider_id, classification=context.classification.value,
