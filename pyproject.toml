@@ -14,7 +14,7 @@ nexora-worker = "nexora.runtime.worker_cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
-security = ["cryptography>=50,<51"]
+security = ["cryptography>=51.0.1,<52"]
 portfolio = ["cvxpy>=1.6,<2.0"]
 postgres = ["psycopg[binary,pool]>=3.2,<4.0"]
 oidc = ["PyJWT[crypto]>=2.10,<3.0"]
