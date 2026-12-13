@@ -469,3 +469,39 @@ def test_security_definer_functions_do_not_trust_mutable_tenant_guc(runtime_db):
         """
     ).fetchall()
     assert matches == []
+
+
+def test_all_nexora_security_definer_routines_pin_search_path_and_revoke_public_execute(runtime_db):
+    unsafe_search_path = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.proname, procedure.proconfig
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM unnest(COALESCE(procedure.proconfig,ARRAY[]::text[])) AS setting(value)
+                WHERE setting.value LIKE 'search_path=pg_catalog%'
+           )
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert unsafe_search_path == []
+
+    public_execute = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.oid::regprocedure::text
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+          CROSS JOIN LATERAL aclexplode(
+              COALESCE(procedure.proacl,acldefault('f',procedure.proowner))
+          ) AS privilege
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND privilege.grantee=0
+           AND privilege.privilege_type='EXECUTE'
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert public_execute == []
