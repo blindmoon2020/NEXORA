@@ -111,3 +111,11 @@ This release is not production or regulatory certification. External identity/KY
 - Added adversarial PostgreSQL 16 tests for every runtime role's private context access, direct audit mutation and sequence advancement, and attempts to assume the security-owner identity.
 - Added an application-level PostgreSQL integration test using a distinct non-superuser API LOGIN and PostgresTenantDatabase; it verifies tenant isolation, signed-context tampering rejection and cross-tenant write denial.
 - Stage 5 remains in progress pending exact-head CI and independent evidence. Production KMS/HSM, LOGIN/IAM custody, TLS, external immutable audit anchoring, Staging and independent sign-offs remain outstanding.
+
+## Unreleased — Stage 5 one-shot tenant context and runtime audit
+
+- Added PostgreSQL migration 0024: transaction-level advisory-lock marker prevents replacing a signed tenant context in a READ ONLY transaction even after caller-controlled GUCs are cleared.
+- Added PostgreSQL 16 negative test for attempted tenant/scope replacement in a READ ONLY transaction.
+- Added LOGIN-based role-escalation denial tests for API, Worker and Operations identities.
+- Added a read-only PostgreSQL catalog/ACL audit script and operator runbook covering forced RLS, runtime/security-owner roles, SECURITY DEFINER ACLs, private context storage, append-only audit/evidence and sequence privileges, and worker/operations column allow-lists.
+- Added drift-injection integration test proving the operator audit fails closed on an unsafe audit-table UPDATE grant.

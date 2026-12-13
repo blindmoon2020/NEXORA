@@ -52,3 +52,14 @@ The active Stage 5 adversarial branch adds:
 - complete tenant-table RLS inventory including nexora.tenants.
 
 **Status remains IN PROGRESS until exact-head CI succeeds and any failure is resolved.** Synthetic CI credentials do not prove production IAM or key custody. A same-database hash chain cannot protect against a privileged DBA; independent immutable audit anchoring and KMS/HSM remain external production gates.
+
+
+## 2026-12-13 — Read-only transaction context and operator audit
+
+PR #210 merged migration 0024, which enforces one signed tenant context per PostgreSQL transaction using a transaction-level advisory lock. This closes the READ ONLY transaction gap where a caller could clear the assertion/signature GUCs and attempt to establish a second tenant context. PostgreSQL 16 integration passed the GUC-clear / second-tenant / elevated-scope negative test.
+
+The API, Worker and Operations service LOGIN identities were tested as non-superuser identities and could not SET ROLE or SET SESSION AUTHORIZATION to nexora_security_owner.
+
+PR #211 adds ops/staging/free/audit-runtime-security.sql and its runbook. The script runs in a READ ONLY transaction and checks effective PostgreSQL role flags/membership options, tenant RLS, signed-context policies, SECURITY DEFINER ownership/search_path/PUBLIC ACLs, private context access, audit and append-only evidence mutation privileges, sequences, and narrow worker/operations UPDATE allow-lists. Its integration test intentionally grants UPDATE on outbox_audit and expects the audit script to fail closed.
+
+PR #211 exact-head CI is pending. Production KMS/HSM, external immutable audit anchoring, persistent Staging, TLS/network controls, monitoring, and independent sign-offs remain external gates.

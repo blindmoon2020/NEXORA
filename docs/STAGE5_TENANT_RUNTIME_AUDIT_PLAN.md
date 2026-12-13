@@ -131,3 +131,13 @@ The merged implementation was re-audited against effective PostgreSQL permission
 These are PostgreSQL 16 service-container integration tests and CI role identities, not deployed customer identities or a live Staging database. The test HMAC key is synthetic. Production key custody, real IAM/LOGIN identities, DB administrator separation and off-database immutable audit anchoring remain external gates. A same-database hash chain cannot protect against a privileged database superuser or administrator.
 
 **Acceptance status:** pending exact-head CI. Do not mark Stage 5 complete until all required checks pass and any failure is fixed and rerun on the new exact head.
+
+
+## Stage 5 — one-shot READ ONLY context and operator audit tooling (2026-12-13)
+
+- PR #210 merged a new PostgreSQL migration 0024. It wraps the previously reviewed signed-context establishment function with a transaction-level advisory-lock marker derived from the actual backend PID and xid8. The lock survives clearing mutable custom GUCs and is released only at transaction end. The wrapper preserves the original function's validation and fails closed on a second context establishment.
+- A real PostgreSQL 16 READ ONLY transaction test establishes tenant A, clears both assertion/signature GUCs, attempts a valid signed tenant B/admin-scope context, verifies SQLSTATE 25001, and restores only the original tenant A assertion. The test passed in PostgreSQL Integration.
+- PR #210 also added actual LOGIN-based role escalation tests for API, Worker and Operations identities; all three cannot SET ROLE or SET SESSION AUTHORIZATION to nexora_security_owner.
+- PR #211 adds a read-only catalog/ACL audit script, operator runbook, and an integration test proving the script passes on the reviewed schema and detects a dangerous audit UPDATE grant. Exact-head CI is pending.
+
+**Current status:** Stage 5 implementation and CI evidence are progressing. The read-only audit tool is not a substitute for deployed Staging or independent review. Production KMS/HSM custody, externally anchored immutable audit, TLS/ingress, real IAM/LOGIN management, monitoring, and independent Security/Database/Risk sign-off remain external gates. No source-line coverage percentage is claimed; only measured test results and explicit acceptance cases are reported.

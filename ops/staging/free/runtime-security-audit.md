@@ -1,0 +1,39 @@
+# Read-only Stage 5 runtime-security audit
+
+This operator check verifies the deployed PostgreSQL catalog and ACL state after migrations and role provisioning. It does not modify database data or configuration.
+
+## Prerequisites
+
+- PostgreSQL 16 or later with all NEXORA migrations applied.
+- `ops/staging/free/worker-roles.sql` applied by the database bootstrap administrator.
+- A separate audit LOGIN identity with CONNECT permission and catalog visibility. It must not be a superuser, database owner, or member of an application runtime role. The script only reads pg_catalog metadata and effective privilege functions.
+- A protected DSN supplied through the operator's secret manager or environment. Do not commit credentials or paste them into project files.
+
+## Run
+
+From the repository root, set `NEXORA_SECURITY_AUDIT_DSN` in the shell from the secret manager, then run:
+
+```bash
+psql "$NEXORA_SECURITY_AUDIT_DSN" -v ON_ERROR_STOP=1 \
+  -c "BEGIN TRANSACTION READ ONLY" \
+  -f ops/staging/free/audit-runtime-security.sql \
+  -c "COMMIT"
+```
+
+Exit code 0 and the NOTICE message mean all checks in this script passed. Any missing role, unsafe role flag, runtime membership/ownership, RLS policy drift, unsafe SECURITY DEFINER ACL, private context-table grant, audit mutation grant, append-only sequence grant, or widened worker/operations column allow-list raises an exception and returns a non-zero psql exit code.
+
+## What it verifies
+
+- NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT and no role escalation edges for runtime/security-owner roles.
+- Safe LOGIN membership options for any separately provisioned service identities.
+- Forced RLS and tenant-context-bound permissive policies for every tenant_id relation, including `nexora.tenants`.
+- No legacy mutable tenant-GUC identity in policies or database routines.
+- SECURITY DEFINER owners, pinned search_path and no PUBLIC EXECUTE.
+- No runtime access to private tenant-context keys/assertions.
+- No direct runtime mutation/sequence advancement of the outbox audit chain or append-only evidence tables.
+- Exact worker outbox and operations quarantine-release UPDATE column allow-lists.
+- Security-invoker views and no runtime reads of materialized views.
+
+## Limits
+
+This is a catalog/ACL audit, not a penetration test and not proof of actual login authentication, TLS, KMS/HSM custody, off-site immutable audit storage, network isolation, backup restore, alerting, or independent Security/Risk/Database approval. Run separate connection-level integration tests and independent operational reviews. A database superuser or administrator can alter in-database catalogs and audit rows; an external immutable audit anchor is required to detect/withstand privileged database compromise.
