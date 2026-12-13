@@ -20,7 +20,7 @@ DECLARE
         'lease_until','state','updated_at','worker_id'
     ];
     v_expected_release_columns text[] := ARRAY[
-        'released_at','released_by','release_evidence_sha256'
+        'release_evidence_sha256','released_at','released_by'
     ];
     v_runtime_roles text[] := ARRAY[
         'nexora_runtime','nexora_operations_runtime','nexora_api_runtime'
