@@ -4264,3 +4264,105 @@ def test_egress_audit_is_tenant_isolated_and_append_only(postgres):
         connection.execute("TRUNCATE nexora.egress_audit_events")
     assert truncate.value.sqlstate == "42501"
     connection.execute("ROLLBACK")
+
+
+
+def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgres):
+    from contextlib import contextmanager
+
+    from nexora.security.egress import EgressAuditRecord
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.security.postgres_egress_audit import PostgresEgressAuditSink
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) "
+        "VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"egress-sink-{tenant_id}", "Egress Sink Tenant"),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "egress-integration-token"
+            return VerifiedTokenClaims(
+                subject="egress-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 1, not_before=now_ts - 1,
+                expires_at=now_ts + 300, token_id="egress-integration-jti",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "egress-user" or tenant_id != str(expected_tenant):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"audit:write"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_runtime_test")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    expected_tenant = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    sink = PostgresEgressAuditSink(
+        database,
+        bearer_token="egress-integration-token",
+        clock=lambda: 1_800_000_000,
+    )
+    sink.append(EgressAuditRecord(
+        request_id="egress-pg-001",
+        tenant_id=str(tenant_id),
+        actor_id="egress-user",
+        provider_id="approved-public-model",
+        classification="public",
+        destination="external_ai",
+        allowed=True,
+        reasons=("public_data_external_use_is_license_permitted",),
+        occurred_at=1_800_000_000,
+    ))
+
+    stored = connection.execute(
+        """SELECT request_id,actor_id,provider_id,classification,destination,
+                  allowed,reasons,persisted_at
+           FROM nexora.egress_audit_events
+           WHERE tenant_id=%s AND request_id='egress-pg-001'""",
+        (tenant_id,),
+    ).fetchone()
+    assert stored is not None
+    assert stored[:6] == (
+        "egress-pg-001", "egress-user", "approved-public-model",
+        "public", "external_ai", True,
+    )
+    assert stored[6] == ["public_data_external_use_is_license_permitted"]
+    assert stored[7] is not None
+    database.close()
