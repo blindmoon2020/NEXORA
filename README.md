@@ -207,3 +207,14 @@ NEXORA is a software development project and decision-support platform in develo
 - This is still CI evidence, not a deployed Staging identity. The HMAC key is synthetic; production KMS/HSM custody, real IAM/LOGIN grants, TLS/network controls, external immutable audit anchoring and independent Security/Database/Risk sign-off remain outstanding.
 
 **Stage 5 status: IN PROGRESS.** Exact-head CI for the adversarial branch is pending. No 99% source coverage or Production Readiness claim is made. Paper Trading only; Live Trading remains disabled.
+
+
+## 2026-12-13 — Stage 5 tenant isolation and audit hardening update
+
+- PR #210 merged migration 0024: a transaction-level PostgreSQL advisory lock makes signed tenant context one-shot even in READ ONLY transactions after caller-controlled GUCs are cleared.
+- PostgreSQL 16 integration verified that a second signed tenant/scope assertion in the same READ ONLY transaction is rejected with SQLSTATE 25001 and the original context can be restored.
+- Runtime LOGIN identities for API, Worker and Operations were tested against role escalation to nexora_security_owner; all relevant CI checks passed on the exact PR head.
+- PR #211 adds a read-only operator audit for live PostgreSQL catalog/ACL state and a drift-injection test; exact-head CI remains pending.
+- The operator audit checks forced RLS, signed-context policies, role flags/membership options, SECURITY DEFINER ownership/search_path/PUBLIC grants, private context storage, append-only evidence and sequences, and exact worker/operations column grants.
+
+**Stage 5 remains IN PROGRESS** until PR #211 and the remaining acceptance items pass. CI does not prove KMS/HSM custody, external immutable audit anchoring, deployed Staging, TLS/network controls, monitoring, or independent Security/Database/Risk approval. Paper Trading only; Live Trading remains disabled.
