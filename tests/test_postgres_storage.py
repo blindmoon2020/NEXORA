@@ -11,6 +11,11 @@ from nexora.security.identity import (
 from nexora.storage.postgres import PostgresTenantDatabase
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("77" * 32)
+TEST_CONTEXT_KEY_ID = "storage-test-v1"
+
+
+
 class FakeVerifier:
     def verify(self, token, *, issuer, audience, now_ts):
         assert token == "valid-token"
@@ -56,6 +61,9 @@ class FakeConnection:
         self.events.append((query, params))
         return self
 
+    def fetchone(self):
+        return (123, "456")
+
 
 class FakePool:
     def __init__(self):
@@ -81,7 +89,11 @@ def make_auth():
 
 def test_postgres_tenant_transaction_sets_verified_rls_context_first():
     pool = FakePool()
-    database = PostgresTenantDatabase(pool=pool, authentication=make_auth())
+    database = PostgresTenantDatabase(
+        pool=pool, authentication=make_auth(),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
 
     with database.tenant_transaction(
         bearer_token="valid-token", requested_tenant_id="tenant-1", now_ts=1000
@@ -90,9 +102,16 @@ def test_postgres_tenant_transaction_sets_verified_rls_context_first():
         assert principal.tenant_id == "tenant-1"
         assert connection.in_transaction
         assert connection.events[1] == (
+            "SELECT pg_backend_pid(), pg_current_xact_id()::text", ()
+        )
+        assert connection.events[2][0].startswith(
+            "SELECT nexora_private.establish_tenant_context("
+        )
+        assert connection.events[2][1][:3] == ("tenant-1", "user-1", ["portfolio:read"])
+        assert connection.events[3] == (
             "SELECT set_config('nexora.tenant_id', %s, true)", ("tenant-1",)
         )
-        assert connection.events[2:] == [
+        assert connection.events[4:] == [
             ("SELECT set_config('statement_timeout', %s, true)", ("15000ms",)),
             ("SELECT set_config('lock_timeout', %s, true)", ("3000ms",)),
             ("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", ("10000ms",)),
@@ -134,7 +153,9 @@ def test_postgres_pool_close_is_forwarded():
 def test_postgres_tenant_database_rejects_unsafe_transaction_limits(kwargs):
     with pytest.raises(ValueError):
         PostgresTenantDatabase(
-            pool=FakePool(), authentication=make_auth(), **kwargs
+            pool=FakePool(), authentication=make_auth(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID, **kwargs
         )
 
 
@@ -145,6 +166,8 @@ def test_postgres_dsn_factory_rejects_unbounded_pool_waiters_before_connect(max_
         PostgresTenantDatabase.from_dsn(
             "postgresql://nexora:secret@localhost/nexora",
             authentication=make_auth(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
             max_waiting=max_waiting,
         )
 
@@ -155,4 +178,6 @@ def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
         PostgresTenantDatabase.from_dsn(
             "postgresql://nexora:secret@localhost/nexora?sslmode=prefer",
             authentication=make_auth(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         )
