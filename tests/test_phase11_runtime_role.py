@@ -14,6 +14,8 @@ import pytest
 
 
 RUNTIME_ROLE = "nexora_phase11_runtime_test"
+TEST_CONTEXT_KEY = bytes.fromhex("44" * 32)
+TEST_CONTEXT_KEY_ID = "phase11-test-v1"
 APPEND_ONLY_TABLES = (
     "audit_events",
     "model_decisions",
@@ -40,6 +42,13 @@ def runtime_db():
     for migration in sorted(Path("db/postgresql").glob("*.sql")):
         connection.execute(migration.read_text(encoding="utf-8"))
     connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+           VALUES (%s,%s,true,NULL)
+           ON CONFLICT (key_id) DO UPDATE
+           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
+    )
 
     connection.execute(f"""
         DO $$
@@ -62,7 +71,16 @@ def runtime_db():
     connection.execute(f"GRANT USAGE ON SCHEMA nexora TO {RUNTIME_ROLE}")
     # The only table grant needed by the RLS behavior test is SELECT on portfolios.
     connection.execute(
-        f"GRANT SELECT ON TABLE nexora.portfolios TO {RUNTIME_ROLE}"
+        f"GRANT SELECT ON TABLE nexora.portfolios,nexora.tenants TO {RUNTIME_ROLE}"
+    )
+    connection.execute(f"GRANT USAGE ON SCHEMA nexora_private TO {RUNTIME_ROLE}")
+    connection.execute(
+        f"GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO {RUNTIME_ROLE}"
+    )
+    connection.execute(
+        f"""GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+            text,text,text[],integer,xid8,bigint,uuid,text,text
+        ) TO {RUNTIME_ROLE}"""
     )
     yield connection
     connection.close()
@@ -168,8 +186,16 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         assert runtime_db.execute(
             "SELECT tenant_id FROM nexora.portfolios"
         ).fetchall() == []
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_a),)
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
+        ).fetchall() == []
+        from nexora.security.tenant_context import establish_tenant_context
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_a),
+            subject_id="phase11-isolation-subject",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         visible = runtime_db.execute(
             "SELECT tenant_id FROM nexora.portfolios"
@@ -179,7 +205,7 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         runtime_db.execute("ROLLBACK")
 
 
-@pytest.mark.parametrize("role", ["nexora_runtime", "nexora_operations_runtime"])
+@pytest.mark.parametrize("role", ["nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"])
 def test_deployed_worker_roles_are_non_login_non_privileged_and_have_no_memberships(runtime_db, role):
     flags = runtime_db.execute(
         "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
@@ -203,7 +229,7 @@ def test_worker_and_operations_roles_have_column_scoped_outbox_updates(runtime_d
         ("nexora_runtime", "transactional_outbox", "payload", False),
         ("nexora_runtime", "transactional_outbox", "payload_sha256", False),
         ("nexora_runtime", "transactional_outbox", "tenant_id", False),
-        ("nexora_operations_runtime", "transactional_outbox", "state", True),
+        ("nexora_operations_runtime", "transactional_outbox", "state", False),
         ("nexora_operations_runtime", "transactional_outbox", "payload", False),
         ("nexora_operations_runtime", "transactional_outbox", "event_id", False),
         ("nexora_operations_runtime", "outbox_quarantine", "released_at", True),
@@ -251,14 +277,13 @@ def test_security_definer_routines_are_not_executable_by_public(runtime_db):
     assert exposed == [], f"SECURITY DEFINER routines executable by PUBLIC: {exposed}"
 
 
-def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db):
-    missing = runtime_db.execute(
+def test_every_tenant_owned_table_has_forced_rls_and_all_permissive_policies_are_tenant_scoped(runtime_db):
+    unsafe = runtime_db.execute(
         """
         SELECT c.relname
           FROM pg_class c
           JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname='nexora' AND c.relkind IN ('r','p')
-           AND c.relname <> 'tenants'
            AND EXISTS (
                SELECT 1 FROM pg_attribute a
                 WHERE a.attrelid=c.oid AND a.attname='tenant_id'
@@ -268,19 +293,34 @@ def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db)
                NOT c.relrowsecurity OR NOT c.relforcerowsecurity
                OR NOT EXISTS (
                    SELECT 1 FROM pg_policy pol
-                    WHERE pol.polrelid=c.oid
-                      AND pg_get_expr(pol.polqual,pol.polrelid) ILIKE '%tenant_id%'
-                      AND pg_get_expr(pol.polwithcheck,pol.polrelid) ILIKE '%tenant_id%'
+                    WHERE pol.polrelid=c.oid AND pol.polpermissive
+               )
+               OR EXISTS (
+                   SELECT 1 FROM pg_policy pol
+                    WHERE pol.polrelid=c.oid AND pol.polpermissive
+                      AND (
+                        (pol.polcmd IN ('*','r','w','d') AND (
+                            pol.polqual IS NULL
+                            OR pg_get_expr(pol.polqual,pol.polrelid)
+                               NOT ILIKE '%nexora_private.current_tenant_id()%'
+                        ))
+                        OR
+                        (pol.polcmd IN ('*','a','w') AND (
+                            pol.polwithcheck IS NULL
+                            OR pg_get_expr(pol.polwithcheck,pol.polrelid)
+                               NOT ILIKE '%nexora_private.current_tenant_id()%'
+                        ))
+                      )
                )
            )
          ORDER BY c.relname
         """
     ).fetchall()
-    assert missing == [], f"tenant-owned tables without forced tenant RLS: {missing}"
+    assert unsafe == [], f"tenant-owned tables without forced, complete tenant RLS: {unsafe}"
 
 
-def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtime_db):
-    """Red-team evidence: custom GUC RLS depends on the trusted application boundary."""
+def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
+    """The protected transaction context, not a caller GUC, determines RLS scope."""
     tenant_a, tenant_b = uuid4(), uuid4()
     portfolio_a, portfolio_b = uuid4(), uuid4()
     runtime_db.execute(
@@ -296,29 +336,41 @@ def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtim
     runtime_db.execute("BEGIN")
     try:
         runtime_db.execute("SET LOCAL ROLE nexora_phase11_runtime_test")
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_a),)
+        from nexora.security.tenant_context import establish_tenant_context
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_a),
+            subject_id="phase11-test-subject",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
         ).fetchall() == [(portfolio_a,)]
-        # The shared runtime role can itself replace the custom GUC. This is
-        # deliberately recorded as a trust-boundary limitation, not as a
-        # tenant-isolation acceptance test.
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
+        ).fetchall() == [(tenant_a,)]
         runtime_db.execute(
             "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
         )
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
-        ).fetchall() == [(portfolio_b,)]
+        ).fetchall() == [(portfolio_a,)]
+        assert runtime_db.execute(
+            "SELECT tenant_id FROM nexora.tenants"
+        ).fetchall() == [(tenant_a,)]
+        assert runtime_db.execute(
+            "SELECT nexora_private.current_tenant_id()"
+        ).fetchone() == (str(tenant_a),)
     finally:
         runtime_db.execute("ROLLBACK")
 
 
-def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(runtime_db):
-    """Demonstrate that INSERT-only audit ACLs still permit forged chain entries."""
+def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
+    """Runtime roles must use database-enforced transitions, never direct audit INSERT."""
     import hashlib
     from datetime import datetime, timezone
+    from nexora.security.tenant_context import establish_tenant_context
 
     tenant_id, event_id = uuid4(), "redteam-" + uuid4().hex
     payload_hash = hashlib.sha256(b"legitimate-payload").hexdigest()
@@ -332,8 +384,12 @@ def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(r
     runtime_db.execute("BEGIN")
     try:
         runtime_db.execute("SET LOCAL ROLE nexora_runtime")
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_id),
+            subject_id="phase11-audit-worker",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         runtime_db.execute(
             """
@@ -343,20 +399,257 @@ def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(r
             """,
             (tenant_id, event_id, payload_hash, recorded_at),
         )
-        # The row says "delivered" although its outbox event is still pending;
-        # the current table trigger only blocks UPDATE/DELETE, not this INSERT.
-        runtime_db.execute(
-            """
-            INSERT INTO nexora.outbox_audit
-            (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-             previous_hash,entry_hash,recorded_at)
-            VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
-            """,
-            (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
-        )
+        runtime_db.execute("SAVEPOINT forged_audit_append")
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute(
+                """
+                INSERT INTO nexora.outbox_audit
+                (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                 previous_hash,entry_hash,recorded_at)
+                VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
+                """,
+                (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
+            )
+        assert exc.type.__name__ == "InsufficientPrivilege"
+        runtime_db.execute("ROLLBACK TO SAVEPOINT forged_audit_append")
         assert runtime_db.execute(
-            "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
+            "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
             (tenant_id, event_id),
-        ).fetchone() == ("delivered",)
+        ).fetchone() == (0,)
     finally:
         runtime_db.execute("ROLLBACK")
+
+def test_all_nexora_rls_policies_use_protected_context_not_custom_guc(runtime_db):
+    remaining = runtime_db.execute(
+        """
+        SELECT relation.relname, policy.polname
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+             COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+             OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+         ORDER BY relation.relname,policy.polname
+        """
+    ).fetchall()
+    assert remaining == []
+
+
+def test_runtime_role_cannot_read_or_mutate_private_tenant_context_storage(runtime_db):
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        assert runtime_db.execute(
+            "SELECT has_table_privilege(current_user,'nexora_private.tenant_context_keys','SELECT'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_contexts','INSERT'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_contexts','UPDATE')"
+        ).fetchone() == (False, False, False)
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute("SELECT secret FROM nexora_private.tenant_context_keys")
+        assert exc.type.__name__ == "InsufficientPrivilege"
+    finally:
+        runtime_db.execute("ROLLBACK")
+
+
+def test_runtime_roles_cannot_mutate_audit_or_advance_audit_sequence(runtime_db):
+    for role in ("nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"):
+        assert runtime_db.execute(
+            """SELECT has_table_privilege(%s,'nexora.outbox_audit','INSERT'),
+                      has_table_privilege(%s,'nexora.outbox_audit','UPDATE'),
+                      has_table_privilege(%s,'nexora.outbox_audit','DELETE'),
+                      has_table_privilege(%s,'nexora.outbox_audit','TRUNCATE'),
+                      has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE')""",
+            (role,role,role,role,role),
+        ).fetchone() == (False,False,False,False,False)
+
+
+def test_worker_cannot_attest_quarantine_release(runtime_db):
+    assert runtime_db.execute(
+        "SELECT has_column_privilege('nexora_runtime',"
+        "'nexora.outbox_quarantine','released_at','UPDATE'), "
+        "has_column_privilege('nexora_runtime',"
+        "'nexora.outbox_quarantine','release_evidence_sha256','UPDATE')"
+    ).fetchone() == (False, False)
+
+
+def test_security_owner_is_non_login_non_superuser_and_does_not_bypass_rls(runtime_db):
+    flags = runtime_db.execute(
+        "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
+        "FROM pg_roles WHERE rolname='nexora_security_owner'"
+    ).fetchone()
+    assert flags == (False, False, False, False, False, False, False)
+
+
+def test_security_definer_functions_do_not_trust_mutable_tenant_guc(runtime_db):
+    matches = runtime_db.execute(
+        """
+        SELECT namespace.nspname,procedure.proname
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.prosecdef
+           AND procedure.prosrc LIKE '%current_setting(''nexora.tenant_id''%'
+         ORDER BY procedure.proname
+        """
+    ).fetchall()
+    assert matches == []
+
+
+def test_all_nexora_security_definer_routines_pin_search_path_and_revoke_public_execute(runtime_db):
+    unsafe_search_path = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.proname, procedure.proconfig
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM unnest(COALESCE(procedure.proconfig,ARRAY[]::text[])) AS setting(value)
+                WHERE setting.value LIKE 'search_path=pg_catalog%'
+           )
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert unsafe_search_path == []
+
+    public_execute = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.oid::regprocedure::text
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+          CROSS JOIN LATERAL aclexplode(
+              COALESCE(procedure.proacl,acldefault('f',procedure.proowner))
+          ) AS privilege
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND privilege.grantee=0
+           AND privilege.privilege_type='EXECUTE'
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert public_execute == []
+
+
+def test_runtime_and_security_owner_roles_have_no_membership_edges(runtime_db):
+    roles = (
+        "nexora_runtime",
+        "nexora_operations_runtime",
+        "nexora_api_runtime",
+        "nexora_security_owner",
+        "nexora_paper_execution_owner",
+    )
+    for role in roles:
+        inherited_edges = runtime_db.execute(
+            """SELECT count(*)
+                 FROM pg_auth_members membership
+                 JOIN pg_roles member_role ON member_role.oid=membership.member
+                WHERE member_role.rolname=%s""",
+            (role,),
+        ).fetchone()[0]
+        assert inherited_edges == 0, f"{role} must not inherit privileges from another role"
+
+
+def test_no_database_routine_uses_mutable_tenant_guc_as_identity(runtime_db):
+    matches = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.proname
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosrc ILIKE '%current_setting(%nexora.tenant_id%'
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert matches == []
+
+
+def test_security_definer_owners_are_nonlogin_nonprivileged_roles(runtime_db):
+    unsafe = runtime_db.execute(
+        """
+        SELECT namespace.nspname,procedure.proname,owner.rolname,
+               owner.rolcanlogin,owner.rolsuper,owner.rolbypassrls
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+          JOIN pg_roles AS owner ON owner.oid=procedure.proowner
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND (owner.rolcanlogin OR owner.rolsuper OR owner.rolbypassrls)
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert unsafe == []
+
+
+def test_views_over_tenant_tables_are_security_invoker_and_materialized_views_are_not_runtime_readable(runtime_db):
+    unsafe_views = runtime_db.execute(
+        """
+        SELECT DISTINCT view_class.relname
+          FROM pg_class AS view_class
+          JOIN pg_namespace AS view_ns ON view_ns.oid=view_class.relnamespace
+          JOIN pg_rewrite AS rewrite ON rewrite.ev_class=view_class.oid
+          JOIN pg_depend AS dependency ON dependency.objid=rewrite.oid
+          JOIN pg_class AS base_class ON base_class.oid=dependency.refobjid
+          JOIN pg_namespace AS base_ns ON base_ns.oid=base_class.relnamespace
+         WHERE view_ns.nspname='nexora' AND view_class.relkind='v'
+           AND base_ns.nspname='nexora'
+           AND EXISTS (
+               SELECT 1 FROM pg_attribute attribute
+                WHERE attribute.attrelid=base_class.oid
+                  AND attribute.attname='tenant_id'
+                  AND attribute.attnum>0 AND NOT attribute.attisdropped
+           )
+           AND NOT COALESCE(view_class.reloptions,ARRAY[]::text[])
+                   @> ARRAY['security_invoker=true']
+         ORDER BY view_class.relname
+        """
+    ).fetchall()
+    assert unsafe_views == []
+
+    readable_materialized_views = runtime_db.execute(
+        """
+        SELECT relation.relname
+          FROM pg_class AS relation
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora' AND relation.relkind='m'
+           AND (
+               has_table_privilege('nexora_runtime',relation.oid,'SELECT')
+               OR has_table_privilege('nexora_operations_runtime',relation.oid,'SELECT')
+               OR has_table_privilege('nexora_api_runtime',relation.oid,'SELECT')
+           )
+         ORDER BY relation.relname
+        """
+    ).fetchall()
+    assert readable_materialized_views == []
+
+
+def test_runtime_roles_cannot_create_objects_in_trusted_schemas(runtime_db):
+    roles = (
+        "nexora_runtime",
+        "nexora_operations_runtime",
+        "nexora_api_runtime",
+        "nexora_paper_execution_owner",
+    )
+    for role in roles:
+        for schema in ("nexora", "nexora_private", "public"):
+            can_create = runtime_db.execute(
+                "SELECT has_schema_privilege(%s,%s,'CREATE')",
+                (role,schema),
+            ).fetchone()[0]
+            assert can_create is False, f"{role} must not CREATE in trusted schema {schema}"
+
+
+def test_pgcrypto_is_installed_in_expected_schema_with_required_primitives(runtime_db):
+    extension_schema = runtime_db.execute(
+        """SELECT namespace.nspname
+             FROM pg_extension extension
+             JOIN pg_namespace namespace ON namespace.oid=extension.extnamespace
+            WHERE extension.extname='pgcrypto'"""
+    ).fetchone()
+    assert extension_schema == ("public",)
+    assert runtime_db.execute(
+        "SELECT to_regprocedure('public.hmac(bytea,bytea,text)') IS NOT NULL, "
+        "to_regprocedure('public.digest(bytea,text)') IS NOT NULL"
+    ).fetchone() == (True,True)

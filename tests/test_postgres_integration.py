@@ -8,6 +8,31 @@ from uuid import uuid4
 
 import pytest
 
+from nexora.security.tenant_context import establish_tenant_context
+
+
+TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
+TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
+TEST_CONTEXT_SCOPES = (
+    "api:rate-limit", "audit:write", "market_data:read",
+    "outbox:quarantine:release", "paper_accounting:write",
+    "paper_order:create", "portfolio:read", "research:write",
+)
+
+
+def _bind_test_tenant(
+    connection, tenant_id, *, subject_id="postgres-integration-test",
+    scopes=TEST_CONTEXT_SCOPES,
+):
+    return establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id=subject_id,
+        scopes=scopes,
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+
 
 @pytest.fixture(scope="module")
 def postgres():
@@ -24,10 +49,26 @@ def postgres():
         DO $$
         BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_runtime_test') THEN
-            CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+                NOCREATEROLE NOCREATEDB NOREPLICATION;
           END IF;
         END $$;
     """)
+    connection.execute("ALTER ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION")
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+           VALUES (%s,%s,true,NULL)
+           ON CONFLICT (key_id) DO UPDATE
+           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
+    )
+    connection.execute("GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime_test")
+    connection.execute("GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(), nexora_private.current_subject_id(), nexora_private.current_has_scope(text) TO nexora_runtime_test")
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+            text,text,text[],integer,xid8,bigint,uuid,text,text
+        ) TO nexora_runtime_test"""
+    )
     connection.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime_test")
     connection.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
@@ -52,9 +93,8 @@ def postgres():
 def _tenant_transaction(connection, tenant_id):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-    )
+    _bind_test_tenant(connection, tenant_id)
+
 
 
 def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
@@ -245,7 +285,11 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=RolePool(), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=RolePool(), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     resolver = PostgresDataEntitlementResolver(database)
     entitlement = resolver.resolve(
         bearer_token="valid-token",
@@ -360,6 +404,8 @@ def _make_real_postgres_order_store(connection, tenant_id):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -615,6 +661,8 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -787,6 +835,8 @@ def test_postgres_portfolio_store_and_api_are_tenant_isolated(postgres):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -870,7 +920,11 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
                 yield RuntimeConnection(raw)
 
     try:
-        store = PostgresAtomicWindowStore(pool=RuntimePool())
+        store = PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
         policy = RateLimitPolicy(requests=5, window_seconds=60)
         limiter = TenantRateLimiter(store, policy, require_shared_store=True)
         tenant_a = f"parallel-{uuid4()}"
@@ -892,8 +946,9 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
         with raw_pool.connection() as raw:
             with raw.transaction():
                 raw.execute("SET LOCAL ROLE nexora_runtime_test")
-                raw.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
+                _bind_test_tenant(
+                    raw, tenant_a, subject_id="nexora-api-rate-limiter",
+                    scopes=("api:rate-limit",),
                 )
                 visible = raw.execute(
                     "SELECT tenant_id FROM nexora.tenant_rate_limits ORDER BY tenant_id"
@@ -922,9 +977,7 @@ def test_phase9_atomic_approval_order_function_is_idempotent(postgres):
     tenant_id, portfolio_id, instrument_id, approval_id, now = _seed_paper_order_case(connection)
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-    )
+    _bind_test_tenant(connection, tenant_id)
     args = (
         approval_id, "user-1", "d" * 64, "paper_order:create",
         "phase9-atomic-order-01", portfolio_id, instrument_id, "buy", Decimal("1.5"),
@@ -952,9 +1005,7 @@ def test_phase9_atomic_approval_rolls_back_consumption_on_order_failure(postgres
     tenant_id, portfolio_id, _instrument_id, approval_id, _now = _seed_paper_order_case(connection)
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-    )
+    _bind_test_tenant(connection, tenant_id)
     with pytest.raises(Exception):
         connection.execute(
             """SELECT nexora.create_approved_paper_order(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -1209,6 +1260,8 @@ def _make_real_postgres_operations_store(connection, tenant_id, scopes):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -1314,7 +1367,11 @@ def test_postgres_shared_rate_limiter_uses_database_clock_and_rolls_window(postg
     tenant = f"window-{uuid4()}"
     try:
         limiter = TenantRateLimiter(
-            PostgresAtomicWindowStore(pool=RuntimePool()),
+            PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        ),
             RateLimitPolicy(requests=2, window_seconds=60),
             require_shared_store=True,
         )
@@ -1373,7 +1430,11 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
                 yield RuntimeConnection(raw)
 
     tenant_a, tenant_b = f"prune-a-{uuid4()}", f"prune-b-{uuid4()}"
-    store = PostgresAtomicWindowStore(pool=RuntimePool())
+    store = PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
     try:
         policy = RateLimitPolicy(requests=1, window_seconds=60)
         assert store.consume(tenant_a, 0.0, policy).allowed
@@ -1700,9 +1761,7 @@ def test_phase12_postgres_concurrent_duplicate_fill_has_one_accounting_effect(po
         with pool.connection() as conn:
             with conn.transaction():
                 conn.execute("SET LOCAL ROLE nexora_runtime_test")
-                conn.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-                )
+                _bind_test_tenant(conn, tenant_id)
                 return conn.execute(
                     """SELECT nexora.record_paper_fill_and_accounting(
                          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -1905,9 +1964,7 @@ def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
 
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_a,)
-    )
+    _bind_test_tenant(connection, tenant_a, scopes=("api:rate-limit",))
     visible = connection.execute(
         "SELECT tenant_id, request_count FROM nexora.tenant_rate_limits ORDER BY tenant_id"
     ).fetchall()
@@ -1959,8 +2016,10 @@ class _RiskTestDatabase:
         self.connection.execute("BEGIN")
         try:
             self.connection.execute("SET LOCAL ROLE nexora_runtime_test")
-            self.connection.execute(
-                "SELECT set_config('nexora.tenant_id', %s, true)", (str(self.tenant_id),)
+            _bind_test_tenant(
+                self.connection, self.tenant_id,
+                subject_id=_RiskTestPrincipal.subject,
+                scopes=_RiskTestPrincipal.scopes,
             )
             yield _RiskTestConnection(self.connection, fail_audit=self.fail_audit), _RiskTestPrincipal(self.tenant_id)
             self.connection.execute("COMMIT")
@@ -2544,6 +2603,8 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
@@ -2654,21 +2715,18 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
         idempotency_key="phase6-unaccounted-order", decision_hash="d" * 64,
         side="buy", quantity=Decimal("1"),
     )
+    # Simulate a privileged/manual data defect: a fill exists without the
+    # accounting transaction. Runtime roles cannot write this table directly.
+    connection.execute("BEGIN")
+    _bind_test_tenant(connection, tenant_id)
     connection.execute(
-        "SELECT set_config('nexora.tenant_id',%s,false)", (str(tenant_id),)
+        """INSERT INTO nexora.paper_fills
+           (tenant_id,fill_id,order_id,execution_price,executed_quantity,
+            fee_amount,fee_currency,executed_at,provider_execution_ref)
+           VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
+        (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
     )
-    try:
-        # Simulate a privileged/manual data defect: a fill exists without the
-        # accounting transaction. Runtime roles cannot write this table directly.
-        connection.execute(
-            """INSERT INTO nexora.paper_fills
-               (tenant_id,fill_id,order_id,execution_price,executed_quantity,
-                fee_amount,fee_currency,executed_at,provider_execution_ref)
-               VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
-            (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
-        )
-    finally:
-        connection.execute("SELECT set_config('nexora.tenant_id','',false)")
+    connection.execute("COMMIT")
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
         bearer_token="integration-token", tenant_id=str(tenant_id),
@@ -2776,6 +2834,8 @@ def _make_pooled_postgres_order_store(tenant_id):
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
@@ -3323,6 +3383,8 @@ def _make_pooled_postgres_approval_store(tenant_id):
             verifier=TokenVerifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
@@ -4080,3 +4142,59 @@ def test_postgres_tenant_admin_signed_approval_revoke_and_order_consumption_e2e(
     finally:
         order_pool.close()
         approval_pool.close()
+
+
+def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres):
+    from nexora.security.tenant_context import current_tenant_id, sign_tenant_context
+
+    connection = postgres
+    tenant_id = str(uuid4())
+    connection.execute("BEGIN")
+    stored_key = connection.execute(
+        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
+        (TEST_CONTEXT_KEY_ID,),
+    ).fetchone()[0]
+    assert stored_key == TEST_CONTEXT_KEY
+    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+    backend_pid, transaction_id = connection.execute(
+        "SELECT pg_backend_pid(),pg_current_xact_id()::text"
+    ).fetchone()
+    issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    nonce = str(uuid4())
+    signature = sign_tenant_context(
+        tenant_id=tenant_id,
+        subject_id="postgres-integration-test",
+        scopes=TEST_CONTEXT_SCOPES,
+        backend_pid=backend_pid,
+        transaction_id=transaction_id,
+        issued_at_ms=issued_at_ms,
+        nonce=nonce,
+        key_id=TEST_CONTEXT_KEY_ID,
+        signing_key=TEST_CONTEXT_KEY,
+    )
+    material = "\n".join((
+        tenant_id,
+        "postgres-integration-test",
+        ",".join(sorted(TEST_CONTEXT_SCOPES)),
+        str(backend_pid),
+        str(transaction_id),
+        str(issued_at_ms),
+        str(nonce),
+        TEST_CONTEXT_KEY_ID,
+    ))
+    sql_signature = connection.execute(
+        "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
+        (material, TEST_CONTEXT_KEY),
+    ).fetchone()[0]
+    assert sql_signature == signature
+    connection.execute(
+        """SELECT nexora_private.establish_tenant_context(
+               %s,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+           )""",
+        (
+            tenant_id,"postgres-integration-test",list(sorted(TEST_CONTEXT_SCOPES)),
+            backend_pid,transaction_id,issued_at_ms,nonce,TEST_CONTEXT_KEY_ID,signature,
+        ),
+    )
+    assert current_tenant_id(connection) == tenant_id
+    connection.execute("ROLLBACK")

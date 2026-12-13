@@ -9,6 +9,10 @@ from nexora.data.models import Candle
 import pytest
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("cc" * 32)
+TEST_CONTEXT_KEY_ID = "entitlement-test-v1"
+
+
 class Provider:
     def __init__(self):
         self.calls = 0
@@ -162,14 +166,18 @@ class EntitlementConnection:
 
     def execute(self, query, params=()):
         assert self.in_transaction
-        if "SELECT set_config" in query:
-            return self
-        assert "FROM nexora.data_entitlements" in query
-        assert params[0] == "tenant-1"
+        if "pg_backend_pid" in query:
+            self.pending = (123, "456")
+        elif "establish_tenant_context" in query or "SELECT set_config" in query:
+            self.pending = None
+        else:
+            assert "FROM nexora.data_entitlements" in query
+            assert params[0] == "tenant-1"
+            self.pending = self.row
         return self
 
     def fetchone(self):
-        return self.row
+        return self.pending
 
 
 class EntitlementPool:
@@ -192,7 +200,9 @@ def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
         audience="nexora-api",
     )
     database = PostgresTenantDatabase(
-        pool=EntitlementPool(), authentication=boundary
+        pool=EntitlementPool(), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
     )
     resolver = PostgresDataEntitlementResolver(database)
     result = resolver.resolve(

@@ -16,6 +16,10 @@ from nexora.security.identity import (
 from nexora.storage.postgres import PostgresTenantDatabase
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("99" * 32)
+TEST_CONTEXT_KEY_ID = "market-test-v1"
+
+
 class Verifier:
     def verify(self, token, *, issuer, audience, now_ts):
         assert token == "valid"
@@ -43,6 +47,9 @@ class CursorResult:
     def fetchall(self):
         return self.rows
 
+    def fetchone(self):
+        return self.rows[0]
+
 
 class Connection:
     def __init__(self, rows):
@@ -61,6 +68,8 @@ class Connection:
     def execute(self, query, params=()):
         assert self.in_transaction
         self.queries.append((query, params))
+        if "pg_backend_pid" in query:
+            return CursorResult([(123, "456")])
         return CursorResult(self.rows)
 
 
@@ -99,7 +108,11 @@ def make_store(rows, *, scopes=frozenset({"market_data:read"})):
         verifier=Verifier(), memberships=ScopedMemberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=authentication)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     return PostgresMarketObservationStore(database), connection
 
 

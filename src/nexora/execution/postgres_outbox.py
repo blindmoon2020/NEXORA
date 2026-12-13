@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
+from pathlib import Path
 from typing import Any, Callable
+
+from nexora.security.tenant_context import establish_tenant_context, current_tenant_id, current_has_scope
 
 
 class OutboxConflict(ValueError):
@@ -34,10 +38,53 @@ def _digest(payload_json: str) -> str:
     return hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
 
 
-def set_tenant(connection: Any, tenant_id: str) -> None:
+def set_tenant(
+    connection: Any, tenant_id: str, *, subject_id: str | None = None,
+    signing_key: bytes | None = None, key_id: str | None = None,
+    scopes: tuple[str, ...] = (),
+) -> None:
+    """Require one authenticated tenant context per transaction.
+
+    The legacy tenant GUC is only a compatibility hint; all RLS policies and
+    database routines use the protected signed context established below.
+    """
     if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a normalized non-empty string")
-    connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
+    active_tenant = current_tenant_id(connection)
+    if active_tenant is not None:
+        if active_tenant != tenant_id:
+            raise PermissionError("a PostgreSQL transaction cannot switch tenant context")
+        for required_scope in scopes:
+            if not current_has_scope(connection, required_scope):
+                raise PermissionError("authenticated PostgreSQL context lacks the required scope")
+        connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
+        return
+
+    if signing_key is None:
+        key_file = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE")
+        key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
+        try:
+            if key_file:
+                key_hex = Path(key_file).read_text(encoding="ascii").strip()
+            signing_key = bytes.fromhex(key_hex)
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise RuntimeError("tenant context signing key is not configured correctly") from exc
+    selected_key_id = key_id or os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
+    selected_subject = subject_id or os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
+    selected_scopes = scopes or tuple(sorted(
+        value for value in os.environ.get("NEXORA_TENANT_CONTEXT_SCOPES", "").split(",")
+        if value
+    ))
+    if not selected_subject:
+        raise RuntimeError("authenticated tenant context subject is required")
+    establish_tenant_context(
+        connection,
+        tenant_id=tenant_id,
+        subject_id=selected_subject,
+        scopes=selected_scopes,
+        signing_key=signing_key,
+        key_id=selected_key_id,
+    )
 
 
 def enqueue(
@@ -100,7 +147,7 @@ def claim(
         raise ValueError("limit must be between 1 and 500")
     now = _utc(now)
     until = now + timedelta(seconds=lease_seconds)
-    set_tenant(connection, tenant_id)
+    set_tenant(connection, tenant_id, subject_id=worker_id)
     rows = connection.execute(
         """WITH candidates AS (
              SELECT tenant_id,event_id
@@ -133,33 +180,13 @@ def claim(
 
 def _owned_update(connection: Any, lease: OutboxLease, now: datetime, sql: str, params: tuple) -> None:
     now = _utc(now)
-    set_tenant(connection, lease.tenant_id)
+    set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
     row = connection.execute(sql, params + (lease.tenant_id, lease.event_id,
                                              lease.worker_id, lease.lease_token, now)).fetchone()
     if row is None:
         raise LeaseLost("lease expired, was reclaimed, or belongs to another worker")
-    connection.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lease.tenant_id,))
-    previous = connection.execute(
-        """SELECT entry_hash FROM nexora.outbox_audit
-           WHERE tenant_id=%s ORDER BY audit_id DESC LIMIT 1""",
-        (lease.tenant_id,),
-    ).fetchone()
-    previous_hash = previous[0] if previous else "0" * 64
-    material = _canonical({
-        "tenant_id": lease.tenant_id, "event_id": lease.event_id,
-        "action": row[0], "worker_id": lease.worker_id,
-        "lease_token": lease.lease_token, "payload_sha256": lease.payload_sha256,
-        "recorded_at": now.isoformat(), "previous_hash": previous_hash,
-    })
-    entry_hash = _digest(material)
-    connection.execute(
-        """INSERT INTO nexora.outbox_audit
-           (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-            previous_hash,entry_hash,recorded_at)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (lease.tenant_id, lease.event_id, row[0], lease.worker_id,
-         lease.lease_token, lease.payload_sha256, previous_hash, entry_hash, now),
-    )
+    # PostgreSQL AFTER UPDATE trigger validates the state transition and
+    # appends the tenant audit entry under the dedicated security owner.
 
 
 def renew(connection: Any, lease: OutboxLease, *, now: datetime, lease_seconds: int = 30) -> datetime:
@@ -207,24 +234,27 @@ def reject(
     if retry_at < now:
         raise ValueError("retry_at cannot precede now")
     state = "dead" if lease.attempts >= max_attempts else "pending"
-    _owned_update(
-        connection, lease, now,
-        """UPDATE nexora.transactional_outbox
-           SET state=%s,available_at=%s,updated_at=%s,
-               worker_id=NULL,lease_token=NULL,lease_until=NULL
-           WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
-             AND state='leased' AND lease_until>%s
-           RETURNING state""",
-        (state, retry_at, now),
-    )
-    if state == "dead":
-        connection.execute(
-            """INSERT INTO nexora.outbox_quarantine
-               (tenant_id,event_id,reason_code,attempts,payload_sha256)
-               VALUES (%s,%s,%s,%s,%s)""",
-            (lease.tenant_id, lease.event_id, reason_code,
-             lease.attempts, lease.payload_sha256),
+    # The state transition, database audit trigger and optional quarantine row
+    # must commit or roll back as one unit, including for autocommit callers.
+    with connection.transaction():
+        _owned_update(
+            connection, lease, now,
+            """UPDATE nexora.transactional_outbox
+               SET state=%s,available_at=%s,updated_at=%s,
+                   worker_id=NULL,lease_token=NULL,lease_until=NULL
+               WHERE tenant_id=%s AND event_id=%s AND worker_id=%s AND lease_token=%s
+                 AND state='leased' AND lease_until>%s
+               RETURNING state""",
+            (state, retry_at, now),
         )
+        if state == "dead":
+            connection.execute(
+                """INSERT INTO nexora.outbox_quarantine
+                   (tenant_id,event_id,reason_code,attempts,payload_sha256)
+                   VALUES (%s,%s,%s,%s,%s)""",
+                (lease.tenant_id, lease.event_id, reason_code,
+                 lease.attempts, lease.payload_sha256),
+            )
     return state
 
 
@@ -250,7 +280,7 @@ def consume_once(
     # A nested transaction is a savepoint when called inside a worker transaction.
     # Handler writes and the inbox record commit or roll back together.
     with connection.transaction():
-        set_tenant(connection, lease.tenant_id)
+        set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
         owned = connection.execute(
             """SELECT payload_sha256
                FROM nexora.transactional_outbox

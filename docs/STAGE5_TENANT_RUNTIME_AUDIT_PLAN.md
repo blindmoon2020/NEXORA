@@ -1,75 +1,115 @@
 # Stage 5 — Tenant Isolation, Runtime Permissions and Audit Integrity
 
-**Status: IN PROGRESS — initial remediation and red-team evidence.**
+**Status: IMPLEMENTATION IN PROGRESS.** PR #205's baseline findings are being remediated on a dedicated branch. No acceptance closure or 99% coverage claim is made before exact-head CI and adversarial tests pass.
 
-Baseline: `main` commit `8177e3ad81ed531d0fd9ce59004991cb826ffe38` (2026-12-12).
-Working branch: `audit/stage5-tenant-runtime-audit-integrity`.
-Pull request: #205.
+Baseline: main commit 8177e3ad81ed531d0fd9ce59004991cb826ffe38.
+Working branch: security/stage5-authenticated-tenant-audit-append.
 
-## Scope and acceptance method
+## Threat model and acceptance boundary
 
-Stage 5 is accepted only after file-level review, adversarial PostgreSQL 16 tests, exact-head CI, regression tests and documentation. Passing tests that intentionally reproduce a weakness are recorded as findings, not as security acceptance. No 99% coverage or production security claim is made without a measured coverage report and independent evidence.
+Stage 5 treats a compromised shared application database credential as capable of arbitrary SQL under its granted runtime role. The controls must not depend on the caller voluntarily preserving a tenant GUC, supplying an honest audit payload, or refraining from direct state updates.
 
-Acceptance areas:
-1. Every tenant-owned table has ENABLE + FORCE RLS and tenant predicates on both USING and WITH CHECK.
-2. Cross-tenant reads, writes, joins, FK paths, partition access and concurrent operations are tested using separate PostgreSQL roles/connections.
-3. Runtime roles are NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT, non-owner and have no unintended memberships or schema/table/sequence/function privileges.
-4. UPDATE permissions are column-scoped; immutable business/evidence columns cannot be changed by workers or operations roles.
-5. SECURITY DEFINER routines have fixed search_path and no default PUBLIC EXECUTE; explicit grants are narrowly scoped.
-6. Audit evidence is append-only, chain-linked, transition-consistent, independently verifiable and protected against forged append, truncation, reordering and cross-tenant replay.
-7. Approval, revocation, quarantine release, key lifecycle and kill-switch actions retain authenticated actor, authorization scope and evidence lineage.
-8. Connection pooling, transaction rollback, missing/malformed context, stale context and process restarts cannot leak tenant context.
-9. Exact-head PostgreSQL 16, Security, OIDC/JWT and regression workflows pass; skipped tests remain separately reported.
+The database superuser, database host administrator and compromise of the trusted tenant-context signing service remain privileged trust boundaries. Production controls for those boundaries require independent KMS/HSM custody, database administrator separation, monitored key rotation and externally anchored audit evidence.
 
-## Findings from the baseline review
+## Baseline findings
 
-| ID | Severity | Finding | Evidence / status |
+| ID | Severity | Finding | Remediation |
 |---|---|---|---|
-| ST5-001 | High | `nexora.tenant_id` is a caller-settable PostgreSQL custom GUC. A shared role with table SELECT can replace it and read another tenant's rows. RLS therefore protects against accidental query omissions but is not an independent boundary against a compromised shared DB credential or arbitrary SQL under that role. | Reproduced by the explicitly named red-team test in PR #205. Not fixed. |
-| ST5-002 | High | Worker role has INSERT on `outbox_audit`; the current trigger rejects UPDATE/DELETE but does not validate that an inserted action matches the outbox state or that the supplied hash extends the current chain. | Reproduced by a PostgreSQL red-team test that inserts a false `delivered` audit row while the event remains `pending`. Not fixed. |
-| ST5-003 | Medium/High | Worker and operations roles had table-wide UPDATE on `transactional_outbox`; operations had table-wide UPDATE on quarantine. This exceeds least privilege. | Remediated in PR #205 by revoking broad grants and granting only required update columns. Awaiting exact-head CI. |
-| ST5-004 | Medium | PostgreSQL grants EXECUTE on new routines to PUBLIC by default unless revoked. A SECURITY DEFINER trigger routine did not have an explicit PUBLIC revoke in its original migration. | Remediated by migration 0020 in PR #205; runtime test checks all NEXORA SECURITY DEFINER routines. Awaiting exact-head CI. |
-| ST5-005 | High (external) | A hash chain stored only in the same database is not tamper-proof against database superuser/schema-owner compromise; an attacker with sufficient privilege can rewrite the chain and its head. | Requires independently held signing key and off-database immutable/WORM anchor plus external verification. Not available in current free local/CI infrastructure. |
+| ST5-001 | High | Caller-mutable nexora.tenant_id GUC could be changed by a shared runtime SQL role and alter RLS visibility. | Replace every tenant policy with a protected backend/transaction-bound signed context. |
+| ST5-002 | High | Runtime role could insert a forged delivered audit entry while the outbox event remained pending. | Remove direct audit INSERT and append audit only from validated database state-transition triggers. |
+| ST5-003 | Medium/High | Worker and operations roles had broader-than-needed UPDATE permissions. | PR #205 reduced grants; Stage 5 adds database-enforced transition checks. |
+| ST5-004 | Medium | SECURITY DEFINER routines must not be executable by PUBLIC or run with mutable search paths. | Existing ACL migration plus Stage 5 regression checks. |
+| ST5-005 | High, external | A hash chain stored only in the same database is not tamper-proof against database superuser/schema-owner compromise. | Requires independent signing custody and off-database immutable/WORM anchoring. |
 
-## Initial remediation in PR #205
+## Acceptance work packages
 
-- Migration `0020_stage5_security_definer_acl.sql` revokes PUBLIC privileges on all existing NEXORA SECURITY DEFINER functions/procedures.
-- `ops/staging/free/worker-roles.sql` revokes previous broad grants and applies column-scoped UPDATE privileges:
-  - Worker may update only state, availability, lease identity/expiry, attempt count, delivery timestamp and updated timestamp on outbox.
-  - Operations may update only the same outbox lifecycle columns and quarantine release-attestation fields.
-  - Neither role may update tenant identity, event identity, topic, payload, payload hash or immutable quarantine evidence fields.
-- PostgreSQL role tests now inspect effective role attributes, ownership, memberships, column ACLs, forced RLS policies, PUBLIC EXECUTE and actual privilege failures.
-- The outbox integration fixture now uses the same role provisioning SQL as the deployment template rather than broad test-only grants.
+1. **Tenant inventory and RLS completeness**
+   - Inventory every tenant-owned relation and every policy.
+   - Require ENABLE and FORCE ROW LEVEL SECURITY for every tenant-owned table.
+   - Reject policies or SECURITY DEFINER functions that use caller-mutable tenant GUC as an identity proof.
+   - Test no-context denial, cross-tenant read/write denial, transaction context switching and GUC spoofing.
 
-## Required next engineering slices
+2. **Authenticated tenant context**
+   - Sign tenant ID, authenticated subject, authorization scopes, backend PID, transaction ID, issue time, nonce and key ID.
+   - Verify HMAC-SHA256 inside a SECURITY DEFINER function with fixed search path and a non-login, non-superuser, NOBYPASSRLS owner.
+   - Bind context to the current backend and transaction; enforce a short issue-time window and one context per transaction.
+   - Keep the private key table inaccessible to runtime and operations roles.
+   - Support key provisioning, overlapping rotation and revocation without storing secrets in Git.
 
-### A. Authenticated tenant context
-Design and test a context assertion that cannot be forged by changing a custom GUC. Candidate designs:
-- Transaction-bound signed tenant assertion (HMAC/signature checked by a narrowly owned database function, with key custody outside the application database), or
-- Separate database identities/roles with a verified tenant binding.
+3. **Runtime permission separation**
+   - Separate NOLOGIN worker, operations and security-owner roles.
+   - Require distinct LOGIN identities and SET ROLE membership in deployment.
+   - Worker may process outbox/inbox and create quarantine only for a matching terminal dead event.
+   - Operations may attest a quarantine release only with a signed subject and outbox:quarantine:release scope.
+   - Neither role may insert audit rows or advance the audit sequence.
+   - Security owner must remain NOLOGIN, NOSUPERUSER and NOBYPASSRLS.
 
-The selected approach must account for connection pooling, transaction ID/backend binding, replay resistance, key rotation, local CI test keys and operational key custody. This is a sensitive authentication-boundary redesign and must be separately reviewed before production use.
+4. **Database-enforced state transitions and audit**
+   - Validate every outbox state transition in PostgreSQL, including lease claim, reclaim, renewal, acknowledgement, retry, dead-letter and release.
+   - Append audit rows from a SECURITY DEFINER trigger owned by the dedicated security role.
+   - Record session_user as the authenticated database LOGIN actor; keep application worker/subject labels separate.
+   - Serialize chain appends per tenant and use versioned, deterministic SHA-256 chain encoding.
+   - Keep audit evidence append-only and deny direct INSERT/UPDATE/DELETE/TRUNCATE to runtime roles.
+   - Bind quarantine release evidence and authorization scope into the database transition.
 
-### B. Validated audit append
-Remove direct runtime INSERT on `outbox_audit`. Replace it with a narrowly scoped database append operation that:
-- verifies authenticated tenant context;
-- verifies event existence, payload digest and legal state/action correspondence;
-- locks the per-tenant chain head and verifies the previous hash;
-- computes the entry hash inside the trusted database routine;
-- records release evidence digest and actor;
-- rejects duplicate/invalid transitions and concurrent forks;
-- exposes read/verify-only APIs to application roles.
-Add adversarial tests for false delivery, forged worker/token, wrong payload hash, wrong previous hash, duplicate actions, concurrent writers and cross-tenant replay.
+5. **Restore and reconciliation**
+   - Verify both legacy audit hash version 1 and new database-generated version 2.
+   - Compare tenant-scoped outbox/quarantine state, payload digests, audit continuity and sequence state after restore.
+   - Fail closed if authenticated tenant context cannot be established.
 
-### C. Audit anchoring and reconciliation
-Implement a verifier that checks every entry, sequence, predecessor, event state and evidence digest. Add independent export/anchor interfaces. Production-grade tamper evidence still requires an external WORM store or independently controlled signing key; local CI cannot prove this external property.
+6. **Adversarial and regression testing**
+   - Use PostgreSQL 16 with separate non-superuser LOGIN identities for worker and operations.
+   - Test spoofed GUC, invalid/expired/replayed signatures, scope forgery, key rotation/revocation, cross-tenant reads/writes, direct audit forgery, invalid state transitions, stale lease use, direct quarantine release, audit tampering and concurrent chain append.
+   - Re-run the complete existing regression, PostgreSQL, security, OIDC/JWT and browser test workflows on the exact PR head.
 
-### D. Tenant isolation regression
-After A, replace the red-team demonstration with negative tests that assert spoofed/malformed/replayed tenant assertions are rejected. Retain a regression test proving that an ordinary custom GUC change alone cannot alter the effective tenant context.
+## Current implementation slice on the working branch
 
-### E. Final acceptance
-Run all applicable PostgreSQL 16, Security, OIDC/JWT, unit, integration and browser checks on the exact PR SHA. Record measured coverage only if a coverage artifact is produced. Do not count skipped tests as passed.
+- Migration 0021_authenticated_tenant_context.sql introduces a protected backend/transaction-bound context table, HMAC verification, subject/scope lookups, and migrates existing tenant RLS policies away from the mutable GUC. It also replaces the paper-fill and paper-order lifecycle SECURITY DEFINER trigger functions that previously trusted the GUC.
+- src/nexora/security/tenant_context.py signs and establishes the context. PostgresTenantDatabase requires an injected signing key and binds the authenticated principal's subject and scopes. The outbox worker can load its key from a protected file credential.
+- Migration 0022_validated_outbox_audit_transitions.sql validates state changes, creates database-generated version-2 audit entries, removes direct audit INSERT and operations outbox UPDATE, validates quarantine inserts, and makes release an atomic scope-bound trigger operation.
+- scripts/provision_tenant_context_key.py provisions or revokes key IDs from an administrative shell without printing secrets.
+- PostgreSQL outbox tests provision distinct temporary worker and operations LOGIN identities and verify the database LOGIN actor recorded in audit rows.
 
-## Production boundary
+## Required external controls
 
-No production tenant credentials, real KMS/HSM, external WORM audit anchor, independent Security sign-off or persistent Staging environment is connected. A successful CI result demonstrates behavior in ephemeral PostgreSQL 16 with synthetic fixtures; it is not independent production certification. Paper Trading remains the only permitted execution mode.
+- Provisioned, monitored secret manager/KMS/HSM for the tenant-context signing key and independent signer custody.
+- Production LOGIN identities, role memberships and credential rotation.
+- Real TLS/CA validation, network restrictions, database administrator separation and audit export to independently controlled immutable storage.
+- Independent Security, Database and Risk sign-off.
+- Production Staging, load/concurrency measurements, incident response and key-compromise drills.
+
+## Measurement rules
+
+- Report exact successful/failed/skipped test counts from exact-head CI.
+- Measure source coverage only when an actual coverage report is generated; test pass count is not line coverage.
+- Do not claim production security, 99% coverage, regulatory compliance or Live Trading approval from ephemeral CI alone.
+
+
+## Stage 5 hardening addendum — read-only context and complete relation inventory
+
+Migration `0023_stage5_tenant_context_hardening.sql` extends the signed-context design without weakening the legacy-GUC boundary:
+
+- Every transaction uses a signed assertion in transaction-local GUCs; `verified_tenant_context()` re-verifies its HMAC, backend PID, transaction ID, key status, scopes and canonical payload on every RLS lookup. The original issue-time window is checked when the assertion is established. The transaction-bound assertion remains valid for the duration of a long-running transaction and cannot be replayed into another backend or transaction.
+- Normal read-write transactions also record a private `nexora_private.tenant_contexts` row for one-context enforcement and bounded cleanup. REPEATABLE READ READ ONLY restore snapshots cannot insert that row, so they rely on the same cryptographically verified assertion without a database write. A forged or replayed assertion returns no tenant context.
+- Completed read-write context rows are pruned in bounded batches using PostgreSQL transaction status, preventing unbounded context-table growth.
+- The `nexora.tenants` registry itself now has ENABLE + FORCE RLS and a signed-context tenant policy. It is included in the tenant-owned relation inventory.
+- Migration 0023 rewrites any remaining application routine that reads the legacy mutable `nexora.tenant_id` GUC, then fails migration if any such routine remains.
+- Scope arrays are canonicalized with PostgreSQL `COLLATE "C"`, matching Python's deterministic code-point ordering before HMAC signing; locale-dependent database collation cannot change the signature payload.
+- SECURITY DEFINER search paths are pinned without the `public` schema; helper execution is not granted to PUBLIC. Runtime roles cannot CREATE objects in trusted application schemas.
+- Regression inventory now covers every permissive RLS policy, tenant-data views (security-invoker required), materialized-view runtime access, role membership direction, SECURITY DEFINER owner flags, and direct audit INSERT/UPDATE/DELETE/TRUNCATE/sequence privileges.
+
+### Identity and key-custody boundary
+
+The signed tenant context proves that a trusted NEXORA signer authorized a tenant/subject/scope assertion for this exact PostgreSQL transaction. It is **not** a substitute for user authentication or tenant-membership verification. The API `AuthenticationBoundary` must validate token signature, issuer, audience, expiry, subject and active tenant membership before it asks the signer to issue the context.
+
+The current PostgreSQL HMAC verifier protects against ordinary runtime roles that cannot read the private key table. A database superuser/administrator can read that shared secret and forge a context. The CI key is synthetic; before any customer-data deployment, production key custody must move to a separately controlled KMS/HSM or an asymmetric signing/verification design in which the database does not store the signing secret. Independent Security approval is required.
+
+### Audit evidence boundary
+
+The PostgreSQL 16 transition trigger remains the sole normal application append path for outbox audit version 2. It derives audit facts from validated row transitions and records the database LOGIN actor separately from application worker/subject labels. Restore verification checks both hash versions and chain continuity. This protects against compromised ordinary runtime roles; it does not make same-database audit rows immutable against a superuser or database administrator. Independent off-database immutable anchoring and KMS/HSM custody remain production gates.
+
+### Read-only restore integration
+
+The PostgreSQL backup/restore integration test now provisions the complete migration set in an isolated source database, captures a signed tenant snapshot under a real REPEATABLE READ READ ONLY transaction, restores the custom archive into a separate database, verifies the signed tenant digest, and detects same-row-count tampering after restore. The test does not use a mutable tenant GUC as an identity substitute.
+
+**Current status remains IMPLEMENTATION IN PROGRESS until all required checks on the latest PR head complete successfully and the adversarial PostgreSQL 16 suite is green.** No 99% line-coverage claim is made without a generated coverage report.

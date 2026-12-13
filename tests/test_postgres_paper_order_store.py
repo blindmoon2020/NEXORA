@@ -12,6 +12,10 @@ from nexora.security.identity import (
 from nexora.storage.postgres import PostgresTenantDatabase
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("bb" * 32)
+TEST_CONTEXT_KEY_ID = "paper-order-test-v1"
+
+
 class Verifier:
     def verify(self, token, *, issuer, audience, now_ts):
         return VerifiedTokenClaims(
@@ -62,7 +66,11 @@ class ScriptedConnection:
     def execute(self, query, params=()):
         assert self.in_transaction
         self.queries.append((query, params))
-        if "SELECT set_config" in query:
+        if "pg_backend_pid" in query:
+            self.pending = (123, "456")
+        elif "establish_tenant_context" in query:
+            self.pending = None
+        elif "SELECT set_config" in query:
             self.pending = None
         elif "SELECT initiator_subject" in query:
             self.pending = (
@@ -103,7 +111,11 @@ def make_store(connection, *, allow_legacy_unsigned_approval_rows=True):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     return PostgresPaperOrderStore(
         database, allow_legacy_unsigned_approval_rows=allow_legacy_unsigned_approval_rows
     )
@@ -237,7 +249,11 @@ def test_paper_order_store_rejects_invalid_mfa_freshness_policy(kwargs):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     with pytest.raises(ValueError):
         PostgresPaperOrderStore(database, **kwargs)
 
@@ -285,7 +301,9 @@ class AccountingConnection:
     def execute(self, query, params=()):
         assert self.in_transaction
         self.queries.append((query, params))
-        if "SELECT set_config" in query:
+        if "pg_backend_pid" in query:
+            self.pending = (123, "456")
+        elif "establish_tenant_context" in query or "SELECT set_config" in query:
             self.pending = None
         elif "INSERT INTO nexora.paper_accounting_accounts" in query:
             self.pending = (params[1],)
@@ -324,7 +342,11 @@ def make_accounting_store(connection, scopes):
         verifier=Verifier(), memberships=AccountingMemberships(scopes),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     return PostgresPaperOrderStore(database, allow_legacy_unsigned_approval_rows=True)
 
 

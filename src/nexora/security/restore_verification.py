@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timezone
 import hashlib
+import os
+from pathlib import Path
 import json
 import re
 from typing import Any, Mapping
@@ -18,6 +20,32 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _audit_hash_v2(
+    *,
+    tenant_id: str,
+    event_id: str,
+    action: str,
+    worker_id: str,
+    lease_token: str,
+    payload_sha256: str,
+    evidence_sha256: str | None,
+    actor_principal: str,
+    recorded_at: Any,
+    previous_hash: str,
+) -> str:
+    """Match the database's length-prefixed UTF-8 audit hash format."""
+    timestamp = recorded_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    fields = (
+        tenant_id, event_id, action, worker_id, lease_token.strip(),
+        payload_sha256.strip(), (evidence_sha256 or "").strip(), actor_principal,
+        timestamp, previous_hash.strip(),
+    )
+    material = "".join(
+        f"{len(value.encode('utf-8'))}:{value}" for value in fields
+    ).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
 
 
 def _psycopg_sql() -> Any:
@@ -33,6 +61,39 @@ def _identifier(value: str, field: str) -> str:
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ValueError(f"{field} must be a safe lowercase PostgreSQL identifier")
     return value
+
+
+def _ensure_authenticated_tenant_context(connection: Any, tenant_id: str) -> None:
+    from nexora.security.tenant_context import current_tenant_id, establish_tenant_context
+
+    active_tenant = current_tenant_id(connection)
+    if active_tenant is not None:
+        if active_tenant != tenant_id:
+            raise RestoreVerificationError("restore verifier connection is bound to another tenant")
+        return
+
+    key_file = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE")
+    key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
+    try:
+        if key_file:
+            key_hex = Path(key_file).read_text(encoding="ascii").strip()
+        signing_key = bytes.fromhex(key_hex)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise RestoreVerificationError("authenticated tenant context signing key is unavailable") from exc
+    key_id = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
+    subject_id = os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
+    if not key_id or not subject_id:
+        raise RestoreVerificationError("restore verifier subject and signing key ID are required")
+    try:
+        establish_tenant_context(
+            connection,
+            tenant_id=tenant_id,
+            subject_id=subject_id,
+            signing_key=signing_key,
+            key_id=key_id,
+        )
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        raise RestoreVerificationError("could not establish authenticated restore tenant context") from exc
 
 
 def _digest(value: str, field: str) -> str:
@@ -605,9 +666,7 @@ def verify_restored_database(
     runtime_role_verified: bool | None = None
 
     with connection.transaction():
-        connection.execute(
-            "SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,)
-        )
+        _ensure_authenticated_tenant_context(connection, tenant_id)
         schema_hash = schema_fingerprint(connection, schema=schema)
         if expected_schema_sha256 is not None and schema_hash != expected_schema_sha256:
             issues.append("schema fingerprint mismatch")
@@ -665,29 +724,53 @@ def verify_restored_database(
         else:
             rows = connection.execute(
                 """SELECT event_id, action, worker_id, lease_token, payload_sha256,
-                          evidence_sha256, previous_hash, entry_hash, recorded_at
+                          evidence_sha256, previous_hash, entry_hash, recorded_at,
+                          hash_version, actor_principal
                    FROM nexora.outbox_audit
                    WHERE tenant_id=%s ORDER BY audit_id""",
                 (tenant_id,),
             ).fetchall()
             previous = "0" * 64
             for index, row in enumerate(rows, start=1):
-                event_id, action, worker_id, lease_token, payload_sha256, evidence_sha256, stored_previous, entry_hash, recorded_at = row
+                (
+                    event_id, action, worker_id, lease_token, payload_sha256,
+                    evidence_sha256, stored_previous, entry_hash, recorded_at,
+                    hash_version, actor_principal,
+                ) = row
+                stored_previous = str(stored_previous).strip()
+                entry_hash = str(entry_hash).strip()
                 if stored_previous != previous:
                     issues.append(f"audit entry {index}: previous hash does not link to prior entry")
-                material = {
-                    "tenant_id": tenant_id,
-                    "event_id": str(event_id),
-                    "action": action,
-                    "worker_id": str(worker_id),
-                    "lease_token": str(lease_token),
-                    "payload_sha256": payload_sha256,
-                    "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
-                    "previous_hash": stored_previous,
-                }
-                if evidence_sha256 is not None:
-                    material["evidence_sha256"] = evidence_sha256
-                calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+                if hash_version == 1:
+                    material = {
+                        "tenant_id": tenant_id,
+                        "event_id": str(event_id),
+                        "action": action,
+                        "worker_id": str(worker_id),
+                        "lease_token": str(lease_token),
+                        "payload_sha256": str(payload_sha256).strip(),
+                        "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
+                        "previous_hash": stored_previous,
+                    }
+                    if evidence_sha256 is not None:
+                        material["evidence_sha256"] = str(evidence_sha256).strip()
+                    calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+                elif hash_version == 2:
+                    calculated = _audit_hash_v2(
+                        tenant_id=tenant_id,
+                        event_id=str(event_id),
+                        action=action,
+                        worker_id=str(worker_id),
+                        lease_token=str(lease_token),
+                        payload_sha256=str(payload_sha256),
+                        evidence_sha256=None if evidence_sha256 is None else str(evidence_sha256),
+                        actor_principal=str(actor_principal),
+                        recorded_at=recorded_at,
+                        previous_hash=stored_previous,
+                    )
+                else:
+                    issues.append(f"audit entry {index}: unsupported hash version {hash_version}")
+                    calculated = ""
                 if calculated != entry_hash:
                     issues.append(f"audit entry {index}: entry hash mismatch")
                 previous = entry_hash

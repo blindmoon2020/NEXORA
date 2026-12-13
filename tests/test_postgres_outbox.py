@@ -9,6 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 import uuid
+from uuid import uuid4
 
 import pytest
 
@@ -17,7 +18,10 @@ from nexora.execution.postgres_outbox import (
     LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
+NOW = datetime.now(timezone.utc)
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+WORKER_DSN = DSN
+OPS_DSN = DSN
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
 MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
@@ -28,6 +32,49 @@ def schema():
         for migration_file in sorted(MIGRATIONS.glob("*.sql")):
             conn.execute(migration_file.read_text(encoding="utf-8"))
         conn.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+        conn.execute("""
+            DO $test_roles$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_worker_ci') THEN
+                    CREATE ROLE nexora_worker_ci LOGIN PASSWORD 'nexora-worker-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                ELSE
+                    ALTER ROLE nexora_worker_ci LOGIN PASSWORD 'nexora-worker-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_operations_ci') THEN
+                    CREATE ROLE nexora_operations_ci LOGIN PASSWORD 'nexora-operations-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                ELSE
+                    ALTER ROLE nexora_operations_ci LOGIN PASSWORD 'nexora-operations-ci-only'
+                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                END IF;
+            END
+            $test_roles$
+        """)
+        conn.execute("GRANT nexora_runtime TO nexora_worker_ci")
+        conn.execute("GRANT nexora_operations_runtime TO nexora_operations_ci")
+        from psycopg.conninfo import make_conninfo
+        global WORKER_DSN, OPS_DSN
+        WORKER_DSN = make_conninfo(DSN, user="nexora_worker_ci", password="nexora-worker-ci-only")
+        OPS_DSN = make_conninfo(DSN, user="nexora_operations_ci", password="nexora-operations-ci-only")
+        context_env_keys = (
+            "NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX",
+            "NEXORA_TENANT_CONTEXT_KEY_ID",
+            "NEXORA_TENANT_CONTEXT_SUBJECT_ID",
+        )
+        previous_context_env = {key: os.environ.get(key) for key in context_env_keys}
+        test_context_key = bytes.fromhex("33" * 32)
+        conn.execute(
+            """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+               VALUES ('outbox-test-v1',%s,true,NULL)
+               ON CONFLICT (key_id) DO UPDATE
+               SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+            (test_context_key,),
+        )
+        os.environ["NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"] = test_context_key.hex()
+        os.environ["NEXORA_TENANT_CONTEXT_KEY_ID"] = "outbox-test-v1"
+        os.environ["NEXORA_TENANT_CONTEXT_SUBJECT_ID"] = "outbox-test-service"
         conn.execute("""
             CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
                 tenant_id uuid NOT NULL,
@@ -41,25 +88,35 @@ def schema():
         conn.execute("DROP POLICY IF EXISTS tenant_isolation ON nexora.outbox_consumer_probe")
         conn.execute("""
             CREATE POLICY tenant_isolation ON nexora.outbox_consumer_probe
-            USING (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
-            WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
+            USING (tenant_id = NULLIF(nexora_private.current_tenant_id(),'')::uuid)
+            WITH CHECK (tenant_id = NULLIF(nexora_private.current_tenant_id(),'')::uuid)
         """)
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_consumer_probe TO nexora_runtime")
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
+    for key, value in previous_context_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def db():
-    conn = psycopg.connect(DSN)
+    conn = psycopg.connect(WORKER_DSN)
     conn.execute("SET ROLE nexora_runtime")
+    # SET ROLE starts an implicit transaction in psycopg. Commit it so each
+    # subsequent conn.transaction() is a real top-level transaction with a
+    # fresh xid8-bound tenant context, not a nested savepoint.
+    conn.commit()
     return conn
 
 
 def db_ops():
-    conn = psycopg.connect(DSN)
+    conn = psycopg.connect(OPS_DSN)
     conn.execute("SET ROLE nexora_operations_runtime")
+    conn.commit()
     return conn
 
 
@@ -118,10 +175,9 @@ def test_independent_connections_claim_distinct_events():
     barrier=Barrier(2)
     def worker(name):
         with db() as conn:
+            barrier.wait(timeout=10)
             with conn.transaction():
-                claimed=claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
-                barrier.wait(timeout=10)
-                return claimed
+                return claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
     with ThreadPoolExecutor(max_workers=2) as pool:
         a,b=list(pool.map(worker,("worker-a","worker-b")))
     ids=[x.event_id for x in a+b]
@@ -138,7 +194,7 @@ def test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_a
     parent_pipe,child_pipe=context.Pipe(duplex=False)
     process=context.Process(
         target=_crash_worker_after_lease,
-        args=(DSN,t,event,start+timedelta(seconds=1),child_pipe),
+        args=(WORKER_DSN,t,event,start+timedelta(seconds=1),child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -190,13 +246,20 @@ def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
     with db() as conn:
         with conn.transaction():
             enqueue(conn,tenant_id=tenant_a,event_id=event_a,topic="risk.changed",payload={"tenant": "a"},occurred_at=now())
+        with conn.transaction():
             enqueue(conn,tenant_id=tenant_b,event_id=event_b,topic="risk.changed",payload={"tenant": "b"},occurred_at=now())
-    with db() as conn:
         with conn.transaction():
             set_tenant(conn,tenant_a)
             visible=conn.execute("SELECT event_id FROM nexora.transactional_outbox").fetchall()
             assert [r[0] for r in visible]==[event_a]
             assert conn.execute("SELECT COUNT(*) FROM nexora.outbox_audit").fetchone()[0]==0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """INSERT INTO nexora.transactional_outbox
+                       (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+                       VALUES (%s,%s,'risk.changed','{}'::jsonb,%s,%s,'pending')""",
+                    (tenant_b,"cross-tenant-"+uuid.uuid4().hex,"0"*64,now()),
+                )
 
 
 def test_outbox_insert_rolls_back_with_domain_transaction():
@@ -226,18 +289,28 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
-            rows=conn.execute("SELECT tenant_id,event_id,action,worker_id,lease_token::text,payload_sha256,previous_hash,entry_hash,recorded_at FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id",(t,)).fetchall()
-            assert len(rows)==1
-            row=rows[0]
-            assert row[6]=="0"*64
-            material=json.dumps({
-                "tenant_id":str(row[0]),"event_id":row[1],"action":row[2],
-                "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
-                "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
-                "previous_hash":row[6],
-            },sort_keys=True,separators=(",",":"),allow_nan=False)
-            import hashlib
-            assert hashlib.sha256(material.encode()).hexdigest()==row[7].strip()
+            rows=conn.execute(
+                """SELECT tenant_id,event_id,action,worker_id,lease_token::text,
+                          payload_sha256,previous_hash,entry_hash,recorded_at,
+                          hash_version,actor_principal
+                   FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id""",(t,)
+            ).fetchall()
+            assert [row[2] for row in rows] == ["claimed", "delivered"]
+            assert [row[10] for row in rows] == ["nexora_worker_ci", "nexora_worker_ci"]
+            assert rows[0][6].strip()=="0"*64
+            from nexora.security.restore_verification import _audit_hash_v2
+            previous = "0" * 64
+            for row in rows:
+                assert row[6].strip() == previous
+                assert row[9] == 2
+                calculated = _audit_hash_v2(
+                    tenant_id=str(row[0]), event_id=row[1], action=row[2],
+                    worker_id=row[3], lease_token=row[4], payload_sha256=row[5],
+                    evidence_sha256=None, actor_principal=row[10],
+                    recorded_at=row[8], previous_hash=row[6],
+                )
+                assert calculated == row[7].strip()
+                previous = row[7].strip()
             with pytest.raises(psycopg.Error):
                 with conn.transaction():
                     conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
@@ -487,7 +560,7 @@ def test_sigkill_during_postgres_consumer_transaction_rolls_back_and_worker_reco
     parent_pipe, child_pipe = context.Pipe(duplex=True)
     process = context.Process(
         target=_crash_during_consumer_transaction,
-        args=(DSN, lease, t, event, child_pipe),
+        args=(WORKER_DSN, lease, t, event, child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -564,7 +637,7 @@ def test_sigkill_after_consumer_commit_before_ack_replays_without_duplicate_effe
     parent_pipe, child_pipe = context.Pipe(duplex=False)
     process = context.Process(
         target=_crash_after_consumer_commit_before_ack,
-        args=(DSN, lease, t, child_pipe),
+        args=(WORKER_DSN, lease, t, child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -654,7 +727,7 @@ def test_sigkill_after_ack_sql_before_commit_rolls_back_ack_and_audit_then_recov
 
     context = multiprocessing.get_context("spawn")
     parent_pipe, child_pipe = context.Pipe(duplex=True)
-    process = context.Process(target=_crash_during_ack_transaction, args=(DSN, lease, child_pipe))
+    process = context.Process(target=_crash_during_ack_transaction, args=(WORKER_DSN, lease, child_pipe))
     process.start()
     child_pipe.close()
     assert parent_pipe.recv() == "ack_sql_executed_uncommitted"
@@ -708,7 +781,7 @@ def test_sigkill_after_outbox_insert_before_commit_leaves_no_visible_event():
     parent_pipe, child_pipe = context.Pipe(duplex=True)
     process = context.Process(
         target=_crash_after_outbox_enqueue_before_commit,
-        args=(DSN, t, event, occurred_at, child_pipe),
+        args=(WORKER_DSN, t, event, occurred_at, child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -749,12 +822,12 @@ def test_restore_verifier_accepts_matching_tenant_counts_and_audit_chain():
             expected_schema = schema_fingerprint(conn, schema="nexora")
             report = verify_restored_database(
                 conn, tenant_id=t,
-                expected_table_counts={"transactional_outbox": 1, "outbox_audit": 1},
+                expected_table_counts={"transactional_outbox": 1, "outbox_audit": 2},
                 expected_schema_sha256=expected_schema,
             )
     assert report.verified is True
-    assert report.table_row_counts == {"outbox_audit": 1, "transactional_outbox": 1}
-    assert report.audit_entries == 1
+    assert report.table_row_counts == {"outbox_audit": 2, "transactional_outbox": 1}
+    assert report.audit_entries == 2
     assert report.audit_head_sha256 != "0" * 64
     assert report.issues == ()
 
@@ -785,14 +858,16 @@ def test_restore_verifier_detects_broken_audit_chain():
         with conn.transaction():
             enqueue(conn, tenant_id=t, event_id=event, topic="restore.verify",
                     payload={"tenant_id": t}, occurred_at=start)
-            set_tenant(conn, t)
-            conn.execute(
-                """INSERT INTO nexora.outbox_audit
-                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                    previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
-                (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
-            )
+    # Simulate a privileged DBA/storage-layer tamper; runtime roles cannot INSERT audit rows.
+    with psycopg.connect(DSN) as administrator:
+        administrator.execute(
+            """INSERT INTO nexora.outbox_audit
+               (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                previous_hash,entry_hash,recorded_at)
+               VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
+            (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
+        )
+    with db() as conn:
         with conn.transaction():
             report = verify_restored_database(
                 conn, tenant_id=t, expected_table_counts={"transactional_outbox": 1}
@@ -869,11 +944,13 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 (t, event),
             )
         with conn.transaction():
+            set_tenant(conn, t)
             original = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
             report = verify_restored_database(
-                conn, tenant_id=t, expected_table_counts={},
+                conn, tenant_id=t,
+                expected_table_counts={"outbox_consumer_probe": original.row_count},
                 expected_table_digests={
                     "outbox_consumer_probe": TableDigestExpectation(
                         row_count=original.row_count, sha256=original.sha256
@@ -892,11 +969,13 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 (t, event),
             )
         with conn.transaction():
+            set_tenant(conn, t)
             changed = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
             mismatch = verify_restored_database(
-                conn, tenant_id=t, expected_table_counts={},
+                conn, tenant_id=t,
+                expected_table_counts={"outbox_consumer_probe": original.row_count},
                 expected_table_digests={
                     "outbox_consumer_probe": TableDigestExpectation(
                         row_count=original.row_count, sha256=original.sha256
@@ -1142,6 +1221,7 @@ def test_signed_restore_evidence_reconciles_real_postgres_state():
                    VALUES (%s,%s,1)""", (t, "signed-restore-" + uuid.uuid4().hex)
             )
         with conn.transaction():
+            set_tenant(conn, t)
             table_digest = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe"
             )
@@ -1212,6 +1292,7 @@ def test_signed_restore_evidence_produces_persistable_fail_closed_gate(tmp_path)
                    VALUES (%s,%s,1)""", (t, "promotion-gate-" + uuid.uuid4().hex)
             )
         with conn.transaction():
+            set_tenant(conn, t)
             table_digest = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe"
             )
@@ -1312,7 +1393,10 @@ def test_worker_exponential_backoff_and_dead_letter_on_real_postgres():
             assert conn.execute(
                 "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
                 (t, event),
-            ).fetchall() == [("pending",), ("pending",), ("dead",)]
+            ).fetchall() == [
+                ("claimed",), ("pending",), ("claimed",),
+                ("pending",), ("claimed",), ("dead",),
+            ]
 
 
 def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
@@ -1363,6 +1447,18 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                         (quarantine_id,),
                     )
 
+    with db_ops() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a, subject_id="risk-operator")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """UPDATE nexora.outbox_quarantine
+                       SET released_at=clock_timestamp(),released_by=%s,
+                           release_evidence_sha256=%s
+                       WHERE tenant_id=%s AND quarantine_id=%s""",
+                    ("risk-operator","a" * 64,tenant_a,quarantine_id),
+                )
+
     # RLS must hide the record from another tenant even when the row identifier is known.
     tenant_b = tenant()
     with db() as conn:
@@ -1386,7 +1482,10 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             connection = db_ops()
             try:
                 with connection.transaction():
-                    set_tenant(connection, tenant_a)
+                    set_tenant(
+                        connection, tenant_a, subject_id="risk-operator",
+                        scopes=tuple(sorted(scopes)),
+                    )
                     yield connection, principal
                 connection.commit()
             finally:
@@ -1430,24 +1529,35 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                    ORDER BY audit_id""",
                 (tenant_a, event),
             ).fetchall()
-            assert [row[0] for row in audit_rows] == ["dead", "released"]
+            assert [row[0] for row in audit_rows] == ["claimed", "dead", "released"]
+            actors = conn.execute(
+                """SELECT action,actor_principal FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id""",
+                (tenant_a,event),
+            ).fetchall()
+            assert actors == [
+                ("claimed","nexora_worker_ci"),
+                ("dead","nexora_worker_ci"),
+                ("released","nexora_operations_ci"),
+            ]
             release_row = audit_rows[-1]
             assert release_row[1] == "risk-operator"
             assert release_row[4] == "b" * 64
-            assert release_row[5] == audit_rows[0][6]
-            import hashlib
-            release_material = json.dumps({
-                "tenant_id": tenant_a,
-                "event_id": event,
-                "action": "released",
-                "worker_id": release_row[1],
-                "lease_token": release_row[2],
-                "payload_sha256": release_row[3],
-                "evidence_sha256": release_row[4],
-                "recorded_at": release_row[7].astimezone(timezone.utc).isoformat(),
-                "previous_hash": release_row[5],
-            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[6].strip()
+            assert release_row[5] == audit_rows[-2][6]
+            from nexora.security.restore_verification import _audit_hash_v2
+            calculated_hash = _audit_hash_v2(
+                tenant_id=tenant_a,
+                event_id=event,
+                action="released",
+                worker_id=release_row[1],
+                lease_token=release_row[2],
+                payload_sha256=release_row[3],
+                evidence_sha256=release_row[4],
+                actor_principal="nexora_operations_ci",
+                recorded_at=release_row[7],
+                previous_hash=release_row[5],
+            )
+            assert calculated_hash == release_row[6].strip()
 
     with pytest.raises(LookupError, match="unreleased"):
         store.release_quarantined_outbox(
@@ -1631,3 +1741,138 @@ def test_z_postgres16_server_restart_recovers_committed_worker_lease():
                 "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
                 (t, event),
             ).fetchone() == ("delivered",)
+
+
+def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
+    tenant_id = tenant()
+    event_id = "forged-transition-" + uuid4().hex
+    payload = {"value": "pending"}
+    with db() as connection:
+        with connection.transaction():
+            enqueue(connection, tenant_id=tenant_id, event_id=event_id, topic="paper.fill.recorded", payload=payload, occurred_at=NOW)
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox
+                           SET state='delivered',delivered_at=%s,updated_at=%s
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (NOW,NOW,tenant_id,event_id),
+                    )
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with connection.transaction():
+                    connection.execute(
+                        """INSERT INTO nexora.outbox_quarantine
+                           (tenant_id,event_id,reason_code,attempts,payload_sha256)
+                           SELECT tenant_id,event_id,'forged',attempts,payload_sha256
+                             FROM nexora.transactional_outbox
+                            WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id,event_id),
+                    )
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            row = connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id,event_id),
+            ).fetchone()
+            assert row == ("pending",)
+
+
+def test_operations_login_cannot_update_outbox_state_directly():
+    tenant_id = tenant()
+    event_id = "operations-direct-update-" + uuid4().hex
+    with db() as connection:
+        with connection.transaction():
+            enqueue(connection, tenant_id=tenant_id, event_id=event_id, topic="paper.fill.recorded", payload={"v": 1}, occurred_at=NOW)
+    with db_ops() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id, subject_id="operations-operator")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox SET state='dead'
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id,event_id),
+                    )
+
+
+def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
+    from nexora.security.restore_verification import _audit_hash_v2
+
+    tenant_id = tenant()
+    event_ids = ["audit-concurrent-" + uuid4().hex for _ in range(8)]
+    claim_time = datetime.now(timezone.utc) + timedelta(seconds=5)
+    occurred_at = claim_time - timedelta(seconds=10)
+    with db() as connection:
+        with connection.transaction():
+            for event_id in event_ids:
+                enqueue(
+                    connection, tenant_id=tenant_id, event_id=event_id,
+                    topic="paper.fill.recorded", payload={"event": event_id}, occurred_at=occurred_at,
+                )
+
+    def claim_one(index):
+        with db() as connection:
+            with connection.transaction():
+                return claim(
+                    connection, tenant_id=tenant_id,
+                    worker_id=f"parallel-worker-{index}",
+                    now=claim_time, limit=1,
+                )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        leases = [lease for batch in executor.map(claim_one, range(8)) for lease in batch]
+    assert len(leases) == 8
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            authenticated_tenant = connection.execute(
+                "SELECT nexora_private.current_tenant_id()"
+            ).fetchone()[0]
+            context_state = connection.execute(
+                """SELECT current_setting('transaction_read_only'),
+                          current_setting('nexora.tenant_assertion',true) IS NOT NULL,
+                          length(current_setting('nexora.tenant_signature',true)),
+                          pg_backend_pid(),pg_current_xact_id()::text"""
+            ).fetchone()
+            visible_audit_count = connection.execute(
+                "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s",
+                (tenant_id,),
+            ).fetchone()[0]
+            rows = connection.execute(
+                """SELECT tenant_id,event_id,action,worker_id,lease_token::text,
+                          payload_sha256,evidence_sha256,previous_hash,entry_hash,
+                          recorded_at,hash_version,actor_principal
+                   FROM nexora.outbox_audit
+                   WHERE tenant_id=%s ORDER BY audit_id""",
+                (tenant_id,),
+            ).fetchall()
+
+    with psycopg.connect(DSN) as admin_connection:
+        admin_audit_count = admin_connection.execute(
+            "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0]
+    assert admin_audit_count == 8, "database transition trigger must append one audit row per claim"
+    assert authenticated_tenant == tenant_id, f"tenant={authenticated_tenant!r} state={context_state!r}"
+    assert visible_audit_count == 8
+    assert len(rows) == 8
+    previous = "0" * 64
+    for row in rows:
+        assert row[2] == "claimed"
+        assert row[7].strip() == previous
+        assert row[10] == 2
+        assert row[11] == "nexora_worker_ci"
+        calculated = _audit_hash_v2(
+            tenant_id=str(row[0]), event_id=row[1], action=row[2],
+            worker_id=row[3], lease_token=row[4], payload_sha256=row[5],
+            evidence_sha256=None if row[6] is None else str(row[6]),
+            actor_principal=row[11], recorded_at=row[9], previous_hash=row[7],
+        )
+        assert calculated == row[8].strip()
+        previous = row[8].strip()
