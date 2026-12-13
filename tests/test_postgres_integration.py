@@ -4432,6 +4432,29 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
     ) is None
 
     token_store = PostgresTokenRevocationStore(pool=pool)
+
+    class IdentityVerifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "valid-identity-token"
+            return VerifiedTokenClaims(
+                subject="identity-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 1, not_before=now_ts - 1,
+                expires_at=now_ts + 600, token_id="jti-to-revoke",
+            )
+
+    from nexora.security.identity import AuthenticationBoundary, AuthenticationError, VerifiedTokenClaims
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    boundary = AuthenticationBoundary(
+        verifier=IdentityVerifier(),
+        memberships=membership_store,
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=token_store,
+    )
+    principal = boundary.authenticate(
+        "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
+    )
+    assert principal.subject == "identity-user"
     assert token_store.is_revoked(
         issuer="https://issuer.example", token_id="jti-to-revoke"
     ) is False
@@ -4459,6 +4482,10 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
     assert token_store.is_revoked(
         issuer="https://issuer.example", token_id="jti-to-revoke"
     ) is True
+    with pytest.raises(AuthenticationError, match="revoked"):
+        boundary.authenticate(
+            "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
+        )
     assert token_store.is_revoked(
         issuer="https://other-issuer.example", token_id="jti-to-revoke"
     ) is False
