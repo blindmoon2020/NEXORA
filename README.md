@@ -196,3 +196,14 @@ NEXORA is a software development project and decision-support platform in develo
 - Post-merge CI on main commit `6f255395e2ad39c1a28a309b147e4ce74b9ca00d` succeeded for NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security and OIDC/JWT.
 
 **Deployment boundary:** `nexora-worker`, the hardened systemd unit and role provisioning SQL are repository artifacts only. The sample handler factory is a placeholder and must be replaced with reviewed application-specific DB-local handlers. No Linux host, systemd service, LOGIN role membership, persistent Staging, TLS ingress, KMS/HSM, remote immutable backup, metrics backend or alert routing has been provisioned. Paper Trading only; Live Trading remains disabled.
+
+
+## 2026-12-13 — Stage 5: Tenant Isolation, Runtime Permissions and Audit Integrity
+
+- PR #205 and PR #207 are merged into main. They revoke PUBLIC execution on SECURITY DEFINER routines, narrow worker/operations column grants, replace mutable tenant-GUC identity with signed backend/transaction-bound context, and move outbox state/audit creation into PostgreSQL-enforced transitions.
+- Migration 0023 hardens read-only signed contexts, adds forced RLS to the tenant registry, checks remaining routines for legacy tenant-GUC trust and expands the RLS/view/runtime-role inventory.
+- Current Stage 5 adversarial branch adds real PostgreSQL 16 checks for all three runtime roles: no private context-key access, no audit INSERT/UPDATE/DELETE/TRUNCATE, no audit sequence advancement, and no escalation to the security-owner role.
+- The API integration test now exercises PostgresTenantDatabase through a distinct non-superuser LOGIN (nexora_api_ci) with SET ROLE nexora_api_runtime, verifies tenant-scoped reads and cross-tenant write denial, and attempts signed tenant/subject/scope/signature tampering.
+- This is still CI evidence, not a deployed Staging identity. The HMAC key is synthetic; production KMS/HSM custody, real IAM/LOGIN grants, TLS/network controls, external immutable audit anchoring and independent Security/Database/Risk sign-off remain outstanding.
+
+**Stage 5 status: IN PROGRESS.** Exact-head CI for the adversarial branch is pending. No 99% source coverage or Production Readiness claim is made. Paper Trading only; Live Trading remains disabled.
