@@ -547,3 +547,17 @@ def test_runtime_and_security_owner_roles_have_no_membership_edges(runtime_db):
             (role, role),
         ).fetchone()[0]
         assert edges == 0, f"{role} must not grant or inherit membership edges"
+
+
+def test_no_database_routine_uses_mutable_tenant_guc_as_identity(runtime_db):
+    matches = runtime_db.execute(
+        """
+        SELECT namespace.nspname, procedure.proname
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosrc ILIKE '%current_setting(%nexora.tenant_id%'
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert matches == []
