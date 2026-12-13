@@ -11,6 +11,7 @@
 - PostgreSQL RLS policies use the protected tenant-context functions rather than caller-mutable tenant GUCs.
 - Migrations 0021 and 0023 harden authenticated context and remove legacy mutable-setting trust.
 - Rate-limit/quota updates use database transactions and database time.
+- PostgreSQL DSN construction validates revocation enforcement and tenant-context key material before allocating the pool; unexpected constructor failures close the pool (PR #232).
 
 ### Open findings
 - **High:** production signing-key custody in KMS/HSM, rotation, revocation and break-glass procedures are not evidenced.
@@ -23,12 +24,14 @@
 - PostgreSQL paper-order creation consumes a one-time approval and creates the order within a tenant-scoped transaction.
 - Approval subject binding includes tenant, portfolio, instrument, risk decision digest and action scope.
 - PostgreSQL outbox/inbox processing has lease, retry, acknowledgement and transaction-local idempotency controls.
+- Claim, renew, acknowledge, reject and consume operations now require a signed outbox:worker scope and the matching worker subject; PostgreSQL triggers enforce the scope for outbox state updates, inbox inserts and quarantine inserts. Attested quarantine release uses its separate scope (PR #233).
+- **Closed P6-F-004 (High):** tenant-only context previously allowed attempts at worker-only outbox state changes. PR #233 now binds the active context to the worker subject and enforces the signed worker scope in both Python and PostgreSQL 16 triggers; the separate attested quarantine-release scope remains narrowly allowed.
 - PostgreSQL paper reconciliation and accounting tests cover lifecycle and selected race/replay cases.
 - src/nexora/runtime/paper_execution.py is an explicit PostgreSQL composition root; src/nexora/runtime/worker_cli.py launches the PostgreSQL outbox worker. The worker module does not construct a broker adapter.
 
 ### Open findings
 - **High:** legacy SQLite PaperExecutionWorkflow and SQLite ledger modules remain in the repository. The production deployment inventory must prove that API/worker entry points cannot instantiate them.
-- **High:** deployed API and worker composition has not been independently observed in Staging with real runtime roles and pooler configuration.
+- **High:** deployed API and worker composition has not been independently observed in Staging with real runtime roles and pooler configuration; repository scope enforcement does not substitute for production credential and role verification.
 - **Medium/High:** immutable correction/reversal records, linked accounting adjustments and end-to-end break-resolution evidence remain incomplete. Corrections must never mutate immutable fills.
 
 ## P7 — Independent Risk Gate and human approval
