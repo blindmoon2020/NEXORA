@@ -5,9 +5,17 @@
 -- durable one-context marker. A transaction-scoped advisory lock is held by
 -- PostgreSQL until COMMIT/ROLLBACK and cannot be released with pg_advisory_unlock.
 
-ALTER FUNCTION nexora_private.establish_tenant_context(
-    text,text,text[],integer,xid8,bigint,uuid,text,text
-) RENAME TO establish_tenant_context_legacy;
+DO $rename$
+BEGIN
+    IF to_regprocedure(
+        'nexora_private.establish_tenant_context_legacy(text,text,text[],integer,xid8,bigint,uuid,text,text)'
+    ) IS NULL THEN
+        ALTER FUNCTION nexora_private.establish_tenant_context(
+            text,text,text[],integer,xid8,bigint,uuid,text,text
+        ) RENAME TO establish_tenant_context_legacy;
+    END IF;
+END
+$rename$;
 
 REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context_legacy(
     text,text,text[],integer,xid8,bigint,uuid,text,text
