@@ -452,3 +452,18 @@ def test_security_owner_is_non_login_non_superuser_and_does_not_bypass_rls(runti
         "FROM pg_roles WHERE rolname='nexora_security_owner'"
     ).fetchone()
     assert flags == (False, False, False, False, False, False, False)
+
+
+def test_security_definer_functions_do_not_trust_mutable_tenant_guc(runtime_db):
+    matches = runtime_db.execute(
+        """
+        SELECT namespace.nspname,procedure.proname
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.prosecdef
+           AND procedure.prosrc LIKE '%current_setting(''nexora.tenant_id''%'
+         ORDER BY procedure.proname
+        """
+    ).fetchall()
+    assert matches == []
