@@ -620,3 +620,19 @@ def test_views_over_tenant_tables_are_security_invoker_and_materialized_views_ar
         """
     ).fetchall()
     assert readable_materialized_views == []
+
+
+def test_runtime_roles_cannot_create_objects_in_trusted_schemas(runtime_db):
+    roles = (
+        "nexora_runtime",
+        "nexora_operations_runtime",
+        "nexora_api_runtime",
+        "nexora_paper_execution_owner",
+    )
+    for role in roles:
+        for schema in ("nexora", "nexora_private"):
+            can_create = runtime_db.execute(
+                "SELECT has_schema_privilege(%s,%s,'CREATE')",
+                (role,schema),
+            ).fetchone()[0]
+            assert can_create is False, f"{role} must not CREATE in trusted schema {schema}"
