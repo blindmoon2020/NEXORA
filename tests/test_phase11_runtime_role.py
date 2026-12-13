@@ -633,7 +633,7 @@ def test_runtime_roles_cannot_create_objects_in_trusted_schemas(runtime_db):
         "nexora_paper_execution_owner",
     )
     for role in roles:
-        for schema in ("nexora", "nexora_private"):
+        for schema in ("nexora", "nexora_private", "public"):
             can_create = runtime_db.execute(
                 "SELECT has_schema_privilege(%s,%s,'CREATE')",
                 (role,schema),
