@@ -4462,3 +4462,35 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
     assert token_store.is_revoked(
         issuer="https://other-issuer.example", token_id="jti-to-revoke"
     ) is False
+
+    import hashlib
+    import psycopg
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_api_runtime")
+    establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id="ordinary-analyst",
+        scopes=("market_data:read",),
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        token_store.revoke_in_transaction(
+            connection,
+            issuer="https://issuer.example",
+            token_id="jti-must-not-be-revoked",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            reason="unauthorized revocation attempt",
+        )
+    connection.execute("ROLLBACK")
+
+    token_hash = hashlib.sha256(b"jti-to-revoke").hexdigest()
+    with pytest.raises(psycopg.Error) as mutation:
+        connection.execute(
+            """UPDATE nexora_private.revoked_tokens SET reason='tampered'
+               WHERE issuer='https://issuer.example' AND token_id_sha256=%s""",
+            (token_hash,),
+        )
+    assert mutation.value.sqlstate == "42501"
