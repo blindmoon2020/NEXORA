@@ -9,6 +9,7 @@ from nexora.api_security import (
     RateLimitBackendUnavailable, RateLimitDecision, RateLimitPolicy,
     validate_tenant_id,
 )
+from nexora.security.tenant_context import establish_tenant_context
 
 
 class _Connection(Protocol):
@@ -30,10 +31,33 @@ class PostgresAtomicWindowStore:
 
     is_shared = True
 
-    def __init__(self, *, pool: _Pool) -> None:
+    def __init__(
+        self, *, pool: _Pool, tenant_context_signing_key: bytes,
+        tenant_context_key_id: str,
+        service_subject_id: str = "nexora-api-rate-limiter",
+    ) -> None:
         if not callable(getattr(pool, "connection", None)):
             raise TypeError("pool must provide connection()")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant context signing key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant context key ID is required")
+        if not isinstance(service_subject_id, str) or not service_subject_id.strip():
+            raise ValueError("rate-limit service subject is required")
         self._pool = pool
+        self._tenant_context_signing_key = tenant_context_signing_key
+        self._tenant_context_key_id = tenant_context_key_id
+        self._service_subject_id = service_subject_id
+
+    def _bind_tenant(self, connection: _Connection, tenant_id: str) -> None:
+        establish_tenant_context(
+            connection,
+            tenant_id=tenant_id,
+            subject_id=self._service_subject_id,
+            scopes=("api:rate-limit",),
+            signing_key=self._tenant_context_signing_key,
+            key_id=self._tenant_context_key_id,
+        )
 
     def consume(self, tenant_id: str, now: float, policy: RateLimitPolicy) -> RateLimitDecision:
         tenant = validate_tenant_id(tenant_id)
@@ -42,9 +66,7 @@ class PostgresAtomicWindowStore:
         try:
             with self._pool.connection() as connection:
                 with connection.transaction():
-                    connection.execute(
-                        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant,)
-                    )
+                    self._bind_tenant(connection, tenant)
                     db_now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
                     row = connection.execute(
                         """
