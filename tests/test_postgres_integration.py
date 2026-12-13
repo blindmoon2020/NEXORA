@@ -4384,6 +4384,7 @@ class NeverRevoked:
 
 
 def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(postgres):
+    from contextlib import contextmanager
     from datetime import datetime, timedelta, timezone
 
     from nexora.security.postgres_identity import (
