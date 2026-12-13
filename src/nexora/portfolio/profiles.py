@@ -126,6 +126,7 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
         ("risk_capacity", capacity),
         ("risk_tolerance", tolerance),
         ("investment_horizon", mandate.horizon_months),
+        ("liquidity_need", mandate.liquidity_need_days),
     ) if value is None)
     effective = min(capacity, tolerance) if capacity is not None and tolerance is not None else None
     allowed = None if mandate.allowed_profile_ids is None else set(mandate.allowed_profile_ids)
@@ -143,7 +144,6 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
             reasons.append("required_drawdown_budget_exceeds_client_capacity_or_tolerance")
         if mandate.horizon_months is not None and mandate.horizon_months < profile.minimum_horizon_months:
             reasons.append("investment_horizon_below_profile_minimum")
-
         if reasons:
             status = ProfileSuitabilityStatus.NOT_ELIGIBLE
         elif missing:
@@ -152,6 +152,11 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
         else:
             status = ProfileSuitabilityStatus.ELIGIBLE_FOR_HUMAN_REVIEW
             reasons.append("hard_gates_passed_human_review_still_required")
+        if mandate.liquidity_need_days is not None:
+            # No numeric profile liquidity thresholds have approved governance
+            # evidence. Do not invent a cutoff: preserve the client input and
+            # force explicit human liquidity review for every profile.
+            reasons.append("liquidity_requirement_requires_approved_policy_and_human_review")
         results.append(ProfileAssessment(profile, status, tuple(reasons), effective))
     return tuple(results)
 
@@ -175,6 +180,12 @@ def build_profile_comparison_payload(mandate: ClientMandate | None) -> dict:
             "visible": True,
         } for item in assessments],
         "profile_count": len(assessments),
+        "client_liquidity_need_days": (
+            None if mandate is None else mandate.liquidity_need_days
+        ),
+        "assessment_scope": "portfolio_profile_comparison_only",
+        "psychometric_assessment_validated": False,
+        "suitability_approved": False,
         "is_investment_recommendation": False,
         "requires_authorized_human_decision": True,
         "execution_authorized": False,
