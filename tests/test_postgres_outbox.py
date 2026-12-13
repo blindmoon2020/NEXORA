@@ -9,6 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 import uuid
+from uuid import uuid4
 
 import pytest
 
@@ -93,12 +94,17 @@ def schema():
 def db():
     conn = psycopg.connect(WORKER_DSN)
     conn.execute("SET ROLE nexora_runtime")
+    # SET ROLE starts an implicit transaction in psycopg. Commit it so each
+    # subsequent conn.transaction() is a real top-level transaction with a
+    # fresh xid8-bound tenant context, not a nested savepoint.
+    conn.commit()
     return conn
 
 
 def db_ops():
     conn = psycopg.connect(OPS_DSN)
     conn.execute("SET ROLE nexora_operations_runtime")
+    conn.commit()
     return conn
 
 
