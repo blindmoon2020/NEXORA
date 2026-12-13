@@ -383,3 +383,37 @@ def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(r
         ).fetchone() == ("delivered",)
     finally:
         runtime_db.execute("ROLLBACK")
+
+
+def test_all_nexora_rls_policies_use_protected_context_not_custom_guc(runtime_db):
+    remaining = runtime_db.execute(
+        """
+        SELECT relation.relname, policy.polname
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+             COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+             OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+         ORDER BY relation.relname,policy.polname
+        """
+    ).fetchall()
+    assert remaining == []
+
+
+def test_runtime_role_cannot_read_or_mutate_private_tenant_context_storage(runtime_db):
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        assert runtime_db.execute(
+            "SELECT has_table_privilege(current_user,'nexora_private.tenant_context_keys','SELECT'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_contexts','INSERT'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_contexts','UPDATE')"
+        ).fetchone() == (False, False, False)
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute("SELECT secret FROM nexora_private.tenant_context_keys")
+        assert exc.type.__name__ == "InsufficientPrivilege"
+    finally:
+        runtime_db.execute("ROLLBACK")
