@@ -98,6 +98,19 @@ class PostgresTenantDatabase:
             raise ValueError("max_waiting must be an integer between 1 and 1000")
         if type(require_tls) is not bool:
             raise TypeError("require_tls must be a strict boolean")
+        # Validate all constructor invariants before opening a pool. Otherwise a
+        # rejected authentication boundary or signing key can leak live sockets.
+        if not isinstance(authentication, AuthenticationBoundary):
+            raise TypeError("a configured AuthenticationBoundary is mandatory")
+        if not authentication.revocation_enforced:
+            raise TypeError("PostgreSQL tenant storage requires a token revocation store")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant_context_key_id is required")
+        _positive_limit("statement_timeout_ms", statement_timeout_ms)
+        _positive_limit("lock_timeout_ms", lock_timeout_ms)
+        _positive_limit("idle_transaction_timeout_ms", idle_transaction_timeout_ms)
         try:
             from psycopg.conninfo import conninfo_to_dict
             from psycopg_pool import ConnectionPool
@@ -118,15 +131,19 @@ class PostgresTenantDatabase:
             max_waiting=max_waiting,
             open=True,
         )
-        return cls(
-            pool=pool,
-            authentication=authentication,
-            tenant_context_signing_key=tenant_context_signing_key,
-            tenant_context_key_id=tenant_context_key_id,
-            statement_timeout_ms=statement_timeout_ms,
-            lock_timeout_ms=lock_timeout_ms,
-            idle_transaction_timeout_ms=idle_transaction_timeout_ms,
-        )
+        try:
+            return cls(
+                pool=pool,
+                authentication=authentication,
+                tenant_context_signing_key=tenant_context_signing_key,
+                tenant_context_key_id=tenant_context_key_id,
+                statement_timeout_ms=statement_timeout_ms,
+                lock_timeout_ms=lock_timeout_ms,
+                idle_transaction_timeout_ms=idle_transaction_timeout_ms,
+            )
+        except Exception:
+            pool.close()
+            raise
 
     @contextmanager
     def tenant_transaction(

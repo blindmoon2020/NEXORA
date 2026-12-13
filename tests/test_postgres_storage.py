@@ -195,3 +195,62 @@ def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
 class NeverRevoked:
     def is_revoked(self, *, issuer: str, token_id: str) -> bool:
         return False
+
+
+
+def test_postgres_dsn_factory_rejects_missing_revocation_store_before_pool_creation():
+    authentication = AuthenticationBoundary(
+        verifier=FakeVerifier(),
+        memberships=FakeMemberships(),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+    with pytest.raises(TypeError, match="token revocation store"):
+        PostgresTenantDatabase.from_dsn(
+            "postgresql://nexora:secret@localhost/nexora?sslmode=verify-full",
+            authentication=authentication,
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
+
+
+def test_postgres_dsn_factory_closes_pool_if_final_construction_fails(monkeypatch):
+    import sys
+    import types
+
+    pool_module = types.ModuleType("psycopg_pool")
+    created = []
+
+    class FakeConnectionPool:
+        def __init__(self, **kwargs):
+            self.closed = False
+            created.append(self)
+
+        def close(self):
+            self.closed = True
+
+    pool_module.ConnectionPool = FakeConnectionPool
+    psycopg_package = types.ModuleType("psycopg")
+    psycopg_package.__path__ = []
+    conninfo_module = types.ModuleType("psycopg.conninfo")
+    conninfo_module.conninfo_to_dict = lambda dsn: {"sslmode": "verify-full"}
+    monkeypatch.setitem(sys.modules, "psycopg", psycopg_package)
+    monkeypatch.setitem(sys.modules, "psycopg.conninfo", conninfo_module)
+    monkeypatch.setitem(sys.modules, "psycopg_pool", pool_module)
+
+    original_init = PostgresTenantDatabase.__init__
+
+    def fail_after_pool_open(self, **kwargs):
+        raise RuntimeError("simulated constructor failure")
+
+    monkeypatch.setattr(PostgresTenantDatabase, "__init__", fail_after_pool_open)
+    with pytest.raises(RuntimeError, match="simulated constructor failure"):
+        PostgresTenantDatabase.from_dsn(
+            "postgresql://nexora:secret@localhost/nexora?sslmode=verify-full",
+            authentication=make_auth(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
+    assert len(created) == 1
+    assert created[0].closed is True
+    monkeypatch.setattr(PostgresTenantDatabase, "__init__", original_init)
