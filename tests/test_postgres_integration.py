@@ -1005,9 +1005,7 @@ def test_phase9_atomic_approval_rolls_back_consumption_on_order_failure(postgres
     tenant_id, portfolio_id, _instrument_id, approval_id, _now = _seed_paper_order_case(connection)
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
-    )
+    _bind_test_tenant(connection, tenant_id)
     with pytest.raises(Exception):
         connection.execute(
             """SELECT nexora.create_approved_paper_order(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -2717,18 +2715,15 @@ def test_postgres_reconciliation_detects_fill_without_accounting_record(postgres
         idempotency_key="phase6-unaccounted-order", decision_hash="d" * 64,
         side="buy", quantity=Decimal("1"),
     )
-    try:
-        # Simulate a privileged/manual data defect: a fill exists without the
-        # accounting transaction. Runtime roles cannot write this table directly.
-        connection.execute(
-            """INSERT INTO nexora.paper_fills
-               (tenant_id,fill_id,order_id,execution_price,executed_quantity,
-                fee_amount,fee_currency,executed_at,provider_execution_ref)
-               VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
-            (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
-        )
-    finally:
-        pass
+    # Simulate a privileged/manual data defect: a fill exists without the
+    # accounting transaction. Runtime roles cannot write this table directly.
+    connection.execute(
+        """INSERT INTO nexora.paper_fills
+           (tenant_id,fill_id,order_id,execution_price,executed_quantity,
+            fee_amount,fee_currency,executed_at,provider_execution_ref)
+           VALUES (%s,%s,%s,10,1,0,'EUR',%s,'manual-unaccounted-fill')""",
+        (tenant_id, uuid4(), order_id, now + timedelta(seconds=1)),
+    )
 
     report = PostgresPaperReconciliation(store._database).reconcile_portfolio(
         bearer_token="integration-token", tenant_id=str(tenant_id),
