@@ -130,9 +130,9 @@ All listed PRs were merged only after the required exact-head CI workflows succe
 
 ### Stage 6 — file inventory versus actual audit
 
-- The original Stage 6 matrix contained 331 baseline files and marked them NOT_REVIEWED; an inventory is not a file-by-file audit.
-- The current repository tree contains 343 tracked files, including the matrix itself. The matrix now tracks 342 files (excluding itself), including 10 new P1–P4 files and one P5–P8 verification report with focused review evidence.
-- The original 331 baseline files have **not** been fully reviewed file by file. Their matrix status remains pending unless a specific review is recorded.
+- The original Stage 6 matrix contained 331 baseline files. The current matrix records focused review evidence for 44 of those baseline files; the remaining 287 baseline files remain NOT_REVIEWED.
+- The current repository tree contains 343 tracked files, including the matrix itself. The matrix now tracks 342 files (excluding itself), including 10 new P1–P4 files and one P5–P8 verification report.
+- In total, 55 rows have focused review evidence (44 baseline files plus 11 new files). These are focused priority reviews, not a complete cross-dependency review of every file.
 - Stage 6 is **NOT COMPLETE**. No 99% engineering-completion percentage is claimed.
 
 ### P5–P8 final verification gates
