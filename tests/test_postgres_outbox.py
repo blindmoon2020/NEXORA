@@ -1740,23 +1740,25 @@ def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
         with connection.transaction():
             set_tenant(connection, tenant_id)
             with pytest.raises(psycopg.errors.CheckViolation):
-                connection.execute(
-                    """UPDATE nexora.transactional_outbox
-                       SET state='delivered',delivered_at=%s,updated_at=%s
-                       WHERE tenant_id=%s AND event_id=%s""",
-                    (NOW,NOW,tenant_id,event_id),
-                )
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox
+                           SET state='delivered',delivered_at=%s,updated_at=%s
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (NOW,NOW,tenant_id,event_id),
+                    )
         with connection.transaction():
             set_tenant(connection, tenant_id)
             with pytest.raises(psycopg.errors.CheckViolation):
-                connection.execute(
-                    """INSERT INTO nexora.outbox_quarantine
-                       (tenant_id,event_id,reason_code,attempts,payload_sha256)
-                       SELECT tenant_id,event_id,'forged',attempts,payload_sha256
-                         FROM nexora.transactional_outbox
-                        WHERE tenant_id=%s AND event_id=%s""",
-                    (tenant_id,event_id),
-                )
+                with connection.transaction():
+                    connection.execute(
+                        """INSERT INTO nexora.outbox_quarantine
+                           (tenant_id,event_id,reason_code,attempts,payload_sha256)
+                           SELECT tenant_id,event_id,'forged',attempts,payload_sha256
+                             FROM nexora.transactional_outbox
+                            WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id,event_id),
+                    )
         with connection.transaction():
             set_tenant(connection, tenant_id)
             row = connection.execute(
@@ -1777,11 +1779,12 @@ def test_operations_login_cannot_update_outbox_state_directly():
         with connection.transaction():
             set_tenant(connection, tenant_id, subject_id="operations-operator")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                connection.execute(
-                    """UPDATE nexora.transactional_outbox SET state='dead'
-                       WHERE tenant_id=%s AND event_id=%s""",
-                    (tenant_id,event_id),
-                )
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox SET state='dead'
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id,event_id),
+                    )
 
 
 def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
