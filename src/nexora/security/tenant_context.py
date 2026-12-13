@@ -32,6 +32,15 @@ class TenantContext:
     signature_hex: str
 
 
+def _normalized_tenant_id(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", value)
+    ):
+        raise ValueError("tenant_id must be a normalized identifier")
+    return value
+
+
 def _normalized_uuid(value: str, name: str) -> str:
     try:
         return str(UUID(value))
@@ -90,7 +99,7 @@ def sign_tenant_context(
     """Return the HMAC-SHA256 signature for one backend transaction."""
     if not isinstance(signing_key, bytes) or len(signing_key) < 32:
         raise ValueError("tenant context signing key must contain at least 32 bytes")
-    tenant = _normalized_uuid(tenant_id, "tenant_id")
+    tenant = _normalized_tenant_id(tenant_id)
     if not isinstance(subject_id, str) or not 1 <= len(subject_id) <= 255 or subject_id != subject_id.strip():
         raise ValueError("subject_id must contain 1 to 255 normalized characters")
     if isinstance(backend_pid, bool) or not isinstance(backend_pid, int) or backend_pid <= 0:
@@ -150,7 +159,7 @@ def establish_tenant_context(
     )
     connection.execute(
         """SELECT nexora_private.establish_tenant_context(
-               %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+               %s::text,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
            )""",
         (tenant, subject_id, list(normalized_scopes), int(backend_pid),
          str(transaction_id), timestamp, nonce_value, key_id, signature),
