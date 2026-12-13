@@ -913,7 +913,11 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
                 yield RuntimeConnection(raw)
 
     try:
-        store = PostgresAtomicWindowStore(pool=RuntimePool())
+        store = PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
         policy = RateLimitPolicy(requests=5, window_seconds=60)
         limiter = TenantRateLimiter(store, policy, require_shared_store=True)
         tenant_a = f"parallel-{uuid4()}"
@@ -1359,7 +1363,11 @@ def test_postgres_shared_rate_limiter_uses_database_clock_and_rolls_window(postg
     tenant = f"window-{uuid4()}"
     try:
         limiter = TenantRateLimiter(
-            PostgresAtomicWindowStore(pool=RuntimePool()),
+            PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        ),
             RateLimitPolicy(requests=2, window_seconds=60),
             require_shared_store=True,
         )
@@ -1418,7 +1426,11 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
                 yield RuntimeConnection(raw)
 
     tenant_a, tenant_b = f"prune-a-{uuid4()}", f"prune-b-{uuid4()}"
-    store = PostgresAtomicWindowStore(pool=RuntimePool())
+    store = PostgresAtomicWindowStore(
+            pool=RuntimePool(),
+            tenant_context_signing_key=TEST_CONTEXT_KEY,
+            tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        )
     try:
         policy = RateLimitPolicy(requests=1, window_seconds=60)
         assert store.consume(tenant_a, 0.0, policy).allowed
