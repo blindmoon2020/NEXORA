@@ -1,9 +1,11 @@
 """Transaction-bound signed tenant context for PostgreSQL RLS.
 
 The signing key must be injected from a secret manager. It is never stored in
-source control or logged. The database validates the signature and binds the
-context to the current backend PID and transaction ID; RLS must consult the
-protected context table, never the caller-mutable custom GUC.
+source control or logged. The database validates the signature and binds the context to the current
+backend PID and transaction ID. Normal transactions use protected context rows;
+read-only snapshots use a signed assertion GUC that is cryptographically
+re-verified by the RLS helper on every lookup. The legacy tenant GUC is never
+trusted as identity.
 """
 from __future__ import annotations
 
@@ -164,7 +166,7 @@ def establish_tenant_context(
         (tenant, subject_id, list(normalized_scopes), int(backend_pid),
          str(transaction_id), timestamp, nonce_value, key_id, signature),
     )
-    # Kept only for legacy trigger compatibility. RLS never trusts this GUC.
+    # Compatibility hint only. RLS and database routines never trust this GUC.
     connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant,))
     return TenantContext(
         tenant_id=tenant,
