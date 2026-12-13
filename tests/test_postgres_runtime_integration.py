@@ -188,3 +188,36 @@ def test_real_postgres_rejects_wrong_tenant_context_signing_key(
                     signing_key=bytes.fromhex("22" * 32),
                     key_id=TEST_CONTEXT_KEY_ID,
                 )
+
+
+def test_real_postgres_rejects_replay_of_context_from_prior_transaction(
+    real_postgres_tenant_database,
+):
+    from nexora.security.tenant_context import establish_tenant_context
+
+    database = real_postgres_tenant_database
+    with database._pool.connection() as connection:
+        with connection.transaction():
+            original = establish_tenant_context(
+                connection,
+                tenant_id=RUNTIME_TENANT_ID,
+                subject_id="runtime-test-user",
+                signing_key=TEST_CONTEXT_KEY,
+                key_id=TEST_CONTEXT_KEY_ID,
+            )
+        assert connection.execute(
+            "SELECT nexora_private.current_tenant_id()"
+        ).fetchone() == (None,)
+        with pytest.raises(Exception, match="not bound to this transaction"):
+            with connection.transaction():
+                connection.execute(
+                    """SELECT nexora_private.establish_tenant_context(
+                           %s::uuid,%s,%s,%s::xid8,%s,%s::uuid,%s,%s
+                       )""",
+                    (
+                        original.tenant_id, original.subject_id,
+                        original.backend_pid, original.transaction_id,
+                        original.issued_at_ms, original.nonce,
+                        original.key_id, original.signature_hex,
+                    ),
+                )
