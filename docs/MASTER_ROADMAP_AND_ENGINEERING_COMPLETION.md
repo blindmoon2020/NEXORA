@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-10 (PR #153 verification)  
+**Status date:** 2026-12-13 (P1–P4 remediation and Stage 6 audit refresh)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -113,3 +113,37 @@ See [FREE_DATA_ACCESS_POLICY.md](FREE_DATA_ACCESS_POLICY.md).
 - Exact-head PR checks: NEXORA CI **852 passed / 86 skipped**; Portfolio Optimizer **6 passed**; PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all succeeded.
 
 **Acceptance boundary:** this completes the new internal composition/worker implementation and its CI evidence, not deployment acceptance. Gateway probes are in-process DataGateway tests, not a probe of a deployed public/staging gateway. Production worker supervision, actual staging runtime grants/TLS/network, external backup/restore and measured RPO/RTO, and independent Security/Risk/Database reviews remain outstanding. Priority 7 and Issue #147 remain open. Paper Trading only; no broker dispatch or Live Trading.
+
+
+## 2026-12-13 — P1–P4 remediation and Stage 6 acceptance boundary
+
+### Verified implementation work
+
+| Priority | Merged PRs | Verified engineering change | Remaining acceptance boundary |
+|---:|---|---|---|
+| P1 — Data protection and egress | #223, #224, #225, #226 | PostgreSQL append-only egress audit table with RLS; real PostgreSQL 16 tenant-isolation and mutation tests; request-scoped AI composition that persists audit before adapter invocation; missing/rejected trusted approval verifier fails closed | No production vendor-approval registry or legal DPA/retention evidence is provisioned. Non-public external processing remains denied; public external AI also remains denied unless a trusted server-side verifier is configured. |
+| P2 — Identity and access revocation | #227, #228 | PostgreSQL membership store under signed tenant RLS context; issuer/JTI-hash revocation ledger; fail-closed authentication when revocation lookup is missing/unavailable; API/database constructors require revocation enforcement; HTTPS JWKS host policy; action-specific recent-MFA step-up helper | No production IdP/issuer/JWKS configuration, KYC/KYB provider, or deployed MFA/step-up route has been independently verified. |
+| P3 — Liquidity and suitability | #229 | Liquidity need is mandatory; missing value produces UNASSESSED; supplied horizon is preserved and requires human review; no unsupported numeric liquidity cutoff; outputs explicitly disclaim psychometric validation, suitability approval, investment recommendation and execution authorization | No expert-validated psychometric/behavioral assessment, consent/versioning workflow, bias/locale validation, or approved Risk Governance liquidity thresholds. |
+| P4 — Data rights and independent Quant | #230 | Official free-source rights assessment; independent Decimal principal-minor covariance reference; independent FX stress reference; Staging admission gates; README links | No free commercial multi-asset market-price feed has been approved or connected. Eurostat/ECB are macro/statistical candidates only after series-level rights checks. External Quant sign-off, authoritative calendar/instrument-master provenance and real-data Staging remain open. |
+
+All listed PRs were merged only after the required exact-head CI workflows succeeded. This is evidence of repository-level engineering checks, not production certification or independent third-party sign-off.
+
+### Stage 6 — file inventory versus actual audit
+
+- The original Stage 6 matrix contained 331 baseline files and marked them NOT_REVIEWED; an inventory is not a file-by-file audit.
+- The current repository tree contains 342 tracked files, including the matrix itself. The matrix now tracks 341 files (excluding itself), including 10 new P1–P4 files with focused review evidence.
+- The original 331 baseline files have **not** been fully reviewed file by file. Their matrix status remains pending unless a specific review is recorded.
+- Stage 6 is **NOT COMPLETE**. No 99% engineering-completion percentage is claimed.
+
+### P5–P8 final verification gates
+
+- **P5 — Tenant isolation/runtime:** production HMAC key custody in KMS/HSM, actual deployed role grants/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
+- **P6 — Paper execution/accounting:** prove deployed API/worker composition cannot instantiate legacy SQLite execution; complete immutable correction/reversal lifecycle and independent reconciliation evidence.
+- **P7 — Risk Gate/human approval:** independent Risk/Security sign-off and signed/versioned risk-policy governance remain open. Paper-only; live trading stays disabled.
+- **P8 — Backup/recovery/security operations:** production KMS/HSM, offsite immutable backup, measured RPO/RTO, independent restore witness, worker supervision, TLS/network controls, monitoring and incident-response exercise remain open.
+
+### Stage 7 entry decision
+
+**Stage 7 has NOT started.** Entry remains blocked until Stage 6 is genuinely completed, all Critical/High findings are closed or formally risk-accepted, P1–P8 evidence is independently reviewed, authorized data rights and required Staging evidence exist, and the agreed 99% acceptance criteria are measured and met. Synthetic data, internal CI, or a passing PR cannot substitute for those gates.
+
+Paper Trading remains the only execution mode. No live broker route or client-asset handling is authorized.
