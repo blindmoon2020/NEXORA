@@ -28,7 +28,8 @@ GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
     ON nexora.transactional_outbox TO nexora_security_owner;
 GRANT USAGE ON SCHEMA nexora_private TO nexora_security_owner;
 GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
-    nexora_private.current_subject_id() TO nexora_security_owner;
+    nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
+    TO nexora_security_owner;
 
 REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON nexora.outbox_audit
     FROM nexora_runtime,nexora_operations_runtime;
@@ -294,7 +295,8 @@ BEGIN
        OR NEW.released_at IS NULL
        OR NEW.released_by IS NULL
        OR NEW.release_evidence_sha256 IS NULL
-       OR NEW.released_by IS DISTINCT FROM nexora_private.current_subject_id() THEN
+       OR NEW.released_by IS DISTINCT FROM nexora_private.current_subject_id()
+       OR NOT nexora_private.current_has_scope('outbox:quarantine:release') THEN
         RAISE EXCEPTION 'quarantine metadata is immutable; only the authenticated subject may attest one release'
             USING ERRCODE='42501';
     END IF;
