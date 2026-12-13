@@ -514,17 +514,19 @@ def test_all_runtime_roles_are_denied_mutation_of_every_append_only_evidence_tab
     for role in roles:
         for table in APPEND_ONLY_TABLES:
             assert runtime_db.execute(
-                """SELECT has_table_privilege(%s,%s,'UPDATE'),
+                """SELECT has_table_privilege(%s,%s,'INSERT'),
+                          has_table_privilege(%s,%s,'UPDATE'),
                           has_table_privilege(%s,%s,'DELETE'),
                           has_table_privilege(%s,%s,'TRUNCATE')""",
                 (role, f"nexora.{table}", role, f"nexora.{table}",
-                 role, f"nexora.{table}"),
-            ).fetchone() == (False, False, False), f"{role} has mutation rights on {table}"
+                 role, f"nexora.{table}", role, f"nexora.{table}"),
+            ).fetchone() == (False, False, False, False), f"{role} has direct write rights on {table}"
 
             runtime_db.execute("BEGIN")
             try:
                 runtime_db.execute(f"SET LOCAL ROLE {role}")
                 for index, statement in enumerate((
+                    f"INSERT INTO nexora.{table} DEFAULT VALUES",
                     f"UPDATE nexora.{table} SET tenant_id=tenant_id WHERE false",
                     f"DELETE FROM nexora.{table} WHERE false",
                     f"TRUNCATE nexora.{table}",
