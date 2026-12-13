@@ -301,7 +301,9 @@ class AccountingConnection:
     def execute(self, query, params=()):
         assert self.in_transaction
         self.queries.append((query, params))
-        if "SELECT set_config" in query:
+        if "pg_backend_pid" in query:
+            self.pending = (123, "456")
+        elif "establish_tenant_context" in query or "SELECT set_config" in query:
             self.pending = None
         elif "INSERT INTO nexora.paper_accounting_accounts" in query:
             self.pending = (params[1],)
