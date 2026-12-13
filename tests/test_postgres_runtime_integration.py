@@ -227,3 +227,48 @@ def test_real_postgres_rejects_replay_of_context_from_prior_transaction(
                         original.key_id, original.signature_hex,
                     ),
                 )
+
+
+def test_real_postgres_tenant_context_key_rotation_and_revocation(
+    real_postgres_tenant_database,
+):
+    from nexora.security.tenant_context import establish_tenant_context
+
+    database = real_postgres_tenant_database
+    rotated_key = bytes.fromhex("55" * 32)
+    rotated_key_id = "runtime-test-v2"
+    with database._pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(
+                """INSERT INTO nexora_private.tenant_context_keys
+                   (key_id,secret,active,revoked_at) VALUES (%s,%s,true,NULL)""",
+                (rotated_key_id, rotated_key),
+            )
+        with connection.transaction():
+            establish_tenant_context(
+                connection,
+                tenant_id=RUNTIME_TENANT_ID,
+                subject_id="runtime-test-user",
+                scopes=("portfolio:read",),
+                signing_key=rotated_key,
+                key_id=rotated_key_id,
+            )
+            assert connection.execute(
+                "SELECT nexora_private.current_has_scope('portfolio:read')"
+            ).fetchone() == (True,)
+        with connection.transaction():
+            connection.execute(
+                """UPDATE nexora_private.tenant_context_keys
+                   SET active=false,revoked_at=clock_timestamp()
+                   WHERE key_id=%s""",
+                (TEST_CONTEXT_KEY_ID,),
+            )
+        with pytest.raises(Exception, match="signing key is unavailable"):
+            with connection.transaction():
+                establish_tenant_context(
+                    connection,
+                    tenant_id=RUNTIME_TENANT_ID,
+                    subject_id="runtime-test-user",
+                    signing_key=TEST_CONTEXT_KEY,
+                    key_id=TEST_CONTEXT_KEY_ID,
+                )
