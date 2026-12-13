@@ -1,9 +1,8 @@
 # Stage 5 — Tenant Isolation, Runtime Permissions and Audit Integrity
 
-**Status: IMPLEMENTATION IN PROGRESS.** PR #205's permission/RLS baseline and PR #207's authenticated tenant context/database-enforced audit remediations are already merged. This branch adds adversarial verification. No acceptance closure or 99% coverage claim is made before exact-head CI and adversarial tests pass.
+**Final status: COMPLETE — repository implementation and CI-verifiable engineering scope.** Production deployment, independent sign-off and external trust-boundary controls remain open. No source-line coverage percentage is claimed because no coverage report was generated.
 
-Baseline: main commit 7815fd2ae37b4b0b9f83c346cc8b3078e199e9db.
-Working branch: security/stage5-runtime-role-adversarial-audit.
+Final verified main commit: b88447c6bcb09f5bb1333c658a6932c02bb634f7.
 
 ## Threat model and acceptance boundary
 
@@ -62,7 +61,7 @@ The database superuser, database host administrator and compromise of the truste
    - Test spoofed GUC, invalid/expired/replayed signatures, scope forgery, key rotation/revocation, cross-tenant reads/writes, direct audit forgery, invalid state transitions, stale lease use, direct quarantine release, audit tampering and concurrent chain append.
    - Re-run the complete existing regression, PostgreSQL, security, OIDC/JWT and browser test workflows on the exact PR head.
 
-## Current implementation slice on the working branch
+## Merged implementation baseline
 
 - Migration 0021_authenticated_tenant_context.sql introduces a protected backend/transaction-bound context table, HMAC verification, subject/scope lookups, and migrates existing tenant RLS policies away from the mutable GUC. It also replaces the paper-fill and paper-order lifecycle SECURITY DEFINER trigger functions that previously trusted the GUC.
 - src/nexora/security/tenant_context.py signs and establishes the context. PostgresTenantDatabase requires an injected signing key and binds the authenticated principal's subject and scopes. The outbox worker can load its key from a protected file credential.
@@ -112,7 +111,7 @@ The PostgreSQL 16 transition trigger remains the sole normal application append 
 
 The PostgreSQL backup/restore integration test now provisions the complete migration set in an isolated source database, captures a signed tenant snapshot under a real REPEATABLE READ READ ONLY transaction, restores the custom archive into a separate database, verifies the signed tenant digest, and detects same-row-count tampering after restore. The test does not use a mutable tenant GUC as an identity substitute.
 
-**Current status remains IMPLEMENTATION IN PROGRESS until all required checks on the latest PR head complete successfully and the adversarial PostgreSQL 16 suite is green.** No 99% line-coverage claim is made without a generated coverage report.
+**Historical checkpoint:** this was the status before PR #210 and #211. Final exact-head and post-merge CI evidence is recorded in the closure section below.
 
 
 ## Stage 5 adversarial runtime-role audit — 2026-12-13
@@ -130,7 +129,7 @@ The merged implementation was re-audited against effective PostgreSQL permission
 
 These are PostgreSQL 16 service-container integration tests and CI role identities, not deployed customer identities or a live Staging database. The test HMAC key is synthetic. Production key custody, real IAM/LOGIN identities, DB administrator separation and off-database immutable audit anchoring remain external gates. A same-database hash chain cannot protect against a privileged database superuser or administrator.
 
-**Acceptance status:** pending exact-head CI. Do not mark Stage 5 complete until all required checks pass and any failure is fixed and rerun on the new exact head.
+**Historical checkpoint:** exact-head CI was pending at this point; PR #210 and PR #211 subsequently passed and merged. See final closure below.
 
 
 ## Stage 5 — one-shot READ ONLY context and operator audit tooling (2026-12-13)
@@ -138,6 +137,61 @@ These are PostgreSQL 16 service-container integration tests and CI role identiti
 - PR #210 merged a new PostgreSQL migration 0024. It wraps the previously reviewed signed-context establishment function with a transaction-level advisory-lock marker derived from the actual backend PID and xid8. The lock survives clearing mutable custom GUCs and is released only at transaction end. The wrapper preserves the original function's validation and fails closed on a second context establishment.
 - A real PostgreSQL 16 READ ONLY transaction test establishes tenant A, clears both assertion/signature GUCs, attempts a valid signed tenant B/admin-scope context, verifies SQLSTATE 25001, and restores only the original tenant A assertion. The test passed in PostgreSQL Integration.
 - PR #210 also added actual LOGIN-based role escalation tests for API, Worker and Operations identities; all three cannot SET ROLE or SET SESSION AUTHORIZATION to nexora_security_owner.
-- PR #211 adds a read-only catalog/ACL audit script, operator runbook, and an integration test proving the script passes on the reviewed schema and detects a dangerous audit UPDATE grant. Exact-head CI is pending.
+- PR #211 added a read-only catalog/ACL audit script, operator runbook, and a non-superuser integration test proving the script passes on the reviewed schema and detects a dangerous audit UPDATE grant. Exact-head CI passed 7/7.
 
-**Current status:** Stage 5 implementation and CI evidence are progressing. The read-only audit tool is not a substitute for deployed Staging or independent review. Production KMS/HSM custody, externally anchored immutable audit, TLS/ingress, real IAM/LOGIN management, monitoring, and independent Security/Database/Risk sign-off remain external gates. No source-line coverage percentage is claimed; only measured test results and explicit acceptance cases are reported.
+**Final status:** Stage 5 repository implementation and CI-verifiable engineering scope are complete. The read-only audit tool is not a substitute for deployed Staging or independent review. Production KMS/HSM custody, externally anchored immutable audit, TLS/ingress, real IAM/LOGIN management, monitoring, and independent Security/Database/Risk sign-off remain external gates. No source-line coverage percentage is claimed; only measured test results and explicit acceptance cases are reported.
+
+
+---
+
+## Final Stage 5 closure — 2026-12-13
+
+**Disposition: CLOSED for repository implementation and CI-verifiable engineering behavior.** This does not certify Production Readiness, regulatory compliance, or permission to enable Live Trading.
+
+### Merged implementation
+
+| PR | Scope | Result |
+|---|---|---|
+| [#205](https://github.com/blindmoon2020/NEXORA/pull/205) | Initial runtime ACL, RLS and adversarial baseline | Merged |
+| [#207](https://github.com/blindmoon2020/NEXORA/pull/207) | Signed transaction-bound tenant context and DB-enforced audit transitions | Merged |
+| [#210](https://github.com/blindmoon2020/NEXORA/pull/210) | Adversarial runtime role checks, read-only context one-shot fix and complete audit mutation tests | Merged |
+| [#211](https://github.com/blindmoon2020/NEXORA/pull/211) | Read-only PostgreSQL catalog/ACL audit tool and drift-detection integration test | Merged |
+
+### Acceptance matrix
+
+All nine repository-level acceptance groups have implementation and CI evidence:
+
+1. **Tenant inventory/RLS:** every tenant_id relation, including nexora.tenants, has ENABLE + FORCE RLS and tenant-context-bound permissive policies.
+2. **Signed identity context:** tenant, authenticated subject, scopes, backend PID, transaction ID, issue time, nonce and key ID are HMAC-verified inside PostgreSQL; legacy mutable tenant GUCs are not trusted.
+3. **One context per transaction:** migration 0024 uses a PostgreSQL transaction-level advisory lock so clearing custom GUCs cannot replace the context in a READ ONLY transaction. Negative test confirms SQLSTATE 25001 on a second tenant/elevated-scope assertion.
+4. **Runtime role separation:** worker, operations, API and security-owner roles are NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT capability roles. Separate non-superuser LOGIN identities are exercised; role/session-authorization escalation is denied.
+5. **Least-privilege ACLs:** worker and operations UPDATE column allow-lists are exact; private tenant-context key/assertion storage is inaccessible to all runtime roles.
+6. **Database-enforced outbox transitions:** invalid state changes, stale lease operations, unauthorized quarantine release and forged audit payload paths are rejected by PostgreSQL triggers/privileges.
+7. **Append-only audit/evidence:** runtime roles cannot directly INSERT/UPDATE/DELETE/TRUNCATE protected audit/evidence tables or advance their sequences. Audit version 2 is generated from validated state transitions; restore verification checks chain continuity.
+8. **Restore and reconciliation:** PostgreSQL 16 backup/restore and WAL/PITR integration tests cover tenant-scoped outbox/quarantine state, audit continuity and tamper detection.
+9. **Operational audit:** ops/staging/free/audit-runtime-security.sql performs a READ ONLY catalog/ACL audit under a separate non-superuser LOGIN. Its integration test proves both a clean pass and fail-closed detection after an unsafe UPDATE grant is injected.
+
+### Exact CI evidence
+
+- PR #210 exact tested head: 3e50eef2c65e26350d470356ebd5d64e80800a31; all seven required checks completed successfully.
+- PR #211 exact tested head: 476fbbfbe74ae93477e2ca944e793913efe5b9fe; all seven required checks completed successfully: NEXORA CI, portfolio optimizer, Browser E2E, PostgreSQL Integration, PostgreSQL 16 Integration, Security Checks and OIDC/JWT Verification.
+- PR #211 NEXORA CI: **934 passed, 131 skipped**. Skipped tests are not counted as passed.
+- Post-merge main commit b88447c6bcb09f5bb1333c658a6932c02bb634f7: NEXORA CI, PostgreSQL Integration, PostgreSQL 16 Integration, Security Checks and OIDC/JWT Verification all completed successfully.
+- The PostgreSQL 16 workflows used real service containers and separate CI LOGIN identities. These are repeatable CI integration tests, not customer production infrastructure.
+
+### External production gates — still open
+
+1. Production KMS/HSM or independently controlled asymmetric signing/key custody; CI HMAC keys are synthetic.
+2. External immutable/WORM audit anchoring and separation from database administrators. A same-database hash chain cannot withstand a privileged DBA/superuser.
+3. Real production IAM/LOGIN identities, credential rotation and access reviews.
+4. Real TLS/CA validation, ingress/WAF/network restrictions and database administrator separation.
+5. Persistent Staging with customer-data isolation, load/failover and physical infrastructure failure drills.
+6. Metrics, alert routing, on-call ownership, incident response and key-compromise/revocation drills.
+7. Independent Security, Database and Risk sign-off.
+
+### Completion boundary
+
+- **Stage 5 repository/CI engineering:** complete; 9/9 acceptance groups have evidence.
+- **Source-line coverage:** not measured; no 99% line-coverage claim.
+- **Production infrastructure/security certification:** not complete because the external gates above are not provisioned or independently witnessed.
+- **Execution policy:** Paper Trading only. Live Trading remains disabled pending independent validation and human approval.
