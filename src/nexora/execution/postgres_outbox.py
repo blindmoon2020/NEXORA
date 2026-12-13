@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from typing import Any, Callable
+
+from nexora.security.tenant_context import establish_tenant_context, current_tenant_id
 
 
 class OutboxConflict(ValueError):
@@ -34,10 +37,41 @@ def _digest(payload_json: str) -> str:
     return hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
 
 
-def set_tenant(connection: Any, tenant_id: str) -> None:
+def set_tenant(
+    connection: Any, tenant_id: str, *, subject_id: str | None = None,
+    signing_key: bytes | None = None, key_id: str | None = None,
+) -> None:
+    """Require one authenticated tenant context per transaction.
+
+    The legacy custom GUC is set only for old trigger compatibility; RLS uses
+    the protected backend/transaction-bound context established below.
+    """
     if not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a normalized non-empty string")
-    connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
+    active_tenant = current_tenant_id(connection)
+    if active_tenant is not None:
+        if active_tenant != tenant_id:
+            raise PermissionError("a PostgreSQL transaction cannot switch tenant context")
+        connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
+        return
+
+    if signing_key is None:
+        key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
+        try:
+            signing_key = bytes.fromhex(key_hex)
+        except ValueError as exc:
+            raise RuntimeError("tenant context signing key is not configured correctly") from exc
+    selected_key_id = key_id or os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
+    selected_subject = subject_id or os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
+    if not selected_subject:
+        raise RuntimeError("authenticated tenant context subject is required")
+    establish_tenant_context(
+        connection,
+        tenant_id=tenant_id,
+        subject_id=selected_subject,
+        signing_key=signing_key,
+        key_id=selected_key_id,
+    )
 
 
 def enqueue(
@@ -100,7 +134,7 @@ def claim(
         raise ValueError("limit must be between 1 and 500")
     now = _utc(now)
     until = now + timedelta(seconds=lease_seconds)
-    set_tenant(connection, tenant_id)
+    set_tenant(connection, tenant_id, subject_id=worker_id)
     rows = connection.execute(
         """WITH candidates AS (
              SELECT tenant_id,event_id
@@ -133,7 +167,7 @@ def claim(
 
 def _owned_update(connection: Any, lease: OutboxLease, now: datetime, sql: str, params: tuple) -> None:
     now = _utc(now)
-    set_tenant(connection, lease.tenant_id)
+    set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
     row = connection.execute(sql, params + (lease.tenant_id, lease.event_id,
                                              lease.worker_id, lease.lease_token, now)).fetchone()
     if row is None:
@@ -250,7 +284,7 @@ def consume_once(
     # A nested transaction is a savepoint when called inside a worker transaction.
     # Handler writes and the inbox record commit or roll back together.
     with connection.transaction():
-        set_tenant(connection, lease.tenant_id)
+        set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
         owned = connection.execute(
             """SELECT payload_sha256
                FROM nexora.transactional_outbox
