@@ -284,7 +284,7 @@ def consume_once(
     # A nested transaction is a savepoint when called inside a worker transaction.
     # Handler writes and the inbox record commit or roll back together.
     with connection.transaction():
-        set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
+        set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id, scopes=("outbox:worker",))
         owned = connection.execute(
             """SELECT payload_sha256
                FROM nexora.transactional_outbox
