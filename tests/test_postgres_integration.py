@@ -4161,7 +4161,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
     ).fetchone()
     issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     nonce = str(uuid4())
-    context = sign_tenant_context(
+    signature = sign_tenant_context(
         tenant_id=tenant_id,
         subject_id="postgres-integration-test",
         scopes=TEST_CONTEXT_SCOPES,
@@ -4186,15 +4186,14 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
         (material, TEST_CONTEXT_KEY),
     ).fetchone()[0]
-    assert sql_signature == context.signature
+    assert sql_signature == signature
     connection.execute(
         """SELECT nexora_private.establish_tenant_context(
                %s,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
            )""",
         (
-            context.tenant_id,context.subject_id,list(context.scopes),
-            context.backend_pid,context.transaction_id,context.issued_at_ms,
-            context.nonce,context.key_id,context.signature,
+            tenant_id,"postgres-integration-test",list(sorted(TEST_CONTEXT_SCOPES)),
+            backend_pid,transaction_id,issued_at_ms,nonce,TEST_CONTEXT_KEY_ID,signature,
         ),
     )
     assert current_tenant_id(connection) == tenant_id
