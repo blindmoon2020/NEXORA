@@ -1762,3 +1762,58 @@ def test_operations_login_cannot_update_outbox_state_directly():
                        WHERE tenant_id=%s AND event_id=%s""",
                     (tenant_id,event_id),
                 )
+
+
+def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
+    from nexora.security.restore_verification import _audit_hash_v2
+
+    tenant_id = tenant()
+    event_ids = ["audit-concurrent-" + uuid4().hex for _ in range(8)]
+    with db() as connection:
+        with connection.transaction():
+            for event_id in event_ids:
+                enqueue(
+                    connection, tenant_id, event_id,
+                    "paper.fill.recorded", {"event": event_id}, NOW,
+                )
+
+    def claim_one(index):
+        with db() as connection:
+            with connection.transaction():
+                return claim(
+                    connection, tenant_id=tenant_id,
+                    worker_id=f"parallel-worker-{index}",
+                    now=NOW + timedelta(seconds=1), limit=1,
+                )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        leases = [lease for batch in executor.map(claim_one, range(8)) for lease in batch]
+    assert len(leases) == 8
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            rows = connection.execute(
+                """SELECT tenant_id,event_id,action,worker_id,lease_token::text,
+                          payload_sha256,evidence_sha256,previous_hash,entry_hash,
+                          recorded_at,hash_version,actor_principal
+                   FROM nexora.outbox_audit
+                   WHERE tenant_id=%s ORDER BY audit_id""",
+                (tenant_id,),
+            ).fetchall()
+
+    assert len(rows) == 8
+    previous = "0" * 64
+    for row in rows:
+        assert row[2] == "claimed"
+        assert row[7].strip() == previous
+        assert row[10] == 2
+        assert row[11] == "nexora_worker_ci"
+        calculated = _audit_hash_v2(
+            tenant_id=str(row[0]), event_id=row[1], action=row[2],
+            worker_id=row[3], lease_token=row[4], payload_sha256=row[5],
+            evidence_sha256=None if row[6] is None else str(row[6]),
+            actor_principal=row[11], recorded_at=row[9], previous_hash=row[7],
+        )
+        assert calculated == row[8].strip()
+        previous = row[8].strip()
