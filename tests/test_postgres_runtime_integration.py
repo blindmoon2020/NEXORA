@@ -21,6 +21,7 @@ from nexora.storage.postgres import PostgresTenantDatabase
 
 TEST_CONTEXT_KEY = bytes.fromhex('11' * 32)
 TEST_CONTEXT_KEY_ID = 'runtime-test-v1'
+RUNTIME_TENANT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 
 class _Verifier:
@@ -104,10 +105,10 @@ def test_real_postgres_applies_tenant_and_resource_limits_transaction_locally(
     database = real_postgres_tenant_database
     with database.tenant_transaction(
         bearer_token="runtime-test-token",
-        requested_tenant_id="runtime-tenant",
+        requested_tenant_id=RUNTIME_TENANT_ID,
         now_ts=1_800_000_000,
     ) as (connection, principal):
-        assert principal.tenant_id == "runtime-tenant"
+        assert principal.tenant_id == RUNTIME_TENANT_ID
         row = connection.execute(
             """
             SELECT current_setting('nexora.tenant_id', true),
@@ -117,7 +118,7 @@ def test_real_postgres_applies_tenant_and_resource_limits_transaction_locally(
                    current_setting('idle_in_transaction_session_timeout')
             """
         ).fetchone()
-        assert row == ("runtime-tenant", "runtime-tenant", "4321ms", "321ms", "2345ms")
+        assert row == (RUNTIME_TENANT_ID, RUNTIME_TENANT_ID, "4321ms", "321ms", "2345ms")
 
 
 def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reuse(
@@ -127,7 +128,7 @@ def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reus
     with pytest.raises(RuntimeError, match="force rollback"):
         with database.tenant_transaction(
             bearer_token="runtime-test-token",
-            requested_tenant_id="runtime-tenant",
+            requested_tenant_id=RUNTIME_TENANT_ID,
             now_ts=1_800_000_000,
         ) as (connection, _):
             connection.execute("SELECT 1")
@@ -167,18 +168,24 @@ def test_real_postgres_mutable_custom_guc_cannot_change_authenticated_tenant(
             "SELECT current_setting('nexora.tenant_id',true), "
             "nexora_private.current_tenant_id()"
         ).fetchone() == (
-            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "runtime-tenant"
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", RUNTIME_TENANT_ID
         )
 
 
 def test_real_postgres_rejects_wrong_tenant_context_signing_key(
     real_postgres_tenant_database,
 ):
+    from nexora.security.tenant_context import establish_tenant_context
+
     database = real_postgres_tenant_database
-    with pytest.raises(Exception, match="signature is invalid"):
-        with database.tenant_transaction(
-            bearer_token="runtime-test-token",
-            requested_tenant_id="runtime-tenant",
-            now_ts=1_800_000_000,
-        ) as (connection, _):
-            connection.execute("SELECT 1")
+    with database._pool.connection() as connection:
+        with pytest.raises(Exception, match="signature is invalid"):
+            with connection.transaction():
+                establish_tenant_context(
+                    connection,
+                    tenant_id=RUNTIME_TENANT_ID,
+                    subject_id="runtime-test-user",
+                    signing_key=bytes.fromhex("22" * 32),
+                    key_id=TEST_CONTEXT_KEY_ID,
+                    issued_at_ms=1_800_000_000_000,
+                )
