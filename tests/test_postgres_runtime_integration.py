@@ -1,7 +1,7 @@
 """Real PostgreSQL runtime-boundary acceptance tests.
 
 These tests use the ephemeral PostgreSQL 16 service in GitHub Actions. They
-exercise transaction-local tenant/resource settings on a real pooled connection,
+exercise signed transaction-bound tenant identity and resource settings on a real pooled connection,
 including rollback and connection reuse; they do not certify a production
 network, TLS endpoint, or managed database deployment.
 """
@@ -40,7 +40,7 @@ class _Verifier:
 
 class _Memberships:
     def get_membership(self, *, subject, tenant_id):
-        if subject != "runtime-test-user" or tenant_id != "runtime-tenant":
+        if subject != "runtime-test-user" or tenant_id != RUNTIME_TENANT_ID:
             return None
         return TenantMembership(
             subject=subject,
@@ -157,7 +157,7 @@ def test_real_postgres_mutable_custom_guc_cannot_change_authenticated_tenant(
     database = real_postgres_tenant_database
     with database.tenant_transaction(
         bearer_token="runtime-test-token",
-        requested_tenant_id="runtime-tenant",
+        requested_tenant_id=RUNTIME_TENANT_ID,
         now_ts=1_800_000_000,
     ) as (connection, _):
         connection.execute(
@@ -187,5 +187,4 @@ def test_real_postgres_rejects_wrong_tenant_context_signing_key(
                     subject_id="runtime-test-user",
                     signing_key=bytes.fromhex("22" * 32),
                     key_id=TEST_CONTEXT_KEY_ID,
-                    issued_at_ms=1_800_000_000_000,
                 )
