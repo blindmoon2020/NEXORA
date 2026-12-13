@@ -2,7 +2,28 @@
 -- RLS never trusts the caller-mutable nexora.tenant_id custom GUC.
 -- The HMAC key is provisioned out-of-band and is never committed to source control.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+DO $crypto_extension$
+DECLARE
+    v_schema name;
+BEGIN
+    SELECT namespace.nspname INTO v_schema
+      FROM pg_extension AS extension
+      JOIN pg_namespace AS namespace ON namespace.oid=extension.extnamespace
+     WHERE extension.extname='pgcrypto';
+    IF v_schema IS NULL THEN
+        EXECUTE 'CREATE EXTENSION pgcrypto WITH SCHEMA public';
+    ELSIF v_schema <> 'public' THEN
+        EXECUTE 'ALTER EXTENSION pgcrypto SET SCHEMA public';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_proc AS procedure
+        JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+        WHERE namespace.nspname='public' AND procedure.proname='hmac'
+    ) THEN
+        RAISE EXCEPTION 'pgcrypto HMAC function is not installed in public schema';
+    END IF;
+END
+$crypto_extension$;
 
 DO $roles$
 BEGIN
