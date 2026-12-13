@@ -11,6 +11,7 @@ import math
 from typing import Iterator, Protocol
 
 from nexora.security.identity import AuthenticationBoundary, AuthenticatedPrincipal
+from nexora.security.tenant_context import establish_tenant_context
 
 
 class ConnectionProtocol(Protocol):
@@ -37,6 +38,8 @@ class PostgresTenantDatabase:
         *,
         pool: PoolProtocol,
         authentication: AuthenticationBoundary,
+        tenant_context_signing_key: bytes,
+        tenant_context_key_id: str,
         statement_timeout_ms: int = 15_000,
         lock_timeout_ms: int = 3_000,
         idle_transaction_timeout_ms: int = 10_000,
@@ -47,8 +50,14 @@ class PostgresTenantDatabase:
             raise TypeError("pool must provide close()")
         if not isinstance(authentication, AuthenticationBoundary):
             raise TypeError("a configured AuthenticationBoundary is mandatory")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant_context_key_id is required")
         self._pool = pool
         self._authentication = authentication
+        self._tenant_context_signing_key = tenant_context_signing_key
+        self._tenant_context_key_id = tenant_context_key_id
         self._statement_timeout_ms = _positive_limit("statement_timeout_ms", statement_timeout_ms)
         self._lock_timeout_ms = _positive_limit("lock_timeout_ms", lock_timeout_ms)
         self._idle_transaction_timeout_ms = _positive_limit(
@@ -61,6 +70,8 @@ class PostgresTenantDatabase:
         dsn: str,
         *,
         authentication: AuthenticationBoundary,
+        tenant_context_signing_key: bytes,
+        tenant_context_key_id: str,
         min_size: int = 1,
         max_size: int = 10,
         timeout: float = 10.0,
@@ -108,6 +119,8 @@ class PostgresTenantDatabase:
         return cls(
             pool=pool,
             authentication=authentication,
+            tenant_context_signing_key=tenant_context_signing_key,
+            tenant_context_key_id=tenant_context_key_id,
             statement_timeout_ms=statement_timeout_ms,
             lock_timeout_ms=lock_timeout_ms,
             idle_transaction_timeout_ms=idle_transaction_timeout_ms,
@@ -128,9 +141,12 @@ class PostgresTenantDatabase:
         )
         with self._pool.connection() as connection:
             with connection.transaction():
-                connection.execute(
-                    "SELECT set_config('nexora.tenant_id', %s, true)",
-                    (principal.tenant_id,),
+                establish_tenant_context(
+                    connection,
+                    tenant_id=principal.tenant_id,
+                    subject_id=principal.subject,
+                    signing_key=self._tenant_context_signing_key,
+                    key_id=self._tenant_context_key_id,
                 )
                 connection.execute(
                     "SELECT set_config('statement_timeout', %s, true)",
