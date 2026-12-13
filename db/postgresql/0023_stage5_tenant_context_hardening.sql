@@ -45,11 +45,11 @@ BEGIN
 
     BEGIN
         v_material := convert_from(decode(v_material_hex,'hex'),'UTF8');
-        v_fields := string_to_array(v_material,E'\\n');
+        v_fields := string_to_array(v_material,E'\n');
         IF cardinality(v_fields)<>8
            OR v_fields[1] !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
            OR v_fields[2] IS NULL OR length(v_fields[2]) NOT BETWEEN 1 AND 255
-           OR v_fields[2]<>btrim(v_fields[2]) OR v_fields[2] ~ E'[\\r\\n]'
+           OR v_fields[2]<>btrim(v_fields[2]) OR v_fields[2] ~ E'[\r\n]'
            OR v_fields[4] !~ '^[1-9][0-9]{0,9}$'
            OR v_fields[5] !~ '^[0-9]+$'
            OR v_fields[6] !~ '^[0-9]+$'
@@ -195,7 +195,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -238,10 +238,10 @@ BEGIN
 
     SELECT COALESCE(string_agg(scope,',' ORDER BY scope),'') INTO v_scopes
       FROM unnest(p_scopes) AS item(scope);
-    v_material := p_tenant_id || E'\\n' || p_subject_id || E'\\n' ||
-        v_scopes || E'\\n' || p_backend_pid::text || E'\\n' ||
-        p_transaction_id::text || E'\\n' || p_issued_at_ms::text ||
-        E'\\n' || p_nonce::text || E'\\n' || p_key_id;
+    v_material := p_tenant_id || E'\n' || p_subject_id || E'\n' ||
+        v_scopes || E'\n' || p_backend_pid::text || E'\n' ||
+        p_transaction_id::text || E'\n' || p_issued_at_ms::text ||
+        E'\n' || p_nonce::text || E'\n' || p_key_id;
     v_expected_signature := public.hmac(
         convert_to(v_material,'UTF8'),v_secret,'sha256'::text
     );
