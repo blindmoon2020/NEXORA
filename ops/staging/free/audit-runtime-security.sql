@@ -337,9 +337,13 @@ BEGIN
     IF v_actual_columns IS DISTINCT FROM v_expected_release_columns THEN
         v_violations := array_append(v_violations,'operations quarantine release UPDATE allow-list drifted');
     END IF;
-    IF has_column_privilege('nexora_runtime','nexora.outbox_quarantine','released_at','UPDATE')
-       OR has_column_privilege('nexora_runtime','nexora.outbox_quarantine','released_by','UPDATE')
-       OR has_column_privilege('nexora_runtime','nexora.outbox_quarantine','release_evidence_sha256','UPDATE') THEN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute attribute
+         WHERE attribute.attrelid=v_relation_oid
+           AND attribute.attname IN ('released_at','released_by','release_evidence_sha256')
+           AND attribute.attnum>0 AND NOT attribute.attisdropped
+           AND has_column_privilege('nexora_runtime',v_relation_oid,attribute.attnum,'UPDATE')
+    ) THEN
         v_violations := array_append(v_violations,'worker role can attest quarantine release');
     END IF;
 
