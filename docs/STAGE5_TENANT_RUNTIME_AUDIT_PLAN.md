@@ -1,9 +1,9 @@
 # Stage 5 — Tenant Isolation, Runtime Permissions and Audit Integrity
 
-**Status: IMPLEMENTATION IN PROGRESS.** PR #205's baseline findings are being remediated on a dedicated branch. No acceptance closure or 99% coverage claim is made before exact-head CI and adversarial tests pass.
+**Status: IMPLEMENTATION IN PROGRESS.** PR #205's permission/RLS baseline and PR #207's authenticated tenant context/database-enforced audit remediations are already merged. This branch adds adversarial verification. No acceptance closure or 99% coverage claim is made before exact-head CI and adversarial tests pass.
 
-Baseline: main commit 8177e3ad81ed531d0fd9ce59004991cb826ffe38.
-Working branch: security/stage5-authenticated-tenant-audit-append.
+Baseline: main commit 7815fd2ae37b4b0b9f83c346cc8b3078e199e9db.
+Working branch: security/stage5-runtime-role-adversarial-audit.
 
 ## Threat model and acceptance boundary
 
