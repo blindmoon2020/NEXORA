@@ -40,6 +40,7 @@ def boundary(claims_value=None, membership=None):
             "user-1", "tenant-a", frozenset({"analyst"}),
             frozenset({"portfolio:read"}), True)),
         issuer="https://issuer.example", audience="nexora-api")
+        revocations=NeverRevoked(),
 
 
 def test_authentication_derives_permissions_from_server_membership():
@@ -74,3 +75,8 @@ def test_authentication_rejects_missing_or_inactive_tenant_membership():
 def test_authentication_rejects_missing_token():
     with pytest.raises(AuthenticationError):
         boundary().authenticate("", requested_tenant_id="tenant-a", now_ts=1000)
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
