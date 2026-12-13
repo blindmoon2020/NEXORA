@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from nexora.security.tenant_context import establish_tenant_context, current_tenant_id
+from nexora.security.tenant_context import establish_tenant_context, current_tenant_id, current_has_scope
 
 
 class OutboxConflict(ValueError):
@@ -41,6 +41,7 @@ def _digest(payload_json: str) -> str:
 def set_tenant(
     connection: Any, tenant_id: str, *, subject_id: str | None = None,
     signing_key: bytes | None = None, key_id: str | None = None,
+    scopes: tuple[str, ...] = (),
 ) -> None:
     """Require one authenticated tenant context per transaction.
 
@@ -53,6 +54,9 @@ def set_tenant(
     if active_tenant is not None:
         if active_tenant != tenant_id:
             raise PermissionError("a PostgreSQL transaction cannot switch tenant context")
+        for required_scope in scopes:
+            if not current_has_scope(connection, required_scope):
+                raise PermissionError("authenticated PostgreSQL context lacks the required scope")
         connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant_id,))
         return
 
@@ -67,12 +71,17 @@ def set_tenant(
             raise RuntimeError("tenant context signing key is not configured correctly") from exc
     selected_key_id = key_id or os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
     selected_subject = subject_id or os.environ.get("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "")
+    selected_scopes = scopes or tuple(sorted(
+        value for value in os.environ.get("NEXORA_TENANT_CONTEXT_SCOPES", "").split(",")
+        if value
+    ))
     if not selected_subject:
         raise RuntimeError("authenticated tenant context subject is required")
     establish_tenant_context(
         connection,
         tenant_id=tenant_id,
         subject_id=selected_subject,
+        scopes=selected_scopes,
         signing_key=signing_key,
         key_id=selected_key_id,
     )
