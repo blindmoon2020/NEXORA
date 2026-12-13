@@ -28,6 +28,17 @@ def schema():
         for migration_file in sorted(MIGRATIONS.glob("*.sql")):
             conn.execute(migration_file.read_text(encoding="utf-8"))
         conn.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+        test_context_key = bytes.fromhex("33" * 32)
+        conn.execute(
+            """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+               VALUES ('outbox-test-v1',%s,true,NULL)
+               ON CONFLICT (key_id) DO UPDATE
+               SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+            (test_context_key,),
+        )
+        os.environ["NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"] = test_context_key.hex()
+        os.environ["NEXORA_TENANT_CONTEXT_KEY_ID"] = "outbox-test-v1"
+        os.environ["NEXORA_TENANT_CONTEXT_SUBJECT_ID"] = "outbox-test-service"
         conn.execute("""
             CREATE TABLE IF NOT EXISTS nexora.outbox_consumer_probe (
                 tenant_id uuid NOT NULL,
@@ -41,8 +52,8 @@ def schema():
         conn.execute("DROP POLICY IF EXISTS tenant_isolation ON nexora.outbox_consumer_probe")
         conn.execute("""
             CREATE POLICY tenant_isolation ON nexora.outbox_consumer_probe
-            USING (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
-            WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id',true),'')::uuid)
+            USING (tenant_id = NULLIF(nexora_private.current_tenant_id(),'')::uuid)
+            WITH CHECK (tenant_id = NULLIF(nexora_private.current_tenant_id(),'')::uuid)
         """)
         conn.execute("GRANT SELECT,INSERT,UPDATE ON nexora.outbox_consumer_probe TO nexora_runtime")
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
