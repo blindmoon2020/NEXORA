@@ -128,6 +128,8 @@ class NexoraAPI:
     ):
         if not isinstance(authentication, AuthenticationBoundary):
             raise TypeError("a configured AuthenticationBoundary is mandatory")
+        if not authentication.revocation_enforced:
+            raise TypeError("API authentication requires a token revocation store")
         if not callable(clock):
             raise TypeError("clock must be callable")
         if market_observation_store is not None and not callable(
