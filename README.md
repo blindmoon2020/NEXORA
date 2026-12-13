@@ -69,6 +69,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Authorized Free Data Source Assessment](docs/data/authorized-free-data-source-assessment.md) — current commercial reuse findings and data-provider admission rules.
 - [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
 - [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
+- [P5–P8 Final Verification](docs/audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) — tenant/runtime, paper execution, Risk Gate and backup/recovery operational blockers.
 
 ### Engineering priority status (updated 2026-12-10)
 
