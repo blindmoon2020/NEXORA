@@ -149,12 +149,16 @@ def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reus
             SELECT current_setting('nexora.tenant_id', true),
                    current_setting('statement_timeout'),
                    current_setting('lock_timeout'),
-                   current_setting('idle_in_transaction_session_timeout')
+                   current_setting('idle_in_transaction_session_timeout'),
+                   current_setting('nexora.tenant_assertion', true),
+                   current_setting('nexora.tenant_signature', true)
             """
         ).fetchone()
         assert row[0] != "runtime-tenant"
-        assert row[1] is None
-        assert row[2:] == ("0", "0", "0")
+        assert row[1] == "0"
+        assert row[2:4] == ("0", "0")
+        assert row[4] in (None, "")
+        assert row[5] in (None, "")
 
 
 def test_real_postgres_mutable_custom_guc_cannot_change_authenticated_tenant(
