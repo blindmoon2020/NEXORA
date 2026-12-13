@@ -272,3 +272,35 @@ def test_real_postgres_tenant_context_key_rotation_and_revocation(
                     signing_key=TEST_CONTEXT_KEY,
                     key_id=TEST_CONTEXT_KEY_ID,
                 )
+
+
+@pytest.mark.parametrize("null_field", ["backend_pid", "transaction_id", "issued_at_ms"])
+def test_real_postgres_rejects_null_tenant_assertion_fields(
+    real_postgres_tenant_database, null_field,
+):
+    from uuid import uuid4
+
+    database = real_postgres_tenant_database
+    with database._pool.connection() as connection:
+        with pytest.raises(Exception, match="invalid tenant context assertion"):
+            with connection.transaction():
+                backend_pid, transaction_id = connection.execute(
+                    "SELECT pg_backend_pid(),pg_current_xact_id()::text"
+                ).fetchone()
+                values = {
+                    "backend_pid": backend_pid,
+                    "transaction_id": transaction_id,
+                    "issued_at_ms": 1,
+                }
+                values[null_field] = None
+                connection.execute(
+                    """SELECT nexora_private.establish_tenant_context(
+                           %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+                       )""",
+                    (
+                        RUNTIME_TENANT_ID, "runtime-test-user", [],
+                        values["backend_pid"], values["transaction_id"],
+                        values["issued_at_ms"], str(uuid4()), TEST_CONTEXT_KEY_ID,
+                        "0" * 64,
+                    ),
+                )
