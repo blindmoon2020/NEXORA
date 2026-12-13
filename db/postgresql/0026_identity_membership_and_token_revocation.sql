@@ -11,6 +11,7 @@ ALTER TABLE nexora.tenant_memberships
     ADD CONSTRAINT tenant_memberships_scopes_count_check
     CHECK (cardinality(scopes) <= 128);
 
+GRANT USAGE ON SCHEMA nexora TO nexora_api_runtime;
 GRANT SELECT ON nexora.tenant_memberships TO nexora_api_runtime;
 
 CREATE TABLE IF NOT EXISTS nexora_private.revoked_tokens (
