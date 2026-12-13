@@ -237,18 +237,27 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
     with db() as conn:
         with conn.transaction():
             set_tenant(conn,t)
-            rows=conn.execute("SELECT tenant_id,event_id,action,worker_id,lease_token::text,payload_sha256,previous_hash,entry_hash,recorded_at FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id",(t,)).fetchall()
-            assert len(rows)==1
-            row=rows[0]
-            assert row[6]=="0"*64
-            material=json.dumps({
-                "tenant_id":str(row[0]),"event_id":row[1],"action":row[2],
-                "worker_id":row[3],"lease_token":row[4],"payload_sha256":row[5],
-                "recorded_at":row[8].astimezone(timezone.utc).isoformat(),
-                "previous_hash":row[6],
-            },sort_keys=True,separators=(",",":"),allow_nan=False)
-            import hashlib
-            assert hashlib.sha256(material.encode()).hexdigest()==row[7].strip()
+            rows=conn.execute(
+                """SELECT tenant_id,event_id,action,worker_id,lease_token::text,
+                          payload_sha256,previous_hash,entry_hash,recorded_at,
+                          hash_version,actor_principal
+                   FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id""",(t,)
+            ).fetchall()
+            assert [row[2] for row in rows] == ["claimed", "delivered"]
+            assert rows[0][6].strip()=="0"*64
+            from nexora.security.restore_verification import _audit_hash_v2
+            previous = "0" * 64
+            for row in rows:
+                assert row[6].strip() == previous
+                assert row[9] == 2
+                calculated = _audit_hash_v2(
+                    tenant_id=str(row[0]), event_id=row[1], action=row[2],
+                    worker_id=row[3], lease_token=row[4], payload_sha256=row[5],
+                    evidence_sha256=None, actor_principal=row[10],
+                    recorded_at=row[8], previous_hash=row[6],
+                )
+                assert calculated == row[7].strip()
+                previous = row[7].strip()
             with pytest.raises(psycopg.Error):
                 with conn.transaction():
                     conn.execute("UPDATE nexora.outbox_audit SET action='dead' WHERE tenant_id=%s",(t,))
@@ -1323,7 +1332,10 @@ def test_worker_exponential_backoff_and_dead_letter_on_real_postgres():
             assert conn.execute(
                 "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id",
                 (t, event),
-            ).fetchall() == [("pending",), ("pending",), ("dead",)]
+            ).fetchall() == [
+                ("claimed",), ("pending",), ("claimed",),
+                ("pending",), ("claimed",), ("dead",),
+            ]
 
 
 def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
@@ -1397,7 +1409,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             connection = db_ops()
             try:
                 with connection.transaction():
-                    set_tenant(connection, tenant_a)
+                    set_tenant(connection, tenant_a, subject_id="risk-operator")
                     yield connection, principal
                 connection.commit()
             finally:
@@ -1441,11 +1453,11 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                    ORDER BY audit_id""",
                 (tenant_a, event),
             ).fetchall()
-            assert [row[0] for row in audit_rows] == ["dead", "released"]
+            assert [row[0] for row in audit_rows] == ["claimed", "dead", "released"]
             release_row = audit_rows[-1]
             assert release_row[1] == "risk-operator"
             assert release_row[4] == "b" * 64
-            assert release_row[5] == audit_rows[0][6]
+            assert release_row[5] == audit_rows[-2][6]
             import hashlib
             release_material = json.dumps({
                 "tenant_id": tenant_a,
