@@ -20,6 +20,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_quarantine_open_event
 
 -- Only the dedicated non-login security owner may write the audit chain or
 -- perform the outbox state change caused by an evidenced quarantine release.
+GRANT USAGE ON SCHEMA nexora TO nexora_security_owner;
 GRANT SELECT ON nexora.transactional_outbox,nexora.outbox_quarantine
     TO nexora_security_owner;
 GRANT SELECT,INSERT ON nexora.outbox_audit TO nexora_security_owner;
