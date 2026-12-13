@@ -344,6 +344,7 @@ def test_completed_transaction_contexts_are_pruned_on_subsequent_establishment(
 def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
     real_postgres_tenant_database,
 ):
+    psycopg = pytest.importorskip("psycopg")
     from nexora.security.tenant_context import (
         current_has_scope, current_subject_id, current_tenant_id,
         establish_tenant_context,
