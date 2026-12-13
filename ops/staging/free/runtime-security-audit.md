@@ -20,7 +20,7 @@ CREATE ROLE nexora_security_audit
 GRANT CONNECT ON DATABASE nexora_staging TO nexora_security_audit;
 ```
 
-Set its password interactively with psql's `\\password nexora_security_audit` command, or configure the approved certificate/IAM authentication method. Do not place a password in SQL files, GitHub, or this repository. The audit identity needs no membership in application roles, no schema USAGE, and no table/sequence grants; the integration test exercises it as a non-superuser LOGIN.
+Set its password interactively with psql's `\password nexora_security_audit` command, or configure the approved certificate/IAM authentication method. Do not place a password in SQL files, GitHub, or this repository. The audit identity needs no membership in application roles, no schema USAGE, and no table/sequence grants; the integration test exercises it as a non-superuser LOGIN.
 
 ## Run
 
