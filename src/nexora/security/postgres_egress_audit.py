@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import Callable
 from uuid import UUID
 
@@ -59,7 +60,7 @@ class PostgresEgressAuditSink:
                 (
                     tenant_uuid, record.request_id, record.actor_id, record.provider_id,
                     record.classification, record.destination, record.allowed,
-                    __import__("json").dumps(list(record.reasons), separators=(",", ":")),
+                    json.dumps(list(record.reasons), separators=(",", ":")),
                     occurred_at,
                 ),
             )
