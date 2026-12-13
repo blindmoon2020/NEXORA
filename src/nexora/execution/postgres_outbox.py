@@ -13,7 +13,9 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from nexora.security.tenant_context import establish_tenant_context, current_tenant_id, current_has_scope
+from nexora.security.tenant_context import (
+    establish_tenant_context, current_tenant_id, current_subject_id, current_has_scope,
+)
 
 
 class OutboxConflict(ValueError):
@@ -54,6 +56,8 @@ def set_tenant(
     if active_tenant is not None:
         if active_tenant != tenant_id:
             raise PermissionError("a PostgreSQL transaction cannot switch tenant context")
+        if subject_id is not None and current_subject_id(connection) != subject_id:
+            raise PermissionError("a PostgreSQL transaction cannot switch authenticated subject")
         for required_scope in scopes:
             if not current_has_scope(connection, required_scope):
                 raise PermissionError("authenticated PostgreSQL context lacks the required scope")
@@ -147,7 +151,7 @@ def claim(
         raise ValueError("limit must be between 1 and 500")
     now = _utc(now)
     until = now + timedelta(seconds=lease_seconds)
-    set_tenant(connection, tenant_id, subject_id=worker_id)
+    set_tenant(connection, tenant_id, subject_id=worker_id, scopes=("outbox:worker",))
     rows = connection.execute(
         """WITH candidates AS (
              SELECT tenant_id,event_id
@@ -180,7 +184,7 @@ def claim(
 
 def _owned_update(connection: Any, lease: OutboxLease, now: datetime, sql: str, params: tuple) -> None:
     now = _utc(now)
-    set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id)
+    set_tenant(connection, lease.tenant_id, subject_id=lease.worker_id, scopes=("outbox:worker",))
     row = connection.execute(sql, params + (lease.tenant_id, lease.event_id,
                                              lease.worker_id, lease.lease_token, now)).fetchone()
     if row is None:
