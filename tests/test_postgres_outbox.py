@@ -535,7 +535,7 @@ def test_sigkill_during_postgres_consumer_transaction_rolls_back_and_worker_reco
     parent_pipe, child_pipe = context.Pipe(duplex=True)
     process = context.Process(
         target=_crash_during_consumer_transaction,
-        args=(DSN, lease, t, event, child_pipe),
+        args=(WORKER_DSN, lease, t, event, child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -612,7 +612,7 @@ def test_sigkill_after_consumer_commit_before_ack_replays_without_duplicate_effe
     parent_pipe, child_pipe = context.Pipe(duplex=False)
     process = context.Process(
         target=_crash_after_consumer_commit_before_ack,
-        args=(DSN, lease, t, child_pipe),
+        args=(WORKER_DSN, lease, t, child_pipe),
     )
     process.start()
     child_pipe.close()
@@ -702,7 +702,7 @@ def test_sigkill_after_ack_sql_before_commit_rolls_back_ack_and_audit_then_recov
 
     context = multiprocessing.get_context("spawn")
     parent_pipe, child_pipe = context.Pipe(duplex=True)
-    process = context.Process(target=_crash_during_ack_transaction, args=(DSN, lease, child_pipe))
+    process = context.Process(target=_crash_during_ack_transaction, args=(WORKER_DSN, lease, child_pipe))
     process.start()
     child_pipe.close()
     assert parent_pipe.recv() == "ack_sql_executed_uncommitted"
