@@ -14,7 +14,7 @@ BEGIN
       JOIN pg_namespace AS namespace ON namespace.oid=extension.extnamespace
      WHERE extension.extname='pgcrypto';
     IF extension_schema IS NULL THEN
-        CREATE EXTENSION pgcrypto WITH SCHEMA public;
+        EXECUTE 'CREATE EXTENSION pgcrypto WITH SCHEMA public';
     ELSIF extension_schema<>'public' THEN
         EXECUTE 'ALTER EXTENSION pgcrypto SET SCHEMA public';
     END IF;
