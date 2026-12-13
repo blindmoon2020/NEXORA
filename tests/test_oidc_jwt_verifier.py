@@ -141,3 +141,57 @@ def test_jwks_factory_requires_https_and_uses_bounded_cache(monkeypatch):
     assert captured["kwargs"]["timeout"] == 4
     assert captured["kwargs"]["lifespan"] == 120
     assert captured["kwargs"]["cache_jwk_set"] is True
+
+
+
+@pytest.mark.parametrize(
+    "jwks_url",
+    [
+        "http://issuer.example/jwks.json",
+        "https://user:password@issuer.example/jwks.json",
+        "https://issuer.example/jwks.json?redirect=https://attacker.example",
+        "https://issuer.example/jwks.json#fragment",
+    ],
+)
+def test_jwks_factory_rejects_noncanonical_or_credentialed_urls(jwks_url):
+    with pytest.raises(ValueError):
+        PyJWTJWKSVerifier.from_jwks_url(jwks_url)
+
+
+def test_postgres_authentication_factory_requires_trusted_jwks_host(monkeypatch):
+    from nexora.security.oidc import PyJWTJWKSVerifier
+    from nexora.security.postgres_identity import build_postgres_authentication_boundary
+
+    class DummyVerifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            raise AssertionError("not used")
+
+    class Pool:
+        def connection(self):
+            raise AssertionError("not used")
+
+    monkeypatch.setattr(
+        PyJWTJWKSVerifier,
+        "from_jwks_url",
+        lambda *args, **kwargs: DummyVerifier(),
+    )
+    common = dict(
+        pool=Pool(),
+        issuer="https://issuer.example",
+        tenant_context_signing_key=b"k" * 32,
+        tenant_context_key_id="test-key",
+    )
+    with pytest.raises(ValueError, match="JWKS host"):
+        build_postgres_authentication_boundary(
+            **common,
+            audience="nexora-api",
+            jwks_url="https://keys.example/jwks.json",
+        )
+
+    boundary = build_postgres_authentication_boundary(
+        **common,
+        audience="nexora-api",
+        jwks_url="https://keys.example/jwks.json",
+        jwks_allowed_hosts=("keys.example",),
+    )
+    assert boundary.revocation_enforced is True
