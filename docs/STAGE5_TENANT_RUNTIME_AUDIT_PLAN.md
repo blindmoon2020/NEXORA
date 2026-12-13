@@ -113,3 +113,21 @@ The PostgreSQL 16 transition trigger remains the sole normal application append 
 The PostgreSQL backup/restore integration test now provisions the complete migration set in an isolated source database, captures a signed tenant snapshot under a real REPEATABLE READ READ ONLY transaction, restores the custom archive into a separate database, verifies the signed tenant digest, and detects same-row-count tampering after restore. The test does not use a mutable tenant GUC as an identity substitute.
 
 **Current status remains IMPLEMENTATION IN PROGRESS until all required checks on the latest PR head complete successfully and the adversarial PostgreSQL 16 suite is green.** No 99% line-coverage claim is made without a generated coverage report.
+
+
+## Stage 5 adversarial runtime-role audit — 2026-12-13
+
+The merged implementation was re-audited against effective PostgreSQL permissions, not only migration text. The following additional tests are added on `security/stage5-runtime-role-adversarial-audit`:
+
+1. **Tenant registry RLS completeness:** the dynamic tenant-owned relation inventory now includes `nexora.tenants` instead of excluding it. Every tenant-id relation must have ENABLE + FORCE RLS and tenant-scoped permissive policies.
+2. **Private context confidentiality:** all three runtime roles (`nexora_runtime`, `nexora_operations_runtime`, `nexora_api_runtime`) are tested with actual SELECT attempts and catalog privilege checks against `tenant_context_keys` and `tenant_contexts`.
+3. **Audit immutability as SQL behavior:** each runtime role is tested against direct INSERT, UPDATE, DELETE, TRUNCATE, `nextval` and `setval`; each must fail with PostgreSQL insufficient-privilege errors. Catalog checks include both sequence USAGE and UPDATE.
+4. **Role-escalation resistance:** each runtime role must be unable to `SET ROLE nexora_security_owner` or `SET SESSION AUTHORIZATION nexora_security_owner`.
+5. **Application boundary under an actual LOGIN:** PostgreSQL 16 tests now run `PostgresTenantDatabase` through a distinct `nexora_api_ci` LOGIN identity that can only assume `nexora_api_runtime`. The test verifies session_user/current_user and non-superuser/NOBYPASSRLS flags, then performs authenticated tenant reads and negative cross-tenant writes.
+6. **Signed assertion tampering:** under that real API role, tests alter the signed tenant, subject, scope and signature GUCs while retaining the original signature. The database must return no tenant context, no scope and no visible tenant rows.
+
+### Exact evidence boundary
+
+These are PostgreSQL 16 service-container integration tests and CI role identities, not deployed customer identities or a live Staging database. The test HMAC key is synthetic. Production key custody, real IAM/LOGIN identities, DB administrator separation and off-database immutable audit anchoring remain external gates. A same-database hash chain cannot protect against a privileged database superuser or administrator.
+
+**Acceptance status:** pending exact-head CI. Do not mark Stage 5 complete until all required checks pass and any failure is fixed and rerun on the new exact head.
