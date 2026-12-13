@@ -131,13 +131,18 @@ DECLARE
     v_secret bytea;
     v_material text;
     v_scopes text;
-    v_expected_signature text;
+    v_expected_signature bytea;
+    v_supplied_signature bytea;
+    v_diff integer := 0;
+    v_index integer;
     v_now_ms bigint;
 BEGIN
     IF p_tenant_id IS NULL OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
        OR p_subject_id ~ E'[\\r\\n]'
+       OR p_backend_pid IS NULL OR p_transaction_id IS NULL
+       OR p_issued_at_ms IS NULL
        OR p_scopes IS NULL OR cardinality(p_scopes) > 128
        OR EXISTS (
            SELECT 1 FROM unnest(p_scopes) AS scopes(scope)
@@ -178,10 +183,17 @@ BEGIN
     v_material := p_tenant_id::text || E'\n' || p_subject_id || E'\n' ||
         v_scopes || E'\n' || p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
         p_issued_at_ms::text || E'\n' || p_nonce::text || E'\n' || p_key_id;
-    v_expected_signature := encode(
-        public.hmac(convert_to(v_material,'UTF8'),v_secret,'sha256'),'hex'
+    v_expected_signature := public.hmac(
+        convert_to(v_material,'UTF8'),v_secret,'sha256'
     );
-    IF v_expected_signature <> p_signature_hex THEN
+    v_supplied_signature := decode(p_signature_hex,'hex');
+    FOR v_index IN 0..31 LOOP
+        v_diff := v_diff | (
+            get_byte(v_expected_signature,v_index) #
+            get_byte(v_supplied_signature,v_index)
+        );
+    END LOOP;
+    IF v_diff <> 0 THEN
         RAISE EXCEPTION 'tenant context signature is invalid'
             USING ERRCODE='28000';
     END IF;
