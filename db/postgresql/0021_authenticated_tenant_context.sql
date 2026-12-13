@@ -69,6 +69,26 @@ $function$;
 ALTER FUNCTION nexora_private.current_tenant_id() OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.current_tenant_id() FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION nexora_private.current_subject_id()
+RETURNS text
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog,nexora_private
+AS $function$
+DECLARE
+    v_subject_id text;
+BEGIN
+    SELECT context.subject_id INTO v_subject_id
+      FROM nexora_private.tenant_contexts AS context
+     WHERE context.backend_pid = pg_backend_pid()
+       AND context.transaction_id = pg_current_xact_id();
+    RETURN v_subject_id;
+END
+$function$;
+ALTER FUNCTION nexora_private.current_subject_id() OWNER TO nexora_security_owner;
+REVOKE ALL ON FUNCTION nexora_private.current_subject_id() FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION nexora_private.establish_tenant_context(
     p_tenant_id uuid,
     p_subject_id text,
@@ -149,7 +169,8 @@ REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
 ) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
-GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id()
+GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+    nexora_private.current_subject_id()
     TO nexora_runtime,nexora_operations_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
     uuid,text,integer,xid8,bigint,uuid,text,text
@@ -160,7 +181,8 @@ DO $grants$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_paper_execution_owner') THEN
         GRANT USAGE ON SCHEMA nexora_private TO nexora_paper_execution_owner;
-        GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id()
+        GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+            nexora_private.current_subject_id()
             TO nexora_paper_execution_owner;
     END IF;
 END
