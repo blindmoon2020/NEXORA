@@ -32,13 +32,13 @@ def postgres():
     for migration_file in migration_files:
         connection.execute(migration_file.read_text(encoding="utf-8"))
     connection.execute("""
-        DO $
+        DO $$
         BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_runtime_test') THEN
             CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
                 NOCREATEROLE NOCREATEDB NOREPLICATION;
           END IF;
-        END $;
+        END $$;
     """)
     connection.execute("ALTER ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION")
     connection.execute(
