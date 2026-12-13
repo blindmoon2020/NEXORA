@@ -145,8 +145,10 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog,nexora_private
 AS $function$
-    SELECT COALESCE(p_scope=ANY(context.scopes),false)
-      FROM nexora_private.verified_tenant_context() AS context
+    SELECT COALESCE((
+        SELECT p_scope=ANY(context.scopes)
+          FROM nexora_private.verified_tenant_context() AS context
+    ),false)
 $function$;
 ALTER FUNCTION nexora_private.current_has_scope(text) OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.current_has_scope(text) FROM PUBLIC;
