@@ -4168,7 +4168,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         key_id=TEST_CONTEXT_KEY_ID,
         signing_key=TEST_CONTEXT_KEY,
     )
-    material = "\\n".join((
+    material = "\n".join((
         tenant_id,
         "postgres-integration-test",
         ",".join(sorted(TEST_CONTEXT_SCOPES)),
