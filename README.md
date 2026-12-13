@@ -64,6 +64,9 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Priority 5 Concurrency and Crash Recovery Plan](docs/PHASE5_CONCURRENCY_CRASH_RECOVERY_PLAN.md) — implementation sequence, crash/race tests and exit criteria.
 - [Free Data Access Policy](docs/FREE_DATA_ACCESS_POLICY.md) — zero-cost constraint, dataset entitlements and provider-neutral architecture.
 - [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [Eight-Stage Backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [Four-Source Transfer Audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [Seven-Workstream Delivery Plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
+- [Authorized Free Data Source Assessment](docs/data/authorized-free-data-source-assessment.md) — current commercial reuse findings and data-provider admission rules.
+- [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
+- [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
 
 ### Engineering priority status (updated 2026-12-10)
 
