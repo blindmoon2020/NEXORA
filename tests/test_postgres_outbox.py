@@ -1409,7 +1409,10 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             connection = db_ops()
             try:
                 with connection.transaction():
-                    set_tenant(connection, tenant_a, subject_id="risk-operator")
+                    set_tenant(
+                        connection, tenant_a, subject_id="risk-operator",
+                        scopes=tuple(sorted(scopes)),
+                    )
                     yield connection, principal
                 connection.commit()
             finally:
