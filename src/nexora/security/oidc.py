@@ -67,8 +67,10 @@ class PyJWTJWKSVerifier:
         from urllib.parse import urlsplit
 
         parsed = urlsplit(jwks_url) if isinstance(jwks_url, str) else None
-        if parsed is None or parsed.scheme != "https" or not parsed.netloc:
-            raise ValueError("JWKS URL must use HTTPS and include a host")
+        if (parsed is None or parsed.scheme != "https" or not parsed.netloc
+                or parsed.hostname is None or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment):
+            raise ValueError("JWKS URL must be a clean HTTPS URL with a host and no credentials, query or fragment")
         for name, value in (
             ("timeout_seconds", timeout_seconds),
             ("cache_lifespan_seconds", cache_lifespan_seconds),

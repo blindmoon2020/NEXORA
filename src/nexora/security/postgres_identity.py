@@ -163,6 +163,7 @@ def build_postgres_authentication_boundary(
     issuer: str,
     audience: str,
     jwks_url: str,
+    jwks_allowed_hosts: tuple[str, ...] = (),
     tenant_context_signing_key: bytes,
     tenant_context_key_id: str,
     clock_skew_seconds: int = 60,
@@ -171,8 +172,33 @@ def build_postgres_authentication_boundary(
     jwks_cache_lifespan_seconds: int = 300,
 ):
     """Compose cryptographic OIDC, PostgreSQL membership and revocation checks."""
+    from urllib.parse import urlsplit
+
     from nexora.security.identity import AuthenticationBoundary
     from nexora.security.oidc import PyJWTJWKSVerifier
+
+    issuer_parts = urlsplit(issuer) if isinstance(issuer, str) else None
+    jwks_parts = urlsplit(jwks_url) if isinstance(jwks_url, str) else None
+    if (issuer_parts is None or issuer_parts.scheme != "https"
+            or not issuer_parts.hostname or issuer_parts.username is not None
+            or issuer_parts.password is not None or issuer_parts.fragment):
+        raise ValueError("production OIDC issuer must be an HTTPS URL without credentials or fragment")
+    if (jwks_parts is None or jwks_parts.scheme != "https"
+            or not jwks_parts.hostname or jwks_parts.username is not None
+            or jwks_parts.password is not None or jwks_parts.fragment):
+        raise ValueError("production JWKS URL must be an HTTPS URL without credentials or fragment")
+    if not isinstance(jwks_allowed_hosts, tuple) or any(
+        not isinstance(host, str) or not host.strip()
+        or host != host.strip() or host.lower() != host
+        for host in jwks_allowed_hosts
+    ):
+        raise ValueError("jwks_allowed_hosts must be a tuple of normalized lowercase hostnames")
+    if len(set(jwks_allowed_hosts)) != len(jwks_allowed_hosts):
+        raise ValueError("jwks_allowed_hosts must be unique")
+    if jwks_parts.hostname.lower() != issuer_parts.hostname.lower() and (
+        jwks_parts.hostname.lower() not in jwks_allowed_hosts
+    ):
+        raise ValueError("JWKS host must match the trusted issuer host or explicit allowlist")
 
     verifier = PyJWTJWKSVerifier.from_jwks_url(
         jwks_url,

@@ -173,3 +173,34 @@ class AuthenticationBoundary:
             authenticated_at=now_ts, session_expires_at=claims.expires_at,
             mfa_authenticated_at=mfa_ts,
         )
+
+
+
+def require_step_up(
+    principal: AuthenticatedPrincipal,
+    *,
+    required_scope: str,
+    now_ts: int,
+    maximum_mfa_age_seconds: int,
+) -> None:
+    """Enforce action-specific permission and recent MFA before a sensitive action."""
+    if not isinstance(principal, AuthenticatedPrincipal):
+        raise TypeError("principal must be an AuthenticatedPrincipal")
+    if (not isinstance(required_scope, str) or not required_scope.strip()
+            or required_scope != required_scope.strip()):
+        raise ValueError("required_scope must be a normalized non-empty string")
+    if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+        raise ValueError("now_ts must be a non-negative integer")
+    if (isinstance(maximum_mfa_age_seconds, bool)
+            or not isinstance(maximum_mfa_age_seconds, int)
+            or maximum_mfa_age_seconds < 0):
+        raise ValueError("maximum_mfa_age_seconds must be a non-negative integer")
+    if required_scope not in principal.scopes:
+        raise AuthenticationError("sensitive action scope is not authorized")
+    verified_at = principal.mfa_authenticated_at
+    if verified_at is None:
+        raise AuthenticationError("recent MFA is required for this sensitive action")
+    if (isinstance(verified_at, bool) or not isinstance(verified_at, int)
+            or verified_at < 0 or verified_at > now_ts
+            or now_ts - verified_at > maximum_mfa_age_seconds):
+        raise AuthenticationError("MFA verification is missing, future-dated or too old")

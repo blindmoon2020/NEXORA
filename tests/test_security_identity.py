@@ -153,3 +153,47 @@ def test_authentication_requires_strict_boolean_revocation_result():
     )
     with pytest.raises(AuthenticationError, match="invalid result"):
         auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
+
+
+
+def test_sensitive_action_requires_authorized_scope_and_recent_mfa():
+    from nexora.security.identity import require_step_up
+
+    principal = boundary().authenticate(
+        "opaque-token", requested_tenant_id="tenant-a", now_ts=1000
+    )
+    require_step_up(
+        principal,
+        required_scope="portfolio:read",
+        now_ts=1000,
+        maximum_mfa_age_seconds=30,
+    )
+    with pytest.raises(AuthenticationError, match="scope"):
+        require_step_up(
+            principal,
+            required_scope="paper_order:create",
+            now_ts=1000,
+            maximum_mfa_age_seconds=30,
+        )
+
+
+@pytest.mark.parametrize("mfa_timestamp", [None, 900, 1100, True])
+def test_sensitive_action_rejects_missing_stale_future_or_malformed_mfa(mfa_timestamp):
+    from nexora.security.identity import AuthenticatedPrincipal, require_step_up
+
+    principal = AuthenticatedPrincipal(
+        subject="user-1",
+        tenant_id="tenant-a",
+        roles=frozenset({"analyst"}),
+        scopes=frozenset({"paper_order:create"}),
+        authenticated_at=1000,
+        session_expires_at=1800,
+        mfa_authenticated_at=mfa_timestamp,
+    )
+    with pytest.raises(AuthenticationError, match="MFA"):
+        require_step_up(
+            principal,
+            required_scope="paper_order:create",
+            now_ts=1000,
+            maximum_mfa_age_seconds=30,
+        )
