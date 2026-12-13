@@ -39,6 +39,18 @@ def _normalized_uuid(value: str, name: str) -> str:
         raise ValueError(f"{name} must be a UUID") from exc
 
 
+def _normalize_scopes(scopes: tuple[str, ...] | list[str] | frozenset[str]) -> tuple[str, ...]:
+    if not isinstance(scopes, (tuple, list, frozenset)):
+        raise ValueError("scopes must be a tuple, list or frozenset")
+    normalized = tuple(sorted(set(scopes)))
+    if any(
+        not isinstance(scope, str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{0,127}", scope)
+        for scope in normalized
+    ):
+        raise ValueError("scopes contain an invalid permission scope")
+    return normalized
+
+
 def _material(
     tenant_id: str,
     subject_id: str,
@@ -92,7 +104,7 @@ def sign_tenant_context(
         raise ValueError("key_id has an invalid format")
     return hmac.new(
         signing_key,
-        _material(tenant, subject_id, backend_pid, transaction_id, issued_at_ms, nonce_value, key_id),
+        _material(tenant, subject_id, _normalize_scopes(scopes), backend_pid, transaction_id, issued_at_ms, nonce_value, key_id),
         hashlib.sha256,
     ).hexdigest()
 
@@ -120,6 +132,7 @@ def establish_tenant_context(
     if isinstance(timestamp, bool) or not isinstance(timestamp, int) or timestamp < 0:
         raise ValueError("issued_at_ms must be a non-negative integer")
     nonce_value = str(uuid4()) if nonce is None else _normalized_uuid(nonce, "nonce")
+    normalized_scopes = _normalize_scopes(scopes)
 
     backend_pid, transaction_id = connection.execute(
         "SELECT pg_backend_pid(), pg_current_xact_id()::text"
@@ -128,7 +141,7 @@ def establish_tenant_context(
         signing_key,
         tenant_id=tenant,
         subject_id=subject_id,
-        scopes=tuple(sorted(set(scopes))),
+        scopes=normalized_scopes,
         backend_pid=int(backend_pid),
         transaction_id=str(transaction_id),
         issued_at_ms=timestamp,
@@ -139,7 +152,7 @@ def establish_tenant_context(
         """SELECT nexora_private.establish_tenant_context(
                %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
            )""",
-        (tenant, subject_id, list(tuple(sorted(set(scopes)))), int(backend_pid),
+        (tenant, subject_id, list(normalized_scopes), int(backend_pid),
          str(transaction_id), timestamp, nonce_value, key_id, signature),
     )
     # Kept only for legacy trigger compatibility. RLS never trusts this GUC.
@@ -147,7 +160,7 @@ def establish_tenant_context(
     return TenantContext(
         tenant_id=tenant,
         subject_id=subject_id,
-        scopes=tuple(sorted(set(scopes))),
+        scopes=normalized_scopes,
         backend_pid=int(backend_pid),
         transaction_id=str(transaction_id),
         issued_at_ms=timestamp,
