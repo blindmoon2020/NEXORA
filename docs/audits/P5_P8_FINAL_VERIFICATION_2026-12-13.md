@@ -12,6 +12,7 @@
 - Migrations 0021 and 0023 harden authenticated context and remove legacy mutable-setting trust.
 - Rate-limit/quota updates use database transactions and database time.
 - PostgreSQL DSN construction validates revocation enforcement and tenant-context key material before allocating the pool; unexpected constructor failures close the pool (PR #232).
+- **Closed P5-F-004 (High):** PostgreSQL RiskState reads now recompute the canonical SHA-256 digest and reject malformed or corrupted snapshots before returning them. Account-key validation is consistent across read methods; PostgreSQL 16 corruption-injection coverage proves fail-closed behaviour (PR #235).
 
 ### Open findings
 - **High:** production signing-key custody in KMS/HSM, rotation, revocation and break-glass procedures are not evidenced.
