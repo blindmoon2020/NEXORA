@@ -140,11 +140,11 @@ BEGIN
        OR p_subject_id ~ E'[\\r\\n]'
        OR p_scopes IS NULL OR cardinality(p_scopes) > 128
        OR EXISTS (
-           SELECT 1 FROM unnest(p_scopes) AS scopes(scope)
+           SELECT 1 FROM unnest(p_scopes) AS scopes(scope)s(scope)
             WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127}$'
        )
        OR cardinality(p_scopes) <> (
-           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope
+           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scopes(scope)
        )
        OR p_nonce IS NULL OR p_key_id IS NULL
        OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
@@ -174,7 +174,7 @@ BEGIN
     END IF;
 
     SELECT COALESCE(string_agg(scope,',' ORDER BY scope),'') INTO v_scopes
-      FROM unnest(p_scopes) AS scope;
+      FROM unnest(p_scopes) AS scopes(scope);
     v_material := p_tenant_id::text || E'\n' || p_subject_id || E'\n' ||
         v_scopes || E'\n' || p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
         p_issued_at_ms::text || E'\n' || p_nonce::text || E'\n' || p_key_id;
@@ -290,7 +290,7 @@ BEGIN
 END
 $policies$;
 )
-       OR cardinality(p_scopes) <> (SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope)
+       OR cardinality(p_scopes) <> (SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scopes(scope))
        OR p_nonce IS NULL OR p_key_id IS NULL
        OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
        OR p_signature_hex IS NULL
@@ -434,7 +434,7 @@ END
 $policies$;
 )
        OR cardinality(p_scopes) <> (
-           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope
+           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scopes(scope)
        )
        OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
        OR p_signature_hex IS NULL
@@ -577,7 +577,7 @@ BEGIN
 END
 $policies$;
 )
-       OR cardinality(p_scopes) <> (SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope)
+       OR cardinality(p_scopes) <> (SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scopes(scope))
        OR p_nonce IS NULL OR p_key_id IS NULL
        OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
        OR p_signature_hex IS NULL
