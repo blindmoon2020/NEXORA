@@ -8,6 +8,17 @@ from uuid import uuid4
 
 import pytest
 
+from nexora.security.tenant_context import establish_tenant_context
+
+
+TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
+TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
+TEST_CONTEXT_SCOPES = (
+    "api:rate-limit", "audit:write", "market_data:read",
+    "outbox:quarantine:release", "paper_accounting:write",
+    "paper_order:create", "portfolio:read", "research:write",
+)
+
 
 @pytest.fixture(scope="module")
 def postgres():
@@ -21,13 +32,29 @@ def postgres():
     for migration_file in migration_files:
         connection.execute(migration_file.read_text(encoding="utf-8"))
     connection.execute("""
-        DO $$
+        DO $
         BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_runtime_test') THEN
-            CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            CREATE ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+                NOCREATEROLE NOCREATEDB NOREPLICATION;
           END IF;
-        END $$;
+        END $;
     """)
+    connection.execute("ALTER ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION")
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+           VALUES (%s,%s,true,NULL)
+           ON CONFLICT (key_id) DO UPDATE
+           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
+    )
+    connection.execute("GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime_test")
+    connection.execute("GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(), nexora_private.current_subject_id(), nexora_private.current_has_scope(text) TO nexora_runtime_test")
+    connection.execute(
+        """GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+            text,text,text[],integer,xid8,bigint,uuid,text,text
+        ) TO nexora_runtime_test"""
+    )
     connection.execute("GRANT USAGE ON SCHEMA nexora TO nexora_runtime_test")
     connection.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
@@ -52,9 +79,15 @@ def postgres():
 def _tenant_transaction(connection, tenant_id):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    connection.execute(
-        "SELECT set_config('nexora.tenant_id', %s, true)", (str(tenant_id),)
+    establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id="postgres-integration-test",
+        scopes=TEST_CONTEXT_SCOPES,
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
     )
+
 
 
 def test_migration_applies_and_rls_isolates_tenant_rows(postgres):
@@ -245,7 +278,11 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=RolePool(), authentication=boundary)
+    database = PostgresTenantDatabase(
+        pool=RolePool(), authentication=boundary,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     resolver = PostgresDataEntitlementResolver(database)
     entitlement = resolver.resolve(
         bearer_token="valid-token",
@@ -360,6 +397,8 @@ def _make_real_postgres_order_store(connection, tenant_id):
     )
     database = PostgresTenantDatabase(
         pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
@@ -2544,6 +2583,8 @@ def test_postgres_fill_and_cancel_race_serializes_on_order_row(postgres):
             verifier=Verifier(), memberships=Memberships(),
             issuer="https://issuer.example", audience="nexora-api",
         ),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=5000, lock_timeout_ms=2000,
         idle_transaction_timeout_ms=5000,
     )
