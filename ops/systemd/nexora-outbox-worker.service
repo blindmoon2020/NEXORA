@@ -11,7 +11,9 @@ User=nexora-worker
 Group=nexora-worker
 EnvironmentFile=/etc/nexora/worker.env
 LoadCredential=worker-dsn:/etc/nexora/worker-dsn
+LoadCredential=tenant-context-key:/etc/nexora/tenant-context-key
 Environment=NEXORA_WORKER_DSN_FILE=%d/worker-dsn
+Environment=NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE=%d/tenant-context-key
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/nexora/venv/bin/nexora-worker
 Restart=on-failure
