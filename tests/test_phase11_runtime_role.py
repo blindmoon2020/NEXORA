@@ -453,13 +453,16 @@ def test_runtime_role_cannot_read_or_mutate_private_tenant_context_storage(runti
         runtime_db.execute("ROLLBACK")
 
 
-def test_runtime_roles_cannot_insert_audit_or_advance_audit_sequence(runtime_db):
-    for role in ("nexora_runtime", "nexora_operations_runtime"):
+def test_runtime_roles_cannot_mutate_audit_or_advance_audit_sequence(runtime_db):
+    for role in ("nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"):
         assert runtime_db.execute(
-            "SELECT has_table_privilege(%s,'nexora.outbox_audit','INSERT'), "
-            "has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE')",
-            (role, role),
-        ).fetchone() == (False, False)
+            """SELECT has_table_privilege(%s,'nexora.outbox_audit','INSERT'),
+                      has_table_privilege(%s,'nexora.outbox_audit','UPDATE'),
+                      has_table_privilege(%s,'nexora.outbox_audit','DELETE'),
+                      has_table_privilege(%s,'nexora.outbox_audit','TRUNCATE'),
+                      has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE')""",
+            (role,role,role,role,role),
+        ).fetchone() == (False,False,False,False,False)
 
 
 def test_worker_cannot_attest_quarantine_release(runtime_db):
