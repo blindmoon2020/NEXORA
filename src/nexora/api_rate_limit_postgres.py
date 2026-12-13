@@ -25,8 +25,9 @@ class PostgresAtomicWindowStore:
     """Shared database-clock fixed-window counter; UPSERT serializes tenant updates.
 
     The caller must provide a least-privilege pool role with access to the
-    nexora.tenant_rate_limits table. RLS binds each transaction to the authenticated
-    tenant using nexora.tenant_id. Database time avoids cross-worker clock skew.
+    nexora.tenant_rate_limits table and inject a tenant-context signing key from
+    a secret manager. RLS binds each transaction to a signed tenant context.
+    Database time avoids cross-worker clock skew.
     """
 
     is_shared = True
@@ -146,9 +147,7 @@ class PostgresAtomicWindowStore:
         try:
             with self._pool.connection() as connection:
                 with connection.transaction():
-                    connection.execute(
-                        "SELECT set_config('nexora.tenant_id', %s, true)", (tenant,)
-                    )
+                    self._bind_tenant(connection, tenant)
                     cursor = connection.execute(
                         """
                         DELETE FROM nexora.tenant_rate_limits
