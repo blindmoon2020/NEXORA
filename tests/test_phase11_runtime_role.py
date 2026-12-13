@@ -274,8 +274,8 @@ def test_security_definer_routines_are_not_executable_by_public(runtime_db):
     assert exposed == [], f"SECURITY DEFINER routines executable by PUBLIC: {exposed}"
 
 
-def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db):
-    missing = runtime_db.execute(
+def test_every_tenant_owned_table_has_forced_rls_and_all_permissive_policies_are_tenant_scoped(runtime_db):
+    unsafe = runtime_db.execute(
         """
         SELECT c.relname
           FROM pg_class c
@@ -291,15 +291,30 @@ def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db)
                NOT c.relrowsecurity OR NOT c.relforcerowsecurity
                OR NOT EXISTS (
                    SELECT 1 FROM pg_policy pol
-                    WHERE pol.polrelid=c.oid
-                      AND pg_get_expr(pol.polqual,pol.polrelid) ILIKE '%tenant_id%'
-                      AND pg_get_expr(pol.polwithcheck,pol.polrelid) ILIKE '%tenant_id%'
+                    WHERE pol.polrelid=c.oid AND pol.polpermissive
+               )
+               OR EXISTS (
+                   SELECT 1 FROM pg_policy pol
+                    WHERE pol.polrelid=c.oid AND pol.polpermissive
+                      AND (
+                        (pol.polcmd IN ('*','r','w','d') AND (
+                            pol.polqual IS NULL
+                            OR pg_get_expr(pol.polqual,pol.polrelid)
+                               NOT ILIKE '%nexora_private.current_tenant_id()%'
+                        ))
+                        OR
+                        (pol.polcmd IN ('*','a','w') AND (
+                            pol.polwithcheck IS NULL
+                            OR pg_get_expr(pol.polwithcheck,pol.polrelid)
+                               NOT ILIKE '%nexora_private.current_tenant_id()%'
+                        ))
+                      )
                )
            )
          ORDER BY c.relname
         """
     ).fetchall()
-    assert missing == [], f"tenant-owned tables without forced tenant RLS: {missing}"
+    assert unsafe == [], f"tenant-owned tables without forced, complete tenant RLS: {unsafe}"
 
 
 def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
