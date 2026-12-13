@@ -20,6 +20,32 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _audit_hash_v2(
+    *,
+    tenant_id: str,
+    event_id: str,
+    action: str,
+    worker_id: str,
+    lease_token: str,
+    payload_sha256: str,
+    evidence_sha256: str | None,
+    actor_principal: str,
+    recorded_at: Any,
+    previous_hash: str,
+) -> str:
+    """Match the database's length-prefixed UTF-8 audit hash format."""
+    timestamp = recorded_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    fields = (
+        tenant_id, event_id, action, worker_id, lease_token.strip(),
+        payload_sha256.strip(), (evidence_sha256 or "").strip(), actor_principal,
+        timestamp, previous_hash.strip(),
+    )
+    material = "".join(
+        f"{len(value.encode('utf-8'))}:{value}" for value in fields
+    ).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
 def _psycopg_sql() -> Any:
     """Load psycopg's SQL composer only when a PostgreSQL operation is invoked."""
     try:
@@ -665,29 +691,53 @@ def verify_restored_database(
         else:
             rows = connection.execute(
                 """SELECT event_id, action, worker_id, lease_token, payload_sha256,
-                          evidence_sha256, previous_hash, entry_hash, recorded_at
+                          evidence_sha256, previous_hash, entry_hash, recorded_at,
+                          hash_version, actor_principal
                    FROM nexora.outbox_audit
                    WHERE tenant_id=%s ORDER BY audit_id""",
                 (tenant_id,),
             ).fetchall()
             previous = "0" * 64
             for index, row in enumerate(rows, start=1):
-                event_id, action, worker_id, lease_token, payload_sha256, evidence_sha256, stored_previous, entry_hash, recorded_at = row
+                (
+                    event_id, action, worker_id, lease_token, payload_sha256,
+                    evidence_sha256, stored_previous, entry_hash, recorded_at,
+                    hash_version, actor_principal,
+                ) = row
+                stored_previous = str(stored_previous).strip()
+                entry_hash = str(entry_hash).strip()
                 if stored_previous != previous:
                     issues.append(f"audit entry {index}: previous hash does not link to prior entry")
-                material = {
-                    "tenant_id": tenant_id,
-                    "event_id": str(event_id),
-                    "action": action,
-                    "worker_id": str(worker_id),
-                    "lease_token": str(lease_token),
-                    "payload_sha256": payload_sha256,
-                    "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
-                    "previous_hash": stored_previous,
-                }
-                if evidence_sha256 is not None:
-                    material["evidence_sha256"] = evidence_sha256
-                calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+                if hash_version == 1:
+                    material = {
+                        "tenant_id": tenant_id,
+                        "event_id": str(event_id),
+                        "action": action,
+                        "worker_id": str(worker_id),
+                        "lease_token": str(lease_token),
+                        "payload_sha256": str(payload_sha256).strip(),
+                        "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(),
+                        "previous_hash": stored_previous,
+                    }
+                    if evidence_sha256 is not None:
+                        material["evidence_sha256"] = str(evidence_sha256).strip()
+                    calculated = hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+                elif hash_version == 2:
+                    calculated = _audit_hash_v2(
+                        tenant_id=tenant_id,
+                        event_id=str(event_id),
+                        action=action,
+                        worker_id=str(worker_id),
+                        lease_token=str(lease_token),
+                        payload_sha256=str(payload_sha256),
+                        evidence_sha256=None if evidence_sha256 is None else str(evidence_sha256),
+                        actor_principal=str(actor_principal),
+                        recorded_at=recorded_at,
+                        previous_hash=stored_previous,
+                    )
+                else:
+                    issues.append(f"audit entry {index}: unsupported hash version {hash_version}")
+                    calculated = ""
                 if calculated != entry_hash:
                     issues.append(f"audit entry {index}: entry hash mismatch")
                 previous = entry_hash
