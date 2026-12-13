@@ -34,7 +34,7 @@ def test_egress_gateway_audits_before_authorizing_external_ai():
     result = gate.authorize_model_request(
         request_id="req-1", actor_id="analyst-1", tenant_id="tenant-a",
         provider_id="model-a", model_classification=ModelClassification.CONFIDENTIAL,
-        context=ctx(), now_ts=1000)
+        context=ctx(classification=DataClassification.PUBLIC), now_ts=1000)
     assert result.allowed
     assert len(sink.records) == 1
     assert sink.records[0].allowed is True
