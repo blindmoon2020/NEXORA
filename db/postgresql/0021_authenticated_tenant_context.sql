@@ -87,7 +87,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog,nexora_private
 AS $function$
 DECLARE
-    v_material_b64 text;
+    v_material_hex text;
     v_signature_hex text;
     v_material text;
     v_fields text[];
@@ -112,9 +112,9 @@ BEGIN
         RETURN;
     END IF;
 
-    v_material_b64 := current_setting('nexora.tenant_assertion',true);
+    v_material_hex := current_setting('nexora.tenant_assertion',true);
     v_signature_hex := current_setting('nexora.tenant_signature',true);
-    IF v_material_b64 IS NULL OR v_material_b64='' OR
+    IF v_material_hex IS NULL OR v_material_hex='' OR
        v_signature_hex IS NULL OR v_signature_hex !~ '^[0-9a-f]{64}
 -- The tenant registry is also tenant-scoped: a runtime identity must not enumerate
 -- other customers even if a future migration grants it SELECT on this relation.
@@ -250,7 +250,7 @@ BEGIN
     -- Signed assertion GUCs are independently verified by verified_tenant_context().
     -- They also support REPEATABLE READ READ ONLY snapshot transactions, where INSERT is forbidden.
     PERFORM set_config('nexora.tenant_assertion',
-        encode(convert_to(v_material,'UTF8'),'base64'),true);
+        encode(convert_to(v_material,'UTF8'),'hex'),true);
     PERFORM set_config('nexora.tenant_signature',p_signature_hex,true);
     IF current_setting('transaction_read_only')='on' THEN
         RETURN true;
@@ -499,7 +499,7 @@ $routines$;
         RETURN;
     END IF;
     BEGIN
-        v_material := convert_from(decode(v_material_b64,'base64'),'UTF8');
+        v_material := convert_from(decode(v_material_hex,'hex'),'UTF8');
         v_fields := string_to_array(v_material,E'\n');
         IF cardinality(v_fields)<>8
            OR v_fields[1] !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}
