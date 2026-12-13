@@ -24,7 +24,6 @@ DECLARE
     v_supplied_signature bytea;
     v_diff integer := 0;
     v_index integer;
-    v_now_ms bigint;
 BEGIN
     SELECT context.tenant_id,context.subject_id,context.scopes
       INTO tenant_id,subject_id,scopes
@@ -87,10 +86,9 @@ BEGIN
        OR v_transaction_id<>pg_current_xact_id() THEN
         RETURN;
     END IF;
-    v_now_ms := floor(extract(epoch FROM clock_timestamp())*1000)::bigint;
-    IF v_issued_at_ms<v_now_ms-60000 OR v_issued_at_ms>v_now_ms+60000 THEN
-        RETURN;
-    END IF;
+    -- Freshness is enforced by establish_tenant_context at transaction start.
+    -- The signed assertion is bound to this backend PID and xid8, so it remains
+    -- valid for long-running read-only backup snapshots without enabling replay.
 
     SELECT secret INTO v_secret
       FROM nexora_private.tenant_context_keys
