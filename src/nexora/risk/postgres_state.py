@@ -90,6 +90,8 @@ class PostgresRiskStateStore:
         ):
             raise ValueError("source_digest_sha256 must be a lowercase SHA-256 digest")
         payload = _state_payload(state)
+        if state.as_of_ts > now_ts:
+            raise ValueError("risk-state timestamp cannot be in the future")
         payload_json = _canonical(payload)
         state_hash = _digest(payload_json)
 
@@ -199,7 +201,8 @@ class PostgresRiskStateStore:
                 state = RiskState(**payload)
             except (TypeError, ValueError, KeyError) as exc:
                 raise RiskStateIntegrityError("stored risk snapshot cannot be validated") from exc
-            if computed_hash != stored_hash or state.as_of_ts is None:
+            if (computed_hash != stored_hash or state.as_of_ts is None
+                    or state.as_of_ts > now_ts):
                 raise RiskStateIntegrityError("stored risk snapshot hash or timestamp is invalid")
             return state, version
 
@@ -247,6 +250,10 @@ class PostgresRiskStateStore:
                 payload = _json_value(payload)
                 canonical_payload = json.loads(payload_canonical)
                 snapshot = _json_value(snapshot)
+                as_of_ts = payload.get("as_of_ts") if isinstance(payload, dict) else None
+                if (isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int)
+                        or as_of_ts < 0 or as_of_ts > now_ts):
+                    return False
                 if (version != expected_version or previous_hash != previous
                         or state_hash != snapshot_hash
                         or _digest(payload_canonical) != state_hash
