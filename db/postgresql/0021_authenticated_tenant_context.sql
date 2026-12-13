@@ -185,7 +185,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -500,7 +500,7 @@ $routines$;
     END IF;
     BEGIN
         v_material := convert_from(decode(v_material_b64,'base64'),'UTF8');
-        v_fields := string_to_array(v_material,E'\\n');
+        v_fields := string_to_array(v_material,E'\n');
         IF cardinality(v_fields)<>8
            OR v_fields[1] !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}
 -- The tenant registry is also tenant-scoped: a runtime identity must not enumerate
@@ -585,7 +585,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -851,7 +851,7 @@ END
 $policies$;
 
            OR v_fields[2] IS NULL OR length(v_fields[2]) NOT BETWEEN 1 AND 255
-           OR v_fields[2]<>btrim(v_fields[2]) OR v_fields[2] ~ E'[\\r\\n]'
+           OR v_fields[2]<>btrim(v_fields[2]) OR v_fields[2] ~ E'[\r\n]'
            OR v_fields[4] !~ '^[1-9][0-9]{0,9}
 -- The tenant registry is also tenant-scoped: a runtime identity must not enumerate
 -- other customers even if a future migration grants it SELECT on this relation.
@@ -935,7 +935,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -1283,7 +1283,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -1631,7 +1631,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -1979,7 +1979,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -2327,7 +2327,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -2688,7 +2688,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
@@ -3098,7 +3098,7 @@ BEGIN
        OR p_subject_id IS NULL
        OR length(p_subject_id) NOT BETWEEN 1 AND 255
        OR p_subject_id <> btrim(p_subject_id)
-       OR p_subject_id ~ E'[\\r\\n]'
+       OR p_subject_id ~ E'[\r\n]'
        OR p_backend_pid IS NULL
        OR p_transaction_id IS NULL
        OR p_issued_at_ms IS NULL
