@@ -130,16 +130,18 @@ All listed PRs were merged only after the required exact-head CI workflows succe
 
 ### Stage 6 — file inventory versus actual audit
 
-- The original Stage 6 matrix contained 331 baseline files. The current matrix records focused review evidence for 53 of those baseline files; the remaining 278 baseline files remain NOT_REVIEWED.
-- The current repository tree contains 344 tracked files, including the matrix itself. The matrix now tracks 343 files (excluding itself), including 10 new P1–P4 files, one P5–P8 verification report, and the P6 worker-scope migration.
-- In total, 65 rows have focused review evidence (53 baseline files plus 12 new files). These are focused priority reviews, not a complete cross-dependency review of every file.
+See [PostgreSQL Migration and RLS Sweep](audits/POSTGRESQL_MIGRATION_RLS_SWEEP_2026-12-13.md) for the 27-migration static RLS review (37 forced-RLS tenant tables; live role grants remain unverified).
+
+- The original Stage 6 matrix contained 331 baseline files. The current matrix records focused review evidence for 75 of those baseline files; the remaining 256 baseline files remain NOT_REVIEWED.
+- The current repository tree contains 345 tracked files, including the matrix itself. The matrix now tracks 344 files (excluding itself), including 10 new P1–P4 files, one P5–P8 verification report, the P6 worker-scope migration, and the PostgreSQL RLS sweep report.
+- In total, 88 rows have focused review evidence (75 baseline files plus 13 new files). These are focused priority reviews, not a complete cross-dependency review of every file.
 - Stage 6 is **NOT COMPLETE**. No 99% engineering-completion percentage is claimed.
 
 ### P5–P8 final verification gates
 
 See [P5–P8 Final Verification](audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) for the focused source review and operational blockers.
 
-- **P5 — Tenant isolation/runtime:** PR #232 closes pool-allocation leakage on invalid configuration, PR #235 closes P5-F-004 by verifying stored RiskState digests before read, and PR #237 closes P5-F-005 by rejecting future-dated risk snapshots; production HMAC key custody in KMS/HSM, actual deployed role grants/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
+- **P5 — Tenant isolation/runtime:** the 27-migration sweep found no missing forced-RLS tenant table among the 37 tenant-owned tables. PR #232 closes pool-allocation leakage on invalid configuration, PR #235 closes P5-F-004 by verifying stored RiskState digests before read, and PR #237 closes P5-F-005 by rejecting future-dated risk snapshots; production HMAC key custody in KMS/HSM, complete service grants, actual deployed role/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
 - **P6 — Paper execution/accounting:** PR #233 closes P6-F-004 by enforcing signed worker subject/scope at Python and PostgreSQL trigger boundaries. Still prove deployed API/worker composition cannot instantiate legacy SQLite execution; complete immutable correction/reversal lifecycle and independent reconciliation evidence.
 - **P7 — Risk Gate/human approval:** independent Risk/Security sign-off and signed/versioned risk-policy governance remain open. Paper-only; live trading stays disabled.
 - **P8 — Backup/recovery/security operations:** production KMS/HSM, offsite immutable backup, measured RPO/RTO, independent restore witness, worker supervision, TLS/network controls, monitoring and incident-response exercise remain open.
