@@ -221,7 +221,7 @@ def test_worker_and_operations_roles_have_column_scoped_outbox_updates(runtime_d
         ("nexora_runtime", "transactional_outbox", "payload", False),
         ("nexora_runtime", "transactional_outbox", "payload_sha256", False),
         ("nexora_runtime", "transactional_outbox", "tenant_id", False),
-        ("nexora_operations_runtime", "transactional_outbox", "state", True),
+        ("nexora_operations_runtime", "transactional_outbox", "state", False),
         ("nexora_operations_runtime", "transactional_outbox", "payload", False),
         ("nexora_operations_runtime", "transactional_outbox", "event_id", False),
         ("nexora_operations_runtime", "outbox_quarantine", "released_at", True),
@@ -338,10 +338,11 @@ def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
         runtime_db.execute("ROLLBACK")
 
 
-def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(runtime_db):
-    """Demonstrate that INSERT-only audit ACLs still permit forged chain entries."""
+def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
+    """Runtime roles must use database-enforced transitions, never direct audit INSERT."""
     import hashlib
     from datetime import datetime, timezone
+    from nexora.security.tenant_context import establish_tenant_context
 
     tenant_id, event_id = uuid4(), "redteam-" + uuid4().hex
     payload_hash = hashlib.sha256(b"legitimate-payload").hexdigest()
@@ -355,8 +356,12 @@ def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(r
     runtime_db.execute("BEGIN")
     try:
         runtime_db.execute("SET LOCAL ROLE nexora_runtime")
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_id),
+            subject_id="phase11-audit-worker",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         runtime_db.execute(
             """
@@ -366,24 +371,23 @@ def test_runtime_role_can_append_unvalidated_outbox_audit_row_red_team_finding(r
             """,
             (tenant_id, event_id, payload_hash, recorded_at),
         )
-        # The row says "delivered" although its outbox event is still pending;
-        # the current table trigger only blocks UPDATE/DELETE, not this INSERT.
-        runtime_db.execute(
-            """
-            INSERT INTO nexora.outbox_audit
-            (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-             previous_hash,entry_hash,recorded_at)
-            VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
-            """,
-            (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
-        )
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute(
+                """
+                INSERT INTO nexora.outbox_audit
+                (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                 previous_hash,entry_hash,recorded_at)
+                VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)
+                """,
+                (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
+            )
+        assert exc.type.__name__ == "InsufficientPrivilege"
         assert runtime_db.execute(
-            "SELECT action FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
+            "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
             (tenant_id, event_id),
-        ).fetchone() == ("delivered",)
+        ).fetchone() == (0,)
     finally:
         runtime_db.execute("ROLLBACK")
-
 
 def test_all_nexora_rls_policies_use_protected_context_not_custom_guc(runtime_db):
     remaining = runtime_db.execute(
