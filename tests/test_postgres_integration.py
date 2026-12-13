@@ -2070,6 +2070,12 @@ def test_postgres_risk_state_store_versions_audit_and_tenant_isolation(postgres)
         now_ts=1_000, account_id="account-001",
     )
 
+    with pytest.raises(ValueError, match="future"):
+        store_a.save(
+            **common, state=_risk_test_state(1_001), expected_version=0,
+            event="future-dated-state",
+        )
+
     assert store_a.save(
         **common, state=_risk_test_state(990), expected_version=0,
         event="initialize", source_digest_sha256="a" * 64,
