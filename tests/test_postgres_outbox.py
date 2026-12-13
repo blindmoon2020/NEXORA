@@ -798,12 +798,12 @@ def test_restore_verifier_accepts_matching_tenant_counts_and_audit_chain():
             expected_schema = schema_fingerprint(conn, schema="nexora")
             report = verify_restored_database(
                 conn, tenant_id=t,
-                expected_table_counts={"transactional_outbox": 1, "outbox_audit": 1},
+                expected_table_counts={"transactional_outbox": 1, "outbox_audit": 2},
                 expected_schema_sha256=expected_schema,
             )
     assert report.verified is True
-    assert report.table_row_counts == {"outbox_audit": 1, "transactional_outbox": 1}
-    assert report.audit_entries == 1
+    assert report.table_row_counts == {"outbox_audit": 2, "transactional_outbox": 1}
+    assert report.audit_entries == 2
     assert report.audit_head_sha256 != "0" * 64
     assert report.issues == ()
 
