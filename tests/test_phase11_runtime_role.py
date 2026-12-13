@@ -79,7 +79,7 @@ def runtime_db():
     )
     connection.execute(
         f"""GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
-            uuid,text,integer,xid8,bigint,uuid,text,text
+            uuid,text,text[],integer,xid8,bigint,uuid,text,text
         ) TO {RUNTIME_ROLE}"""
     )
     yield connection
