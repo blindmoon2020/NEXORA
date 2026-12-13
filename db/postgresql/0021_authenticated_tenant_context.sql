@@ -18,6 +18,10 @@ BEGIN
         CREATE ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
             NOCREATEROLE NOCREATEDB NOREPLICATION;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_api_runtime') THEN
+        CREATE ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+            NOCREATEROLE NOCREATEDB NOREPLICATION;
+    END IF;
 END
 $roles$;
 
@@ -213,13 +217,14 @@ REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
     text,text,text[],integer,xid8,bigint,uuid,text,text
 ) FROM PUBLIC;
 
-GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
+GRANT USAGE ON SCHEMA nexora_private
+    TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
     nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
-    TO nexora_runtime,nexora_operations_runtime;
+    TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
     text,text,text[],integer,xid8,bigint,uuid,text,text
-) TO nexora_runtime,nexora_operations_runtime;
+) TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
 -- Trigger owners also need to resolve the authenticated tenant while enforcing RLS.
 DO $grants$
