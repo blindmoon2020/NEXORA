@@ -189,6 +189,7 @@ BEGIN
            AND q.released_at IS NOT NULL
          ORDER BY q.quarantine_id DESC LIMIT 1;
         v_lease_token := gen_random_uuid();
+        v_evidence_sha256 := btrim(v_evidence_sha256);
         IF v_worker_id IS NULL OR v_evidence_sha256 IS NULL THEN
             RAISE EXCEPTION 'release audit requires an evidenced quarantine attestation'
                 USING ERRCODE='23514';
