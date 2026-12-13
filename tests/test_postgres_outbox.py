@@ -1935,20 +1935,22 @@ def test_outbox_worker_state_changes_require_worker_scope_and_subject_binding():
                 scopes=("portfolio:read",),
             )
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                connection.execute(
-                    """UPDATE nexora.transactional_outbox
-                       SET state='leased',worker_id='ordinary-user',
-                           lease_token=gen_random_uuid(),
-                           lease_until=%s,attempts=attempts+1,updated_at=%s
-                       WHERE tenant_id=%s AND event_id=%s""",
-                    (NOW + timedelta(seconds=30), NOW, tenant_id, event_id),
-                )
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox
+                           SET state='leased',worker_id='ordinary-user',
+                               lease_token=gen_random_uuid(),
+                               lease_until=%s,attempts=attempts+1,updated_at=%s
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (NOW + timedelta(seconds=30), NOW, tenant_id, event_id),
+                    )
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                connection.execute(
-                    """INSERT INTO nexora.outbox_inbox
-                       (tenant_id,consumer_name,event_id,payload_sha256,result)
-                       SELECT tenant_id,'unauthorized-consumer',event_id,payload_sha256,'{}'::jsonb
-                         FROM nexora.transactional_outbox
-                        WHERE tenant_id=%s AND event_id=%s""",
-                    (tenant_id, event_id),
-                )
+                with connection.transaction():
+                    connection.execute(
+                        """INSERT INTO nexora.outbox_inbox
+                           (tenant_id,consumer_name,event_id,payload_sha256,result)
+                           SELECT tenant_id,'unauthorized-consumer',event_id,payload_sha256,'{}'::jsonb
+                             FROM nexora.transactional_outbox
+                            WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id, event_id),
+                    )
