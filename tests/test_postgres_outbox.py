@@ -1836,8 +1836,8 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
             ).fetchone()[0]
             context_state = connection.execute(
                 """SELECT current_setting('transaction_read_only'),
-                          current_setting('nexora.tenant_assertion',true),
-                          current_setting('nexora.tenant_signature',true),
+                          current_setting('nexora.tenant_assertion',true) IS NOT NULL,
+                          length(current_setting('nexora.tenant_signature',true)),
                           pg_backend_pid(),pg_current_xact_id()::text"""
             ).fetchone()
             visible_audit_count = connection.execute(
