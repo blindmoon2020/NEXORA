@@ -198,6 +198,7 @@ def test_postgres_entitlement_resolver_authenticates_and_reads_tenant_scope():
         memberships=EntitlementMemberships(),
         issuer="https://issuer.example",
         audience="nexora-api",
+        revocations=NeverRevoked(),
     )
     database = PostgresTenantDatabase(
         pool=EntitlementPool(), authentication=boundary,
@@ -235,3 +236,8 @@ def test_storage_is_denied_at_retention_deadline():
     with pytest.raises(DataEntitlementError, match="retention_window_expired"):
         fetch(gateway, now_ts=100)
     assert provider.calls == 0
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
