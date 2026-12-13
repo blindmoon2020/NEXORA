@@ -143,7 +143,7 @@ CREATE OR REPLACE FUNCTION nexora.append_outbox_audit_transition()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog,nexora,nexora_private,public
+SET search_path = pg_catalog,nexora,nexora_private
 AS $function$
 DECLARE
     v_action text;
