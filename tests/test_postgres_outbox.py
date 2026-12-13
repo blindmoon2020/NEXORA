@@ -1838,6 +1838,12 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
                 (tenant_id,),
             ).fetchall()
 
+    with psycopg.connect(DSN) as admin_connection:
+        admin_audit_count = admin_connection.execute(
+            "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0]
+    assert admin_audit_count == 8, "database transition trigger must append one audit row per claim"
     assert len(rows) == 8
     previous = "0" * 64
     for row in rows:
