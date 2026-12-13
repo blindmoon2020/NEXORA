@@ -35,16 +35,11 @@ DECLARE
     v_lock_objid oid;
     v_established boolean;
 BEGIN
-    IF p_backend_pid IS DISTINCT FROM pg_backend_pid()
-       OR p_transaction_id IS DISTINCT FROM pg_current_xact_id() THEN
-        RAISE EXCEPTION 'tenant context assertion is not bound to this transaction'
-            USING ERRCODE='28000';
-    END IF;
-
-    -- Dedicated advisory-lock namespace: ASCII "NEXO". Include backend PID and
-    -- xid8 in the key; a hash collision can at worst serialize unrelated work.
+    -- Dedicated advisory-lock namespace: ASCII "NEXO". Derive the marker from
+    -- the actual backend and transaction, not caller-supplied assertion fields.
+    -- The legacy function below validates the supplied PID/xid and signature.
     v_lock_key := hashtext(
-        'nexora-tenant-context:' || p_backend_pid::text || ':' || p_transaction_id::text
+        'nexora-tenant-context:' || pg_backend_pid()::text || ':' || pg_current_xact_id()::text
     );
     v_lock_objid := mod(v_lock_key::bigint + 4294967296,4294967296)::oid;
 
