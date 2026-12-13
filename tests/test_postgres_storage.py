@@ -84,6 +84,7 @@ def make_auth():
     return AuthenticationBoundary(
         verifier=FakeVerifier(), memberships=FakeMemberships(),
         issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
     )
 
 
@@ -189,3 +190,8 @@ def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
             tenant_context_signing_key=TEST_CONTEXT_KEY,
             tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         )
+
+
+class NeverRevoked:
+    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+        return False
