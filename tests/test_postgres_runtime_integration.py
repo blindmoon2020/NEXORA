@@ -367,6 +367,9 @@ def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
             assert current_subject_id(connection) == "readonly-restore-verifier"
             assert current_has_scope(connection, "backup:verify") is True
             assert context.transaction_id
+            signed_assertion = connection.execute(
+                "SELECT current_setting('nexora.tenant_assertion'),current_setting('nexora.tenant_signature')"
+            ).fetchone()
             with pytest.raises(psycopg.Error) as repeated_context:
                 with connection.transaction():
                     establish_tenant_context(
@@ -391,4 +394,14 @@ def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
         with connection.transaction():
             assert current_tenant_id(connection) is None
             assert current_subject_id(connection) is None
+            assert current_has_scope(connection, "backup:verify") is False
+            connection.execute(
+                "SELECT set_config('nexora.tenant_assertion',%s,true)",
+                (signed_assertion[0],),
+            )
+            connection.execute(
+                "SELECT set_config('nexora.tenant_signature',%s,true)",
+                (signed_assertion[1],),
+            )
+            assert current_tenant_id(connection) is None
             assert current_has_scope(connection, "backup:verify") is False
