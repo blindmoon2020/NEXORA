@@ -451,12 +451,17 @@ def test_all_runtime_roles_cannot_read_or_mutate_private_tenant_context_storage(
             "has_table_privilege(current_user,'nexora_private.tenant_contexts','INSERT'), "
             "has_table_privilege(current_user,'nexora_private.tenant_contexts','UPDATE')"
         ).fetchone() == (False, False, False, False, False)
-        with pytest.raises(Exception) as exc:
-            runtime_db.execute("SELECT secret FROM nexora_private.tenant_context_keys")
-        assert exc.type.__name__ == "InsufficientPrivilege"
-        with pytest.raises(Exception) as exc:
-            runtime_db.execute("SELECT tenant_id FROM nexora_private.tenant_contexts")
-        assert exc.type.__name__ == "InsufficientPrivilege"
+        for index, statement in enumerate((
+            "SELECT secret FROM nexora_private.tenant_context_keys",
+            "SELECT tenant_id FROM nexora_private.tenant_contexts",
+        )):
+            savepoint = f"private_context_denial_{index}"
+            runtime_db.execute(f"SAVEPOINT {savepoint}")
+            with pytest.raises(Exception) as exc:
+                runtime_db.execute(statement)
+            assert exc.type.__name__ == "InsufficientPrivilege"
+            runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
     finally:
         runtime_db.execute("ROLLBACK")
 
