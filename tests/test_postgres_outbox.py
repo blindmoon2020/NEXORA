@@ -1834,6 +1834,12 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
             authenticated_tenant = connection.execute(
                 "SELECT nexora_private.current_tenant_id()"
             ).fetchone()[0]
+            context_state = connection.execute(
+                """SELECT current_setting('transaction_read_only'),
+                          current_setting('nexora.tenant_assertion',true),
+                          current_setting('nexora.tenant_signature',true),
+                          pg_backend_pid(),pg_current_xact_id()::text"""
+            ).fetchone()
             visible_audit_count = connection.execute(
                 "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s",
                 (tenant_id,),
@@ -1853,7 +1859,7 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
             (tenant_id,),
         ).fetchone()[0]
     assert admin_audit_count == 8, "database transition trigger must append one audit row per claim"
-    assert authenticated_tenant == tenant_id
+    assert authenticated_tenant == tenant_id, f"tenant={authenticated_tenant!r} state={context_state!r}"
     assert visible_audit_count == 8
     assert len(rows) == 8
     previous = "0" * 64
