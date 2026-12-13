@@ -46,15 +46,9 @@ DECLARE
     v_diff integer := 0;
     v_index integer;
 BEGIN
-    SELECT context.tenant_id,context.subject_id,context.scopes
-      INTO tenant_id,subject_id,scopes
-      FROM nexora_private.tenant_contexts AS context
-     WHERE context.backend_pid=pg_backend_pid()
-       AND context.transaction_id=pg_current_xact_id();
-    IF FOUND THEN
-        RETURN NEXT;
-        RETURN;
-    END IF;
+    -- Authorization always comes from a signed assertion, never from a caller-set tenant GUC
+    -- or an unverified context row. The private row is retained for one-context enforcement
+    -- and bounded cleanup, but this function verifies the transaction-bound assertion below.
 
     v_material_hex := current_setting('nexora.tenant_assertion',true);
     v_signature_hex := current_setting('nexora.tenant_signature',true);
