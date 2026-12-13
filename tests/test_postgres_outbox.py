@@ -229,13 +229,20 @@ def test_rls_hides_other_tenants_and_prevents_cross_tenant_write():
     with db() as conn:
         with conn.transaction():
             enqueue(conn,tenant_id=tenant_a,event_id=event_a,topic="risk.changed",payload={"tenant": "a"},occurred_at=now())
+        with conn.transaction():
             enqueue(conn,tenant_id=tenant_b,event_id=event_b,topic="risk.changed",payload={"tenant": "b"},occurred_at=now())
-    with db() as conn:
         with conn.transaction():
             set_tenant(conn,tenant_a)
             visible=conn.execute("SELECT event_id FROM nexora.transactional_outbox").fetchall()
             assert [r[0] for r in visible]==[event_a]
             assert conn.execute("SELECT COUNT(*) FROM nexora.outbox_audit").fetchone()[0]==0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """INSERT INTO nexora.transactional_outbox
+                       (tenant_id,event_id,topic,payload,payload_sha256,occurred_at,state)
+                       VALUES (%s,%s,'risk.changed','{}'::jsonb,%s,%s,'pending')""",
+                    (tenant_b,"cross-tenant-"+uuid.uuid4().hex,"0"*64,now()),
+                )
 
 
 def test_outbox_insert_rolls_back_with_domain_transaction():
@@ -834,14 +841,16 @@ def test_restore_verifier_detects_broken_audit_chain():
         with conn.transaction():
             enqueue(conn, tenant_id=t, event_id=event, topic="restore.verify",
                     payload={"tenant_id": t}, occurred_at=start)
-            set_tenant(conn, t)
-            conn.execute(
-                """INSERT INTO nexora.outbox_audit
-                   (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
-                    previous_hash,entry_hash,recorded_at)
-                   VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
-                (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
-            )
+    # Simulate a privileged DBA/storage-layer tamper; runtime roles cannot INSERT audit rows.
+    with psycopg.connect(DSN) as administrator:
+        administrator.execute(
+            """INSERT INTO nexora.outbox_audit
+               (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+                previous_hash,entry_hash,recorded_at)
+               VALUES (%s,%s,'delivered','forged-worker',%s,%s,%s,%s,%s)""",
+            (t, event, str(uuid.uuid4()), "0" * 64, "0" * 64, "0" * 64, start),
+        )
+    with db() as conn:
         with conn.transaction():
             report = verify_restored_database(
                 conn, tenant_id=t, expected_table_counts={"transactional_outbox": 1}
