@@ -49,6 +49,8 @@ def build_paper_execution_runtime(
     authentication: AuthenticationBoundary,
     risk_gate: RiskGate,
     approval_verifier: ApprovalSignatureVerifier,
+    tenant_context_signing_key: bytes,
+    tenant_context_key_id: str,
     statement_timeout_ms: int = 15_000,
     lock_timeout_ms: int = 3_000,
     idle_transaction_timeout_ms: int = 10_000,
@@ -64,6 +66,8 @@ def build_paper_execution_runtime(
     database = PostgresTenantDatabase(
         pool=pool,
         authentication=authentication,
+        tenant_context_signing_key=tenant_context_signing_key,
+        tenant_context_key_id=tenant_context_key_id,
         statement_timeout_ms=statement_timeout_ms,
         lock_timeout_ms=lock_timeout_ms,
         idle_transaction_timeout_ms=idle_transaction_timeout_ms,
