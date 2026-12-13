@@ -11,6 +11,10 @@ from nexora.security.identity import (
 from nexora.storage.postgres import PostgresTenantDatabase
 
 
+TEST_CONTEXT_KEY = bytes.fromhex("aa" * 32)
+TEST_CONTEXT_KEY_ID = "portfolio-test-v1"
+
+
 class Verifier:
     def verify(self, token, *, issuer, audience, now_ts):
         assert token == "valid"
@@ -43,6 +47,9 @@ class Connection:
     def fetchall(self):
         return self.rows
 
+    def fetchone(self):
+        return (123, "456")
+
 
 class Pool:
     def __init__(self, connection):
@@ -69,7 +76,11 @@ def make_store(rows, *, scopes=frozenset({"portfolio:read"})):
         verifier=Verifier(), memberships=Memberships(),
         issuer="https://issuer.example", audience="nexora-api",
     )
-    database = PostgresTenantDatabase(pool=Pool(connection), authentication=authentication)
+    database = PostgresTenantDatabase(
+        pool=Pool(connection), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
     return PostgresPortfolioStore(database), connection
 
 
