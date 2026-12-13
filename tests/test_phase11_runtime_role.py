@@ -444,3 +444,11 @@ def test_worker_cannot_attest_quarantine_release(runtime_db):
         "has_column_privilege('nexora_runtime',"
         "'nexora.outbox_quarantine','release_evidence_sha256','UPDATE')"
     ).fetchone() == (False, False)
+
+
+def test_security_owner_is_non_login_non_superuser_and_does_not_bypass_rls(runtime_db):
+    flags = runtime_db.execute(
+        "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
+        "FROM pg_roles WHERE rolname='nexora_security_owner'"
+    ).fetchone()
+    assert flags == (False, False, False, False, False, False, False)
