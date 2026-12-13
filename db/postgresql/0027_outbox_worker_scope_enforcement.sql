@@ -16,7 +16,14 @@ BEGIN
     v_subject := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_subject IS NULL
        OR v_tenant IS DISTINCT FROM NEW.tenant_id::text
-       OR NOT nexora_private.current_has_scope('outbox:worker') THEN
+       OR (
+            NOT nexora_private.current_has_scope('outbox:worker')
+            AND NOT (
+                TG_TABLE_NAME='transactional_outbox'
+                AND OLD.state='dead' AND NEW.state='pending'
+                AND nexora_private.current_has_scope('outbox:quarantine:release')
+            )
+       ) THEN
         RAISE EXCEPTION 'authenticated tenant outbox:worker scope is required'
             USING ERRCODE='42501';
     END IF;
