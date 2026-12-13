@@ -113,12 +113,18 @@ def test_real_postgres_applies_tenant_and_resource_limits_transaction_locally(
             """
             SELECT current_setting('nexora.tenant_id', true),
                    nexora_private.current_tenant_id(),
+                   nexora_private.current_subject_id(),
+                   nexora_private.current_has_scope('portfolio:read'),
+                   nexora_private.current_has_scope('outbox:quarantine:release'),
                    current_setting('statement_timeout'),
                    current_setting('lock_timeout'),
                    current_setting('idle_in_transaction_session_timeout')
             """
         ).fetchone()
-        assert row == (RUNTIME_TENANT_ID, RUNTIME_TENANT_ID, "4321ms", "321ms", "2345ms")
+        assert row == (
+            RUNTIME_TENANT_ID, RUNTIME_TENANT_ID, "runtime-test-user",
+            True, False, "4321ms", "321ms", "2345ms",
+        )
 
 
 def test_real_postgres_clears_tenant_and_timeout_context_after_rollback_and_reuse(
