@@ -25,6 +25,7 @@
 - Approval subject binding includes tenant, portfolio, instrument, risk decision digest and action scope.
 - PostgreSQL outbox/inbox processing has lease, retry, acknowledgement and transaction-local idempotency controls.
 - Claim, renew, acknowledge, reject and consume operations now require a signed outbox:worker scope and the matching worker subject; PostgreSQL triggers enforce the scope for outbox state updates, inbox inserts and quarantine inserts. Attested quarantine release uses its separate scope (PR #233).
+- **Closed P6-F-004 (High):** tenant-only context previously allowed attempts at worker-only outbox state changes. PR #233 now binds the active context to the worker subject and enforces the signed worker scope in both Python and PostgreSQL 16 triggers; the separate attested quarantine-release scope remains narrowly allowed.
 - PostgreSQL paper reconciliation and accounting tests cover lifecycle and selected race/replay cases.
 - src/nexora/runtime/paper_execution.py is an explicit PostgreSQL composition root; src/nexora/runtime/worker_cli.py launches the PostgreSQL outbox worker. The worker module does not construct a broker adapter.
 
