@@ -580,6 +580,36 @@ def test_all_runtime_roles_are_denied_mutation_of_every_append_only_evidence_tab
                 runtime_db.execute("ROLLBACK")
 
 
+def test_read_only_runtime_security_audit_script_passes_and_detects_acl_drift(runtime_db):
+    import psycopg
+
+    audit_sql = Path("ops/staging/free/audit-runtime-security.sql").read_text(
+        encoding="utf-8"
+    )
+
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET TRANSACTION READ ONLY")
+        runtime_db.execute(audit_sql)
+    finally:
+        runtime_db.execute("ROLLBACK")
+
+    # Prove the operator audit fails closed if a dangerous grant is introduced.
+    runtime_db.execute(
+        "GRANT UPDATE ON nexora.outbox_audit TO nexora_api_runtime"
+    )
+    try:
+        runtime_db.execute("BEGIN")
+        runtime_db.execute("SET TRANSACTION READ ONLY")
+        with pytest.raises(psycopg.Error, match="can mutate or advance the outbox audit ledger"):
+            runtime_db.execute(audit_sql)
+        runtime_db.execute("ROLLBACK")
+    finally:
+        runtime_db.execute(
+            "REVOKE UPDATE ON nexora.outbox_audit FROM nexora_api_runtime"
+        )
+
+
 def test_worker_cannot_attest_quarantine_release(runtime_db):
     assert runtime_db.execute(
         "SELECT has_column_privilege('nexora_runtime',"
