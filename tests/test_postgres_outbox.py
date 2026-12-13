@@ -272,6 +272,7 @@ def test_audit_hash_chain_links_actions_and_is_append_only():
                    FROM nexora.outbox_audit WHERE tenant_id=%s ORDER BY audit_id""",(t,)
             ).fetchall()
             assert [row[2] for row in rows] == ["claimed", "delivered"]
+            assert [row[10] for row in rows] == ["nexora_worker_ci", "nexora_worker_ci"]
             assert rows[0][6].strip()=="0"*64
             from nexora.security.restore_verification import _audit_hash_v2
             previous = "0" * 64
@@ -1485,6 +1486,16 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                 (tenant_a, event),
             ).fetchall()
             assert [row[0] for row in audit_rows] == ["claimed", "dead", "released"]
+            actors = conn.execute(
+                """SELECT action,actor_principal FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s ORDER BY audit_id""",
+                (tenant_a,event),
+            ).fetchall()
+            assert actors == [
+                ("claimed","nexora_worker_ci"),
+                ("dead","nexora_worker_ci"),
+                ("released","nexora_operations_ci"),
+            ]
             release_row = audit_rows[-1]
             assert release_row[1] == "risk-operator"
             assert release_row[4] == "b" * 64
