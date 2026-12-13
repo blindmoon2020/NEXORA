@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 import json
 
 import pytest
@@ -62,7 +62,7 @@ def test_postgres_sink_persists_audit_inside_authenticated_tenant_transaction():
     assert database.transaction_args == ("trusted-token", tenant_id, 1_700_000_010)
     query, params = database.connection.calls[0]
     assert "INSERT INTO nexora.egress_audit_events" in query
-    assert params[0] == uuid4() if False else params[0] == __import__("uuid").UUID(tenant_id)
+    assert params[0] == UUID(tenant_id)
     assert params[1:7] == (
         "request-001", "analyst-1", "model-1", "public", "external_ai", True,
     )
