@@ -520,3 +520,22 @@ def test_all_nexora_security_definer_routines_pin_search_path_and_revoke_public_
         """
     ).fetchall()
     assert public_execute == []
+
+
+def test_runtime_and_security_owner_roles_have_no_membership_edges(runtime_db):
+    roles = (
+        "nexora_runtime",
+        "nexora_operations_runtime",
+        "nexora_api_runtime",
+        "nexora_security_owner",
+    )
+    for role in roles:
+        edges = runtime_db.execute(
+            """SELECT count(*)
+                 FROM pg_auth_members membership
+                 JOIN pg_roles granted_role ON granted_role.oid=membership.roleid
+                 JOIN pg_roles member_role ON member_role.oid=membership.member
+                WHERE granted_role.rolname=%s OR member_role.rolname=%s""",
+            (role, role),
+        ).fetchone()[0]
+        assert edges == 0, f"{role} must not grant or inherit membership edges"
