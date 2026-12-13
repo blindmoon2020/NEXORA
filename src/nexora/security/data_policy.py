@@ -64,18 +64,14 @@ def evaluate_data_egress(context: DataEgressContext) -> DataEgressDecision:
         return DataEgressDecision(True, ("internal_access_authorized_by_need_to_know",))
     if context.classification == DataClassification.PUBLIC:
         return DataEgressDecision(True, ("public_data_external_use_is_license_permitted",))
-    common = (context.customer_approved, context.security_approved, context.nda_or_dpa)
-    if not all(common):
-        return DataEgressDecision(False, ("customer_security_approval_and_nda_or_dpa_required",))
-    if context.classification == DataClassification.INTERNAL:
-        return DataEgressDecision(True, ("internal_data_external_use_approved",))
-    if context.classification == DataClassification.RESTRICTED:
-        return DataEgressDecision(True, ("restricted_data_explicitly_approved",))
-    if context.classification == DataClassification.CONFIDENTIAL:
-        controls = (context.deidentified, context.no_retention_contract, context.deletion_verified)
-        if not all(controls):
-            return DataEgressDecision(False, ("confidential_data_requires_deidentification_no_retention_and_verified_deletion",))
-        return DataEgressDecision(True, ("confidential_data_deidentified_and_strictly_controlled",))
+    # Caller-provided booleans are assertions, not independently verifiable
+    # approval evidence. Until a trusted approval-provenance verifier and a
+    # production durable audit sink are wired into this boundary, non-public
+    # data must never leave the NEXORA trust boundary.
+    return DataEgressDecision(
+        False,
+        ("non_public_external_processing_requires_trusted_approval_provenance",),
+    )
     return DataEgressDecision(False, ("unknown_classification_or_destination",))
 
 
