@@ -639,3 +639,17 @@ def test_runtime_roles_cannot_create_objects_in_trusted_schemas(runtime_db):
                 (role,schema),
             ).fetchone()[0]
             assert can_create is False, f"{role} must not CREATE in trusted schema {schema}"
+
+
+def test_pgcrypto_is_installed_in_expected_schema_with_required_primitives(runtime_db):
+    extension_schema = runtime_db.execute(
+        """SELECT namespace.nspname
+             FROM pg_extension extension
+             JOIN pg_namespace namespace ON namespace.oid=extension.extnamespace
+            WHERE extension.extname='pgcrypto'"""
+    ).fetchone()
+    assert extension_schema == ("public",)
+    assert runtime_db.execute(
+        "SELECT to_regprocedure('public.hmac(bytea,bytea,text)') IS NOT NULL, "
+        "to_regprocedure('public.digest(bytea,text)') IS NOT NULL"
+    ).fetchone() == (True,True)
