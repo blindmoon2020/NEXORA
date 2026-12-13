@@ -583,33 +583,57 @@ def test_all_runtime_roles_are_denied_mutation_of_every_append_only_evidence_tab
 
 
 def test_read_only_runtime_security_audit_script_passes_and_detects_acl_drift(runtime_db):
+    import os
     import psycopg
+    from psycopg.conninfo import make_conninfo
 
     audit_sql = Path("ops/staging/free/audit-runtime-security.sql").read_text(
         encoding="utf-8"
     )
-
-    runtime_db.execute("BEGIN")
-    try:
-        runtime_db.execute("SET TRANSACTION READ ONLY")
-        runtime_db.execute(audit_sql)
-    finally:
-        runtime_db.execute("ROLLBACK")
-
-    # Prove the operator audit fails closed if a dangerous grant is introduced.
+    audit_login = "nexora_security_audit_ci"
+    audit_password = "nexora-security-audit-ci-only"
+    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
     runtime_db.execute(
-        "GRANT UPDATE ON nexora.outbox_audit TO nexora_api_runtime"
+        """DO $audit_login$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_security_audit_ci') THEN
+                CREATE ROLE nexora_security_audit_ci LOGIN PASSWORD 'nexora-security-audit-ci-only'
+                    NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION;
+            ELSE
+                ALTER ROLE nexora_security_audit_ci LOGIN PASSWORD 'nexora-security-audit-ci-only'
+                    NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION;
+            END IF;
+        END
+        $audit_login$"""
     )
+    audit_dsn = make_conninfo(dsn, user=audit_login, password=audit_password)
+
     try:
-        runtime_db.execute("BEGIN")
-        runtime_db.execute("SET TRANSACTION READ ONLY")
-        with pytest.raises(psycopg.Error, match="can mutate or advance the outbox audit ledger"):
-            runtime_db.execute(audit_sql)
-        runtime_db.execute("ROLLBACK")
-    finally:
+        # Run the audit using a real non-superuser LOGIN with no application
+        # memberships or table grants.
+        with psycopg.connect(audit_dsn, autocommit=True) as audit_connection:
+            audit_connection.execute("BEGIN")
+            audit_connection.execute("SET TRANSACTION READ ONLY")
+            audit_connection.execute(audit_sql)
+            audit_connection.execute("ROLLBACK")
+
+        # Prove the same low-privilege auditor detects ACL drift.
         runtime_db.execute(
-            "REVOKE UPDATE ON nexora.outbox_audit FROM nexora_api_runtime"
+            "GRANT UPDATE ON nexora.outbox_audit TO nexora_api_runtime"
         )
+        try:
+            with psycopg.connect(audit_dsn, autocommit=True) as audit_connection:
+                audit_connection.execute("BEGIN")
+                audit_connection.execute("SET TRANSACTION READ ONLY")
+                with pytest.raises(psycopg.Error, match="can mutate or advance the outbox audit ledger"):
+                    audit_connection.execute(audit_sql)
+                audit_connection.execute("ROLLBACK")
+        finally:
+            runtime_db.execute(
+                "REVOKE UPDATE ON nexora.outbox_audit FROM nexora_api_runtime"
+            )
+    finally:
+        runtime_db.execute("DROP ROLE IF EXISTS nexora_security_audit_ci")
 
 
 def test_worker_cannot_attest_quarantine_release(runtime_db):
