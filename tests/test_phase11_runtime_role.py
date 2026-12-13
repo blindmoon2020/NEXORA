@@ -557,21 +557,21 @@ def test_all_runtime_roles_are_denied_mutation_of_every_append_only_evidence_tab
                 runtime_db.execute("ROLLBACK")
 
     sequences = runtime_db.execute(
-        """SELECT sequence.oid::regclass::text
-             FROM pg_class AS sequence
-             JOIN pg_namespace AS sequence_ns ON sequence_ns.oid=sequence.relnamespace
+        """SELECT seq.oid::regclass::text
+             FROM pg_class AS seq
+             JOIN pg_namespace AS sequence_ns ON sequence_ns.oid=seq.relnamespace
              JOIN pg_depend AS dependency
                ON dependency.classid='pg_class'::regclass
-              AND dependency.objid=sequence.oid
+              AND dependency.objid=seq.oid
               AND dependency.refclassid='pg_class'::regclass
               AND dependency.deptype='a'
              JOIN pg_class AS table_class ON table_class.oid=dependency.refobjid
              JOIN pg_namespace AS table_ns ON table_ns.oid=table_class.relnamespace
             WHERE sequence_ns.nspname='nexora'
               AND table_ns.nspname='nexora'
-              AND sequence.relkind='S'
+              AND seq.relkind='S'
               AND table_class.relname = ANY(%s)
-            ORDER BY sequence.oid::regclass::text""",
+            ORDER BY seq.oid::regclass::text""",
         (list(APPEND_ONLY_TABLES),),
     ).fetchall()
     for (sequence_name,) in sequences:
