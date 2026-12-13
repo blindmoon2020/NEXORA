@@ -198,7 +198,7 @@ BEGIN
         p_transaction_id::text || E'\n' || p_issued_at_ms::text ||
         E'\n' || p_nonce::text || E'\n' || p_key_id;
     v_expected_signature := public.hmac(
-        convert_to(v_material,'UTF8'),v_secret,'sha256'
+        convert_to(v_material,'UTF8'),v_secret,'sha256'::text
     );
     v_supplied_signature := decode(p_signature_hex,'hex');
     FOR v_index IN 0..31 LOOP
