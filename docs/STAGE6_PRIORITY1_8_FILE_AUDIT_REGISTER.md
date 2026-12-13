@@ -68,9 +68,47 @@ Tests must be real and reproducible in the declared environment. PostgreSQL-spec
 
 No file-level finding is recorded as confirmed yet. Findings will be added only after the relevant source and test files are fetched and inspected. The absence of findings in this initial register is not evidence that the code is defect-free.
 
-## 8. Current blockers to full audit execution
+## 8. Repository inventory — completed 2026-12-13
 
-The GitHub connector can read known repository paths and commits, but the repository-wide recursive tree/file inventory has not yet been retrieved in this session. Therefore a claim of exhaustive file-by-file coverage is not yet supportable. The next operation is to establish that inventory, then audit by dependency cluster and Priority. If repository tree access is unavailable through the connected GitHub capability, use the browser-connected repository view or a user-provided archive; do not guess filenames or silently narrow the scope.
+The recursive Git tree was retrieved directly from GitHub for `main`; GitHub returned `truncated=false`.
+
+- Tree SHA: `b414de993c141ca2bb8821274dcd2cf29dfeef6d` (tree root).
+- Total entries: **360** = **325 files (blobs)** + **35 directories**.
+- Top-level file counts: `.github` 7; benchmarks 2; database/migrations 24; docs 90; education 8; ops 9; scripts 1; source 91; tests 84; web 3; root files 6.
+- Source inventory: 91 files under `src/`.
+- Test inventory: 84 files under `tests/`.
+- Documentation inventory: 90 files under `docs/`.
+- PostgreSQL SQL inventory: 24 files under `db/` (includes migration SQL).
+- CI workflows: 6 files under `.github/workflows/`.
+- Root files include `.env.example`, `.gitignore`, `CHANGELOG.md`, `README.md`, `SECURITY.md`, and `pyproject.toml`.
+
+The complete file list is available from the GitHub tree response for the base commit. Inventory completion does **not** mean all 325 files have been individually reviewed.
+
+## 9. Preliminary file-level observations (not final findings)
+
+These observations are limited to the exact files fetched during the initial audit slice. They must be cross-checked against all callers, migrations, tests and runtime configuration before remediation decisions.
+
+| ID | Priority | Paths inspected | Observation / evidence | Preliminary severity | Decision |
+|---|---|---|---|---|---|
+| OBS-001 | 1 | `docs/STAGE1_SECURITY_FILE_LEVEL_AUDIT_v0.7.0.md` | This is explicitly dated 2026-12-06 and uses an earlier baseline. Its statements that there is no OIDC/JWT verification are historical; current `src/nexora/security/identity.py` and `oidc.py` now contain token-verification and tenant-membership contracts/adapters. | Informational (documentation freshness) | Keep as historical evidence; do not use as current-state description. Update current audit/architecture index to point to later evidence, without rewriting historical findings. |
+| OBS-002 | 2 | `src/nexora/security/identity.py`, `src/nexora/security/oidc.py`, `src/nexora/api/app.py`, `pyproject.toml` | OIDC verification is implemented through injected JWKS resolver / optional PyJWT dependency; deployment issuer, audience, JWKS endpoint, TLS/network, token key lifecycle and real identity-provider operation are not established by source alone. API docstring limits routes to health, session introspection and licensed market-data reads. | High (operational acceptance gap; not a confirmed code defect) | Defer external production identity-provider and deployment proof; audit config, tests, route inventory and fail-closed behavior next. |
+| OBS-003 | 3 | `src/nexora/portfolio/profiles.py` | Module explicitly labels five profile thresholds provisional product-policy inputs, not validated risk advice or automatic allocations. The code assesses mandate constraints and returns human-review eligibility; it does not evidence a validated psychometric/behavioral instrument. | High (product/suitability acceptance gap) | Keep as a limited mandate comparison primitive; do not market as a validated psychological test or automatic suitability determination. Require approved questionnaire, validation, consent/privacy, jurisdictional review and human governance before customer use. |
+| OBS-004 | 6–7 | `src/nexora/execution/workflow.py`, `src/nexora/runtime/paper_execution.py`, `src/nexora/execution/postgres_store.py`, `src/nexora/execution/postgres_approval.py` | Legacy `PaperExecutionWorkflow` is explicitly SQLite-only and requires `legacy_mode=True`; the production-intended composition root builds `PostgresPaperExecutionWorkflow` with PostgreSQL approval/order/operations/reconciliation stores. Both paths and all entry points must be audited to ensure the legacy path cannot be selected in deployed composition. | Medium (boundary/regression risk to validate) | Keep compatibility path only if every production entry point fails closed and tests prove no SQLite ledger is wired into deployed runtime. |
+| OBS-005 | 4 | `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md` | Prior evidence documents strong synthetic multi-asset/FX/quant CI but explicitly withholds 99% acceptance pending independent Quant/Security review, authorized provider rights and Staging validation. | High (external validation gate) | Retain NOT ACCEPTED until the missing independent and licensed-data evidence exists; do not treat synthetic benchmark success as real-market validation. |
+| OBS-006 | 8 | `src/nexora/security/backup_encryption.py`, `docs/PRIORITY8_BACKUP_RECOVERY_SECURITY_ACCEPTANCE.md` | Encryption uses AES-256-GCM and delegates DEK generation/wrapping/rotation/revocation to KMS contract; documentation says no real KMS/HSM provider is configured. | High (external production gate) | Keep provider-neutral contract; do not enable production backup encryption claims until a real approved KMS/HSM adapter, IAM/custody and independent evidence exist. |
+
+### Exact paths fetched in this initial slice
+
+- Documentation: `docs/STAGE1_SECURITY_FILE_LEVEL_AUDIT_v0.7.0.md`, `docs/PHASE1_3_COMPLETE_ENGINEERING_AUDIT.md`, `docs/PHASE1_CORE_RISK_ENGINEERING_ACCEPTANCE.md`, `docs/PHASE2_AI_INTELLIGENCE_ACCEPTANCE.md`, `docs/PHASE3_POSTGRES_RISK_STATE_STORE_ACCEPTANCE.md`, `docs/PRIORITY4_ENGINEERING_ACCEPTANCE_STATUS_2026-12-09.md`, `docs/PRIORITY6_FILE_LEVEL_AUDIT_2026-12-09.md`, `docs/PRIORITY7_EXECUTION_PATH_AUDIT_2026-12-09.md`, `docs/PRIORITY8_BACKUP_RECOVERY_SECURITY_ACCEPTANCE.md`.
+- Runtime/source: `src/nexora/security/identity.py`, `src/nexora/security/oidc.py`, `src/nexora/api/app.py`, `src/nexora/portfolio/profiles.py`, `src/nexora/execution/workflow.py`, `src/nexora/runtime/paper_execution.py`, `src/nexora/portfolio/risk_gate.py`, `src/nexora/execution/postgres_store.py`, `src/nexora/execution/postgres_approval.py`, `src/nexora/security/backup_encryption.py`.
+- Tests/config: `tests/test_paper_execution_workflow.py`, `tests/test_postgres_paper_order_store.py`, `pyproject.toml`.
+
+## 10. Current blockers to full audit execution
+
+- The recursive repository inventory is now complete, but 325 individual files still require systematic disposition; the initial slice above is not exhaustive.
+- Need a dependency-aware mapping from all source files to all tests, migrations, workflows and priorities.
+- Need exact test runs for uncovered behavior and independent evidence for all external gates. This connected GitHub surface can inspect source and GitHub Actions evidence, but it does not provide a local PostgreSQL instance or independent human reviewer.
+- The PR #213 exact-head Actions workflows have not started/returned yet; no PR CI pass is claimed.
 
 ---
-**Last updated:** 2026-12-13 — Stage 6 opened and baseline verified.
+**Last updated:** 2026-12-13 — recursive inventory completed; initial cross-priority source review started.
