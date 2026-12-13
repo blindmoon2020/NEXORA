@@ -130,7 +130,7 @@ def establish_tenant_context(
     nonce: str | None = None,
 ) -> TenantContext:
     """Establish an authenticated context bound to the current DB transaction."""
-    tenant = _normalized_uuid(tenant_id, "tenant_id")
+    tenant = _normalized_tenant_id(tenant_id)
     if not isinstance(subject_id, str) or not 1 <= len(subject_id) <= 255 or subject_id != subject_id.strip():
         raise ValueError("subject_id must contain 1 to 255 normalized characters")
     if not isinstance(signing_key, bytes) or len(signing_key) < 32:
