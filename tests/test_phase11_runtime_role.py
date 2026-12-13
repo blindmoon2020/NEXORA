@@ -126,7 +126,6 @@ def test_all_tenant_owned_tables_force_row_level_security(runtime_db):
         FROM pg_class c
         JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='nexora' AND c.relkind IN ('r','p')
-          AND c.relname <> 'tenants'
           AND EXISTS (
               SELECT 1 FROM pg_attribute a
               WHERE a.attrelid=c.oid AND a.attname='tenant_id'
@@ -437,32 +436,148 @@ def test_all_nexora_rls_policies_use_protected_context_not_custom_guc(runtime_db
     assert remaining == []
 
 
-def test_runtime_role_cannot_read_or_mutate_private_tenant_context_storage(runtime_db):
+@pytest.mark.parametrize(
+    "role",
+    ["nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"],
+)
+def test_all_runtime_roles_cannot_read_or_mutate_private_tenant_context_storage(runtime_db, role):
     runtime_db.execute("BEGIN")
     try:
-        runtime_db.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        runtime_db.execute(f"SET LOCAL ROLE {role}")
         assert runtime_db.execute(
             "SELECT has_table_privilege(current_user,'nexora_private.tenant_context_keys','SELECT'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_context_keys','UPDATE'), "
+            "has_table_privilege(current_user,'nexora_private.tenant_contexts','SELECT'), "
             "has_table_privilege(current_user,'nexora_private.tenant_contexts','INSERT'), "
             "has_table_privilege(current_user,'nexora_private.tenant_contexts','UPDATE')"
-        ).fetchone() == (False, False, False)
-        with pytest.raises(Exception) as exc:
-            runtime_db.execute("SELECT secret FROM nexora_private.tenant_context_keys")
-        assert exc.type.__name__ == "InsufficientPrivilege"
+        ).fetchone() == (False, False, False, False, False)
+        for index, statement in enumerate((
+            "SELECT secret FROM nexora_private.tenant_context_keys",
+            "SELECT tenant_id FROM nexora_private.tenant_contexts",
+        )):
+            savepoint = f"private_context_denial_{index}"
+            runtime_db.execute(f"SAVEPOINT {savepoint}")
+            with pytest.raises(Exception) as exc:
+                runtime_db.execute(statement)
+            assert exc.type.__name__ == "InsufficientPrivilege"
+            runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
     finally:
         runtime_db.execute("ROLLBACK")
 
 
 def test_runtime_roles_cannot_mutate_audit_or_advance_audit_sequence(runtime_db):
+    import psycopg
+
+    statements = (
+        """INSERT INTO nexora.outbox_audit
+           (tenant_id,event_id,action,worker_id,lease_token,payload_sha256,
+            previous_hash,entry_hash,recorded_at)
+           VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','forged','delivered',
+                   'forged-worker','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                   repeat('0',64),repeat('0',64),repeat('0',64),clock_timestamp())""",
+        "UPDATE nexora.outbox_audit SET action='dead' WHERE false",
+        "DELETE FROM nexora.outbox_audit WHERE false",
+        "TRUNCATE nexora.outbox_audit",
+        "SELECT nextval('nexora.outbox_audit_audit_id_seq')",
+        "SELECT setval('nexora.outbox_audit_audit_id_seq',1,true)",
+    )
     for role in ("nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"):
         assert runtime_db.execute(
             """SELECT has_table_privilege(%s,'nexora.outbox_audit','INSERT'),
                       has_table_privilege(%s,'nexora.outbox_audit','UPDATE'),
                       has_table_privilege(%s,'nexora.outbox_audit','DELETE'),
                       has_table_privilege(%s,'nexora.outbox_audit','TRUNCATE'),
-                      has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE')""",
-            (role,role,role,role,role),
-        ).fetchone() == (False,False,False,False,False)
+                      has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','USAGE'),
+                      has_sequence_privilege(%s,'nexora.outbox_audit_audit_id_seq','UPDATE')""",
+            (role,role,role,role,role,role),
+        ).fetchone() == (False,False,False,False,False,False)
+
+        runtime_db.execute("BEGIN")
+        try:
+            runtime_db.execute(f"SET LOCAL ROLE {role}")
+            for index, statement in enumerate(statements):
+                savepoint = f"audit_denial_{index}"
+                runtime_db.execute(f"SAVEPOINT {savepoint}")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    runtime_db.execute(statement)
+                runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        finally:
+            runtime_db.execute("ROLLBACK")
+
+
+def test_all_runtime_roles_are_denied_mutation_of_every_append_only_evidence_table(runtime_db):
+    import psycopg
+
+    roles = ("nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime")
+    for role in roles:
+        for table in APPEND_ONLY_TABLES:
+            assert runtime_db.execute(
+                """SELECT has_table_privilege(%s,%s,'UPDATE'),
+                          has_table_privilege(%s,%s,'DELETE'),
+                          has_table_privilege(%s,%s,'TRUNCATE')""",
+                (role, f"nexora.{table}", role, f"nexora.{table}",
+                 role, f"nexora.{table}"),
+            ).fetchone() == (False, False, False), f"{role} has mutation rights on {table}"
+
+            runtime_db.execute("BEGIN")
+            try:
+                runtime_db.execute(f"SET LOCAL ROLE {role}")
+                for index, statement in enumerate((
+                    f"UPDATE nexora.{table} SET tenant_id=tenant_id WHERE false",
+                    f"DELETE FROM nexora.{table} WHERE false",
+                    f"TRUNCATE nexora.{table}",
+                )):
+                    savepoint = f"append_only_{index}"
+                    runtime_db.execute(f"SAVEPOINT {savepoint}")
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        runtime_db.execute(statement)
+                    runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
+            finally:
+                runtime_db.execute("ROLLBACK")
+
+    sequences = runtime_db.execute(
+        """SELECT seq.oid::regclass::text
+             FROM pg_class AS seq
+             JOIN pg_namespace AS sequence_ns ON sequence_ns.oid=seq.relnamespace
+             JOIN pg_depend AS dependency
+               ON dependency.classid='pg_class'::regclass
+              AND dependency.objid=seq.oid
+              AND dependency.refclassid='pg_class'::regclass
+              AND dependency.deptype IN ('a','i')
+             JOIN pg_class AS table_class ON table_class.oid=dependency.refobjid
+             JOIN pg_namespace AS table_ns ON table_ns.oid=table_class.relnamespace
+            WHERE sequence_ns.nspname='nexora'
+              AND table_ns.nspname='nexora'
+              AND seq.relkind='S'
+              AND table_class.relname = ANY(%s)
+            ORDER BY seq.oid::regclass::text""",
+        (list(APPEND_ONLY_TABLES),),
+    ).fetchall()
+    for (sequence_name,) in sequences:
+        for role in roles:
+            assert runtime_db.execute(
+                "SELECT has_sequence_privilege(%s,%s,'USAGE'),"
+                "has_sequence_privilege(%s,%s,'UPDATE')",
+                (role, sequence_name, role, sequence_name),
+            ).fetchone() == (False, False), f"{role} can advance {sequence_name}"
+            runtime_db.execute("BEGIN")
+            try:
+                runtime_db.execute(f"SET LOCAL ROLE {role}")
+                for index, statement in enumerate((
+                    f"SELECT nextval('{sequence_name}')",
+                    f"SELECT setval('{sequence_name}',1,true)",
+                )):
+                    savepoint = f"append_only_sequence_{index}"
+                    runtime_db.execute(f"SAVEPOINT {savepoint}")
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        runtime_db.execute(statement)
+                    runtime_db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    runtime_db.execute(f"RELEASE SAVEPOINT {savepoint}")
+            finally:
+                runtime_db.execute("ROLLBACK")
 
 
 def test_worker_cannot_attest_quarantine_release(runtime_db):

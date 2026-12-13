@@ -120,6 +120,33 @@ def db_ops():
     return conn
 
 
+@pytest.mark.parametrize(
+    ("connect", "login_role", "runtime_role"),
+    [
+        (db, "nexora_worker_ci", "nexora_runtime"),
+        (db_ops, "nexora_operations_ci", "nexora_operations_runtime"),
+    ],
+)
+def test_worker_and_operations_logins_cannot_assume_security_owner_identity(
+    connect, login_role, runtime_role,
+):
+    with connect() as connection:
+        with connection.transaction():
+            assert connection.execute(
+                "SELECT session_user,current_user"
+            ).fetchone() == (login_role, runtime_role)
+            for index, statement in enumerate((
+                "SET LOCAL ROLE nexora_security_owner",
+                "SET SESSION AUTHORIZATION nexora_security_owner",
+            )):
+                savepoint = f"identity_escalation_{index}"
+                connection.execute(f"SAVEPOINT {savepoint}")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    connection.execute(statement)
+                connection.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                connection.execute(f"RELEASE SAVEPOINT {savepoint}")
+
+
 def now():
     return datetime.now(timezone.utc)
 

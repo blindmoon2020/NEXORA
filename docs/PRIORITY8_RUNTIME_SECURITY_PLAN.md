@@ -38,3 +38,17 @@ Passing CI and storing recovery-evidence records do not prove that a production 
 PR #153 merged at `e9cb7c5b9c7eef2a060410b9b3ee93a5cbd5f2cf` (tested head `e045fec6e595b89ad25ce3a5dc4cde00da5b3af9`). It adds a PostgreSQL paper-runtime composition root and a per-tenant outbox worker. Each worker connection verifies the effective current role is non-superuser, NOBYPASSRLS, NOINHERIT, has no memberships and owns no tenant tables. PostgreSQL 16 integration tests cover DB-local idempotent processing, handler rollback/retry and the existing process crash/restart lease reclaim suite. DataGateway fail-closed probes were added, but they exercise the in-process provider boundary rather than a deployed edge/API endpoint.
 
 Exact-head PR checks passed: NEXORA CI 852 passed / 86 skipped, Portfolio Optimizer 6 passed, PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT all successful. Actual staging role credentials, TLS/network topology, deployed worker supervisor, encrypted backup provider, witnessed restore drills and measured RPO/RTO remain external gates. This is not production certification.
+
+
+## 2026-12-13 — Stage 5 tenant/runtime/audit hardening
+
+PR #205 and PR #207 are merged. The repository now has signed tenant assertions bound to PostgreSQL backend PID and transaction ID, protected from legacy GUC spoofing; tenant RLS policies use verified context; the tenant registry has forced RLS; worker/operations/API roles are separate NOLOGIN/NOBYPASSRLS identities; and outbox state transitions append database-generated version-2 audit rows.
+
+The active Stage 5 adversarial branch adds:
+- actual PostgreSQL denial tests for all three runtime roles against private context key/context storage;
+- actual denial tests for audit INSERT/UPDATE/DELETE/TRUNCATE and sequence nextval/setval;
+- tests that runtime roles cannot assume the security-owner role or alter session authorization;
+- a real non-superuser API LOGIN test through PostgresTenantDatabase, including legacy GUC spoofing, signed tenant/subject/scope/signature tampering and cross-tenant write denial;
+- complete tenant-table RLS inventory including nexora.tenants.
+
+**Status remains IN PROGRESS until exact-head CI succeeds and any failure is resolved.** Synthetic CI credentials do not prove production IAM or key custody. A same-database hash chain cannot protect against a privileged DBA; independent immutable audit anchoring and KMS/HSM remain external production gates.
