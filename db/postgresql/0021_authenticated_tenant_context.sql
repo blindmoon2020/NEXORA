@@ -140,8 +140,7 @@ BEGIN
        OR p_subject_id ~ E'[\\r\\n]'
        OR p_scopes IS NULL OR cardinality(p_scopes) > 128
        OR EXISTS (SELECT 1 FROM unnest(p_scopes) AS scope
-                   WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127}
-       OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
+                   WHERE scope IS NULL OR scope !~ '^[a-z][a-z0-9:_-]{0,127} '^[A-Za-z0-9._-]{1,64}$'
        OR p_signature_hex IS NULL
        OR p_signature_hex !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION 'invalid tenant context assertion' USING ERRCODE='22023';
@@ -167,8 +166,10 @@ BEGIN
             USING ERRCODE='28000';
     END IF;
 
+    SELECT COALESCE(string_agg(scope,',' ORDER BY scope),'') INTO v_scopes
+      FROM unnest(p_scopes) AS scope;
     v_material := p_tenant_id::text || E'\n' || p_subject_id || E'\n' ||
-        p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
+        v_scopes || E'\n' || p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
         p_issued_at_ms::text || E'\n' || p_nonce::text || E'\n' || p_key_id;
     v_expected_signature := encode(
         public.hmac(convert_to(v_material,'UTF8'),v_secret,'sha256'),'hex'
@@ -190,7 +191,7 @@ ALTER FUNCTION nexora_private.establish_tenant_context(
     uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
-    uuid,text,integer,xid8,bigint,uuid,text,text
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
@@ -198,7 +199,7 @@ GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
     nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
     TO nexora_runtime,nexora_operations_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
-    uuid,text,integer,xid8,bigint,uuid,text,text
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) TO nexora_runtime,nexora_operations_runtime;
 
 -- Trigger owners also need to resolve the authenticated tenant while enforcing RLS.
@@ -330,10 +331,10 @@ $policies$;
 END
 $function$;
 ALTER FUNCTION nexora_private.establish_tenant_context(
-    uuid,text,integer,xid8,bigint,uuid,text,text
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
-    uuid,text,integer,xid8,bigint,uuid,text,text
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
@@ -341,7 +342,294 @@ GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
     nexora_private.current_subject_id()
     TO nexora_runtime,nexora_operations_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
-    uuid,text,integer,xid8,bigint,uuid,text,text
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) TO nexora_runtime,nexora_operations_runtime;
+
+-- Trigger owners also need to resolve the authenticated tenant while enforcing RLS.
+DO $grants$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_paper_execution_owner') THEN
+        GRANT USAGE ON SCHEMA nexora_private TO nexora_paper_execution_owner;
+        GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+            nexora_private.current_subject_id()
+            TO nexora_paper_execution_owner;
+    END IF;
+END
+$grants$;
+
+-- Replace every tenant policy's use of the mutable GUC, preserving its other
+-- predicates, roles and command. The function returns text so both UUID and
+-- text tenant_id columns retain their declared comparison semantics.
+DO $policies$
+DECLARE
+    policy_row record;
+    v_using text;
+    v_check text;
+BEGIN
+    FOR policy_row IN
+        SELECT policy.polname, relation.relname,
+               pg_get_expr(policy.polqual,policy.polrelid) AS using_expr,
+               pg_get_expr(policy.polwithcheck,policy.polrelid) AS check_expr
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+               COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+               OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+    LOOP
+        v_using := policy_row.using_expr;
+        v_check := policy_row.check_expr;
+        IF v_using IS NOT NULL THEN
+            v_using := replace(v_using,
+                'current_setting(''nexora.tenant_id''::text, true)',
+                'nexora_private.current_tenant_id()');
+            v_using := replace(v_using,
+                'current_setting(''nexora.tenant_id'', true)',
+                'nexora_private.current_tenant_id()');
+        END IF;
+        IF v_check IS NOT NULL THEN
+            v_check := replace(v_check,
+                'current_setting(''nexora.tenant_id''::text, true)',
+                'nexora_private.current_tenant_id()');
+            v_check := replace(v_check,
+                'current_setting(''nexora.tenant_id'', true)',
+                'nexora_private.current_tenant_id()');
+        END IF;
+
+        IF v_using IS NOT NULL AND v_check IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I USING (%s) WITH CHECK (%s)',
+                policy_row.polname,policy_row.relname,v_using,v_check);
+        ELSIF v_using IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I USING (%s)',
+                policy_row.polname,policy_row.relname,v_using);
+        ELSIF v_check IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I WITH CHECK (%s)',
+                policy_row.polname,policy_row.relname,v_check);
+        END IF;
+    END LOOP;
+
+    IF EXISTS (
+        SELECT 1
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+               COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+               OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+    ) THEN
+        RAISE EXCEPTION 'one or more NEXORA RLS policies still trust a caller-mutable setting';
+    END IF;
+END
+$policies$;
+)
+       OR cardinality(p_scopes) <> (
+           SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope
+       )
+       OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
+       OR p_signature_hex IS NULL
+       OR p_signature_hex !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'invalid tenant context assertion' USING ERRCODE='22023';
+    END IF;
+
+    IF p_backend_pid <> pg_backend_pid()
+       OR p_transaction_id <> pg_current_xact_id() THEN
+        RAISE EXCEPTION 'tenant context assertion is not bound to this transaction'
+            USING ERRCODE='28000';
+    END IF;
+
+    v_now_ms := floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint;
+    IF p_issued_at_ms < v_now_ms - 60000 OR p_issued_at_ms > v_now_ms + 60000 THEN
+        RAISE EXCEPTION 'tenant context assertion has expired or is not yet valid'
+            USING ERRCODE='28000';
+    END IF;
+
+    SELECT secret INTO v_secret
+      FROM nexora_private.tenant_context_keys
+     WHERE key_id=p_key_id AND active=true AND revoked_at IS NULL;
+    IF v_secret IS NULL THEN
+        RAISE EXCEPTION 'tenant context signing key is unavailable'
+            USING ERRCODE='28000';
+    END IF;
+
+    v_material := p_tenant_id::text || E'\n' || p_subject_id || E'\n' ||
+        p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
+        p_issued_at_ms::text || E'\n' || p_nonce::text || E'\n' || p_key_id;
+    v_expected_signature := encode(
+        public.hmac(convert_to(v_material,'UTF8'),v_secret,'sha256'),'hex'
+    );
+    IF v_expected_signature <> p_signature_hex THEN
+        RAISE EXCEPTION 'tenant context signature is invalid'
+            USING ERRCODE='28000';
+    END IF;
+
+    INSERT INTO nexora_private.tenant_contexts
+        (backend_pid,transaction_id,tenant_id,subject_id,scopes,nonce,key_id)
+    VALUES
+        (p_backend_pid,p_transaction_id,p_tenant_id,p_subject_id,p_scopes,p_nonce,p_key_id);
+
+    RETURN true;
+END
+$function$;
+ALTER FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) OWNER TO nexora_security_owner;
+REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) FROM PUBLIC;
+
+GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+    nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
+    TO nexora_runtime,nexora_operations_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) TO nexora_runtime,nexora_operations_runtime;
+
+-- Trigger owners also need to resolve the authenticated tenant while enforcing RLS.
+DO $grants$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_paper_execution_owner') THEN
+        GRANT USAGE ON SCHEMA nexora_private TO nexora_paper_execution_owner;
+        GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+            nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
+            TO nexora_paper_execution_owner;
+    END IF;
+END
+$grants$;
+
+-- Replace every tenant policy's use of the mutable GUC, preserving its other
+-- predicates, roles and command. The function returns text so both UUID and
+-- text tenant_id columns retain their declared comparison semantics.
+DO $policies$
+DECLARE
+    policy_row record;
+    v_using text;
+    v_check text;
+BEGIN
+    FOR policy_row IN
+        SELECT policy.polname, relation.relname,
+               pg_get_expr(policy.polqual,policy.polrelid) AS using_expr,
+               pg_get_expr(policy.polwithcheck,policy.polrelid) AS check_expr
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+               COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+               OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+    LOOP
+        v_using := policy_row.using_expr;
+        v_check := policy_row.check_expr;
+        IF v_using IS NOT NULL THEN
+            v_using := replace(v_using,
+                'current_setting(''nexora.tenant_id''::text, true)',
+                'nexora_private.current_tenant_id()');
+            v_using := replace(v_using,
+                'current_setting(''nexora.tenant_id'', true)',
+                'nexora_private.current_tenant_id()');
+        END IF;
+        IF v_check IS NOT NULL THEN
+            v_check := replace(v_check,
+                'current_setting(''nexora.tenant_id''::text, true)',
+                'nexora_private.current_tenant_id()');
+            v_check := replace(v_check,
+                'current_setting(''nexora.tenant_id'', true)',
+                'nexora_private.current_tenant_id()');
+        END IF;
+
+        IF v_using IS NOT NULL AND v_check IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I USING (%s) WITH CHECK (%s)',
+                policy_row.polname,policy_row.relname,v_using,v_check);
+        ELSIF v_using IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I USING (%s)',
+                policy_row.polname,policy_row.relname,v_using);
+        ELSIF v_check IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON nexora.%I WITH CHECK (%s)',
+                policy_row.polname,policy_row.relname,v_check);
+        END IF;
+    END LOOP;
+
+    IF EXISTS (
+        SELECT 1
+          FROM pg_policy AS policy
+          JOIN pg_class AS relation ON relation.oid=policy.polrelid
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora'
+           AND (
+               COALESCE(pg_get_expr(policy.polqual,policy.polrelid),'') LIKE '%current_setting%'
+               OR COALESCE(pg_get_expr(policy.polwithcheck,policy.polrelid),'') LIKE '%current_setting%'
+           )
+    ) THEN
+        RAISE EXCEPTION 'one or more NEXORA RLS policies still trust a caller-mutable setting';
+    END IF;
+END
+$policies$;
+)
+       OR cardinality(p_scopes) <> (SELECT count(DISTINCT scope) FROM unnest(p_scopes) AS scope)
+       OR p_nonce IS NULL OR p_key_id IS NULL
+       OR p_key_id !~ '^[A-Za-z0-9._-]{1,64}$'
+       OR p_signature_hex IS NULL
+       OR p_signature_hex !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'invalid tenant context assertion' USING ERRCODE='22023';
+    END IF;
+
+    IF p_backend_pid <> pg_backend_pid()
+       OR p_transaction_id <> pg_current_xact_id() THEN
+        RAISE EXCEPTION 'tenant context assertion is not bound to this transaction'
+            USING ERRCODE='28000';
+    END IF;
+
+    v_now_ms := floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint;
+    IF p_issued_at_ms < v_now_ms - 60000 OR p_issued_at_ms > v_now_ms + 60000 THEN
+        RAISE EXCEPTION 'tenant context assertion has expired or is not yet valid'
+            USING ERRCODE='28000';
+    END IF;
+
+    SELECT secret INTO v_secret
+      FROM nexora_private.tenant_context_keys
+     WHERE key_id=p_key_id AND active=true AND revoked_at IS NULL;
+    IF v_secret IS NULL THEN
+        RAISE EXCEPTION 'tenant context signing key is unavailable'
+            USING ERRCODE='28000';
+    END IF;
+
+    v_material := p_tenant_id::text || E'\n' || p_subject_id || E'\n' ||
+        p_backend_pid::text || E'\n' || p_transaction_id::text || E'\n' ||
+        p_issued_at_ms::text || E'\n' || p_nonce::text || E'\n' || p_key_id;
+    v_expected_signature := encode(
+        public.hmac(convert_to(v_material,'UTF8'),v_secret,'sha256'),'hex'
+    );
+    IF v_expected_signature <> p_signature_hex THEN
+        RAISE EXCEPTION 'tenant context signature is invalid'
+            USING ERRCODE='28000';
+    END IF;
+
+    INSERT INTO nexora_private.tenant_contexts
+        (backend_pid,transaction_id,tenant_id,subject_id,nonce,key_id)
+    VALUES
+        (p_backend_pid,p_transaction_id,p_tenant_id,p_subject_id,p_nonce,p_key_id);
+
+    RETURN true;
+END
+$function$;
+ALTER FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) OWNER TO nexora_security_owner;
+REVOKE ALL ON FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
+) FROM PUBLIC;
+
+GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime,nexora_operations_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+    nexora_private.current_subject_id()
+    TO nexora_runtime,nexora_operations_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+    uuid,text,text[],integer,xid8,bigint,uuid,text,text
 ) TO nexora_runtime,nexora_operations_runtime;
 
 -- Trigger owners also need to resolve the authenticated tenant while enforcing RLS.
