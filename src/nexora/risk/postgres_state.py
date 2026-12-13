@@ -250,8 +250,9 @@ class PostgresRiskStateStore:
                 payload = _json_value(payload)
                 canonical_payload = json.loads(payload_canonical)
                 snapshot = _json_value(snapshot)
-                if (not isinstance(payload, dict) or payload.get("as_of_ts") is None
-                        or payload.get("as_of_ts") > now_ts):
+                as_of_ts = payload.get("as_of_ts") if isinstance(payload, dict) else None
+                if (isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int)
+                        or as_of_ts < 0 or as_of_ts > now_ts):
                     return False
                 if (version != expected_version or previous_hash != previous
                         or state_hash != snapshot_hash
