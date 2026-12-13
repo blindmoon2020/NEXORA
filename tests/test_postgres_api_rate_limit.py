@@ -219,10 +219,10 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         assert principal.subject == "stage5-api-subject"
         assert principal.tenant_id == tenant_a
         assert connection.execute(
-            "SELECT session_user,current_user,current_role.rolsuper,"
-            "current_role.rolbypassrls,current_role.rolinherit "
+            "SELECT session_user,current_user,effective_role.rolsuper,"
+            "effective_role.rolbypassrls,effective_role.rolinherit "
             "FROM pg_roles AS login_role "
-            "JOIN pg_roles AS current_role ON current_role.rolname=current_user "
+            "JOIN pg_roles AS effective_role ON effective_role.rolname=current_user "
             "WHERE login_role.rolname=session_user"
         ).fetchone() == ("nexora_api_ci", "nexora_api_runtime", False, False, False)
 
