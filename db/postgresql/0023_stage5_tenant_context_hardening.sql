@@ -9,10 +9,10 @@ DO $crypto$
 DECLARE
     extension_schema name;
 BEGIN
-    SELECT namespace.nspname INTO extension_schema
-      FROM pg_extension AS extension
-      JOIN pg_namespace AS namespace ON namespace.oid=extension.extnamespace
-     WHERE extension.extname='pgcrypto';
+    SELECT ns.nspname INTO extension_schema
+      FROM pg_extension AS ext
+      JOIN pg_namespace AS ns ON ns.oid=ext.extnamespace
+     WHERE ext.extname='pgcrypto';
     IF extension_schema IS NULL THEN
         EXECUTE 'CREATE EXTENSION pgcrypto WITH SCHEMA public';
     ELSIF extension_schema<>'public' THEN
