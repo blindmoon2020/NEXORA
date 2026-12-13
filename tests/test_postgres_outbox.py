@@ -1778,7 +1778,7 @@ def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
         with connection.transaction():
             enqueue(connection, tenant_id=tenant_id, event_id=event_id, topic="paper.fill.recorded", payload=payload, occurred_at=NOW)
         with connection.transaction():
-            set_tenant(connection, tenant_id)
+            set_tenant(connection, tenant_id, scopes=("outbox:worker",))
             with pytest.raises(psycopg.errors.CheckViolation):
                 with connection.transaction():
                     connection.execute(
@@ -1788,7 +1788,7 @@ def test_worker_cannot_forge_outbox_delivery_or_quarantine_a_pending_event():
                         (NOW,NOW,tenant_id,event_id),
                     )
         with connection.transaction():
-            set_tenant(connection, tenant_id)
+            set_tenant(connection, tenant_id, scopes=("outbox:worker",))
             with pytest.raises(psycopg.errors.CheckViolation):
                 with connection.transaction():
                     connection.execute(
@@ -1903,3 +1903,54 @@ def test_concurrent_claims_append_one_serialized_hash_chain_per_tenant():
         )
         assert calculated == row[8].strip()
         previous = row[8].strip()
+
+
+
+def test_outbox_worker_state_changes_require_worker_scope_and_subject_binding():
+    tenant_id = tenant()
+    event_id = "worker-scope-" + uuid4().hex
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic="paper.fill.recorded", payload={"v": 1}, occurred_at=NOW,
+            )
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(
+                connection, tenant_id, subject_id="ordinary-user",
+                scopes=("portfolio:read",),
+            )
+            with pytest.raises(PermissionError, match="required scope"):
+                claim(
+                    connection, tenant_id=tenant_id,
+                    worker_id="ordinary-user", now=NOW, limit=1,
+                )
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(
+                connection, tenant_id, subject_id="ordinary-user",
+                scopes=("portfolio:read",),
+            )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with connection.transaction():
+                    connection.execute(
+                        """UPDATE nexora.transactional_outbox
+                           SET state='leased',worker_id='ordinary-user',
+                               lease_token=gen_random_uuid(),
+                               lease_until=%s,attempts=attempts+1,updated_at=%s
+                           WHERE tenant_id=%s AND event_id=%s""",
+                        (NOW + timedelta(seconds=30), NOW, tenant_id, event_id),
+                    )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with connection.transaction():
+                    connection.execute(
+                        """INSERT INTO nexora.outbox_inbox
+                           (tenant_id,consumer_name,event_id,payload_sha256,result)
+                           SELECT tenant_id,'unauthorized-consumer',event_id,payload_sha256,'{}'::jsonb
+                             FROM nexora.transactional_outbox
+                            WHERE tenant_id=%s AND event_id=%s""",
+                        (tenant_id, event_id),
+                    )
