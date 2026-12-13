@@ -9,6 +9,8 @@ NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence pla
 
 > **Development status:** NEXORA v0.8.2 contains research, portfolio, data-governance and Stage 1 security foundations, portfolio and data-governance foundations. It is not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
 
+> **Latest engineering gate (2026-12-13):** P1–P4 remediation PRs #223–#230 have been merged after exact-head CI success. PostgreSQL egress audit, identity membership/revocation, liquidity review boundaries and independent internal Quant/data-rights evidence have been strengthened. Stage 6 is still **NOT COMPLETE**; 44 of the 331 baseline files have focused review records and 287 remain NOT_REVIEWED. External Quant sign-off and licensed real-price Staging remain open, and Stage 7 has **NOT STARTED**. See the [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
+
 ## Why NEXORA
 
 Investment teams often work across fragmented data providers, research tools, risk systems, spreadsheets and operational workflows. NEXORA is designed to make the chain from evidence to decision more coherent and reviewable:
@@ -67,6 +69,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Authorized Free Data Source Assessment](docs/data/authorized-free-data-source-assessment.md) — current commercial reuse findings and data-provider admission rules.
 - [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
 - [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
+- [P5–P8 Final Verification](docs/audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) — tenant/runtime, paper execution, Risk Gate and backup/recovery operational blockers.
 
 ### Engineering priority status (updated 2026-12-10)
 

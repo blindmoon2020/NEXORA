@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — P1–P4 security, identity, suitability and data validation (2026-12-13)
+
+- Added tenant-scoped PostgreSQL append-only egress audit persistence and PostgreSQL 16 RLS/immutability tests.
+- Wired request-scoped model orchestration to persist egress audit before any external adapter call; missing or failed audit and missing/rejected trusted vendor approval verifier deny the call.
+- Added PostgreSQL tenant-membership scopes and issuer/JTI-hash revocation with fail-closed authentication; added trusted JWKS host policy and action-specific recent-MFA step-up validation.
+- Made liquidity need mandatory for profile assessment and explicitly preserved human-review-only, non-psychometric, non-approval semantics; no unapproved numeric liquidity thresholds were introduced.
+- Added independent internal covariance/FX-stress reference tests and documented free-data rights, model limitations, and Staging admission gates.
+- Stage 6 remains incomplete; no production market-price feed, external Quant sign-off, production IdP/KMS, or Stage 7 acceptance is claimed.
+
+
 ## Unreleased — Backup/Recovery Stage 4 worker resilience
 
 - Added bounded PostgreSQL outbox worker supervision with capped exponential restart backoff, fail-fast privilege/configuration handling, interruptible graceful stop and lifecycle callbacks.
