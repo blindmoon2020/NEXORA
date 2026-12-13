@@ -20,6 +20,20 @@ TEST_CONTEXT_SCOPES = (
 )
 
 
+def _bind_test_tenant(
+    connection, tenant_id, *, subject_id="postgres-integration-test",
+    scopes=TEST_CONTEXT_SCOPES,
+):
+    return establish_tenant_context(
+        connection,
+        tenant_id=str(tenant_id),
+        subject_id=subject_id,
+        scopes=scopes,
+        signing_key=TEST_CONTEXT_KEY,
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+
+
 @pytest.fixture(scope="module")
 def postgres():
     dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
@@ -79,14 +93,7 @@ def postgres():
 def _tenant_transaction(connection, tenant_id):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    establish_tenant_context(
-        connection,
-        tenant_id=str(tenant_id),
-        subject_id="postgres-integration-test",
-        scopes=TEST_CONTEXT_SCOPES,
-        signing_key=TEST_CONTEXT_KEY,
-        key_id=TEST_CONTEXT_KEY_ID,
-    )
+    _bind_test_tenant(connection, tenant_id)
 
 
 
