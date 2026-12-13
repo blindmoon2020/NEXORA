@@ -4146,7 +4146,6 @@ def test_postgres_tenant_admin_signed_approval_revoke_and_order_consumption_e2e(
 
 
 def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres):
-    import hmac
     from nexora.security.tenant_context import current_tenant_id, sign_tenant_context
 
     connection = postgres
