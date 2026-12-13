@@ -4521,3 +4521,55 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
             (token_hash,),
         )
     assert mutation.value.sqlstate == "42501"
+
+
+
+def test_postgres_risk_state_load_rejects_corrupted_snapshot_payload(postgres):
+    from nexora.risk.postgres_state import (
+        PostgresRiskStateStore, RiskStateIntegrityError,
+    )
+
+    connection = postgres
+    tenant_id = _risk_test_tenant(connection, "corrupt-snapshot")
+    store = PostgresRiskStateStore(_RiskTestDatabase(connection, tenant_id))
+    args = dict(
+        bearer_token="integration-test-token",
+        tenant_id=str(tenant_id),
+        now_ts=1_000,
+        account_id="account-corrupt",
+    )
+    store.save(
+        **args, state=_risk_test_state(), expected_version=0, event="initialize"
+    )
+
+    # Simulate storage-level corruption beneath application immutability triggers.
+    connection.execute("SET session_replication_role = replica")
+    try:
+        connection.execute(
+            """UPDATE nexora.risk_snapshots
+               SET state=jsonb_set(state,'{realized_pnl_today}','999'::jsonb)
+               WHERE tenant_id=%s AND account_key=%s AND version=1""",
+            (tenant_id, "account-corrupt"),
+        )
+    finally:
+        connection.execute("SET session_replication_role = origin")
+
+    with pytest.raises(RiskStateIntegrityError, match="hash"):
+        store.load(**args)
+    assert store.verify_audit_chain(**args) is False
+
+
+@pytest.mark.parametrize("method_name", ["load", "audit_count", "verify_audit_chain"])
+def test_postgres_risk_state_read_methods_validate_account_key(postgres, method_name):
+    from nexora.risk.postgres_state import PostgresRiskStateStore
+
+    tenant_id = _risk_test_tenant(postgres, "invalid-account-" + method_name)
+    store = PostgresRiskStateStore(_RiskTestDatabase(postgres, tenant_id))
+    method = getattr(store, method_name)
+    with pytest.raises(ValueError, match="account_id"):
+        method(
+            bearer_token="integration-test-token",
+            tenant_id=str(tenant_id),
+            now_ts=1_000,
+            account_id=" ",
+        )
