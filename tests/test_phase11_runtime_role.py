@@ -578,3 +578,45 @@ def test_security_definer_owners_are_nonlogin_nonprivileged_roles(runtime_db):
         """
     ).fetchall()
     assert unsafe == []
+
+
+def test_views_over_tenant_tables_are_security_invoker_and_materialized_views_are_not_runtime_readable(runtime_db):
+    unsafe_views = runtime_db.execute(
+        """
+        SELECT DISTINCT view_class.relname
+          FROM pg_class AS view_class
+          JOIN pg_namespace AS view_ns ON view_ns.oid=view_class.relnamespace
+          JOIN pg_rewrite AS rewrite ON rewrite.ev_class=view_class.oid
+          JOIN pg_depend AS dependency ON dependency.objid=rewrite.oid
+          JOIN pg_class AS base_class ON base_class.oid=dependency.refobjid
+          JOIN pg_namespace AS base_ns ON base_ns.oid=base_class.relnamespace
+         WHERE view_ns.nspname='nexora' AND view_class.relkind='v'
+           AND base_ns.nspname='nexora'
+           AND EXISTS (
+               SELECT 1 FROM pg_attribute attribute
+                WHERE attribute.attrelid=base_class.oid
+                  AND attribute.attname='tenant_id'
+                  AND attribute.attnum>0 AND NOT attribute.attisdropped
+           )
+           AND NOT COALESCE(view_class.reloptions,ARRAY[]::text[])
+                   @> ARRAY['security_invoker=true']
+         ORDER BY view_class.relname
+        """
+    ).fetchall()
+    assert unsafe_views == []
+
+    readable_materialized_views = runtime_db.execute(
+        """
+        SELECT relation.relname
+          FROM pg_class AS relation
+          JOIN pg_namespace AS namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='nexora' AND relation.relkind='m'
+           AND (
+               has_table_privilege('nexora_runtime',relation.oid,'SELECT')
+               OR has_table_privilege('nexora_operations_runtime',relation.oid,'SELECT')
+               OR has_table_privilege('nexora_api_runtime',relation.oid,'SELECT')
+           )
+         ORDER BY relation.relname
+        """
+    ).fetchall()
+    assert readable_materialized_views == []
