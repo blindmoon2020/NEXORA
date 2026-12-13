@@ -20,10 +20,13 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     IF NOT nexora_private.current_has_scope('outbox:worker') THEN
-        IF TG_OP='UPDATE' AND TG_TABLE_NAME='transactional_outbox'
-           AND OLD.state='dead' AND NEW.state='pending'
-           AND nexora_private.current_has_scope('outbox:quarantine:release') THEN
-            RETURN NEW;
+        IF TG_OP='UPDATE' THEN
+            IF TG_TABLE_NAME='transactional_outbox' THEN
+                IF OLD.state='dead' AND NEW.state='pending'
+                   AND nexora_private.current_has_scope('outbox:quarantine:release') THEN
+                    RETURN NEW;
+                END IF;
+            END IF;
         END IF;
         RAISE EXCEPTION 'authenticated tenant outbox:worker scope is required'
             USING ERRCODE='42501';
