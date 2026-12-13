@@ -230,10 +230,11 @@ BEGIN
         FOREACH v_table IN ARRAY v_append_only_tables LOOP
             IF to_regclass(format('nexora.%I',v_table)) IS NULL THEN
                 v_violations := array_append(v_violations,format('missing append-only evidence table nexora.%s',v_table));
-            ELSIF has_table_privilege(v_role,format('nexora.%I',v_table),'UPDATE')
+            ELSIF has_table_privilege(v_role,format('nexora.%I',v_table),'INSERT')
+               OR has_table_privilege(v_role,format('nexora.%I',v_table),'UPDATE')
                OR has_table_privilege(v_role,format('nexora.%I',v_table),'DELETE')
                OR has_table_privilege(v_role,format('nexora.%I',v_table),'TRUNCATE') THEN
-                v_violations := array_append(v_violations,format('%s can mutate append-only table %s',v_role,v_table));
+                v_violations := array_append(v_violations,format('%s has direct write rights on append-only table %s',v_role,v_table));
             END IF;
         END LOOP;
     END LOOP;
