@@ -9,6 +9,7 @@
 - Added independent internal covariance/FX-stress reference tests and documented free-data rights, model limitations, and Staging admission gates.
 - Hardened PostgreSQL pool construction to reject missing revocation/key configuration before allocation and close pools on constructor failure; enforced signed worker subject/scope for outbox state, inbox and quarantine operations.
 - Verified PostgreSQL RiskState snapshot hashes on every read and added corruption-injection regression coverage; invalid account keys and malformed snapshots fail closed.
+- Rejected future-dated PostgreSQL RiskState writes and reads relative to the authenticated request timestamp.
 - Stage 6 remains incomplete; no production market-price feed, external Quant sign-off, production IdP/KMS, or Stage 7 acceptance is claimed.
 
 
