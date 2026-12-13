@@ -276,6 +276,18 @@ BEGIN
             USING ERRCODE='28000';
     END IF;
 
+    -- A transaction gets one context. Read-write transactions also have a
+    -- unique backend/xid row; read-only transactions use the signed assertion GUC.
+    IF COALESCE(current_setting('nexora.tenant_assertion',true),'')<>''
+       OR EXISTS (
+           SELECT 1 FROM nexora_private.tenant_contexts AS existing
+            WHERE existing.backend_pid=pg_backend_pid()
+              AND existing.transaction_id=pg_current_xact_id()
+       ) THEN
+        RAISE EXCEPTION 'tenant context is already established for this transaction'
+            USING ERRCODE='25001';
+    END IF;
+
     -- GUCs are mutable, but the complete assertion and signature are verified by
     -- verified_tenant_context() for every RLS decision. Hex avoids line wrapping.
     PERFORM set_config(
