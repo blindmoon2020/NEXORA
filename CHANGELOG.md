@@ -7,6 +7,7 @@
 - Added PostgreSQL tenant-membership scopes and issuer/JTI-hash revocation with fail-closed authentication; added trusted JWKS host policy and action-specific recent-MFA step-up validation.
 - Made liquidity need mandatory for profile assessment and explicitly preserved human-review-only, non-psychometric, non-approval semantics; no unapproved numeric liquidity thresholds were introduced.
 - Added independent internal covariance/FX-stress reference tests and documented free-data rights, model limitations, and Staging admission gates.
+- Hardened PostgreSQL pool construction to reject missing revocation/key configuration before allocation and close pools on constructor failure; enforced signed worker subject/scope for outbox state, inbox and quarantine operations.
 - Stage 6 remains incomplete; no production market-price feed, external Quant sign-off, production IdP/KMS, or Stage 7 acceptance is claimed.
 
 
