@@ -206,7 +206,7 @@ NEXORA is a software development project and decision-support platform in develo
 - The API integration test now exercises PostgresTenantDatabase through a distinct non-superuser LOGIN (nexora_api_ci) with SET ROLE nexora_api_runtime, verifies tenant-scoped reads and cross-tenant write denial, and attempts signed tenant/subject/scope/signature tampering.
 - This is still CI evidence, not a deployed Staging identity. The HMAC key is synthetic; production KMS/HSM custody, real IAM/LOGIN grants, TLS/network controls, external immutable audit anchoring and independent Security/Database/Risk sign-off remain outstanding.
 
-**Stage 5 status: IN PROGRESS.** Exact-head CI for the adversarial branch is pending. No 99% source coverage or Production Readiness claim is made. Paper Trading only; Live Trading remains disabled.
+**Historical checkpoint:** Stage 5 was still in progress at this point. Final closure and exact CI evidence are recorded below.
 
 
 ## 2026-12-13 — Stage 5 tenant isolation and audit hardening update
@@ -217,4 +217,16 @@ NEXORA is a software development project and decision-support platform in develo
 - PR #211 adds a read-only operator audit for live PostgreSQL catalog/ACL state and a drift-injection test; exact-head CI remains pending.
 - The operator audit checks forced RLS, signed-context policies, role flags/membership options, SECURITY DEFINER ownership/search_path/PUBLIC grants, private context storage, append-only evidence and sequences, and exact worker/operations column grants.
 
-**Stage 5 remains IN PROGRESS** until PR #211 and the remaining acceptance items pass. CI does not prove KMS/HSM custody, external immutable audit anchoring, deployed Staging, TLS/network controls, monitoring, or independent Security/Database/Risk approval. Paper Trading only; Live Trading remains disabled.
+**Final boundary:** Stage 5 repository/CI engineering is complete; production KMS/HSM custody, external immutable audit anchoring, deployed Staging, TLS/network controls, monitoring, and independent Security/Database/Risk approval remain external gates. Paper Trading only; Live Trading remains disabled.
+
+
+## 2026-12-13 — Stage 5 closed for repository/CI engineering
+
+- Merged PRs #205, #207, #210 and #211 complete the repository implementation for Tenant Isolation, Runtime Permissions and Audit Integrity.
+- All **9 repository acceptance groups** have implementation and CI evidence: complete forced RLS inventory, signed backend/transaction-bound context, one-shot READ ONLY context, separate least-privilege roles, database-enforced outbox transitions, append-only audit/evidence ACLs, restore reconciliation, and a read-only operator catalog audit.
+- Migration 0024 uses a PostgreSQL transaction-level advisory lock to prevent a second tenant/scope context in the same READ ONLY transaction even if caller-controlled GUCs are cleared.
+- PR #211 exact head 476fbbfbe74ae93477e2ca944e793913efe5b9fe passed all seven required checks. NEXORA CI reported **934 passed / 131 skipped**; skipped tests are not counted as passed. PostgreSQL Integration, PostgreSQL 16 Integration, Security, OIDC/JWT and Browser E2E all succeeded.
+- Post-merge main commit b88447c6bcb09f5bb1333c658a6932c02bb634f7 passed all five post-merge workflows.
+- Operator audit: ops/staging/free/audit-runtime-security.sql. Run instructions: ops/staging/free/runtime-security-audit.md.
+
+**Production boundary:** this closure is not a 99% source-line coverage claim (coverage was not measured), Production Readiness, regulatory approval, or Live Trading authorization. Production KMS/HSM, independent signer custody, off-database immutable audit anchoring, real IAM/LOGIN management, TLS/ingress, persistent Staging, monitoring/incident response and independent Security/Database/Risk sign-off remain outstanding. Paper Trading only; Live Trading remains disabled.

@@ -110,7 +110,7 @@ This release is not production or regulatory certification. External identity/KY
 - Merged PR #205 and #207: authenticated transaction-bound tenant context, database-verified HMAC assertions, tenant-registry forced RLS, narrowed worker/operations permissions, database-enforced outbox transitions and trigger-generated version-2 audit hashes.
 - Added adversarial PostgreSQL 16 tests for every runtime role's private context access, direct audit mutation and sequence advancement, and attempts to assume the security-owner identity.
 - Added an application-level PostgreSQL integration test using a distinct non-superuser API LOGIN and PostgresTenantDatabase; it verifies tenant isolation, signed-context tampering rejection and cross-tenant write denial.
-- Stage 5 remains in progress pending exact-head CI and independent evidence. Production KMS/HSM, LOGIN/IAM custody, TLS, external immutable audit anchoring, Staging and independent sign-offs remain outstanding.
+- Stage 5 repository/CI engineering scope is now closed after PR #210/#211 exact-head checks and post-merge CI passed. Production KMS/HSM, LOGIN/IAM custody, TLS, external immutable audit anchoring, Staging and independent sign-offs remain outstanding.
 
 ## Unreleased — Stage 5 one-shot tenant context and runtime audit
 
@@ -118,4 +118,5 @@ This release is not production or regulatory certification. External identity/KY
 - Added PostgreSQL 16 negative test for attempted tenant/scope replacement in a READ ONLY transaction.
 - Added LOGIN-based role-escalation denial tests for API, Worker and Operations identities.
 - Added a read-only PostgreSQL catalog/ACL audit script and operator runbook covering forced RLS, runtime/security-owner roles, SECURITY DEFINER ACLs, private context storage, append-only audit/evidence and sequence privileges, and worker/operations column allow-lists.
-- Added drift-injection integration test proving the operator audit fails closed on an unsafe audit-table UPDATE grant.
+- Added a non-superuser audit LOGIN integration test and drift-injection test proving the operator audit passes clean state and fails closed on an unsafe audit-table UPDATE grant.
+- Final Stage 5 disposition: 9/9 repository acceptance groups have implementation/CI evidence. PR #211 exact head passed 7/7 checks; NEXORA CI reported 934 passed / 131 skipped; all five post-merge main workflows passed. Production external gates remain open.

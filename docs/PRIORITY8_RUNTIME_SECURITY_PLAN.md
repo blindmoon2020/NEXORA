@@ -62,4 +62,13 @@ The API, Worker and Operations service LOGIN identities were tested as non-super
 
 PR #211 adds ops/staging/free/audit-runtime-security.sql and its runbook. The script runs in a READ ONLY transaction and checks effective PostgreSQL role flags/membership options, tenant RLS, signed-context policies, SECURITY DEFINER ownership/search_path/PUBLIC ACLs, private context access, audit and append-only evidence mutation privileges, sequences, and narrow worker/operations UPDATE allow-lists. Its integration test intentionally grants UPDATE on outbox_audit and expects the audit script to fail closed.
 
-PR #211 exact-head CI is pending. Production KMS/HSM, external immutable audit anchoring, persistent Staging, TLS/network controls, monitoring, and independent sign-offs remain external gates.
+PR #211 exact-head CI passed all seven required checks and was merged. The Stage 5 repository/CI engineering scope is complete; production KMS/HSM, external immutable audit anchoring, persistent Staging, TLS/network controls, monitoring, and independent sign-offs remain external gates.
+
+
+## Stage 5 final engineering disposition — 2026-12-13
+
+PRs #205, #207, #210 and #211 are merged. Nine repository-level acceptance groups now have implementation and exact CI evidence. The final main commit after PR #211 is b88447c6bcb09f5bb1333c658a6932c02bb634f7; all five post-merge workflows passed. PR #211 exact head 476fbbfbe74ae93477e2ca944e793913efe5b9fe passed all seven required checks; NEXORA CI reported 934 passed / 131 skipped.
+
+The operator audit at ops/staging/free/audit-runtime-security.sql is designed to run under a separate non-superuser audit LOGIN in a READ ONLY transaction. Its PostgreSQL integration test proves clean-state acceptance and detection of an intentionally injected audit-table UPDATE grant.
+
+Stage 5 is closed only for repository implementation and CI-verifiable behavior. Source-line coverage was not measured. Production signer/KMS custody, external WORM audit anchoring, persistent Staging, TLS/ingress, real IAM/LOGIN lifecycle, monitoring/incident response, and independent Security/Database/Risk sign-off remain open. Paper Trading only; Live Trading remains disabled.
