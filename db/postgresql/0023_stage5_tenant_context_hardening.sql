@@ -21,6 +21,9 @@ BEGIN
 END
 $crypto$;
 
+-- Runtime identities must not create objects in the extension schema.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION nexora_private.verified_tenant_context()
 RETURNS TABLE(tenant_id text,subject_id text,scopes text[])
 LANGUAGE plpgsql
