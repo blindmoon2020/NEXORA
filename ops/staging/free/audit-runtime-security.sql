@@ -81,6 +81,27 @@ BEGIN
         v_violations := array_append(v_violations,'runtime LOGIN membership is not isolated NOINHERIT/SET-only');
     END IF;
 
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_namespace namespace
+          JOIN pg_roles owner_role ON owner_role.oid=namespace.nspowner
+         WHERE namespace.nspname='nexora_private'
+           AND owner_role.rolname='nexora_security_owner'
+    ) THEN
+        v_violations := array_append(v_violations,'nexora_private schema is not owned by nexora_security_owner');
+    END IF;
+    IF EXISTS (
+        SELECT 1
+          FROM pg_class relation
+          JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+          JOIN pg_roles owner_role ON owner_role.oid=relation.relowner
+         WHERE namespace.nspname='nexora_private'
+           AND relation.relname IN ('tenant_context_keys','tenant_contexts')
+           AND owner_role.rolname<>'nexora_security_owner'
+    ) THEN
+        v_violations := array_append(v_violations,'private tenant-context table has an unexpected owner');
+    END IF;
+
     -- Runtime roles cannot own protected objects or create in trusted schemas.
     IF EXISTS (
         SELECT 1 FROM pg_class relation
