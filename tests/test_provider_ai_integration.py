@@ -213,3 +213,92 @@ def test_ai_orchestrator_rejects_unattributed_external_request_before_audit():
             actor_id="actor", tenant_id="tenant", now_ts=100,
         )
     assert sink.records == []
+
+
+
+def test_postgres_composition_persists_audit_before_model_adapter():
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from nexora.ai.postgres_runtime import build_postgres_multi_model_orchestrator
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    class Principal:
+        def __init__(self, tenant_id):
+            self.tenant_id = tenant_id
+
+    class Connection:
+        def __init__(self):
+            self.inserts = []
+
+        def execute(self, query, params=()):
+            if "INSERT INTO nexora.egress_audit_events" in query:
+                self.inserts.append((query, params))
+
+    class Database(PostgresTenantDatabase):
+        def __init__(self):
+            self.connection = Connection()
+
+        @contextmanager
+        def tenant_transaction(self, *, bearer_token, requested_tenant_id, now_ts):
+            assert bearer_token == "trusted-server-token"
+            yield self.connection, Principal(requested_tenant_id)
+
+    tenant_id = str(uuid4())
+    database = Database()
+
+    class VerifyAfterAudit(Model):
+        def generate(self, request):
+            assert len(database.connection.inserts) == 1
+            return super().generate(request)
+
+    orchestrator = build_postgres_multi_model_orchestrator(
+        ModelRegistry([VerifyAfterAudit("openai")]),
+        ModelPolicy(("openai",)),
+        database,
+        bearer_token="trusted-server-token",
+        clock=lambda: 100,
+    )
+    result = orchestrator.review(
+        ModelRequest("risk_review", "public data", correlation_id="audit-first"),
+        egress_context=public_context(),
+        actor_id="trusted-user",
+        tenant_id=tenant_id,
+        now_ts=100,
+    )
+    assert len(result.successful_responses) == 1
+    assert database.connection.inserts[0][1][0].hex == tenant_id.replace("-", "")
+
+
+def test_postgres_composition_denies_adapter_when_durable_audit_fails():
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from nexora.ai.postgres_runtime import build_postgres_multi_model_orchestrator
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    class Database(PostgresTenantDatabase):
+        @contextmanager
+        def tenant_transaction(self, *, bearer_token, requested_tenant_id, now_ts):
+            raise OSError("database unavailable")
+            yield  # pragma: no cover
+
+    class MustNotRun(Model):
+        def generate(self, request):
+            raise AssertionError("external adapter must not run without durable audit")
+
+    orchestrator = build_postgres_multi_model_orchestrator(
+        ModelRegistry([MustNotRun("openai")]),
+        ModelPolicy(("openai",)),
+        Database(),
+        bearer_token="trusted-server-token",
+        clock=lambda: 100,
+    )
+    with pytest.raises(EgressDenied, match="durable egress audit unavailable"):
+        orchestrator.review(
+            ModelRequest("risk_review", "public data", correlation_id="audit-outage"),
+            egress_context=public_context(),
+            actor_id="trusted-user",
+            tenant_id=str(uuid4()),
+            now_ts=100,
+        )
