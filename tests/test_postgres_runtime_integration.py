@@ -335,3 +335,35 @@ def test_completed_transaction_contexts_are_pruned_on_subsequent_establishment(
                 (first.backend_pid, first.transaction_id),
             ).fetchone()[0]
             assert stale_count == 0
+
+
+def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
+    real_postgres_tenant_database,
+):
+    from nexora.security.tenant_context import (
+        current_has_scope, current_subject_id, current_tenant_id,
+        establish_tenant_context,
+    )
+
+    database = real_postgres_tenant_database
+    with database._pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+            )
+            context = establish_tenant_context(
+                connection,
+                tenant_id=RUNTIME_TENANT_ID,
+                subject_id="readonly-restore-verifier",
+                signing_key=TEST_CONTEXT_KEY,
+                key_id=TEST_CONTEXT_KEY_ID,
+                scopes=("backup:verify",),
+            )
+            assert current_tenant_id(connection) == RUNTIME_TENANT_ID
+            assert current_subject_id(connection) == "readonly-restore-verifier"
+            assert current_has_scope(connection, "backup:verify") is True
+            assert context.transaction_id
+        with connection.transaction():
+            assert current_tenant_id(connection) is None
+            assert current_subject_id(connection) is None
+            assert current_has_scope(connection, "backup:verify") is False
