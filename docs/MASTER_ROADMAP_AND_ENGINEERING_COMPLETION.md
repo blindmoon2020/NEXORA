@@ -131,11 +131,13 @@ All listed PRs were merged only after the required exact-head CI workflows succe
 ### Stage 6 — file inventory versus actual audit
 
 - The original Stage 6 matrix contained 331 baseline files and marked them NOT_REVIEWED; an inventory is not a file-by-file audit.
-- The current repository tree contains 342 tracked files, including the matrix itself. The matrix now tracks 341 files (excluding itself), including 10 new P1–P4 files with focused review evidence.
+- The current repository tree contains 343 tracked files, including the matrix itself. The matrix now tracks 342 files (excluding itself), including 10 new P1–P4 files and one P5–P8 verification report with focused review evidence.
 - The original 331 baseline files have **not** been fully reviewed file by file. Their matrix status remains pending unless a specific review is recorded.
 - Stage 6 is **NOT COMPLETE**. No 99% engineering-completion percentage is claimed.
 
 ### P5–P8 final verification gates
+
+See [P5–P8 Final Verification](audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) for the focused source review and operational blockers.
 
 - **P5 — Tenant isolation/runtime:** production HMAC key custody in KMS/HSM, actual deployed role grants/pooler configuration, rotation/revocation drills, and off-database immutable audit anchoring remain unverified.
 - **P6 — Paper execution/accounting:** prove deployed API/worker composition cannot instantiate legacy SQLite execution; complete immutable correction/reversal lifecycle and independent reconciliation evidence.
