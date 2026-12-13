@@ -14,6 +14,8 @@ import pytest
 
 
 RUNTIME_ROLE = "nexora_phase11_runtime_test"
+TEST_CONTEXT_KEY = bytes.fromhex("44" * 32)
+TEST_CONTEXT_KEY_ID = "phase11-test-v1"
 APPEND_ONLY_TABLES = (
     "audit_events",
     "model_decisions",
@@ -40,6 +42,13 @@ def runtime_db():
     for migration in sorted(Path("db/postgresql").glob("*.sql")):
         connection.execute(migration.read_text(encoding="utf-8"))
     connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
+           VALUES (%s,%s,true,NULL)
+           ON CONFLICT (key_id) DO UPDATE
+           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
+    )
 
     connection.execute(f"""
         DO $$
@@ -63,6 +72,15 @@ def runtime_db():
     # The only table grant needed by the RLS behavior test is SELECT on portfolios.
     connection.execute(
         f"GRANT SELECT ON TABLE nexora.portfolios TO {RUNTIME_ROLE}"
+    )
+    connection.execute(f"GRANT USAGE ON SCHEMA nexora_private TO {RUNTIME_ROLE}")
+    connection.execute(
+        f"GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO {RUNTIME_ROLE}"
+    )
+    connection.execute(
+        f"""GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+            uuid,text,integer,xid8,bigint,uuid,text,text
+        ) TO {RUNTIME_ROLE}"""
     )
     yield connection
     connection.close()
@@ -279,8 +297,8 @@ def test_every_tenant_owned_table_has_forced_rls_and_a_tenant_policy(runtime_db)
     assert missing == [], f"tenant-owned tables without forced tenant RLS: {missing}"
 
 
-def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtime_db):
-    """Red-team evidence: custom GUC RLS depends on the trusted application boundary."""
+def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
+    """The protected transaction context, not a caller GUC, determines RLS scope."""
     tenant_a, tenant_b = uuid4(), uuid4()
     portfolio_a, portfolio_b = uuid4(), uuid4()
     runtime_db.execute(
@@ -296,21 +314,26 @@ def test_runtime_rls_guc_is_mutable_and_not_an_independent_identity_proof(runtim
     runtime_db.execute("BEGIN")
     try:
         runtime_db.execute("SET LOCAL ROLE nexora_phase11_runtime_test")
-        runtime_db.execute(
-            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_a),)
+        from nexora.security.tenant_context import establish_tenant_context
+        establish_tenant_context(
+            runtime_db,
+            tenant_id=str(tenant_a),
+            subject_id="phase11-test-subject",
+            signing_key=TEST_CONTEXT_KEY,
+            key_id=TEST_CONTEXT_KEY_ID,
         )
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
         ).fetchall() == [(portfolio_a,)]
-        # The shared runtime role can itself replace the custom GUC. This is
-        # deliberately recorded as a trust-boundary limitation, not as a
-        # tenant-isolation acceptance test.
         runtime_db.execute(
             "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
         )
         assert runtime_db.execute(
             "SELECT portfolio_id FROM nexora.portfolios"
-        ).fetchall() == [(portfolio_b,)]
+        ).fetchall() == [(portfolio_a,)]
+        assert runtime_db.execute(
+            "SELECT nexora_private.current_tenant_id()"
+        ).fetchone() == (str(tenant_a),)
     finally:
         runtime_db.execute("ROLLBACK")
 
