@@ -40,7 +40,8 @@ GRANT USAGE,SELECT ON SEQUENCE nexora.outbox_quarantine_quarantine_id_seq TO nex
 
 GRANT USAGE ON SCHEMA nexora TO nexora_operations_runtime;
 GRANT SELECT ON nexora.transactional_outbox TO nexora_operations_runtime;
--- Operations requeue is performed only by the authenticated quarantine-release trigger.\nGRANT SELECT ON nexora.outbox_quarantine TO nexora_operations_runtime;
+-- Operations requeue is performed only by the authenticated quarantine-release trigger.
+GRANT SELECT ON nexora.outbox_quarantine TO nexora_operations_runtime;
 GRANT UPDATE (released_at,released_by,release_evidence_sha256)
     ON nexora.outbox_quarantine TO nexora_operations_runtime;
 GRANT SELECT ON nexora.outbox_audit TO nexora_operations_runtime;
