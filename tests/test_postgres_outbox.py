@@ -18,6 +18,7 @@ from nexora.execution.postgres_outbox import (
     LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
+NOW = datetime.now(timezone.utc)
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 WORKER_DSN = DSN
 OPS_DSN = DSN
@@ -163,10 +164,9 @@ def test_independent_connections_claim_distinct_events():
     barrier=Barrier(2)
     def worker(name):
         with db() as conn:
+            barrier.wait(timeout=10)
             with conn.transaction():
-                claimed=claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
-                barrier.wait(timeout=10)
-                return claimed
+                return claim(conn,tenant_id=t,worker_id=name,now=now(),limit=6)
     with ThreadPoolExecutor(max_workers=2) as pool:
         a,b=list(pool.map(worker,("worker-a","worker-b")))
     ids=[x.event_id for x in a+b]
@@ -933,6 +933,7 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 (t, event),
             )
         with conn.transaction():
+            set_tenant(conn, t)
             original = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
@@ -956,6 +957,7 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 (t, event),
             )
         with conn.transaction():
+            set_tenant(conn, t)
             changed = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
@@ -1206,6 +1208,7 @@ def test_signed_restore_evidence_reconciles_real_postgres_state():
                    VALUES (%s,%s,1)""", (t, "signed-restore-" + uuid.uuid4().hex)
             )
         with conn.transaction():
+            set_tenant(conn, t)
             table_digest = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe"
             )
@@ -1276,6 +1279,7 @@ def test_signed_restore_evidence_produces_persistable_fail_closed_gate(tmp_path)
                    VALUES (%s,%s,1)""", (t, "promotion-gate-" + uuid.uuid4().hex)
             )
         with conn.transaction():
+            set_tenant(conn, t)
             table_digest = tenant_table_digest(
                 conn, tenant_id=t, table="outbox_consumer_probe"
             )
@@ -1527,19 +1531,20 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             assert release_row[1] == "risk-operator"
             assert release_row[4] == "b" * 64
             assert release_row[5] == audit_rows[-2][6]
-            import hashlib
-            release_material = json.dumps({
-                "tenant_id": tenant_a,
-                "event_id": event,
-                "action": "released",
-                "worker_id": release_row[1],
-                "lease_token": release_row[2],
-                "payload_sha256": release_row[3],
-                "evidence_sha256": release_row[4],
-                "recorded_at": release_row[7].astimezone(timezone.utc).isoformat(),
-                "previous_hash": release_row[5],
-            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            assert hashlib.sha256(release_material.encode("utf-8")).hexdigest() == release_row[6].strip()
+            from nexora.security.restore_verification import _audit_hash_v2
+            calculated_hash = _audit_hash_v2(
+                tenant_id=tenant_a,
+                event_id=event,
+                action="released",
+                worker_id=release_row[1],
+                lease_token=release_row[2],
+                payload_sha256=release_row[3],
+                evidence_sha256=release_row[4],
+                actor_principal="nexora_operations_ci",
+                recorded_at=release_row[7],
+                previous_hash=release_row[5],
+            )
+            assert calculated_hash == release_row[6].strip()
 
     with pytest.raises(LookupError, match="unreleased"):
         store.release_quarantined_outbox(
