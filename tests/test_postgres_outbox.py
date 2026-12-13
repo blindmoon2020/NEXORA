@@ -1415,6 +1415,18 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                         (quarantine_id,),
                     )
 
+    with db_ops() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a, subject_id="risk-operator")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """UPDATE nexora.outbox_quarantine
+                       SET released_at=clock_timestamp(),released_by=%s,
+                           release_evidence_sha256=%s
+                       WHERE tenant_id=%s AND quarantine_id=%s""",
+                    ("risk-operator","a" * 64,tenant_a,quarantine_id),
+                )
+
     # RLS must hide the record from another tenant even when the row identifier is known.
     tenant_b = tenant()
     with db() as conn:
