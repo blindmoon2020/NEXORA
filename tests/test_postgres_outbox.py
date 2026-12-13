@@ -938,7 +938,8 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
             report = verify_restored_database(
-                conn, tenant_id=t, expected_table_counts={},
+                conn, tenant_id=t,
+                expected_table_counts={"outbox_consumer_probe": original.row_count},
                 expected_table_digests={
                     "outbox_consumer_probe": TableDigestExpectation(
                         row_count=original.row_count, sha256=original.sha256
@@ -962,7 +963,8 @@ def test_tenant_table_digest_detects_content_change_without_count_change():
                 conn, tenant_id=t, table="outbox_consumer_probe", batch_size=1
             )
             mismatch = verify_restored_database(
-                conn, tenant_id=t, expected_table_counts={},
+                conn, tenant_id=t,
+                expected_table_counts={"outbox_consumer_probe": original.row_count},
                 expected_table_digests={
                     "outbox_consumer_probe": TableDigestExpectation(
                         row_count=original.row_count, sha256=original.sha256
