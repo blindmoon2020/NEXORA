@@ -196,6 +196,21 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
         tenant_context_key_id=CONTEXT_KEY_ID,
     )
 
+    with api_pool.connection() as connection:
+        assert connection.execute("SELECT session_user,current_user").fetchone() == (
+            "nexora_api_ci", "nexora_api_runtime"
+        )
+        for index, statement in enumerate((
+            "SET LOCAL ROLE nexora_security_owner",
+            "SET SESSION AUTHORIZATION nexora_security_owner",
+        )):
+            savepoint = f"api_role_escalation_{index}"
+            connection.execute(f"SAVEPOINT {savepoint}")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(statement)
+            connection.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            connection.execute(f"RELEASE SAVEPOINT {savepoint}")
+
     with database.tenant_transaction(
         bearer_token="stage5-api-token",
         requested_tenant_id=tenant_a,
