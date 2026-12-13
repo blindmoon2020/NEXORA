@@ -278,6 +278,9 @@ def test_postgres_composition_denies_adapter_when_durable_audit_fails():
     from nexora.storage.postgres import PostgresTenantDatabase
 
     class Database(PostgresTenantDatabase):
+        def __init__(self):
+            pass
+
         @contextmanager
         def tenant_transaction(self, *, bearer_token, requested_tenant_id, now_ts):
             raise OSError("database unavailable")
