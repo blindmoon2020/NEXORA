@@ -406,3 +406,68 @@ def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
             )
             assert current_tenant_id(connection) is None
             assert current_has_scope(connection, "backup:verify") is False
+
+
+def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
+    real_postgres_tenant_database,
+):
+    import psycopg
+    from nexora.security.tenant_context import (
+        current_has_scope, current_tenant_id, establish_tenant_context,
+    )
+
+    database = real_postgres_tenant_database
+    tenant_a = RUNTIME_TENANT_ID
+    tenant_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    with database._pool.connection() as connection:
+        with connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            establish_tenant_context(
+                connection,
+                tenant_id=tenant_a,
+                subject_id="readonly-snapshot-verifier",
+                scopes=("backup:verify",),
+                signing_key=TEST_CONTEXT_KEY,
+                key_id=TEST_CONTEXT_KEY_ID,
+            )
+            original_assertion, original_signature = connection.execute(
+                "SELECT current_setting('nexora.tenant_assertion'),"
+                "current_setting('nexora.tenant_signature')"
+            ).fetchone()
+            assert current_tenant_id(connection) == tenant_a
+            assert current_has_scope(connection, "backup:verify") is True
+
+            # A caller can change custom GUCs, but cannot release a transaction
+            # advisory lock. A second valid signed assertion must still be rejected.
+            connection.execute(
+                "SELECT set_config('nexora.tenant_assertion','',true)"
+            )
+            connection.execute(
+                "SELECT set_config('nexora.tenant_signature','',true)"
+            )
+            with pytest.raises(psycopg.Error) as repeated:
+                with connection.transaction():
+                    establish_tenant_context(
+                        connection,
+                        tenant_id=tenant_b,
+                        subject_id="attacker-selected-subject",
+                        scopes=("tenant:admin",),
+                        signing_key=TEST_CONTEXT_KEY,
+                        key_id=TEST_CONTEXT_KEY_ID,
+                    )
+            assert repeated.value.sqlstate == "25001"
+            assert current_tenant_id(connection) is None
+            assert current_has_scope(connection, "tenant:admin") is False
+
+            # Restoring the original assertion restores only the original context.
+            connection.execute(
+                "SELECT set_config('nexora.tenant_assertion',%s,true)",
+                (original_assertion,),
+            )
+            connection.execute(
+                "SELECT set_config('nexora.tenant_signature',%s,true)",
+                (original_signature,),
+            )
+            assert current_tenant_id(connection) == tenant_a
+            assert current_has_scope(connection, "backup:verify") is True
+            assert current_has_scope(connection, "tenant:admin") is False
