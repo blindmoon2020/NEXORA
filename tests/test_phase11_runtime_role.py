@@ -561,3 +561,20 @@ def test_no_database_routine_uses_mutable_tenant_guc_as_identity(runtime_db):
         """
     ).fetchall()
     assert matches == []
+
+
+def test_security_definer_owners_are_nonlogin_nonprivileged_roles(runtime_db):
+    unsafe = runtime_db.execute(
+        """
+        SELECT namespace.nspname,procedure.proname,owner.rolname,
+               owner.rolcanlogin,owner.rolsuper,owner.rolbypassrls
+          FROM pg_proc AS procedure
+          JOIN pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+          JOIN pg_roles AS owner ON owner.oid=procedure.proowner
+         WHERE namespace.nspname IN ('nexora','nexora_private')
+           AND procedure.prosecdef
+           AND (owner.rolcanlogin OR owner.rolsuper OR owner.rolbypassrls)
+         ORDER BY namespace.nspname,procedure.proname
+        """
+    ).fetchall()
+    assert unsafe == []
