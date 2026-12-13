@@ -376,6 +376,7 @@ def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
             """,
             (tenant_id, event_id, payload_hash, recorded_at),
         )
+        runtime_db.execute("SAVEPOINT forged_audit_append")
         with pytest.raises(Exception) as exc:
             runtime_db.execute(
                 """
@@ -387,6 +388,7 @@ def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
                 (tenant_id, event_id, token, payload_hash, "0" * 64, "0" * 64, recorded_at),
             )
         assert exc.type.__name__ == "InsufficientPrivilege"
+        runtime_db.execute("ROLLBACK TO SAVEPOINT forged_audit_append")
         assert runtime_db.execute(
             "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s",
             (tenant_id, event_id),
