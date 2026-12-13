@@ -202,7 +202,7 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
         runtime_db.execute("ROLLBACK")
 
 
-@pytest.mark.parametrize("role", ["nexora_runtime", "nexora_operations_runtime"])
+@pytest.mark.parametrize("role", ["nexora_runtime", "nexora_operations_runtime", "nexora_api_runtime"])
 def test_deployed_worker_roles_are_non_login_non_privileged_and_have_no_memberships(runtime_db, role):
     flags = runtime_db.execute(
         "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
