@@ -23,6 +23,7 @@ _KEY_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 class TenantContext:
     tenant_id: str
     subject_id: str
+    scopes: tuple[str, ...]
     backend_pid: int
     transaction_id: str
     issued_at_ms: int
@@ -41,14 +42,20 @@ def _normalized_uuid(value: str, name: str) -> str:
 def _material(
     tenant_id: str,
     subject_id: str,
+    scopes: tuple[str, ...],
     backend_pid: int,
     transaction_id: str,
     issued_at_ms: int,
     nonce: str,
     key_id: str,
 ) -> bytes:
+    if not isinstance(scopes, tuple) or any(
+        not isinstance(scope, str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{0,127}", scope)
+        for scope in scopes
+    ) or tuple(sorted(set(scopes))) != scopes:
+        raise ValueError("scopes must be a sorted tuple of unique normalized scope strings")
     fields = (
-        tenant_id, subject_id, str(backend_pid), transaction_id,
+        tenant_id, subject_id, ",".join(scopes), str(backend_pid), transaction_id,
         str(issued_at_ms), nonce, key_id,
     )
     if any("\n" in value or "\r" in value for value in fields):
@@ -66,6 +73,7 @@ def sign_tenant_context(
     issued_at_ms: int,
     nonce: str,
     key_id: str,
+    scopes: tuple[str, ...] = (),
 ) -> str:
     """Return the HMAC-SHA256 signature for one backend transaction."""
     if not isinstance(signing_key, bytes) or len(signing_key) < 32:
@@ -96,6 +104,7 @@ def establish_tenant_context(
     subject_id: str,
     signing_key: bytes,
     key_id: str,
+    scopes: tuple[str, ...] = (),
     issued_at_ms: int | None = None,
     nonce: str | None = None,
 ) -> TenantContext:
@@ -119,6 +128,7 @@ def establish_tenant_context(
         signing_key,
         tenant_id=tenant,
         subject_id=subject_id,
+        scopes=tuple(sorted(set(scopes))),
         backend_pid=int(backend_pid),
         transaction_id=str(transaction_id),
         issued_at_ms=timestamp,
@@ -127,16 +137,17 @@ def establish_tenant_context(
     )
     connection.execute(
         """SELECT nexora_private.establish_tenant_context(
-               %s::uuid,%s,%s,%s::xid8,%s,%s::uuid,%s,%s
+               %s::uuid,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
            )""",
-        (tenant, subject_id, int(backend_pid), str(transaction_id),
-         timestamp, nonce_value, key_id, signature),
+        (tenant, subject_id, list(tuple(sorted(set(scopes)))), int(backend_pid),
+         str(transaction_id), timestamp, nonce_value, key_id, signature),
     )
     # Kept only for legacy trigger compatibility. RLS never trusts this GUC.
     connection.execute("SELECT set_config('nexora.tenant_id', %s, true)", (tenant,))
     return TenantContext(
         tenant_id=tenant,
         subject_id=subject_id,
+        scopes=tuple(sorted(set(scopes))),
         backend_pid=int(backend_pid),
         transaction_id=str(transaction_id),
         issued_at_ms=timestamp,
