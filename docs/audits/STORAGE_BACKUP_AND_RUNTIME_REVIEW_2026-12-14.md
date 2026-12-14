@@ -1,6 +1,6 @@
 # Storage, Backup, Restore and Runtime Review — 2026-12-14
 
-**Scope:** 6 storage/security/runtime implementation modules and 12 package initializers, plus 10 focused backup/restore/migration/runtime tests.
+**Scope:** 12 storage/security/runtime implementation modules and 12 package initializers, plus 10 focused backup/restore/migration/runtime tests.
 **Review type:** focused static file-by-file review with PostgreSQL 16 integration and exact-head CI evidence for recent remediations.
 **Decision:** cryptographic and persistence primitives are substantially hardened, but production KMS/HSM and offsite immutable storage providers are not implemented or independently witnessed.
 
@@ -59,5 +59,5 @@
 - No production KMS/HSM, object storage, offsite immutability or independent restore witness is established.
 - SQLite backup and local ledgers remain local/test only.
 - Priority 8 is NOT ACCEPTED for production until KMS/HSM, offsite immutable storage, measured RPO/RTO and independent restore witness are complete.
-- This review covers the listed 30 files only and does not complete the 344-file Stage 6 inventory.
+- This review covers the listed 34 files only and does not complete the 344-file Stage 6 inventory.
 - Stage 6 remains open; 99% engineering acceptance is not established; Stage 7 remains blocked.
