@@ -241,6 +241,27 @@ BEGIN
         ) THEN
             v_violations := array_append(v_violations,'TENANT-KEY-001: context signing key tenant binding is not enforced');
         END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid=v_relation_oid AND attname='tenant_id'
+               AND atttypid='uuid'::regtype AND attnum>0 AND NOT attisdropped
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-001: context signing key tenant_id must be UUID');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+             WHERE conrelid=v_relation_oid AND contype='f'
+               AND pg_get_constraintdef(oid) ILIKE '%tenant_id%'
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-001: context signing key tenant_id has no tenant foreign key');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger
+             WHERE tgrelid=v_relation_oid AND NOT tgisinternal
+               AND tgname='tenant_context_key_tenant_immutable'
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-001: context signing key tenant binding is not immutable');
+        END IF;
         FOREACH v_role IN ARRAY v_runtime_roles LOOP
             IF has_table_privilege(v_role,v_relation_oid,'SELECT')
                OR has_table_privilege(v_role,v_relation_oid,'INSERT')
