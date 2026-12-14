@@ -71,7 +71,24 @@ def load_handler_factory(spec: str) -> Callable[[], Mapping[str, Callable[..., A
     return factory
 
 
+def _validate_secure_dsn(dsn: str) -> None:
+    """Require verified server identity and an explicit trusted CA for worker DB links."""
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("worker PostgreSQL DSN is required")
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+        parameters = conninfo_to_dict(dsn)
+    except Exception as exc:
+        raise ValueError("worker PostgreSQL DSN is invalid") from exc
+    if parameters.get("sslmode") != "verify-full":
+        raise ValueError("worker PostgreSQL DSN must set sslmode=verify-full")
+    if not parameters.get("sslrootcert"):
+        raise ValueError("worker PostgreSQL DSN must provide an explicit sslrootcert")
+
+
 def _postgres_connection_factory(dsn: str, role_name: str) -> Callable[[], Any]:
+    _validate_secure_dsn(dsn)
+
     def connect():
         try:
             import psycopg
@@ -109,6 +126,7 @@ def build_worker_from_environment(
            if dsn_file else str(dsn_value).strip())
     if not dsn:
         raise ValueError("worker PostgreSQL DSN must not be empty")
+    _validate_secure_dsn(dsn)
     tenant_raw = _required(env, "NEXORA_WORKER_TENANT_ID")
     try:
         tenant_id = str(UUID(tenant_raw))
