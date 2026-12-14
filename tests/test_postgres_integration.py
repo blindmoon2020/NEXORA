@@ -1,6 +1,7 @@
 """Real PostgreSQL integration checks; skipped unless NEXORA_TEST_POSTGRES_DSN is set."""
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +13,13 @@ from nexora.security.tenant_context import establish_tenant_context
 
 
 TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
+
+
+def _tenant_test_key(tenant_id):
+    """Deterministic test-only key material unique to one tenant UUID."""
+    return hashlib.sha256(TEST_CONTEXT_KEY + UUID(str(tenant_id)).bytes).digest()
+
+
 TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
 TEST_CONTEXT_SCOPES = (
     "api:rate-limit", "audit:write", "market_data:read",
@@ -40,7 +48,7 @@ def _bind_test_tenant(
         tenant_id=str(tenant_id),
         subject_id=subject_id,
         scopes=scopes,
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
 
@@ -76,7 +84,7 @@ def postgres():
         BEGIN
           INSERT INTO nexora_private.tenant_context_keys
               (key_id,tenant_id,secret,active,revoked_at)
-          VALUES ('postgres-integration-v1',NEW.tenant_id,decode(repeat('dd',32),'hex'),true,NULL)
+          VALUES ('postgres-integration-v1',NEW.tenant_id,public.digest(decode(repeat('dd',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
           ON CONFLICT (key_id,tenant_id) DO UPDATE
              SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
           RETURN NEW;
@@ -5044,4 +5052,39 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
         writer.append_batch(
             (denied,), bearer_token="p4-market-writer-token",
             tenant_id=str(tenant_id), now_ts=now_ts,
+        )
+
+
+
+def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
+    """A valid key for tenant A must not authenticate tenant B."""
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="key-isolation-a")
+    _create_test_tenant(connection, tenant_b, label="key-isolation-b")
+
+    key_a = _tenant_test_key(tenant_a)
+    key_b = _tenant_test_key(tenant_b)
+    assert key_a != key_b
+
+    # A's secret cannot authenticate a signed assertion naming B, even though
+    # the test fixture provisions the same key_id for both tenants.
+    with pytest.raises(Exception, match="signature is invalid"):
+        establish_tenant_context(
+            connection,
+            tenant_id=str(tenant_b),
+            subject_id="cross-tenant-forgery-test",
+            scopes=("portfolio:read",),
+            signing_key=key_a,
+            key_id=TEST_CONTEXT_KEY_ID,
+        )
+
+    # PostgreSQL itself rejects duplicate secret material under another tenant
+    # binding; this is the database invariant, not merely an application check.
+    with pytest.raises(Exception, match="duplicate key value|unique constraint"):
+        connection.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )
