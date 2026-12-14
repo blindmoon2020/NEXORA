@@ -238,3 +238,13 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 
 
 - ECB live-test reliability hardened after a post-merge TLS read timeout: three bounded attempts with backoff now handle transient transport/5xx/429 responses. The live workflow runs on P4 branch pushes, manual dispatch and weekday schedule, not every main push. Fresh retry-enabled live success remains pending.
+
+
+## 2026-12-14 — P4 public market-data provider rights screen
+
+- ECB remains approved only for bounded daily statistical reference-data research with attribution; it is not an executable FX quote feed.
+- biquote terms permit some commercial in-product display/storage to the extent it can grant those rights, but underlying third-party feed rights apply; raw-feed redistribution is prohibited and the feed has no SLA/accuracy warranty. Classified as conditional indicative-data candidate, not approved for client/production use pending upstream rights evidence.
+- FMP Free/Individual terms are personal-capacity only; organizational/commercial use and display/redistribution require separate commercial/licensing agreements. Free tier rejected for NEXORA institutional use.
+- Alpaca default terms are personal/non-commercial; commercial app use requires prior notice and may be restricted. Not approved pending written permission and exchange-level rights.
+- Wiener Börse's 2026 agreement requires agreements for redistribution/non-display use and prior written permission for real-time feed/API dissemination.
+- **No free multi-asset provider is currently approved for institutional client-facing executable/authoritative prices.** Do not activate a feed until upstream rights, intended purposes, retention, display, derived data, AI and redistribution permissions are documented per tenant and instrument.
