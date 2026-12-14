@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import pytest
+
+from nexora.data.entitlements import (
+    DataEntitlement,
+    DataEntitlementError,
+    DataUsePurpose,
+    EntitlementAwareCandleStore,
+    EntitlementStatus,
+)
+
+
+def licensed_entitlement(**changes):
+    values = dict(
+        tenant_id="tenant-a",
+        provider_id="official-provider",
+        territory_code="DE",
+        instrument_scope=frozenset({"EURUSD"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=100,
+        valid_until_ts=500,
+        retention_until_ts=400,
+        agreement_hash="a" * 64,
+        status=EntitlementStatus.ACTIVE,
+        allow_storage=True,
+        allow_display=False,
+        allow_redistribution=False,
+        allow_external_ai=False,
+    )
+    values.update(changes)
+    return DataEntitlement(**values)
+
+
+class Resolver:
+    def __init__(self, item):
+        self.item = item
+        self.calls = []
+
+    def resolve(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.item
+
+
+class Store:
+    def __init__(self):
+        self.calls = []
+
+    def append(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return 1
+
+
+def persist(wrapper):
+    return wrapper.append(
+        "EURUSD", "1d", (), source="official-provider", fetched_at=190,
+        bearer_token="trusted-token", tenant_id="tenant-a", now_ts=200,
+    )
+
+
+def test_storage_denied_before_local_store_when_no_entitlement():
+    store = Store()
+    resolver = Resolver(None)
+    wrapper = EntitlementAwareCandleStore(store, resolver)
+    with pytest.raises(DataEntitlementError, match="no matching storage entitlement"):
+        persist(wrapper)
+    assert store.calls == []
+    assert resolver.calls[0]["will_store"] is True
+
+
+@pytest.mark.parametrize(
+    "item,reason",
+    [
+        (licensed_entitlement(allow_storage=False), "storage_right_missing"),
+        (licensed_entitlement(status=EntitlementStatus.SUSPENDED), "entitlement_not_active"),
+        (licensed_entitlement(retention_until_ts=200), "retention_window_expired"),
+        (licensed_entitlement(tenant_id="tenant-b"), "tenant_mismatch"),
+        (licensed_entitlement(provider_id="other-provider"), "provider_mismatch"),
+    ],
+)
+def test_invalid_or_insufficient_storage_rights_never_reach_store(item, reason):
+    store = Store()
+    wrapper = EntitlementAwareCandleStore(store, Resolver(item))
+    with pytest.raises(DataEntitlementError, match=reason):
+        persist(wrapper)
+    assert store.calls == []
+
+
+def test_valid_tenant_provider_and_retention_right_allows_storage():
+    store = Store()
+    resolver = Resolver(licensed_entitlement())
+    wrapper = EntitlementAwareCandleStore(store, resolver)
+    assert persist(wrapper) == 1
+    assert len(store.calls) == 1
+    assert store.calls[0][1]["source"] == "official-provider"
