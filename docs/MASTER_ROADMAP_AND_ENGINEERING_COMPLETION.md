@@ -179,3 +179,15 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Governance decisions and remaining approvals are recorded in docs/governance/SUITABILITY_LIQUIDITY_POLICY_DECISIONS.md.
 
 **P3 current decision:** ACCEPT the fail-closed engineering foundation only. Suitability policy remains NOT APPROVED pending independent expert, Risk Governance, legal/jurisdiction and human-review workflow sign-off. No client profile can become eligible while the policy gate remains false. Paper-only mode remains in force.
+
+
+## 2026-12-14 — P4 independent Quant and data-rights follow-through
+
+- PR #270 merged as `058a682e19ae096c5040fbb4ac921c4c4c1089bc`.
+- Exact PR head: `523382a256a0b3849351d589bc46a942e8c80b08`.
+- Added entitlement regression cases for suspended/expired/revoked states and separate display, redistribution and external-AI rights.
+- Added an opt-in live ECB SDMX smoke test for `EXR/D.USD.EUR.SP00.A`, limited to daily reference-data schema, identity, numeric validity, date ordering and freshness. A dedicated manual/scheduled workflow was added; its live run has not yet been observed.
+- Exact PR-head NEXORA CI: **1001 passed, 145 skipped**. PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT all succeeded.
+- Post-merge main workflows: NEXORA CI **1001 passed, 145 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks and OIDC/JWT all succeeded.
+- This is not external Quant sign-off. The live ECB test is not counted as passed because it was skipped in ordinary CI and no dedicated live workflow run has yet been recorded.
+- P4 remains **OPEN / NOT 99% ACCEPTED**: external Quant reproduction, approved real market-price feed, authoritative calendar/instrument metadata, downstream egress review and real-price Staging remain outstanding.
