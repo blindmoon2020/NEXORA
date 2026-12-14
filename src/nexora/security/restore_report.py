@@ -157,6 +157,8 @@ def create_restore_verification_artifact(
 def _validate_artifact(
     artifact: RestoreVerificationArtifact,
     *, signature_provider: SnapshotSignatureProvider,
+    trusted_signer_key_ids: frozenset[str],
+    trusted_signature_algorithms: frozenset[str],
 ) -> None:
     if not isinstance(artifact, RestoreVerificationArtifact):
         raise TypeError("artifact must be RestoreVerificationArtifact")
@@ -175,6 +177,16 @@ def _validate_artifact(
         raise ValueError("restore report signature metadata is required")
     if signature_provider is None or not callable(getattr(signature_provider, "verify", None)):
         raise ValueError("a managed report signature verifier is mandatory")
+    if (not isinstance(trusted_signer_key_ids, frozenset) or not trusted_signer_key_ids
+            or any(not isinstance(value, str) or not value.strip() for value in trusted_signer_key_ids)):
+        raise ValueError("trusted signer key IDs must be a non-empty frozen allowlist")
+    if (not isinstance(trusted_signature_algorithms, frozenset) or not trusted_signature_algorithms
+            or any(not isinstance(value, str) or not value.strip() for value in trusted_signature_algorithms)):
+        raise ValueError("trusted signature algorithms must be a non-empty frozen allowlist")
+    if artifact.signer_key_id not in trusted_signer_key_ids:
+        raise ValueError("restore report signer key is not trusted")
+    if artifact.signature_algorithm not in trusted_signature_algorithms:
+        raise ValueError("restore report signature algorithm is not trusted")
     if hashlib.sha256(artifact.content).hexdigest() != artifact.artifact_sha256:
         raise ValueError("restore verification artifact digest mismatch")
     try:
@@ -212,6 +224,11 @@ def _validate_artifact(
     expected_reasons: list[str] = []
     if report_payload.get("evidence_verified") is not True:
         expected_reasons.append("signed restore evidence was not verified")
+    else:
+        evidence_digest = report_payload.get("evidence_sha256")
+        if (not isinstance(evidence_digest, str) or len(evidence_digest) != 64
+                or any(char not in "0123456789abcdef" for char in evidence_digest)):
+            expected_reasons.append("verified restore evidence digest is invalid")
     if restore_payload.get("verified") is not True:
         expected_reasons.append("restored database reconciliation did not pass")
     issues = restore_payload.get("issues")
@@ -240,10 +257,16 @@ def _validate_artifact(
 def require_restore_promotion_allowed(
     artifact: RestoreVerificationArtifact,
     *, signature_provider: SnapshotSignatureProvider,
+    trusted_signer_key_ids: frozenset[str],
+    trusted_signature_algorithms: frozenset[str],
 ) -> RestorePromotionDecision:
     """Fail closed unless signed evidence and every restore check passed."""
     try:
-        _validate_artifact(artifact, signature_provider=signature_provider)
+        _validate_artifact(
+            artifact, signature_provider=signature_provider,
+            trusted_signer_key_ids=trusted_signer_key_ids,
+            trusted_signature_algorithms=trusted_signature_algorithms,
+        )
     except Exception as exc:
         raise RestorePromotionBlocked("restore report artifact integrity failure") from exc
     if not artifact.decision.allowed:
