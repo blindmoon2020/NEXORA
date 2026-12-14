@@ -1347,11 +1347,19 @@ def test_signed_restore_evidence_produces_persistable_fail_closed_gate(tmp_path)
             expected_tenant_tables=("outbox_consumer_probe",),
         )
         report_artifact = create_restore_verification_artifact(
-            result, decided_at=now()
+            result, decided_at=now(), signature_provider=provider,
+            signature_algorithm="HMAC-SHA256-TEST", signer_key_id="test-key",
         )
-        decision = require_restore_promotion_allowed(report_artifact)
+        decision = require_restore_promotion_allowed(
+            report_artifact, signature_provider=provider,
+            trusted_signer_key_ids=frozenset({"test-key"}),
+            trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
+        )
         output = write_restore_verification_artifact(
-            tmp_path / "restore-verification.json", report_artifact
+            tmp_path / "restore-verification.json", report_artifact,
+            signature_provider=provider,
+            trusted_signer_key_ids=frozenset({"test-key"}),
+            trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
         )
     assert decision.allowed is True
     assert output.exists()
