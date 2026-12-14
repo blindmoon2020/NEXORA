@@ -28,11 +28,6 @@ def _require_verified_tls(dsn: str, conninfo_to_dict) -> None:
 def main() -> int:
     operation = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_OPERATION", "provision")
     key_id = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
-    tenant_id_raw = os.environ.get("NEXORA_TENANT_CONTEXT_TENANT_ID", "")
-    try:
-        tenant_id = str(UUID(tenant_id_raw))
-    except (TypeError, ValueError, AttributeError) as exc:
-        raise SystemExit("a valid tenant UUID is required") from exc
     dsn = os.environ.get("NEXORA_TENANT_CONTEXT_PROVISIONING_DSN", "")
     if not dsn or not _KEY_ID.fullmatch(key_id):
         raise SystemExit("administrative DSN and valid key ID are required")
@@ -43,6 +38,26 @@ def main() -> int:
     except ImportError as exc:
         raise SystemExit("install the reviewed PostgreSQL dependency before provisioning") from exc
     _require_verified_tls(dsn, conninfo_to_dict)
+
+    if operation == "revoke-legacy":
+        with psycopg.connect(dsn) as connection:
+            with connection.transaction():
+                changed = connection.execute(
+                    """UPDATE nexora_private.tenant_context_keys
+                       SET active=false,revoked_at=clock_timestamp()
+                       WHERE key_id=%s AND active=true AND revoked_at IS NULL
+                       RETURNING key_id""",
+                    (key_id,),
+                ).fetchone()
+                if changed is None:
+                    raise SystemExit("active unbound legacy key ID not found")
+        return 0
+
+    tenant_id_raw = os.environ.get("NEXORA_TENANT_CONTEXT_TENANT_ID", "")
+    try:
+        tenant_id = str(UUID(tenant_id_raw))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit("a valid tenant UUID is required for tenant-scoped key operations") from exc
 
     if operation == "provision":
         key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
@@ -80,7 +95,7 @@ def main() -> int:
                     raise SystemExit("active key ID not found")
         return 0
 
-    raise SystemExit("NEXORA_TENANT_CONTEXT_KEY_OPERATION must be provision or revoke")
+    raise SystemExit("NEXORA_TENANT_CONTEXT_KEY_OPERATION must be provision, revoke or revoke-legacy")
 
 
 if __name__ == "__main__":
