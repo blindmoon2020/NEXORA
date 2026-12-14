@@ -85,8 +85,9 @@ The live test is opt-in and runs only in the dedicated scheduled/manual GitHub A
 
 - `SQLiteCandleStore.append()` is a raw low-level persistence API and does not itself resolve a tenant entitlement, check `allow_storage`, or enforce `retention_until`.
 - The tenant-scoped PostgreSQL market-observation read path does query active entitlements and storage/display/redistribution/external-AI flags, with a retention predicate. The tenant transaction and RLS boundary remain separate controls.
-- This follow-through adds `EntitlementAwareCandleStore`, which resolves tenant/provider/instrument/research/storage rights and checks the retention deadline before delegating to the raw candle store. The new tests assert that denied/missing/expired/mismatched entitlements never reach the store.
-- **Residual:** this wrapper must be wired into every application ingestion composition path. Direct access to the raw SQLite adapter remains possible for internal/test code and is not an entitlement boundary. Do not treat the wrapper's existence as proof all callers use it.
+- This follow-through adds `EntitlementAwareCandleStore`, which resolves tenant/provider/instrument/research/storage rights, checks the observation validity/retention timestamps and passes `tenant_id` to a tenant-aware persistence delegate. Tests assert denied/missing/expired/mismatched entitlements never reach storage.
+- The current `SQLiteCandleStore` schema has no tenant key. The wrapper deliberately passes `tenant_id`; therefore the raw SQLite adapter is incompatible and fails before writing rather than silently dropping tenant scope. It must not be used for multi-tenant licensed observations.
+- **Residual:** no production tenant-aware SQLite candle adapter or ingestion composition wiring is yet evidenced. Direct raw SQLite access remains a non-tenant-isolated low-level path; keep it limited to isolated tests/local synthetic data until a tenant-keyed schema and tenant-scoped reads are implemented.
 
 ### P4-2026-007 — External AI approval remains fail-closed but not operational
 **Severity:** HIGH — privacy and data governance gate.
@@ -127,6 +128,7 @@ The independent reproduction matches the published deterministic reference outpu
 
 - `tests/test_entitlement_aware_candle_store.py`: missing, suspended, tenant-mismatched, provider-mismatched, storage-denied and expired-retention cases are denied before the persistence adapter is called; a valid entitlement permits the write.
 - `tests/test_p4_external_reference_reproduction.py`: executes the standalone independent benchmark with no imports from the production package.
+- Tests additionally prove the storage delegate receives tenant_id and that a non-tenant-aware raw adapter is rejected before its append method executes.
 - These tests are pending exact-head GitHub Actions evidence until CI completes.
 
 ### Updated P4 decision
