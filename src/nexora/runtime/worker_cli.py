@@ -9,10 +9,12 @@ import math
 import os
 import re
 import signal
+import shlex
 from collections.abc import Mapping
 from pathlib import Path
 from threading import Event
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from nexora.runtime.paper_execution import PostgresOutboxWorker, WorkerUnavailable
@@ -71,7 +73,45 @@ def load_handler_factory(spec: str) -> Callable[[], Mapping[str, Callable[..., A
     return factory
 
 
+def _validate_secure_dsn(dsn: str) -> None:
+    """Require verified server identity and an explicit trusted CA for worker DB links."""
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("worker PostgreSQL DSN is required")
+    parameters: dict[str, str] = {}
+    if dsn.startswith(("postgresql://", "postgres://")):
+        parsed = urlsplit(dsn)
+        if parsed.scheme not in {"postgresql", "postgres"} or not parsed.hostname:
+            raise ValueError("worker PostgreSQL URI must include a database host")
+        parameters["host"] = parsed.hostname
+        query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=False)
+        for key in ("sslmode", "sslrootcert"):
+            values = query.get(key, [])
+            if len(values) > 1:
+                raise ValueError(f"worker PostgreSQL DSN must contain only one {key}")
+            if values:
+                parameters[key] = values[0]
+    else:
+        try:
+            tokens = shlex.split(dsn, posix=True)
+        except ValueError as exc:
+            raise ValueError("worker PostgreSQL keyword DSN is malformed") from exc
+        for token in tokens:
+            if "=" not in token:
+                raise ValueError("worker PostgreSQL keyword DSN is malformed")
+            key, value = token.split("=", 1)
+            if key in parameters:
+                raise ValueError(f"worker PostgreSQL DSN repeats {key}")
+            parameters[key] = value
+        if not parameters.get("host"):
+            raise ValueError("worker PostgreSQL DSN must include a database host")
+    if parameters.get("sslmode") != "verify-full":
+        raise ValueError("worker PostgreSQL DSN must set sslmode=verify-full")
+    if not parameters.get("sslrootcert"):
+        raise ValueError("worker PostgreSQL DSN must provide an explicit sslrootcert")
+
 def _postgres_connection_factory(dsn: str, role_name: str) -> Callable[[], Any]:
+    _validate_secure_dsn(dsn)
+
     def connect():
         try:
             import psycopg
@@ -109,6 +149,7 @@ def build_worker_from_environment(
            if dsn_file else str(dsn_value).strip())
     if not dsn:
         raise ValueError("worker PostgreSQL DSN must not be empty")
+    _validate_secure_dsn(dsn)
     tenant_raw = _required(env, "NEXORA_WORKER_TENANT_ID")
     try:
         tenant_id = str(UUID(tenant_raw))
