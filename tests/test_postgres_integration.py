@@ -5087,7 +5087,7 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
         ).fetchone()
         issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         nonce = str(uuid4())
-        material = "\\n".join((
+        material = "\n".join((
             str(tenant_b), "cross-tenant-read-test", "portfolio:read",
             str(backend_pid), str(transaction_id), str(issued_at_ms),
             nonce, TEST_CONTEXT_KEY_ID,
