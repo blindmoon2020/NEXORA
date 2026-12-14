@@ -33,8 +33,10 @@ class MarketQuote:
             raise ValueError("received_ts must be a non-negative integer")
         if self.event_ts > self.received_ts:
             raise ValueError("provider event time cannot be later than receive time")
-        if len(self.currency) != 3 or not self.currency.isalpha() or self.currency.upper() != self.currency:
-            raise ValueError("currency must be a three-letter uppercase code")
+        if (not isinstance(self.currency, str) or len(self.currency) != 3
+                or not self.currency.isascii() or not self.currency.isalpha()
+                or self.currency.upper() != self.currency):
+            raise ValueError("currency must be a three-letter uppercase ASCII code")
         present = (self.last, self.bid, self.ask, self.volume)
         if all(value is None for value in present[:3]):
             raise ValueError("at least one of last, bid or ask is required")
