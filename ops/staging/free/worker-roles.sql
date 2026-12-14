@@ -26,14 +26,16 @@ ALTER ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
+-- The API role may append its dedicated egress audit records, but must never
+-- mutate or forge the independent transactional outbox audit ledger.
 REVOKE ALL PRIVILEGES ON nexora.transactional_outbox,nexora.outbox_inbox,
     nexora.outbox_audit,nexora.outbox_quarantine
-    FROM nexora_runtime,nexora_operations_runtime;
+    FROM nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 REVOKE ALL PRIVILEGES ON nexora.tenant_rate_limits
     FROM nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq,
     nexora.outbox_quarantine_quarantine_id_seq
-    FROM nexora_runtime,nexora_operations_runtime;
+    FROM nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
 GRANT USAGE ON SCHEMA nexora TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.transactional_outbox TO nexora_runtime;

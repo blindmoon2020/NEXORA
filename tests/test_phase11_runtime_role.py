@@ -824,3 +824,36 @@ def test_pgcrypto_is_installed_in_expected_schema_with_required_primitives(runti
         "SELECT to_regprocedure('public.hmac(bytea,bytea,text)') IS NOT NULL, "
         "to_regprocedure('public.digest(bytea,text)') IS NOT NULL"
     ).fetchone() == (True,True)
+
+
+def test_api_runtime_cannot_mutate_or_advance_append_only_outbox_audit(runtime_db):
+    """The API may write its dedicated egress audit, never the outbox audit ledger."""
+    for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+        allowed = runtime_db.execute(
+            "SELECT has_table_privilege('nexora_api_runtime','nexora.outbox_audit',%s)",
+            (privilege,),
+        ).fetchone()[0]
+        assert allowed is False, f"API runtime must not have {privilege} on outbox_audit"
+    sequence_usage = runtime_db.execute(
+        "SELECT has_sequence_privilege('nexora_api_runtime',"
+        "'nexora.outbox_audit_audit_id_seq','USAGE')"
+    ).fetchone()[0]
+    assert sequence_usage is False
+
+    runtime_db.execute("BEGIN")
+    try:
+        runtime_db.execute("SET LOCAL ROLE nexora_api_runtime")
+        with pytest.raises(Exception) as exc:
+            runtime_db.execute(
+                "INSERT INTO nexora.outbox_audit "
+                "(tenant_id,event_id,action,worker_id,lease_token,payload_sha256,"
+                "previous_hash,entry_hash,recorded_at) "
+                "VALUES (NULL,'api-forgery','forged','api',NULL,'"
+                + "0" * 64
+                + "',NULL,'"
+                + "0" * 64
+                + "',clock_timestamp())"
+            )
+        assert exc.type.__name__ == "InsufficientPrivilege"
+    finally:
+        runtime_db.execute("ROLLBACK")
