@@ -609,8 +609,57 @@ def test_read_only_runtime_security_audit_script_passes_and_detects_acl_drift(ru
     audit_dsn = make_conninfo(dsn, user=audit_login, password=audit_password)
 
     try:
+        # The current migration set is intentionally rejected: the context
+        # signing key is not yet tenant-bound.
+        with psycopg.connect(audit_dsn, autocommit=True) as audit_connection:
+            audit_connection.execute("BEGIN")
+            audit_connection.execute("SET TRANSACTION READ ONLY")
+            with pytest.raises(psycopg.Error, match="TENANT-KEY-001"):
+                audit_connection.execute(audit_sql)
+            audit_connection.execute("ROLLBACK")
+
+        # Simulate the catalog shape required by the pending owner-approved
+        # migration so the audit's remaining checks can be exercised.
+        runtime_db.execute(
+            "ALTER TABLE nexora_private.tenant_context_keys ADD COLUMN tenant_id uuid"
+        )
+        runtime_db.execute(
+            """ALTER TABLE nexora_private.tenant_context_keys
+               ADD CONSTRAINT tenant_context_keys_tenant_required
+               CHECK (tenant_id IS NOT NULL) NOT VALID"""
+        )
+        runtime_db.execute(
+            """ALTER TABLE nexora_private.tenant_context_keys
+               ADD CONSTRAINT tenant_context_keys_tenant_fk
+               FOREIGN KEY (tenant_id) REFERENCES nexora.tenants(tenant_id)
+               ON DELETE RESTRICT NOT VALID"""
+        )
+        runtime_db.execute(
+            """CREATE OR REPLACE FUNCTION nexora_private.guard_tenant_context_key_tenant()
+               RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+               SET search_path=pg_catalog AS $
+               BEGIN
+                   IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id THEN
+                       RAISE EXCEPTION 'tenant context key tenant binding is immutable';
+                   END IF;
+                   RETURN NEW;
+               END
+               $"""
+        )
+        runtime_db.execute(
+            "ALTER FUNCTION nexora_private.guard_tenant_context_key_tenant() OWNER TO nexora_security_owner"
+        )
+        runtime_db.execute(
+            "REVOKE ALL ON FUNCTION nexora_private.guard_tenant_context_key_tenant() FROM PUBLIC"
+        )
+        runtime_db.execute(
+            """CREATE TRIGGER tenant_context_key_tenant_immutable
+               BEFORE UPDATE OF tenant_id ON nexora_private.tenant_context_keys
+               FOR EACH ROW EXECUTE FUNCTION nexora_private.guard_tenant_context_key_tenant()"""
+        )
+
         # Run the audit using a real non-superuser LOGIN with no application
-        # memberships or table grants.
+        # memberships or table grants after the test-only tenant-binding shape.
         with psycopg.connect(audit_dsn, autocommit=True) as audit_connection:
             audit_connection.execute("BEGIN")
             audit_connection.execute("SET TRANSACTION READ ONLY")
