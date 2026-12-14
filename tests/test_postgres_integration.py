@@ -4989,7 +4989,7 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
     )
     assert inserted == 1
 
-    _tenant_transaction(connection, tenant_id, scopes=("market_data:write",))
+    _tenant_transaction(connection, tenant_id)
     stored = connection.execute(
         """SELECT provenance,quality_status FROM nexora.market_observations
            WHERE observation_id=%s""",
