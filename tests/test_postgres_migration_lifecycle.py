@@ -163,7 +163,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         migration_dir = Path("db/postgresql")
         first = apply_migrations(target, migration_dir)
-        expected = tuple(f"{number:04d}" for number in range(1, 28))
+        expected = tuple(f"{number:04d}" for number in range(1, 29))
         assert first.applied_versions == expected
         assert first.already_applied_versions == ()
 
@@ -202,6 +202,138 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
         )
         with pytest.raises(MigrationDriftError, match="differs"):
             apply_migrations(target, drift_dir)
+    finally:
+        if target is not None:
+            target.close()
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
+
+
+
+def test_tenant_context_key_migration_refuses_unbound_legacy_keys():
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    from psycopg.conninfo import make_conninfo
+    from psycopg import sql
+
+    database_name = f"nexora_key_upgrade_{uuid4().hex[:16]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    target = None
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
+        migration_dir = Path("db/postgresql")
+        for number in range(1, 28):
+            matches = sorted(migration_dir.glob(f"{number:04d}_*.sql"))
+            assert len(matches) == 1
+            with target.transaction():
+                target.execute(matches[0].read_text(encoding="utf-8"))
+
+        tenant_id = target.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_key,display_name,territory_code)
+               VALUES ('legacy-key-tenant','Legacy key tenant','DE')
+               RETURNING tenant_id"""
+        ).fetchone()[0]
+        target.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,secret,active,revoked_at)
+               VALUES ('legacy-unbound-key',decode(repeat('ee',32),'hex'),true,NULL)"""
+        )
+        migration_0028 = (migration_dir / "0028_tenant_bound_context_keys.sql").read_text(encoding="utf-8")
+        with pytest.raises(psycopg.errors.RaiseException, match="active or unrevoked legacy keys exist"):
+            with target.transaction():
+                target.execute(migration_0028)
+
+        column = target.execute(
+            """SELECT 1 FROM information_schema.columns
+               WHERE table_schema='nexora_private'
+                 AND table_name='tenant_context_keys' AND column_name='tenant_id'"""
+        ).fetchone()
+        assert column is None
+        assert target.execute(
+            "SELECT count(*) FROM nexora_private.tenant_context_keys WHERE key_id='legacy-unbound-key'"
+        ).fetchone() == (1,)
+        assert tenant_id is not None
+    finally:
+        if target is not None:
+            target.close()
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
+
+
+
+def test_tenant_context_key_migration_archives_and_retires_revoked_legacy_key():
+    import hashlib
+
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    from psycopg.conninfo import make_conninfo
+    from psycopg import sql
+
+    database_name = f"nexora_key_retire_{uuid4().hex[:16]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    target = None
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
+        migration_dir = Path("db/postgresql")
+        for number in range(1, 28):
+            matches = sorted(migration_dir.glob(f"{number:04d}_*.sql"))
+            assert len(matches) == 1
+            with target.transaction():
+                target.execute(matches[0].read_text(encoding="utf-8"))
+
+        tenant_id = target.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_key,display_name,territory_code)
+               VALUES ('retired-key-tenant','Retired key tenant','DE')
+               RETURNING tenant_id"""
+        ).fetchone()[0]
+        legacy_secret = bytes.fromhex("ef" * 32)
+        target.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,secret,active,revoked_at)
+               VALUES ('revoked-legacy-key',%s,false,clock_timestamp())""",
+            (legacy_secret,),
+        )
+        migration_0028 = (migration_dir / "0028_tenant_bound_context_keys.sql").read_text(encoding="utf-8")
+        with target.transaction():
+            target.execute(migration_0028)
+
+        assert target.execute(
+            "SELECT count(*) FROM nexora_private.tenant_context_keys WHERE key_id='revoked-legacy-key'"
+        ).fetchone() == (0,)
+        retirement = target.execute(
+            """SELECT secret_sha256,prior_active,retirement_reason
+               FROM nexora_private.tenant_context_key_retirements
+               WHERE key_id='revoked-legacy-key'"""
+        ).fetchone()
+        assert retirement == (
+            hashlib.sha256(legacy_secret).hexdigest(),
+            False,
+            "TENANT-KEY-001 tenant-bound key migration",
+        )
+        assert target.execute(
+            """SELECT a.attnotnull FROM pg_attribute a
+               JOIN pg_class c ON c.oid=a.attrelid
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+               WHERE n.nspname='nexora_private' AND c.relname='tenant_context_keys'
+                 AND a.attname='tenant_id' AND NOT a.attisdropped"""
+        ).fetchone() == (True,)
+        assert tenant_id is not None
     finally:
         if target is not None:
             target.close()

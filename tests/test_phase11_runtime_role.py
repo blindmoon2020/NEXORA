@@ -42,13 +42,24 @@ def runtime_db():
     for migration in sorted(Path("db/postgresql").glob("*.sql")):
         connection.execute(migration.read_text(encoding="utf-8"))
     connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
-    connection.execute(
-        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-           VALUES (%s,%s,true,NULL)
-           ON CONFLICT (key_id) DO UPDATE
-           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
-    )
+    connection.execute("""
+        CREATE OR REPLACE FUNCTION public.nexora_phase11_test_provision_key()
+        RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path=pg_catalog,nexora_private
+        AS $test$
+        BEGIN
+          INSERT INTO nexora_private.tenant_context_keys
+              (key_id,tenant_id,secret,active,revoked_at)
+          VALUES ('phase11-test-v1',NEW.tenant_id,decode(repeat('44',32),'hex'),true,NULL)
+          ON CONFLICT (key_id,tenant_id) DO UPDATE
+             SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+          RETURN NEW;
+        END
+        $test$;
+        DROP TRIGGER IF EXISTS nexora_phase11_test_key ON nexora.tenants;
+        CREATE TRIGGER nexora_phase11_test_key AFTER INSERT ON nexora.tenants
+        FOR EACH ROW EXECUTE FUNCTION public.nexora_phase11_test_provision_key();
+    """)
 
     connection.execute(f"""
         DO $$

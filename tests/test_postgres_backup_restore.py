@@ -394,9 +394,9 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             tenant_context_key = bytes.fromhex("44" * 32)
             source_admin.execute(
                 """INSERT INTO nexora_private.tenant_context_keys
-                   (key_id,secret,active,revoked_at)
-                   VALUES ('restore-evidence-test-v1',%s,true,NULL)""",
-                (tenant_context_key,),
+                   (key_id,tenant_id,secret,active,revoked_at)
+                   VALUES ('restore-evidence-test-v1',%s,%s,true,NULL)""",
+                (tenant_id, tenant_context_key),
             )
             source_admin.execute(
                 """CREATE TABLE nexora.restore_probe (

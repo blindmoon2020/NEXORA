@@ -20,6 +20,17 @@ TEST_CONTEXT_SCOPES = (
 )
 
 
+
+def _create_test_tenant(connection, tenant_id, *, label="context-test"):
+    connection.execute(
+        """INSERT INTO nexora.tenants
+           (tenant_id,tenant_key,display_name,territory_code)
+           VALUES (%s,%s,%s,'DE')
+           ON CONFLICT (tenant_id) DO NOTHING""",
+        (str(tenant_id), f"{label}-{tenant_id}", f"{label} tenant"),
+    )
+
+
 def _bind_test_tenant(
     connection, tenant_id, *, subject_id="postgres-integration-test",
     scopes=TEST_CONTEXT_SCOPES,
@@ -55,13 +66,27 @@ def postgres():
         END $$;
     """)
     connection.execute("ALTER ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION")
-    connection.execute(
-        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-           VALUES (%s,%s,true,NULL)
-           ON CONFLICT (key_id) DO UPDATE
-           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
-    )
+    # Test-only provisioning fixture: every inserted tenant receives a separate
+    # (key_id, tenant_id) row. Production keys are independently generated per tenant.
+    connection.execute("""
+        CREATE OR REPLACE FUNCTION public.nexora_test_provision_tenant_context_key()
+        RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path=pg_catalog,nexora_private
+        AS $test$
+        BEGIN
+          INSERT INTO nexora_private.tenant_context_keys
+              (key_id,tenant_id,secret,active,revoked_at)
+          VALUES ('postgres-integration-v1',NEW.tenant_id,decode(repeat('dd',32),'hex'),true,NULL)
+          ON CONFLICT (key_id,tenant_id) DO UPDATE
+             SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+          RETURN NEW;
+        END
+        $test$;
+        DROP TRIGGER IF EXISTS nexora_test_tenant_context_key ON nexora.tenants;
+        CREATE TRIGGER nexora_test_tenant_context_key
+        AFTER INSERT ON nexora.tenants
+        FOR EACH ROW EXECUTE FUNCTION public.nexora_test_provision_tenant_context_key();
+    """)
     connection.execute("GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime_test")
     connection.execute("GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(), nexora_private.current_subject_id(), nexora_private.current_has_scope(text) TO nexora_runtime_test")
     connection.execute(
@@ -950,8 +975,10 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
         )
         policy = RateLimitPolicy(requests=5, window_seconds=60)
         limiter = TenantRateLimiter(store, policy, require_shared_store=True)
-        tenant_a = f"parallel-{uuid4()}"
-        tenant_b = f"parallel-{uuid4()}"
+        tenant_a = str(uuid4())
+        tenant_b = str(uuid4())
+        _create_test_tenant(postgres, tenant_a, label="parallel-a")
+        _create_test_tenant(postgres, tenant_b, label="parallel-b")
         barrier = threading.Barrier(12)
 
         def consume(_):
@@ -1405,7 +1432,8 @@ def test_postgres_shared_rate_limiter_uses_database_clock_and_rolls_window(postg
             with raw_pool.connection() as raw:
                 yield RuntimeConnection(raw)
 
-    tenant = f"window-{uuid4()}"
+    tenant = str(uuid4())
+    _create_test_tenant(postgres, tenant, label="window")
     try:
         limiter = TenantRateLimiter(
             PostgresAtomicWindowStore(
@@ -1470,7 +1498,9 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
             with raw_pool.connection() as raw:
                 yield RuntimeConnection(raw)
 
-    tenant_a, tenant_b = f"prune-a-{uuid4()}", f"prune-b-{uuid4()}"
+    tenant_a, tenant_b = str(uuid4()), str(uuid4())
+    _create_test_tenant(postgres, tenant_a, label="prune-a")
+    _create_test_tenant(postgres, tenant_b, label="prune-b")
     store = PostgresAtomicWindowStore(
             pool=RuntimePool(),
             tenant_context_signing_key=TEST_CONTEXT_KEY,
@@ -1994,7 +2024,9 @@ def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guar
 
 def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
     connection = postgres
-    tenant_a, tenant_b = f"rls-{uuid4()}", f"rls-{uuid4()}"
+    tenant_a, tenant_b = str(uuid4()), str(uuid4())
+    _create_test_tenant(connection, tenant_a, label="rate-rls-a")
+    _create_test_tenant(connection, tenant_b, label="rate-rls-b")
     now = datetime.now(timezone.utc)
     connection.execute(
         """INSERT INTO nexora.tenant_rate_limits
@@ -4199,10 +4231,14 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
 
     connection = postgres
     tenant_id = str(uuid4())
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"key-test-{tenant_id}", "Tenant Key Test"),
+    )
     connection.execute("BEGIN")
     stored_key = connection.execute(
-        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
-        (TEST_CONTEXT_KEY_ID,),
+        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s AND tenant_id=%s",
+        (TEST_CONTEXT_KEY_ID, tenant_id),
     ).fetchone()[0]
     assert stored_key == TEST_CONTEXT_KEY
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
@@ -4738,3 +4774,92 @@ def test_phase9_sensitive_operations_fail_closed_without_signed_approval_verifie
             expected_generation=0, halted=False, reason=None, actor="risk-operator",
             clearance_evidence="e" * 64,
         )
+
+
+
+def test_tenant_context_key_is_bound_to_exactly_one_tenant(postgres):
+    import psycopg
+    from nexora.security.tenant_context import sign_tenant_context
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
+        (tenant_a, f"key-a-{tenant_a}", "Key Tenant A",
+         tenant_b, f"key-b-{tenant_b}", "Key Tenant B"),
+    )
+    key_id = f"tenant-a-{tenant_a.hex[:20]}"
+    tenant_a_secret = bytes.fromhex("ab" * 32)
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys
+           (key_id,tenant_id,secret,active,revoked_at)
+           VALUES (%s,%s,%s,true,NULL)""",
+        (key_id, tenant_a, tenant_a_secret),
+    )
+
+    def establish_for(tenant_id, *, read_only=False):
+        connection.execute("BEGIN")
+        if read_only:
+            connection.execute("SET TRANSACTION READ ONLY")
+        backend_pid, transaction_id = connection.execute(
+            "SELECT pg_backend_pid(),pg_current_xact_id()::text"
+        ).fetchone()
+        issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        nonce = str(uuid4())
+        signature = sign_tenant_context(
+            tenant_id=str(tenant_id),
+            subject_id="tenant-key-boundary-test",
+            scopes=("market_data:read",),
+            backend_pid=backend_pid,
+            transaction_id=transaction_id,
+            issued_at_ms=issued_at_ms,
+            nonce=nonce,
+            key_id=key_id,
+            signing_key=tenant_a_secret,
+        )
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        return connection.execute(
+            """SELECT nexora_private.establish_tenant_context(
+                   %s,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+               )""",
+            (str(tenant_id), "tenant-key-boundary-test", ["market_data:read"],
+             backend_pid, transaction_id, issued_at_ms, nonce, key_id, signature),
+        )
+
+    establish_for(tenant_a)
+    assert connection.execute("SELECT nexora_private.current_tenant_id()").fetchone() == (str(tenant_a),)
+    connection.execute("ROLLBACK")
+
+    establish_for(tenant_a, read_only=True)
+    assert connection.execute("SELECT nexora_private.current_tenant_id()").fetchone() == (str(tenant_a),)
+    connection.execute("ROLLBACK")
+
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_b)
+    connection.execute("ROLLBACK")
+
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_b, read_only=True)
+    connection.execute("ROLLBACK")
+
+    with pytest.raises(psycopg.Error, match="tenant context key tenant binding is immutable"):
+        connection.execute(
+            "UPDATE nexora_private.tenant_context_keys SET tenant_id=%s WHERE key_id=%s AND tenant_id=%s",
+            (tenant_b, key_id, tenant_a),
+        )
+
+    with pytest.raises(psycopg.Error, match="tenant context key tenant binding is immutable"):
+        connection.execute(
+            "UPDATE nexora_private.tenant_context_keys SET key_id=%s WHERE key_id=%s AND tenant_id=%s",
+            ("changed-" + key_id, key_id, tenant_a),
+        )
+
+    connection.execute(
+        """UPDATE nexora_private.tenant_context_keys
+           SET active=false,revoked_at=clock_timestamp()
+           WHERE key_id=%s AND tenant_id=%s""",
+        (key_id, tenant_a),
+    )
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_a)
+    connection.execute("ROLLBACK")

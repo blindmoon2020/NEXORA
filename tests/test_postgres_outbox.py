@@ -65,13 +65,24 @@ def schema():
         )
         previous_context_env = {key: os.environ.get(key) for key in context_env_keys}
         test_context_key = bytes.fromhex("33" * 32)
-        conn.execute(
-            """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-               VALUES ('outbox-test-v1',%s,true,NULL)
-               ON CONFLICT (key_id) DO UPDATE
-               SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-            (test_context_key,),
-        )
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION public.nexora_outbox_test_provision_key()
+            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path=pg_catalog,nexora_private
+            AS $test$
+            BEGIN
+              INSERT INTO nexora_private.tenant_context_keys
+                  (key_id,tenant_id,secret,active,revoked_at)
+              VALUES ('outbox-test-v1',NEW.tenant_id,decode(repeat('33',32),'hex'),true,NULL)
+              ON CONFLICT (key_id,tenant_id) DO UPDATE
+                 SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+              RETURN NEW;
+            END
+            $test$;
+            DROP TRIGGER IF EXISTS nexora_outbox_test_key ON nexora.tenants;
+            CREATE TRIGGER nexora_outbox_test_key AFTER INSERT ON nexora.tenants
+            FOR EACH ROW EXECUTE FUNCTION public.nexora_outbox_test_provision_key();
+        """)
         os.environ["NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"] = test_context_key.hex()
         os.environ["NEXORA_TENANT_CONTEXT_KEY_ID"] = "outbox-test-v1"
         os.environ["NEXORA_TENANT_CONTEXT_SUBJECT_ID"] = "outbox-test-service"
