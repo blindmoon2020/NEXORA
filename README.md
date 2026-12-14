@@ -68,6 +68,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Production Readiness Plan v0.5.9](docs/PRODUCTION_READINESS_PLAN_v0.5.9.md), [Eight-Stage Backlog v0.5.8](docs/EIGHT_STAGE_PRODUCTION_BACKLOG_v0.5.8.md), [Four-Source Transfer Audit v0.6.0](docs/FOUR_SOURCE_FILE_LEVEL_AUDIT_AND_TRANSFER_v0.6.0.md), and [Seven-Workstream Delivery Plan](docs/SEVEN_WORKSTREAMS_DELIVERY_PLAN_v0.8.2.md).
 - [Authorized Free Data Source Assessment](docs/data/authorized-free-data-source-assessment.md) — current commercial reuse findings and data-provider admission rules.
 - [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
+- [P4 Independent Quant and Data Rights Audit (2026-12-14)](docs/audits/P4_INDEPENDENT_QUANT_AND_DATA_RIGHTS_AUDIT_2026-12-14.md) — entitlement rights regression matrix, opt-in live ECB reference-data smoke test, and remaining independent/Staging blockers.
 - [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
 - [P5–P8 Final Verification](docs/audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) — tenant/runtime, paper execution, Risk Gate and backup/recovery operational blockers.
 - [PostgreSQL Migration and RLS Sweep](docs/audits/POSTGRESQL_MIGRATION_RLS_SWEEP_2026-12-13.md) — static review of all 27 migrations and the remaining Staging role-grant boundary.
