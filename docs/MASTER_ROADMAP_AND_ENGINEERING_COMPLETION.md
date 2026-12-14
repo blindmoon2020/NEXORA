@@ -201,3 +201,6 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Egress review confirms external AI remains fail-closed: a trusted production approval verifier is not present in the reviewed source tree. No non-public data may leave NEXORA; external AI must remain disabled until this gap is closed.
 - Raw SQLite persistence remains a low-level API; all production ingestion callers must be proven to use the entitlement-aware wrapper. Backup retention/deletion lineage for licensed datasets remains open.
 - P4 remains OPEN; external Quant sign-off, live ECB workflow evidence, licensed real-price data, authoritative instrument/calendar metadata and real-data Staging remain outstanding.
+
+
+- **Live ECB check now evidenced:** workflow run [49235799627](https://github.com/blindmoon2020/NEXORA/actions/runs/49235799627), commit `2dabe280ecd70515cc29a6ae07359f4f48cfd988`, job `151470220177`: **success, 1 passed** after correcting the full SDMX CSV key expectation. This validates only the official daily reference-series response and freshness, not executable FX quotes or commercial rights for other uses.
