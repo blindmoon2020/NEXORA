@@ -80,9 +80,13 @@ def _optional_nonnegative(value: float | None, field: str) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field} must be a finite non-negative number or None")
-    if not math.isfinite(float(value)) or value < 0:
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{field} must be a finite non-negative number or None") from exc
+    if not math.isfinite(numeric) or numeric < 0:
         raise ValueError(f"{field} must be a finite non-negative number or None")
-    return float(value)
+    return numeric
 
 
 def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, ...]:
