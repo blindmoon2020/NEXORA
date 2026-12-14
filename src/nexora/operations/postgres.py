@@ -8,7 +8,7 @@ import re
 from uuid import UUID, uuid4
 
 from nexora.operations.resilience import (
-    ControlState, ReconciliationBreak, RecoveryEvidence,
+    ControlState, ReconciliationBreak, RecoveryEvidence, RecoveryEvidenceVerifier,
 )
 from nexora.security.signing import KeyStatus, SigningKeyMetadata
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -20,10 +20,14 @@ _HASH = re.compile(r"^[0-9a-f]{64}$")
 class PostgresOperationsStore:
     """All operations use the existing authenticated transaction/RLS boundary."""
 
-    def __init__(self, database: PostgresTenantDatabase):
+    def __init__(
+        self, database: PostgresTenantDatabase, *,
+        recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+    ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
         self._database = database
+        self._recovery_evidence_verifier = recovery_evidence_verifier
 
     def _transaction(self, *, bearer_token: str, tenant_id: str, now_ts: int):
         return self._database.tenant_transaction(
@@ -157,6 +161,12 @@ class PostgresOperationsStore:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
             self._require_scope(principal, "backup:evidence:write")
+            if self._recovery_evidence_verifier is None:
+                raise RuntimeError("trusted recovery evidence verifier is not configured")
+            if self._recovery_evidence_verifier.verify(
+                evidence, tenant_id=principal.tenant_id, now_ts=now_ts
+            ) is not True:
+                raise PermissionError("recovery evidence provider/KMS verification failed")
             row = db.execute(
                 """INSERT INTO nexora.backup_restore_evidence
                    (tenant_id,operation,provider,immutable_reference,manifest_sha256,
