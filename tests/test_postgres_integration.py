@@ -17,7 +17,7 @@ TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
 
 def _tenant_test_key(tenant_id):
     """Deterministic test-only key material unique to one tenant UUID."""
-    return hashlib.sha256(TEST_CONTEXT_KEY + UUID(str(tenant_id)).bytes).digest()
+    return hashlib.sha256(TEST_CONTEXT_KEY + str(UUID(str(tenant_id))).encode("ascii")).digest()
 
 
 TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
