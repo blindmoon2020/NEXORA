@@ -152,9 +152,11 @@ def decrypt_backup_file(
     *,
     tenant_id: str,
     backup_id: str,
+    expected_plaintext_sha256: str,
+    expected_plaintext_bytes: int,
     kms: KeyManagementProvider,
 ) -> dict[str, Any]:
-    """Decrypt to a private temporary file and publish only after GCM tag validation."""
+    """Decrypt only when GCM and the external manifest plaintext digest/size both match."""
     src, dst = Path(source), Path(destination)
     if not src.is_file():
         raise FileNotFoundError(src)
@@ -162,6 +164,14 @@ def decrypt_backup_file(
         raise ValueError("source and destination must differ")
     if dst.exists():
         raise FileExistsError(dst)
+    if (not isinstance(expected_plaintext_sha256, str)
+            or len(expected_plaintext_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in expected_plaintext_sha256)):
+        raise ValueError("expected_plaintext_sha256 must be a lowercase SHA-256 digest")
+    if (isinstance(expected_plaintext_bytes, bool)
+            or not isinstance(expected_plaintext_bytes, int)
+            or expected_plaintext_bytes < 0):
+        raise ValueError("expected_plaintext_bytes must be a non-negative integer")
 
     with src.open("rb") as input_file:
         if input_file.read(len(_MAGIC)) != _MAGIC:
@@ -210,17 +220,30 @@ def decrypt_backup_file(
         fd, temp_path = _new_private_temp(dst)
         try:
             remaining = ciphertext_length
+            plaintext_digest = hashlib.sha256()
+            plaintext_bytes = 0
             with os.fdopen(fd, "wb") as output_file:
                 while remaining:
                     chunk = input_file.read(min(_CHUNK_BYTES, remaining))
                     if not chunk:
                         raise BackupEncryptionError("encrypted backup ciphertext is truncated")
                     remaining -= len(chunk)
-                    output_file.write(decryptor.update(chunk))
+                    plaintext_chunk = decryptor.update(chunk)
+                    plaintext_digest.update(plaintext_chunk)
+                    plaintext_bytes += len(plaintext_chunk)
+                    output_file.write(plaintext_chunk)
                 try:
-                    output_file.write(decryptor.finalize())
+                    final_chunk = decryptor.finalize()
                 except InvalidTag as exc:
                     raise BackupEncryptionError("encrypted backup authentication failed") from exc
+                plaintext_digest.update(final_chunk)
+                plaintext_bytes += len(final_chunk)
+                output_file.write(final_chunk)
+                if (plaintext_bytes != expected_plaintext_bytes
+                        or plaintext_digest.hexdigest() != expected_plaintext_sha256):
+                    raise BackupEncryptionError(
+                        "decrypted backup plaintext does not match manifest digest or size"
+                    )
                 output_file.flush()
                 os.fsync(output_file.fileno())
             _publish_no_replace(temp_path, dst)
@@ -239,4 +262,6 @@ def decrypt_backup_file(
         "algorithm": _ALGORITHM,
         "encrypted_bytes": src.stat().st_size,
         "restored_bytes": dst.stat().st_size,
+        "plaintext_bytes": plaintext_bytes,
+        "plaintext_sha256": plaintext_digest.hexdigest(),
     }

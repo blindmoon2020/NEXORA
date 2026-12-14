@@ -28,6 +28,7 @@ def manifest(data: bytes) -> BackupArtifactManifest:
         encryption_algorithm="AES-256-GCM",
         key_id="kms-key-ref",
         plaintext_sha256=digest(b"synthetic plaintext"),
+        plaintext_bytes=len(b"synthetic plaintext"),
         encrypted_sha256=digest(data),
         encrypted_bytes=len(data),
         schema_version=1,
@@ -177,6 +178,7 @@ def test_backup_manifest_rejects_unsupported_or_unencrypted_algorithm():
             tenant_id=item.tenant_id, backup_id=item.backup_id, created_at=item.created_at,
             artifact_format=item.artifact_format, encryption_algorithm="none",
             key_id=item.key_id, plaintext_sha256=item.plaintext_sha256,
+            plaintext_bytes=item.plaintext_bytes,
             encrypted_sha256=item.encrypted_sha256, encrypted_bytes=item.encrypted_bytes,
             schema_version=item.schema_version,
         )
