@@ -3,6 +3,7 @@ from .models import Candle
 from .postgres_store import (
     MarketObservationCursor, MarketObservationPage,
     PostgresMarketObservation, PostgresMarketObservationStore,
+    PostgresMarketObservationWriter,
 )
 from .quality import DataQualityReport, inspect_candles
 from .gateway import DataGateway, GatewayResult, MarketDataProvider
@@ -33,7 +34,8 @@ from .news import (
 
 __all__ = [
     "Candle", "MarketObservationCursor", "MarketObservationPage",
-    "PostgresMarketObservation", "PostgresMarketObservationStore", "DataQualityReport", "inspect_candles", "DataGateway",
+    "PostgresMarketObservation", "PostgresMarketObservationStore",
+    "PostgresMarketObservationWriter", "DataQualityReport", "inspect_candles", "DataGateway",
     "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
     "DataEntitlement", "DataEntitlementDecision", "DataEntitlementError",
     "DataUsePurpose", "EntitlementStatus", "EntitlementAwareDataGateway",
