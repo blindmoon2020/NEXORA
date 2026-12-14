@@ -156,11 +156,20 @@ BEGIN
         );
     END IF;
 
-    v_definition := replace(
-        v_definition,
-        'IF cardinality(v_fields)<>8',
-        'IF cardinality(v_fields)<>8 OR v_fields[1] !~* ''^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'''
-    );
+    IF position('v_fields[1] !~*' IN v_definition)=0 THEN
+        v_definition := replace(
+            v_definition,
+            'IF cardinality(v_fields)<>8',
+            'IF cardinality(v_fields)<>8 OR v_fields[1] !~* ''^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
+    EXECUTE v_definition;
+END;
+$readonly_verifier$;
+
+COMMENT ON COLUMN nexora_private.tenant_context_keys.tenant_id IS
+    'Immutable tenant authorization boundary for this signing key; key_id alone never authorizes a tenant.';
+''
+        );
+    END IF;
     EXECUTE v_definition;
 END;
 $readonly_verifier$;
