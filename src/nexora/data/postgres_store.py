@@ -84,12 +84,14 @@ class PostgresMarketObservationStore:
                         m.volume, m.quality_status
                  FROM nexora.market_observations AS m
                  JOIN nexora.instruments AS i ON i.instrument_id = m.instrument_id
+                 JOIN nexora.tenants AS t ON t.tenant_id = m.tenant_id
                  WHERE m.tenant_id=%s AND m.instrument_id=%s AND m.interval_code=%s
                    AND m.quality_status='accepted'
                    AND m.observed_at >= %s AND m.observed_at < %s
                    AND EXISTS (
                        SELECT 1 FROM nexora.data_entitlements AS e
                        WHERE e.tenant_id = m.tenant_id
+                         AND e.territory_code = t.territory_code
                          AND e.provider_id = m.source_id
                          AND i.canonical_symbol = ANY(e.instrument_scope)
                          AND %s = ANY(e.purpose_scope)
