@@ -1,3 +1,10 @@
+## Unreleased — Engineering safety and audit update (2026-12-14)
+
+- Merged PR #253/#254/#256/#257/#258/#261/#263/#264 after exact-head CI: worker and key-provisioning TLS verification; signed restore-promotion artifacts with trusted signer/algorithm allowlists; exact backup retention/legal-hold checks; plaintext manifest SHA-256/size verification before restore publication; and fail-closed independent recovery/operational approval verifier contracts.
+- PR #260 records Critical TENANT-KEY-001: tenant-context HMAC keys are resolved by key_id without tenant binding. No tenant-isolation acceptance or multi-tenant worker deployment until a tenant-bound key schema/provisioning migration is approved and independently tested.
+- PR #259 and #262 record storage/restore and test-suite evidence reviews. KMS/HSM, offsite immutable object storage, production approval verifiers, independent restore witness and measured RPO/RTO remain external blockers.
+- Current Stage 6 inventory: 359 tracked files; 358 audit targets excluding the matrix itself; 263 focused review records; 95 NOT_REVIEWED. This is inventory coverage only, not engineering completion. Stage 6 remains open; Stage 7 has not started.
+
 # Changelog
 
 ## Unreleased — P1–P4 security, identity, suitability and data validation (2026-12-13)
