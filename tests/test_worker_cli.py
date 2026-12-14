@@ -15,7 +15,7 @@ def handlers():
 
 def base_env():
     return {
-        "NEXORA_WORKER_DSN": "postgresql://credentials-are-not-logged",
+        "NEXORA_WORKER_DSN": "postgresql://credentials-are-not-logged?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem",
         "NEXORA_WORKER_TENANT_ID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
         "NEXORA_WORKER_ID": "worker-a",
         "NEXORA_WORKER_CONSUMER_NAME": "paper-fill-consumer",
@@ -116,7 +116,7 @@ def test_build_worker_fails_closed_when_handler_factory_returns_no_handlers():
 
 def test_worker_reads_database_dsn_from_protected_credential_file(tmp_path):
     dsn_file = tmp_path / "worker-dsn"
-    dsn_file.write_text("postgresql://secret-value-not-logged", encoding="utf-8")
+    dsn_file.write_text("postgresql://secret-value-not-logged?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem", encoding="utf-8")
     env = base_env()
     env.pop("NEXORA_WORKER_DSN")
     env["NEXORA_WORKER_DSN_FILE"] = str(dsn_file)
@@ -175,3 +175,28 @@ def test_worker_cli_does_not_log_configuration_exception_messages(monkeypatch, c
     assert worker_cli.main() == 2
     assert "private-password" not in caplog.text
     assert "ValueError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://worker:secret@db.example/nexora",
+        "postgresql://worker:secret@db.example/nexora?sslmode=prefer&sslrootcert=/ca.pem",
+        "postgresql://worker:secret@db.example/nexora?sslmode=verify-full",
+        "postgresql://worker:secret@db.example/nexora?sslmode=require&sslrootcert=/ca.pem",
+    ],
+)
+def test_worker_rejects_database_dsn_without_verified_tls_and_explicit_ca(dsn):
+    from nexora.runtime.worker_cli import _validate_secure_dsn
+
+    with pytest.raises(ValueError):
+        _validate_secure_dsn(dsn)
+
+
+def test_worker_accepts_only_verify_full_with_explicit_ca():
+    from nexora.runtime.worker_cli import _validate_secure_dsn
+
+    _validate_secure_dsn(
+        "postgresql://worker:secret@db.example/nexora"
+        "?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem"
+    )
