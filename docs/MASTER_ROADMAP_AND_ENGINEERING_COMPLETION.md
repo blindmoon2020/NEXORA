@@ -225,3 +225,13 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Stored provenance records entitlement ID and agreement hash; numeric OHLCV remains Decimal.
 - Added unit and real PostgreSQL integration coverage for allowed writes, missing rights, scope denial, atomic batch rollback, future timestamps and tenant RLS/provenance.
 - Production API/worker composition wiring and role/scope governance remain outstanding. Raw SQLite remains excluded from licensed multi-tenant persistence.
+
+
+## 2026-12-14 — PR #274 atomic PostgreSQL licensed market ingestion
+
+- PR #274 merged as `d0b8324fb0049628528262cc232c3cc8e58ebefe`; exact PR head `f55feca6fbacc6fc39f7ca59e5b623ed6b2e7d5b`.
+- Exact PR-head NEXORA CI: **1018 passed, 146 skipped**. PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT all succeeded.
+- Exact PR-head live ECB smoke test succeeded.
+- Post-merge main NEXORA CI: **1018 passed, 146 skipped**. PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, OIDC/JWT and live ECB succeeded; Browser E2E passed on the PR head.
+- The PostgreSQL market writer checks a tenant/provider/instrument/territory/research/storage entitlement and locks the entitlement row FOR SHARE in the same transaction as the write. It writes provenance with entitlement ID and agreement hash and rejects the whole batch if any observation is not licensed.
+- Remaining P4 work: wire the writer to a trusted ingestion worker/API composition, provision the dedicated market_data:write scope through an authorized identity policy, establish licensed real market-price provider(s), and obtain independent Quant/Data Rights sign-off. No Staging acceptance or Live Trading authorization is implied.

@@ -156,5 +156,8 @@ P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the
 - The entitlement row is selected `FOR SHARE` inside the same transaction as the insert. This prevents a concurrent entitlement revocation/update from racing between the authorization decision and the persistence operation.
 - The insert stores the entitlement ID and agreement hash in provenance, uses Decimal values, and is atomic across a bounded batch. If any observation lacks rights, the transaction fails rather than partially persisting the batch.
 - Real PostgreSQL 16 integration coverage provisions a tenant, instrument and entitlement, persists an accepted observation, verifies provenance under RLS, and rejects an unlicensed provider.
+- PR #274 merged as `d0b8324fb0049628528262cc232c3cc8e58ebefe`; exact PR head `f55feca6fbacc6fc39f7ca59e5b623ed6b2e7d5b`. Exact-head CI: **1018 passed, 146 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT all succeeded. The live ECB workflow also succeeded.
+- Post-merge main CI: **1018 passed, 146 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, OIDC/JWT and live ECB all succeeded. Browser E2E passed on the exact PR head.
+- The first PostgreSQL integration attempt exposed a test helper signature mismatch; it was corrected and the rerun passed. No production defect was hidden or waived.
 - **Residual:** the writer requires an authorized `market_data:write` scope. No production API/worker composition path is yet wired to it; this PR establishes the storage boundary and test evidence only. Raw SQLite remains unsuitable for licensed multi-tenant observations.
 
