@@ -203,9 +203,9 @@ class EntitlementAwareDataGateway:
 class EntitlementAwareCandleStore:
     """Require a tenant-scoped storage entitlement before persisting candles.
 
-    The raw SQLite adapter remains a low-level component. Application ingestion
-    paths that persist provider observations must use this wrapper so storage
-    rights and retention are checked before the store receives any data.
+    The delegate must itself be tenant-aware and accept tenant_id on append.
+    The current raw SQLite adapter is not tenant-isolated and is intentionally
+    incompatible; it must not receive multi-tenant licensed observations.
     """
 
     def __init__(self, store: object, resolver: DataEntitlementResolver):
@@ -270,7 +270,8 @@ class EntitlementAwareCandleStore:
         if not decision.allowed:
             raise DataEntitlementError(decision.reason)
         return self.store.append(
-            instrument, timeframe, candles, source=source, fetched_at=fetched_at
+            instrument, timeframe, candles, source=source, fetched_at=fetched_at,
+            tenant_id=tenant_id,
         )
 
 
