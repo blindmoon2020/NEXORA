@@ -15,6 +15,10 @@ BEGIN
         CREATE ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
             NOCREATEROLE NOCREATEDB NOREPLICATION;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_market_data_runtime') THEN
+        CREATE ROLE nexora_market_data_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+            NOCREATEROLE NOCREATEDB NOREPLICATION;
+    END IF;
 END
 $nexora$;
 
@@ -23,6 +27,8 @@ ALTER ROLE nexora_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
 ALTER ROLE nexora_operations_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 ALTER ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
+    NOCREATEROLE NOCREATEDB NOREPLICATION;
+ALTER ROLE nexora_market_data_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
@@ -63,6 +69,22 @@ GRANT SELECT ON SEQUENCE nexora.paper_accounting_audit_audit_sequence_seq
 
 GRANT USAGE ON SCHEMA nexora TO nexora_api_runtime;
 GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.tenant_rate_limits TO nexora_api_runtime;
+-- The API is read-only for licensed market observations and their entitlement metadata.
+-- Forced RLS still limits all tenant-owned rows to the signed transaction context.
+GRANT SELECT ON nexora.market_observations,nexora.data_entitlements,nexora.tenants,
+    nexora.instruments TO nexora_api_runtime;
+
+-- Dedicated ingestion identity: EXECUTE-only, no direct market-table DML.
+GRANT USAGE ON SCHEMA nexora,nexora_private TO nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+    text,text,text[],integer,xid8,bigint,uuid,text,text
+) TO nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
+    nexora_private.current_subject_id(),nexora_private.current_has_scope(text)
+    TO nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation(
+    timestamptz,uuid,uuid,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric
+) TO nexora_market_data_runtime;
 
 -- Deliberately do not grant role membership to a login here. A separately
 -- provisioned service identity may SET ROLE only to its own runtime role.

@@ -8,7 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-import json
 from uuid import UUID
 
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -181,35 +180,17 @@ class PostgresMarketObservationStore:
 
 
 class PostgresMarketObservationWriter:
-    """Atomically persist licensed market observations under tenant RLS.
+    """Persist licensed observations through a narrow SECURITY DEFINER function.
 
-    The entitlement row is locked FOR SHARE in the same transaction as inserts,
-    preventing a concurrent revocation/update from racing the authorization
-    decision. The caller must supply observations that have already passed the
-    Data Gateway quality checks; only accepted records are representable here.
+    The application role receives EXECUTE only; it has no direct SELECT/INSERT
+    privileges on entitlement or market-observation tables. PostgreSQL verifies
+    signed tenant context, scope, RLS and the active storage entitlement inside
+    the same transaction as the insert.
     """
 
-    _ENTITLEMENT = """SELECT e.entitlement_id, e.agreement_hash
-        FROM nexora.data_entitlements AS e
-        JOIN nexora.tenants AS t ON t.tenant_id = e.tenant_id
-        JOIN nexora.instruments AS i ON i.instrument_id = %s
-        WHERE e.tenant_id = %s
-          AND e.provider_id = %s
-          AND i.canonical_symbol = ANY(e.instrument_scope)
-          AND e.purpose_scope @> ARRAY['research']::text[]
-          AND e.allow_storage
-          AND e.territory_code = t.territory_code
-          AND e.status = 'active'
-          AND e.valid_from <= %s
-          AND e.valid_until > %s
-          AND e.retention_until IS NOT NULL
-          AND e.retention_until > %s
-          AND e.valid_from <= %s
-          AND e.valid_until > %s
-          AND e.retention_until > %s
-        ORDER BY e.valid_until DESC
-        LIMIT 1
-        FOR SHARE OF e"""
+    _INSERT = """SELECT nexora.ingest_market_observation(
+        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+    )"""
 
     def __init__(self, database: PostgresTenantDatabase):
         if not isinstance(database, PostgresTenantDatabase):
@@ -256,43 +237,22 @@ class PostgresMarketObservationWriter:
                 raise PermissionError("market_data:write scope is required")
 
             for item in observations:
-                entitlement = connection.execute(
-                    self._ENTITLEMENT,
+                result = connection.execute(
+                    self._INSERT,
                     (
-                        item.instrument_id, tenant_uuid, item.source_id,
-                        now, now, now, item.fetched_at, item.fetched_at,
-                        item.fetched_at,
+                        item.observed_at, item.observation_id, item.instrument_id,
+                        item.interval_code, item.source_id, item.fetched_at,
+                        item.open, item.high, item.low, item.close, item.volume,
                     ),
-                ).fetchone()
-                if entitlement is None:
+                )
+                row = result.fetchone()
+                if row is None or row[0] is None:
                     raise PermissionError(
                         "no active storage entitlement covers this tenant, provider, "
                         "instrument, territory and observation timestamp"
                     )
-                entitlement_id, agreement_hash = entitlement
-                provenance = json.dumps(
-                    {
-                        "entitlement_id": str(entitlement_id),
-                        "agreement_hash": str(agreement_hash),
-                        "rights_checked_at": now_ts,
-                        "purpose": "research",
-                    },
-                    separators=(",", ":"),
-                    sort_keys=True,
-                )
-                result = connection.execute(
-                    """INSERT INTO nexora.market_observations
-                       (tenant_id, observed_at, observation_id, instrument_id,
-                        interval_code, source_id, fetched_at, open, high, low,
-                        close, volume, quality_status, provenance)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'accepted',%s::jsonb)
-                       ON CONFLICT DO NOTHING""",
-                    (
-                        tenant_uuid, item.observed_at, item.observation_id,
-                        item.instrument_id, item.interval_code, item.source_id,
-                        item.fetched_at, item.open, item.high, item.low,
-                        item.close, item.volume, provenance,
-                    ),
-                )
-                inserted += max(0, int(result.rowcount))
+                if row[0] is True:
+                    inserted += 1
+                elif row[0] is not False:
+                    raise RuntimeError("market ingestion function returned an invalid result")
         return inserted
