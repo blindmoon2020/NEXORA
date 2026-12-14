@@ -195,7 +195,7 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 
 ## 2026-12-14 — P4 storage/egress follow-through and standalone Quant reproduction
 
-- Added `EntitlementAwareCandleStore` so tenant/provider/instrument research-storage rights and retention are checked before local candle persistence. Direct raw-store access remains a low-level bypass until every ingestion composition path is wired to the wrapper.
+- Added `EntitlementAwareCandleStore` so tenant/provider/instrument research-storage rights and retention are checked before persistence, and `tenant_id` is passed to the delegate. The current raw SQLite adapter is intentionally rejected because its schema is not tenant-isolated; production use requires a tenant-keyed store and complete ingestion wiring.
 - Added a standard-library-only independent Quant script at `tools/independent_quant/p4_reference_reproduction.py`; it imports no NEXORA production module and independently reproduces the two-asset covariance/risk and three-asset/two-FX reference values.
 - Added tests for storage entitlement denial before adapter invocation and for standalone Quant reproduction. Exact-head CI is pending; no test result is claimed until GitHub Actions completes.
 - Egress review confirms external AI remains fail-closed: a trusted production approval verifier is not present in the reviewed source tree. No non-public data may leave NEXORA; external AI must remain disabled until this gap is closed.
