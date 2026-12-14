@@ -4615,10 +4615,17 @@ def test_phase9_recovery_evidence_requires_independent_provider_verifier(postgre
         "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-recovery-{tenant_id}", "Phase 9 Recovery Tenant"),
     )
+    key_id = f"recovery-test-key-{tenant_id}"
+    connection.execute(
+        """INSERT INTO nexora.managed_keys
+           (tenant_id,key_id,purpose,provider,algorithm,key_version,status)
+           VALUES (%s,%s,'backup','test-kms','AES-256-GCM',1,'active')""",
+        (tenant_id, key_id),
+    )
     evidence = RecoveryEvidence(
         tenant_id=str(tenant_id), operation="restore_drill", provider="test-provider",
         immutable_reference="immutable://test/backup", manifest_sha256="a" * 64,
-        encryption_key_id="test-kms-key", source_watermark=datetime.now(timezone.utc),
+        encryption_key_id=key_id, source_watermark=datetime.now(timezone.utc),
         completed_at=datetime.now(timezone.utc), duration_seconds=2.5,
         integrity_verified=True, tenant_scope_verified=True,
     )
@@ -4654,7 +4661,7 @@ def test_phase9_recovery_evidence_requires_independent_provider_verifier(postgre
             return (
                 item.tenant_id == tenant_id
                 and item.manifest_sha256 == "a" * 64
-                and item.encryption_key_id == "test-kms-key"
+                and item.encryption_key_id == key_id
                 and now_ts >= int(item.completed_at.timestamp())
             )
 
