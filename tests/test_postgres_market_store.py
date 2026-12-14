@@ -250,6 +250,7 @@ class WriterConnection:
     def __init__(self, function_results):
         self.function_results = list(function_results)
         self.function_calls = []
+        self.function_attempts = []
         self.in_transaction = False
 
     @contextmanager
@@ -270,6 +271,7 @@ class WriterConnection:
             return WriterResult(rows=[(123, "456")])
         if "SELECT nexora.ingest_market_observation" in query:
             self.function_calls.append((query, params))
+            self.function_attempts.append((query, params))
             rows = self.function_results.pop(0) if self.function_results else []
             return WriterResult(rows=rows)
         return WriterResult()
@@ -364,7 +366,8 @@ def test_postgres_market_writer_denies_missing_entitlement_before_insert():
             (market_observation(instrument_id=uuid4()),),
             bearer_token="valid", tenant_id=tenant_id, now_ts=1_700_000_000,
         )
-    assert len(connection.function_calls) == 1
+    assert len(connection.function_attempts) == 1
+    assert connection.function_calls == []
 
 
 def test_postgres_market_writer_requires_dedicated_write_scope():
@@ -395,7 +398,8 @@ def test_postgres_market_writer_batch_is_atomic_when_later_entitlement_is_missin
             observations, bearer_token="valid", tenant_id=tenant_id,
             now_ts=1_700_000_000,
         )
-    assert len(connection.function_calls) == 0
+    assert len(connection.function_attempts) == 2
+    assert connection.function_calls == []
 
 
 def test_postgres_market_writer_rejects_future_fetched_timestamp_before_database_access():
