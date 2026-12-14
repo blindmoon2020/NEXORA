@@ -4756,3 +4756,75 @@ def test_phase9_sensitive_operations_fail_closed_without_signed_approval_verifie
             expected_generation=0, halted=False, reason=None, actor="risk-operator",
             clearance_evidence="e" * 64,
         )
+
+
+
+def test_tenant_context_key_is_bound_to_exactly_one_tenant(postgres):
+    import psycopg
+    from nexora.security.tenant_context import sign_tenant_context
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE'),(%s,%s,%s,'DE')",
+        (tenant_a, f"key-a-{tenant_a}", "Key Tenant A",
+         tenant_b, f"key-b-{tenant_b}", "Key Tenant B"),
+    )
+    key_id = f"tenant-a-{tenant_a.hex[:20]}"
+    tenant_a_secret = bytes.fromhex("ab" * 32)
+    connection.execute(
+        """INSERT INTO nexora_private.tenant_context_keys
+           (key_id,tenant_id,secret,active,revoked_at)
+           VALUES (%s,%s,%s,true,NULL)""",
+        (key_id, tenant_a, tenant_a_secret),
+    )
+
+    def establish_for(tenant_id):
+        connection.execute("BEGIN")
+        backend_pid, transaction_id = connection.execute(
+            "SELECT pg_backend_pid(),pg_current_xact_id()::text"
+        ).fetchone()
+        issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        nonce = str(uuid4())
+        signature = sign_tenant_context(
+            tenant_id=str(tenant_id),
+            subject_id="tenant-key-boundary-test",
+            scopes=("market_data:read",),
+            backend_pid=backend_pid,
+            transaction_id=transaction_id,
+            issued_at_ms=issued_at_ms,
+            nonce=nonce,
+            key_id=key_id,
+            signing_key=tenant_a_secret,
+        )
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        return connection.execute(
+            """SELECT nexora_private.establish_tenant_context(
+                   %s,%s,%s::text[],%s,%s::xid8,%s,%s::uuid,%s,%s
+               )""",
+            (str(tenant_id), "tenant-key-boundary-test", ["market_data:read"],
+             backend_pid, transaction_id, issued_at_ms, nonce, key_id, signature),
+        )
+
+    establish_for(tenant_a)
+    connection.execute("ROLLBACK")
+
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_b)
+    connection.execute("ROLLBACK")
+
+    with pytest.raises(psycopg.Error, match="tenant context key tenant binding is immutable"):
+        connection.execute(
+            "UPDATE nexora_private.tenant_context_keys SET tenant_id=%s WHERE key_id=%s AND tenant_id=%s",
+            (tenant_b, key_id, tenant_a),
+        )
+
+    connection.execute(
+        """UPDATE nexora_private.tenant_context_keys
+           SET active=false,revoked_at=clock_timestamp()
+           WHERE key_id=%s AND tenant_id=%s""",
+        (key_id, tenant_a),
+    )
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_a)
+    connection.execute("ROLLBACK")
