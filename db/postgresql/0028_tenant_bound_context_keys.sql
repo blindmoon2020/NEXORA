@@ -1,0 +1,85 @@
+-- NEXORA migration 0028: bind every tenant-context signing key to exactly one tenant.
+-- Legacy unbound keys are deliberately NOT mapped. Operators must revoke/re-provision
+-- tenant-specific keys through the controlled deployment process before rollout.
+DO $preflight$
+BEGIN
+    IF EXISTS (SELECT 1 FROM nexora_private.tenant_context_keys) THEN
+        RAISE EXCEPTION
+          'TENANT-KEY-001: legacy unbound keys exist; revoke and remove them through the approved key lifecycle before applying migration 0028';
+    END IF;
+END
+$preflight$;
+
+ALTER TABLE nexora_private.tenant_context_keys
+    ADD COLUMN tenant_id uuid NOT NULL;
+ALTER TABLE nexora_private.tenant_context_keys
+    ADD CONSTRAINT tenant_context_keys_tenant_fk
+    FOREIGN KEY (tenant_id) REFERENCES nexora.tenants(tenant_id)
+    ON DELETE RESTRICT;
+
+CREATE OR REPLACE FUNCTION nexora_private.guard_tenant_context_key_tenant()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path=pg_catalog
+AS $function$
+BEGIN
+    IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id THEN
+        RAISE EXCEPTION 'tenant context key tenant binding is immutable'
+            USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION nexora_private.guard_tenant_context_key_tenant()
+    OWNER TO nexora_security_owner;
+REVOKE ALL ON FUNCTION nexora_private.guard_tenant_context_key_tenant() FROM PUBLIC;
+CREATE TRIGGER tenant_context_key_tenant_immutable
+BEFORE UPDATE OF tenant_id ON nexora_private.tenant_context_keys
+FOR EACH ROW EXECUTE FUNCTION nexora_private.guard_tenant_context_key_tenant();
+
+-- Patch the legacy write-context verifier retained by migration 0024.
+DO $write_verifier$
+DECLARE
+    v_definition text;
+    v_old text := 'WHERE key_id=p_key_id AND active=true AND revoked_at IS NULL;';
+    v_new text := 'WHERE key_id=p_key_id AND tenant_id=p_tenant_id::uuid AND active=true AND revoked_at IS NULL;';
+BEGIN
+    IF to_regprocedure('nexora_private.establish_tenant_context_legacy(text,text,text[],integer,xid8,bigint,uuid,text,text)') IS NULL THEN
+        RAISE EXCEPTION 'TENANT-KEY-001: legacy context verifier is missing';
+    END IF;
+    SELECT pg_get_functiondef('nexora_private.establish_tenant_context_legacy(text,text,text[],integer,xid8,bigint,uuid,text,text)'::regprocedure)
+      INTO v_definition;
+    IF position(v_old IN v_definition)=0 THEN
+        RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch legacy context verifier';
+    END IF;
+    v_definition := replace(v_definition,v_old,v_new);
+    EXECUTE v_definition;
+END
+$write_verifier$;
+
+-- Patch read-only assertion verification. The assertion tenant must be a UUID and
+-- must match the key's immutable database binding; malformed IDs fail closed.
+DO $readonly_verifier$
+DECLARE
+    v_definition text;
+    v_old text := 'WHERE key_id=v_fields[8] AND active=true AND revoked_at IS NULL;';
+    v_new text := 'WHERE key_id=v_fields[8] AND tenant_id=v_fields[1]::uuid AND active=true AND revoked_at IS NULL;';
+BEGIN
+    SELECT pg_get_functiondef('nexora_private.verified_tenant_context()'::regprocedure)
+      INTO v_definition;
+    IF position(v_old IN v_definition)=0 THEN
+        RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch read-only context verifier';
+    END IF;
+    v_definition := replace(v_definition,v_old,v_new);
+    v_definition := replace(
+        v_definition,
+        'IF cardinality(v_fields)<>8',
+        'IF cardinality(v_fields)<>8 OR v_fields[1] !~* ''^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'''
+    );
+    EXECUTE v_definition;
+END
+$readonly_verifier$;
+
+COMMENT ON COLUMN nexora_private.tenant_context_keys.tenant_id IS
+    'Immutable tenant authorization boundary for this signing key; key_id alone never authorizes a tenant.';
