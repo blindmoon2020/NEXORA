@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+from types import MappingProxyType
 from typing import Mapping, Sequence
 
 from .multi_asset_risk import BaseCurrencyReturnPanel, MultiAssetRiskResult
@@ -63,6 +64,16 @@ class PortfolioRiskPolicy:
                     or isinstance(limit, bool) or not isinstance(limit, (int, float))
                     or not math.isfinite(float(limit)) or limit < 0):
                 raise ValueError("absolute factor exposure limits must be finite and non-negative")
+        # A frozen dataclass does not freeze nested dicts. Copy and expose
+        # read-only mappings so policy limits cannot change after validation.
+        object.__setattr__(
+            self, "max_concentration_by_dimension",
+            MappingProxyType(dict(self.max_concentration_by_dimension)),
+        )
+        object.__setattr__(
+            self, "max_abs_factor_exposure",
+            MappingProxyType(dict(self.max_abs_factor_exposure)),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +89,11 @@ class PortfolioRiskDecision:
     requires_authorized_human_decision: bool = True
     execution_authorized: bool = False
     factor_exposure: Mapping[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.factor_exposure, Mapping):
+            raise TypeError("factor_exposure must be a mapping")
+        object.__setattr__(self, "factor_exposure", MappingProxyType(dict(self.factor_exposure)))
 
 
 class PortfolioRiskGate:
