@@ -134,3 +134,14 @@ The independent reproduction matches the published deterministic reference outpu
 ### Updated P4 decision
 
 P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the entitlement-aware store into every ingestion composition path; establish a production trusted egress approval verifier or keep external AI disabled; define backup retention/deletion lineage; record a successful live ECB workflow; obtain external Quant sign-off; and approve a licensed real market-price feed plus authoritative instrument/calendar metadata before Staging.
+
+
+### Live ECB evidence — 2026-12-14
+
+- Workflow run: [49235799627](https://github.com/blindmoon2020/NEXORA/actions/runs/49235799627)
+- Tested commit: `2dabe280ecd70515cc29a6ae07359f4f48cfd988`
+- Job: `ecb-live-reference` / `151470220177`
+- Result: **success — 1 passed**.
+- Validations: HTTP 200, CSV content type, bounded payload, required columns, exact fully qualified series key `EXR.D.USD.EUR.SP00.A`, currency/denominator identity, finite positive observations, unique ascending dates and freshness within seven calendar days.
+- Initial attempt failed because the CSV `KEY` field includes the `EXR.` dataset prefix; this assertion was corrected and the subsequent live run passed.
+- No response body or observations are persisted by this test; the check is transient and non-redistributive.
