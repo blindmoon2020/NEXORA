@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from uuid import UUID
 
 
 _KEY_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -27,6 +28,11 @@ def _require_verified_tls(dsn: str, conninfo_to_dict) -> None:
 def main() -> int:
     operation = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_OPERATION", "provision")
     key_id = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
+    tenant_id_raw = os.environ.get("NEXORA_TENANT_CONTEXT_TENANT_ID", "")
+    try:
+        tenant_id = str(UUID(tenant_id_raw))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit("a valid tenant UUID is required") from exc
     dsn = os.environ.get("NEXORA_TENANT_CONTEXT_PROVISIONING_DSN", "")
     if not dsn or not _KEY_ID.fullmatch(key_id):
         raise SystemExit("administrative DSN and valid key ID are required")
@@ -50,11 +56,11 @@ def main() -> int:
             with connection.transaction():
                 inserted = connection.execute(
                     """INSERT INTO nexora_private.tenant_context_keys
-                       (key_id,secret,active,revoked_at)
-                       VALUES (%s,%s,true,NULL)
-                       ON CONFLICT (key_id) DO NOTHING
+                       (key_id,tenant_id,secret,active,revoked_at)
+                       VALUES (%s,%s,%s,true,NULL)
+                       ON CONFLICT (key_id,tenant_id) DO NOTHING
                        RETURNING key_id""",
-                    (key_id, secret),
+                    (key_id, tenant_id, secret),
                 ).fetchone()
                 if inserted is None:
                     raise SystemExit("key ID already exists; use a new key ID for rotation")
@@ -66,9 +72,9 @@ def main() -> int:
                 changed = connection.execute(
                     """UPDATE nexora_private.tenant_context_keys
                        SET active=false,revoked_at=clock_timestamp()
-                       WHERE key_id=%s AND active=true
+                       WHERE key_id=%s AND tenant_id=%s AND active=true
                        RETURNING key_id""",
-                    (key_id,),
+                    (key_id, tenant_id),
                 ).fetchone()
                 if changed is None:
                     raise SystemExit("active key ID not found")
