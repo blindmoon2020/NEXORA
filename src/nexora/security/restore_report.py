@@ -231,6 +231,7 @@ def _validate_artifact(
         or tuple(decision_payload.get("reasons", ())) != artifact.decision.reasons
         or decision_payload.get("report_sha256") != artifact.decision.report_sha256
         or decision_payload.get("decided_at") != artifact.decision.decided_at.isoformat()
+        or decision_payload.get("decided_at") != report_payload.get("generated_at")
         or artifact.decision.report_sha256 != artifact.report_sha256
     ):
         raise ValueError("restore promotion decision does not match verified report semantics")
