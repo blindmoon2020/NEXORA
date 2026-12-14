@@ -13,6 +13,10 @@ $preflight$;
 ALTER TABLE nexora_private.tenant_context_keys
     ADD COLUMN tenant_id uuid NOT NULL;
 ALTER TABLE nexora_private.tenant_context_keys
+    DROP CONSTRAINT tenant_context_keys_pkey;
+ALTER TABLE nexora_private.tenant_context_keys
+    ADD CONSTRAINT tenant_context_keys_pkey PRIMARY KEY (key_id,tenant_id);
+ALTER TABLE nexora_private.tenant_context_keys
     ADD CONSTRAINT tenant_context_keys_tenant_fk
     FOREIGN KEY (tenant_id) REFERENCES nexora.tenants(tenant_id)
     ON DELETE RESTRICT;
