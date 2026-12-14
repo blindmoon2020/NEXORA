@@ -69,11 +69,13 @@ def quote(provider="primary", event_ts=995, instrument="EURUSD"):
     return MarketQuote(instrument, provider, event_ts, 1000, "USD", last=1.08, bid=1.079, ask=1.081)
 
 
-def test_quote_validates_spread_and_finite_values():
+def test_quote_validates_spread_finite_values_and_ascii_currency():
     with pytest.raises(ValueError):
         MarketQuote("EURUSD", "p", 1, 1, "USD", bid=2, ask=1)
     with pytest.raises(ValueError):
         MarketQuote("EURUSD", "p", 1, 1, "USD", last=float("nan"))
+    with pytest.raises(ValueError, match="ASCII"):
+        MarketQuote("EURUSD", "p", 1, 1, "ÅBC", last=1.08)
 
 
 def test_provider_router_accepts_first_fresh_quote_with_provenance():
