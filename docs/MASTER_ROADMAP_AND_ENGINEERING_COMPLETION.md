@@ -248,3 +248,14 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Alpaca default terms are personal/non-commercial; commercial app use requires prior notice and may be restricted. Not approved pending written permission and exchange-level rights.
 - Wiener Börse's 2026 agreement requires agreements for redistribution/non-display use and prior written permission for real-time feed/API dissemination.
 - **No free multi-asset provider is currently approved for institutional client-facing executable/authoritative prices.** Do not activate a feed until upstream rights, intended purposes, retention, display, derived data, AI and redistribution permissions are documented per tenant and instrument.
+
+
+## 2026-12-14 — P4 least-privilege PostgreSQL market ingestion
+
+- Added migration 0029 with a fixed SECURITY DEFINER ingestion function and two dedicated NOLOGIN roles.
+- `nexora_market_data_runtime` receives EXECUTE-only access and no direct market/entitlement table privileges.
+- `nexora_market_data_owner` is non-login/non-superuser/non-BYPASSRLS/non-inheriting, owns no tables, and has only narrow privileges required for the fixed function; UPDATE is limited to the entitlement `created_at` column solely to support `FOR SHARE`.
+- The function derives tenant identity from the signed transaction context, checks `market_data:write`, validates timestamps and numeric OHLCV, locks a matching active entitlement and inserts the observation plus rights provenance atomically.
+- The API role receives SELECT-only market data/entitlement metadata access under forced RLS.
+- Worker-role template and Phase 11 role ACL tests updated. Real PostgreSQL 16 integration test exercises the writer as the execute-only role.
+- No Staging LOGIN or secret was provisioned. API/worker composition, scope assignment and licensed provider activation remain outstanding.
