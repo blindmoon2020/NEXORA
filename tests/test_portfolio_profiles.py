@@ -71,6 +71,8 @@ def test_profile_policy_rejects_unknown_ids_and_invalid_numeric_inputs():
     with pytest.raises(ValueError):
         assess_profiles(mandate(capacity_drawdown_pct=-0.01))
     with pytest.raises(ValueError):
+        assess_profiles(mandate(capacity_drawdown_pct=10**1000))
+    with pytest.raises(ValueError):
         assess_profiles(mandate(horizon_months=-1))
     with pytest.raises(ValueError):
         assess_profiles(mandate(liquidity_need_days=-1))
