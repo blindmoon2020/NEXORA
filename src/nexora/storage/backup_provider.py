@@ -50,6 +50,8 @@ class BackupArtifactManifest:
     def __post_init__(self) -> None:
         for field in ("tenant_id", "backup_id", "artifact_format", "encryption_algorithm", "key_id"):
             _required(getattr(self, field), field)
+        if self.encryption_algorithm != "AES-256-GCM":
+            raise ValueError("backup artifact must use AES-256-GCM encryption")
         _utc(self.created_at, "created_at")
         _sha256(self.plaintext_sha256, "plaintext_sha256")
         _sha256(self.encrypted_sha256, "encrypted_sha256")
@@ -99,10 +101,16 @@ class BackupObjectStorageProvider(Protocol):
 
 
 def validate_upload_receipt(
-    manifest: BackupArtifactManifest, receipt: BackupObjectReceipt, *, now: datetime,
+    manifest: BackupArtifactManifest, receipt: BackupObjectReceipt, *,
+    now: datetime, requested_retention_until: datetime, require_legal_hold: bool = False,
 ) -> None:
-    """Fail closed unless provider evidence matches the encrypted artifact and retention request."""
+    """Fail closed unless provider evidence meets the exact retention request."""
     _utc(now, "now")
+    _utc(requested_retention_until, "requested_retention_until")
+    if type(require_legal_hold) is not bool:
+        raise TypeError("require_legal_hold must be a strict boolean")
+    if requested_retention_until <= now:
+        raise ValueError("requested retention must extend beyond now")
     if receipt.tenant_id != manifest.tenant_id or receipt.backup_id != manifest.backup_id:
         raise BackupStorageError("storage receipt tenant or backup identity mismatch")
     if receipt.sha256 != manifest.encrypted_sha256 or receipt.size_bytes != manifest.encrypted_bytes:
@@ -111,6 +119,10 @@ def validate_upload_receipt(
         raise BackupStorageError("storage provider did not confirm immutable retention")
     if receipt.retention_until <= now:
         raise BackupStorageError("storage retention is already expired")
+    if receipt.retention_until < requested_retention_until:
+        raise BackupStorageError("storage provider retention is shorter than requested retention")
+    if require_legal_hold and not receipt.legal_hold:
+        raise BackupStorageError("storage provider did not confirm required legal hold")
 
 
 def validate_download_receipt(
@@ -121,6 +133,9 @@ def validate_download_receipt(
     _required(tenant_id, "tenant_id")
     _required(object_ref, "object_ref")
     _sha256(expected_sha256, "expected_sha256")
+    if (isinstance(expected_size_bytes, bool) or not isinstance(expected_size_bytes, int)
+            or expected_size_bytes < 1):
+        raise ValueError("expected_size_bytes must be a positive integer")
     if receipt.tenant_id != tenant_id or receipt.object_ref != object_ref:
         raise BackupStorageError("download receipt tenant or object identity mismatch")
     if receipt.sha256 != expected_sha256 or receipt.size_bytes != expected_size_bytes:
