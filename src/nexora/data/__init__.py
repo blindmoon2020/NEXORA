@@ -10,6 +10,7 @@ from .sqlite_store import SQLiteCandleStore
 from .entitlements import (
     DataEntitlement, DataEntitlementDecision, DataEntitlementError,
     DataUsePurpose, EntitlementStatus, EntitlementAwareDataGateway,
+    EntitlementAwareCandleStore,
     evaluate_data_entitlement, PostgresDataEntitlementResolver,
 )
 from .providers import (
@@ -36,6 +37,7 @@ __all__ = [
     "GatewayResult", "MarketDataProvider", "SQLiteCandleStore",
     "DataEntitlement", "DataEntitlementDecision", "DataEntitlementError",
     "DataUsePurpose", "EntitlementStatus", "EntitlementAwareDataGateway",
+    "EntitlementAwareCandleStore",
     "evaluate_data_entitlement", "PostgresDataEntitlementResolver",
     "QuoteDataProvider", "MarketQuote", "MarketDataRouter",
     "ProviderRegistry", "ProviderAttempt", "ProviderUnavailableError",
