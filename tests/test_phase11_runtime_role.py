@@ -656,10 +656,12 @@ def test_worker_cannot_attest_quarantine_release(runtime_db):
     ).fetchone() == (False, False)
 
 
-def test_security_owner_is_non_login_non_superuser_and_does_not_bypass_rls(runtime_db):
+@pytest.mark.parametrize("role", ["nexora_security_owner", "nexora_market_data_owner"])
+def test_security_function_owner_is_non_login_non_superuser_and_does_not_bypass_rls(runtime_db, role):
     flags = runtime_db.execute(
         "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,rolcreaterole,rolcreatedb,rolreplication "
-        "FROM pg_roles WHERE rolname='nexora_security_owner'"
+        "FROM pg_roles WHERE rolname=%s",
+        (role,),
     ).fetchone()
     assert flags == (False, False, False, False, False, False, False)
 
@@ -720,7 +722,9 @@ def test_runtime_and_security_owner_roles_have_no_membership_edges(runtime_db):
         "nexora_runtime",
         "nexora_operations_runtime",
         "nexora_api_runtime",
+        "nexora_market_data_runtime",
         "nexora_security_owner",
+        "nexora_market_data_owner",
         "nexora_paper_execution_owner",
     )
     for role in roles:
@@ -812,6 +816,8 @@ def test_runtime_roles_cannot_create_objects_in_trusted_schemas(runtime_db):
         "nexora_runtime",
         "nexora_operations_runtime",
         "nexora_api_runtime",
+        "nexora_market_data_runtime",
+        "nexora_market_data_owner",
         "nexora_paper_execution_owner",
     )
     for role in roles:
