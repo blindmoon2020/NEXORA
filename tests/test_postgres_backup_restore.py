@@ -554,11 +554,21 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         assert result.restore_report.audit_head_sha256 == snapshot_capture.audit_head_sha256
 
         successful_artifact = create_restore_verification_artifact(
-            result, decided_at=datetime.now(timezone.utc)
+            result, decided_at=datetime.now(timezone.utc),
+            signature_provider=signature_provider,
+            signature_algorithm="HMAC-SHA256-TEST",
+            signer_key_id="restore-report-test-key",
         )
-        successful_decision = require_restore_promotion_allowed(successful_artifact)
+        successful_decision = require_restore_promotion_allowed(
+            successful_artifact, signature_provider=signature_provider,
+            trusted_signer_key_ids=frozenset({"restore-report-test-key"}),
+            trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
+        )
         success_path = write_restore_verification_artifact(
-            tmp_path / "restore-verification-success.json", successful_artifact
+            tmp_path / "restore-verification-success.json", successful_artifact,
+            signature_provider=signature_provider,
+            trusted_signer_key_ids=frozenset({"restore-report-test-key"}),
+            trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
         )
         assert successful_decision.allowed is True
         assert success_path.is_file()
@@ -599,13 +609,23 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             for issue in tampered_result.restore_report.issues
         )
         blocked_artifact = create_restore_verification_artifact(
-            tampered_result, decided_at=datetime.now(timezone.utc)
+            tampered_result, decided_at=datetime.now(timezone.utc),
+            signature_provider=signature_provider,
+            signature_algorithm="HMAC-SHA256-TEST",
+            signer_key_id="restore-report-test-key",
         )
         assert blocked_artifact.decision.allowed is False
         with pytest.raises(RestorePromotionBlocked, match="restore promotion blocked"):
-            require_restore_promotion_allowed(blocked_artifact)
+            require_restore_promotion_allowed(
+                blocked_artifact, signature_provider=signature_provider,
+                trusted_signer_key_ids=frozenset({"restore-report-test-key"}),
+                trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
+            )
         failed_path = write_restore_verification_artifact(
-            tmp_path / "restore-verification-blocked.json", blocked_artifact
+            tmp_path / "restore-verification-blocked.json", blocked_artifact,
+            signature_provider=signature_provider,
+            trusted_signer_key_ids=frozenset({"restore-report-test-key"}),
+            trusted_signature_algorithms=frozenset({"HMAC-SHA256-TEST"}),
         )
         assert failed_path.is_file()
     finally:
