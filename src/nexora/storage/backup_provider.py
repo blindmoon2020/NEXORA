@@ -117,6 +117,8 @@ def validate_upload_receipt(
         raise BackupStorageError("stored object digest or size does not match encrypted manifest")
     if not receipt.immutable:
         raise BackupStorageError("storage provider did not confirm immutable retention")
+    if receipt.retention_until <= now:
+        raise BackupStorageError("storage retention is already expired")
     if receipt.retention_until < requested_retention_until:
         raise BackupStorageError("storage provider retention is shorter than requested retention")
     if require_legal_hold and not receipt.legal_hold:
