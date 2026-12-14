@@ -96,7 +96,7 @@ def create_restore_verification_artifact(
     if not isinstance(report, SignedRestoreVerificationReport):
         raise TypeError("report must be SignedRestoreVerificationReport")
     timestamp = _utc(decided_at)
-    if signature_provider is None:
+    if signature_provider is None or not callable(getattr(signature_provider, "sign", None)):
         raise TypeError("a managed report signature provider is mandatory")
     if not isinstance(signature_algorithm, str) or not signature_algorithm.strip():
         raise ValueError("signature_algorithm is required")
@@ -164,6 +164,17 @@ def _validate_artifact(
         raise ValueError("restore verification artifact content must be bytes")
     if not isinstance(artifact.decision, RestorePromotionDecision):
         raise ValueError("restore verification artifact decision is invalid")
+    if type(artifact.decision.allowed) is not bool:
+        raise ValueError("restore promotion allowed must be a strict boolean")
+    if (not isinstance(artifact.decision.reasons, tuple)
+            or any(not isinstance(reason, str) for reason in artifact.decision.reasons)):
+        raise ValueError("restore promotion reasons must be a tuple of strings")
+    if (not isinstance(artifact.signature_algorithm, str) or not artifact.signature_algorithm.strip()
+            or not isinstance(artifact.signer_key_id, str) or not artifact.signer_key_id.strip()
+            or not isinstance(artifact.signature_b64, str) or not artifact.signature_b64):
+        raise ValueError("restore report signature metadata is required")
+    if signature_provider is None or not callable(getattr(signature_provider, "verify", None)):
+        raise ValueError("a managed report signature verifier is mandatory")
     if hashlib.sha256(artifact.content).hexdigest() != artifact.artifact_sha256:
         raise ValueError("restore verification artifact digest mismatch")
     try:
@@ -189,10 +200,10 @@ def _validate_artifact(
         signature = base64.b64decode(artifact.signature_b64, validate=True)
     except (ValueError, TypeError) as exc:
         raise ValueError("restore report signature is not valid base64") from exc
-    if not signature_provider.verify(
+    if signature_provider.verify(
         key_id=artifact.signer_key_id, algorithm=artifact.signature_algorithm,
         payload=report_bytes, signature=signature,
-    ):
+    ) is not True:
         raise ValueError("restore report signature verification failed")
 
     restore_payload = report_payload.get("restore")
@@ -232,7 +243,7 @@ def require_restore_promotion_allowed(
     """Fail closed unless signed evidence and every restore check passed."""
     try:
         _validate_artifact(artifact, signature_provider=signature_provider)
-    except ValueError as exc:
+    except Exception as exc:
         raise RestorePromotionBlocked("restore report artifact integrity failure") from exc
     if not artifact.decision.allowed:
         raise RestorePromotionBlocked(
