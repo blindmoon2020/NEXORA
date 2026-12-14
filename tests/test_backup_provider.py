@@ -53,7 +53,12 @@ def receipt(data: bytes, **overrides) -> BackupObjectReceipt:
 
 def test_upload_receipt_accepts_matching_immutable_retained_object():
     data = b"synthetic encrypted backup"
-    validate_upload_receipt(manifest(data), receipt(data), now=datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    retention = now + timedelta(days=30)
+    validate_upload_receipt(
+        manifest(data), receipt(data, retention_until=retention), now=now,
+        requested_retention_until=retention,
+    )
 
 
 @pytest.mark.parametrize(
@@ -71,7 +76,8 @@ def test_upload_receipt_rejects_untrusted_provider_evidence(overrides, message):
     data = b"synthetic encrypted backup"
     with pytest.raises(BackupStorageError, match=message):
         validate_upload_receipt(
-            manifest(data), receipt(data, **overrides), now=datetime.now(timezone.utc)
+            manifest(data), receipt(data, **overrides), now=datetime.now(timezone.utc),
+            requested_retention_until=datetime.now(timezone.utc) + timedelta(days=30),
         )
 
 
@@ -136,4 +142,41 @@ def test_download_rejects_missing_artifact(tmp_path):
             expected_size_bytes=len(data),
             receipt=receipt(data),
             destination_path=tmp_path / "missing.enc",
+        )
+
+
+def test_upload_receipt_rejects_retention_shorter_than_requested():
+    data = b"synthetic encrypted backup"
+    now = datetime.now(timezone.utc)
+    requested = now + timedelta(days=365)
+    provider_receipt = receipt(data, retention_until=now + timedelta(days=30))
+    with pytest.raises(BackupStorageError, match="shorter than requested"):
+        validate_upload_receipt(
+            manifest(data), provider_receipt, now=now,
+            requested_retention_until=requested,
+        )
+
+
+def test_upload_receipt_requires_legal_hold_when_policy_requests_it():
+    data = b"synthetic encrypted backup"
+    now = datetime.now(timezone.utc)
+    retention = now + timedelta(days=365)
+    provider_receipt = receipt(data, retention_until=retention, legal_hold=False)
+    with pytest.raises(BackupStorageError, match="required legal hold"):
+        validate_upload_receipt(
+            manifest(data), provider_receipt, now=now,
+            requested_retention_until=retention, require_legal_hold=True,
+        )
+
+
+def test_backup_manifest_rejects_unsupported_or_unencrypted_algorithm():
+    data = b"synthetic encrypted backup"
+    item = manifest(data)
+    with pytest.raises(ValueError, match="AES-256-GCM"):
+        BackupArtifactManifest(
+            tenant_id=item.tenant_id, backup_id=item.backup_id, created_at=item.created_at,
+            artifact_format=item.artifact_format, encryption_algorithm="none",
+            key_id=item.key_id, plaintext_sha256=item.plaintext_sha256,
+            encrypted_sha256=item.encrypted_sha256, encrypted_bytes=item.encrypted_bytes,
+            schema_version=item.schema_version,
         )
