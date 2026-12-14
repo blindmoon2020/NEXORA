@@ -4863,3 +4863,165 @@ def test_tenant_context_key_is_bound_to_exactly_one_tenant(postgres):
     with pytest.raises(psycopg.Error, match="signing key is unavailable"):
         establish_for(tenant_a)
     connection.execute("ROLLBACK")
+
+
+
+def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(postgres):
+    from contextlib import contextmanager
+    from decimal import Decimal
+
+    from nexora.data.postgres_store import (
+        PostgresMarketObservation,
+        PostgresMarketObservationWriter,
+    )
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+
+    connection = postgres
+    tenant_id = uuid4()
+    instrument_id = uuid4()
+    observation_id = uuid4()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now_ts = int(now.timestamp())
+    provider_id = "p4-licensed-test-provider"
+    symbol = f"P4_TEST_{instrument_id.hex[:10].upper()}"
+
+    _create_test_tenant(connection, tenant_id, label="p4-market-writer")
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, symbol),
+    )
+    entitlement_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,entitlement_id,provider_id,instrument_scope,purpose_scope,
+            allow_storage,territory_code,valid_from,valid_until,retention_until,
+            agreement_hash,status)
+           VALUES (%s,%s,%s,ARRAY[%s],ARRAY['research'],true,'DE',
+                   %s,%s,%s,%s,'active')""",
+        (
+            tenant_id, entitlement_id, provider_id, symbol,
+            now - timedelta(minutes=5), now + timedelta(hours=2),
+            now + timedelta(hours=1), "e" * 64,
+        ),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "p4-market-writer-token"
+            return VerifiedTokenClaims(
+                subject="p4-market-writer-user", issuer=issuer,
+                audiences=(audience,), issued_at=now_ts - 10,
+                not_before=now_ts - 10, expires_at=now_ts + 300,
+                token_id="p4-market-writer-token-id",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "p4-market-writer-user" or tenant_id != str(tenant_id_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"market_data:write"}), True,
+            )
+
+    tenant_id_expected = tenant_id
+
+    class NeverRevoked:
+        def is_revoked(self, *, issuer, token_id):
+            return False
+
+    class RuntimeRoleConnection:
+        def transaction(self):
+            @contextmanager
+            def manager():
+                with connection.transaction():
+                    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+                    yield self
+            return manager()
+
+        def execute(self, query, params=()):
+            return connection.execute(query, params)
+
+    class DirectPool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeRoleConnection()
+
+        def close(self):
+            pass
+
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
+    database = PostgresTenantDatabase(
+        pool=DirectPool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    writer = PostgresMarketObservationWriter(database)
+    observation = PostgresMarketObservation(
+        observed_at=now - timedelta(seconds=5),
+        observation_id=observation_id,
+        instrument_id=instrument_id,
+        interval_code="1m",
+        source_id=provider_id,
+        fetched_at=now,
+        open=Decimal("1.1000000000"),
+        high=Decimal("1.2000000000"),
+        low=Decimal("1.0000000000"),
+        close=Decimal("1.1500000000"),
+        volume=Decimal("100.0000000000"),
+        quality_status="accepted",
+    )
+
+    inserted = writer.append_batch(
+        (observation,),
+        bearer_token="p4-market-writer-token",
+        tenant_id=str(tenant_id),
+        now_ts=now_ts,
+    )
+    assert inserted == 1
+
+    _tenant_transaction(connection, tenant_id, subject_id="p4-market-writer-user",
+                        scopes=("market_data:write",))
+    stored = connection.execute(
+        """SELECT provenance,quality_status FROM nexora.market_observations
+           WHERE observation_id=%s""",
+        (observation_id,),
+    ).fetchone()
+    assert stored is not None
+    provenance = stored[0]
+    if isinstance(provenance, str):
+        import json
+        provenance = json.loads(provenance)
+    assert provenance["entitlement_id"] == str(entitlement_id)
+    assert provenance["agreement_hash"] == "e" * 64
+    assert stored[1] == "accepted"
+    connection.execute("ROLLBACK")
+
+    denied = PostgresMarketObservation(
+        observed_at=now - timedelta(seconds=4),
+        observation_id=uuid4(),
+        instrument_id=instrument_id,
+        interval_code="1m",
+        source_id="unlicensed-provider",
+        fetched_at=now,
+        open=Decimal("1.1000000000"),
+        high=Decimal("1.2000000000"),
+        low=Decimal("1.0000000000"),
+        close=Decimal("1.1500000000"),
+        volume=Decimal("100.0000000000"),
+        quality_status="accepted",
+    )
+    with pytest.raises(PermissionError, match="no active storage entitlement"):
+        writer.append_batch(
+            (denied,), bearer_token="p4-market-writer-token",
+            tenant_id=str(tenant_id), now_ts=now_ts,
+        )
