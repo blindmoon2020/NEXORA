@@ -43,6 +43,7 @@ class BackupArtifactManifest:
     encryption_algorithm: str
     key_id: str
     plaintext_sha256: str
+    plaintext_bytes: int
     encrypted_sha256: str
     encrypted_bytes: int
     schema_version: int
