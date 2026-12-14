@@ -1,5 +1,3 @@
-import math
-
 import pytest
 
 from nexora.portfolio.profiles import (
