@@ -18,6 +18,7 @@
 ### Open findings
 - **High:** production signing-key custody in KMS/HSM, rotation, revocation and break-glass procedures are not evidenced.
 - **High:** actual deployed runtime login membership, pooler behaviour, role grants and NOBYPASSRLS/NOINHERIT properties have not been independently probed in a real Staging environment.
+- **High:** ops/staging/free/worker-roles.sql is intentionally a least-privilege starting template, not a complete service grant manifest. It grants the reviewed outbox/quarantine, audit-sequence and tenant-rate-limit permissions; additional handler/table grants must be explicitly reviewed and provisioned before a full Staging API/worker can operate.
 - **High:** off-database immutable audit anchoring and independent evidence retention are not established.
 
 ## P6 — Paper execution and accounting

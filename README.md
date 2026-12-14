@@ -9,7 +9,7 @@ NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence pla
 
 > **Development status:** NEXORA v0.8.2 contains research, portfolio, data-governance and Stage 1 security foundations, portfolio and data-governance foundations. It is not a production-certified investment service. External identity/KYC, licensed market-data, AI-model, broker and production API services are not yet connected. The web dashboard remains a prototype. Paper trading is the default; live execution is disabled. No investment return or profitability is promised.
 
-> **Latest engineering gate (2026-12-13):** P1–P4 remediation PRs #223–#230 and P5/P6 hardening PRs #232, #233, #235 and #237 have been merged after exact-head CI success. PostgreSQL egress audit, identity membership/revocation, liquidity review boundaries, independent internal Quant/data-rights evidence, pool-construction cleanup, signed outbox worker-scope enforcement and PostgreSQL RiskState snapshot-integrity and future-timestamp verification have been strengthened. Stage 6 is still **NOT COMPLETE**; 53 of the 331 baseline files have focused review records and 278 remain NOT_REVIEWED. External Quant sign-off and licensed real-price Staging remain open, and Stage 7 has **NOT STARTED**. See the [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
+> **Latest engineering gate (2026-12-13):** P1–P4 remediation PRs #223–#230 and P5/P6 hardening PRs #232, #233, #235 and #237 have been merged after exact-head CI success. PostgreSQL egress audit, identity membership/revocation, liquidity review boundaries, independent internal Quant/data-rights evidence, pool-construction cleanup, signed outbox worker-scope enforcement and PostgreSQL RiskState snapshot-integrity and future-timestamp verification have been strengthened. Stage 6 is still **NOT COMPLETE**; 75 of the 331 baseline files have focused review records and 256 remain NOT_REVIEWED. External Quant sign-off and licensed real-price Staging remain open, and Stage 7 has **NOT STARTED**. See the [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
 
 ## Why NEXORA
 
@@ -70,6 +70,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
 - [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
 - [P5–P8 Final Verification](docs/audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) — tenant/runtime, paper execution, Risk Gate and backup/recovery operational blockers.
+- [PostgreSQL Migration and RLS Sweep](docs/audits/POSTGRESQL_MIGRATION_RLS_SWEEP_2026-12-13.md) — static review of all 27 migrations and the remaining Staging role-grant boundary.
 
 ### Engineering priority status (updated 2026-12-10)
 
