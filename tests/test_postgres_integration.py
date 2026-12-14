@@ -4940,7 +4940,7 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
             @contextmanager
             def manager():
                 with connection.transaction():
-                    connection.execute("SET LOCAL ROLE nexora_runtime_test")
+                    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
                     yield self
             return manager()
 
@@ -4960,6 +4960,27 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
         issuer="https://issuer.example", audience="nexora-api",
         revocations=NeverRevoked(),
     )
+    # Prove the dedicated runtime identity has EXECUTE only and no direct
+    # table access; its NOLOGIN role is intentionally not a broad worker role.
+    role_state = connection.execute(
+        """SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit
+             FROM pg_roles WHERE rolname='nexora_market_data_runtime'"""
+    ).fetchone()
+    assert role_state == (False, False, False, False)
+    assert connection.execute(
+        "SELECT has_table_privilege('nexora_market_data_runtime',"
+        "'nexora.market_observations','INSERT')"
+    ).fetchone()[0] is False
+    assert connection.execute(
+        "SELECT has_table_privilege('nexora_market_data_runtime',"
+        "'nexora.data_entitlements','SELECT')"
+    ).fetchone()[0] is False
+    assert connection.execute(
+        """SELECT has_function_privilege('nexora_market_data_runtime',
+           'nexora.ingest_market_observation(timestamptz,uuid,uuid,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric)',
+           'EXECUTE')"""
+    ).fetchone()[0] is True
+
     database = PostgresTenantDatabase(
         pool=DirectPool(), authentication=authentication,
         tenant_context_signing_key=TEST_CONTEXT_KEY,
