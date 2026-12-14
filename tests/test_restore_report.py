@@ -128,11 +128,11 @@ def test_restore_report_blocks_promotion_on_any_failed_gate(report):
 def test_restore_report_persists_atomically_without_overwrite(tmp_path):
     signer = _signer()
     artifact = _create(_report(), signer=signer)
-    path = write_restore_verification_artifact(tmp_path / "restore-report.json", artifact, signature_provider=signer)
+    path = _write(tmp_path / "restore-report.json", artifact, signer)
     assert path.read_bytes() == artifact.content
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     with pytest.raises(FileExistsError):
-        write_restore_verification_artifact(path, artifact, signature_provider=signer)
+        _write(path, artifact, signer)
 
 
 def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
@@ -198,4 +198,4 @@ def test_restore_promotion_gate_recomputes_decision_instead_of_trusting_allowed_
         signature_b64=artifact.signature_b64,
     )
     with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
-        require_restore_promotion_allowed(tampered, signature_provider=signer)
+        _require(tampered, signer)
