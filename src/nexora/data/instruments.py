@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
+_COUNTRY_CODE = re.compile(r"^[A-Z]{2}$")
 
 
 def _required_text(name: str, value: str) -> None:
@@ -47,6 +48,8 @@ class Venue:
         for name, value in (("venue_id", self.venue_id), ("name", self.name),
                             ("country_code", self.country_code)):
             _required_text(name, value)
+        if not _COUNTRY_CODE.fullmatch(self.country_code):
+            raise ValueError("venue country_code must be an uppercase ISO-3166 alpha-2 code")
         if not _CURRENCY.fullmatch(self.currency):
             raise ValueError("venue currency must be a three-letter uppercase code")
         try:
