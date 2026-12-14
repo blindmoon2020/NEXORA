@@ -55,6 +55,7 @@ These are product objectives to validate with customers and independent testing�
 NEXORA maintains two related but separate roadmaps: **eight product/operational stages** and **eight engineering priorities**. Engineering completion does not mean legal approval, licensed data rights, customer readiness or production certification.
 
 - [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md) — all eight product stages, all eight engineering priorities, acceptance criteria, remaining non-engineering work and governance.
+- [Live Repository Re-check — 2026-12-14](docs/audits/REPOSITORY_RECHECK_2026-12-14.md) — verified main commit, Stage 6 inventory, Critical TENANT-KEY-001, P4/P5–P8 acceptance boundaries, and PR #265 rebase/CI decision.
 - [Free and Paid Staging Blueprint](docs/STAGING_BLUEPRINT_FREE_AND_PAID.md) — zero-cost local/CI profile and future managed-cloud architecture.
 - [Priority 8 Runtime & Security](docs/PRIORITY8_RUNTIME_SECURITY_PLAN.md) — forced RLS, runtime-role controls, managed signing, backup/restore and independent deployment gates.
 - [Priority 7 Kill Switch & Human Approval](docs/PHASE7_KILL_SWITCH_HUMAN_APPROVAL_PLAN.md) — durable PostgreSQL order-admission interlock, approval controls and remaining dual-control gates.
