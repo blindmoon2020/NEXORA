@@ -143,15 +143,17 @@ def point_in_time_universe(memberships: Sequence[UniverseMembership], *,
                            as_of_ts: int) -> tuple[str, ...]:
     """Return membership actually valid and knowable at the requested historical time."""
     _ts("as_of_ts", as_of_ts)
+    if isinstance(memberships, (str, bytes)) or not isinstance(memberships, Sequence):
+        raise TypeError("memberships must be a finite sequence of UniverseMembership records")
+    items = tuple(memberships)
+    if any(not isinstance(item, UniverseMembership) for item in items):
+        raise TypeError("memberships must contain only UniverseMembership records")
     active = {
-        item.instrument_id for item in memberships
-        if isinstance(item, UniverseMembership)
-        and item.known_at_ts <= as_of_ts
+        item.instrument_id for item in items
+        if item.known_at_ts <= as_of_ts
         and item.valid_from_ts <= as_of_ts
         and (item.valid_to_ts is None or as_of_ts < item.valid_to_ts)
     }
-    if any(not isinstance(item, UniverseMembership) for item in memberships):
-        raise TypeError("memberships must contain UniverseMembership records")
     return tuple(sorted(active))
 
 
