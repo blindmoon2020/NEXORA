@@ -76,3 +76,59 @@ The live test is opt-in and runs only in the dedicated scheduled/manual GitHub A
 - ECB reuse policy: https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html
 - ECB SDMX API: https://data.ecb.europa.eu/help/api/data
 - ECB SDMX technical query guidance: https://docs.sdmx.org/latest/rest_api/data/
+
+
+## 5. Follow-through audit — storage, egress and independent reproduction
+
+### P4-2026-006 — Low-level SQLite persistence can bypass licence evaluation
+**Severity:** HIGH — integration/architecture gate.
+
+- `SQLiteCandleStore.append()` is a raw low-level persistence API and does not itself resolve a tenant entitlement, check `allow_storage`, or enforce `retention_until`.
+- The tenant-scoped PostgreSQL market-observation read path does query active entitlements and storage/display/redistribution/external-AI flags, with a retention predicate. The tenant transaction and RLS boundary remain separate controls.
+- This follow-through adds `EntitlementAwareCandleStore`, which resolves tenant/provider/instrument/research/storage rights and checks the retention deadline before delegating to the raw candle store. The new tests assert that denied/missing/expired/mismatched entitlements never reach the store.
+- **Residual:** this wrapper must be wired into every application ingestion composition path. Direct access to the raw SQLite adapter remains possible for internal/test code and is not an entitlement boundary. Do not treat the wrapper's existence as proof all callers use it.
+
+### P4-2026-007 — External AI approval remains fail-closed but not operational
+**Severity:** HIGH — privacy and data governance gate.
+
+- `EgressGateway` requires a trusted server-side approval verifier and a durable audit sink before an outbound model adapter is called.
+- The production composition root accepts an `EgressApprovalVerifier` protocol, but the reviewed source tree does not provide a production verifier backed by a governed, revocable provider/tenant/purpose entitlement record.
+- Consequently, no external-AI use should be enabled in production. Non-public data remains denied; PUBLIC requests are also denied unless the trusted verifier and durable audit path are configured.
+- The code does not prove vendor-side no-retention, deletion, or de-identification. Caller booleans are not evidence.
+
+### P4-2026-008 — Backups and derived artifacts need dataset-level retention lineage
+**Severity:** HIGH — lifecycle gate.
+
+- PostgreSQL backup/restore and archive integrity controls are present, but the reviewed backup interfaces do not carry per-dataset entitlement expiry/retention metadata into an independently verifiable deletion workflow.
+- A backup's technical integrity does not prove every contained dataset remains licensed for retention. Backup expiry, legal hold, restoration filtering and deletion verification need a governed policy before customer/vendor datasets are stored.
+
+### Standalone Quant reproduction performed
+
+A separate standard-library-only script was added at `tools/independent_quant/p4_reference_reproduction.py`. It imports no NEXORA production module and independently computes sample covariance, portfolio variance, risk contributions, cross-currency simple returns and a three-asset/two-FX covariance result.
+
+Independent calculation results reproduced:
+
+| Benchmark | Reproduced value |
+|---|---:|
+| Two-asset sample covariance A/A | 0.01666666666666667 |
+| Two-asset sample covariance B/B | 0.001666666666666667 |
+| Two-asset sample covariance A/B | 0.005 |
+| Two-asset volatility | 0.09309493362512627 |
+| Two-asset risk contribution A | 0.8307692307692308 |
+| Two-asset risk contribution B | 0.16923076923076927 |
+| Three-asset / two-FX volatility | 0.005580467983661091 |
+| US equity risk contribution | 1.4677569456044897 |
+| EU equity risk contribution | -0.27326951690258844 |
+| UK bond risk contribution | -0.1944874287019014 |
+
+The independent reproduction matches the published deterministic reference outputs. This is a technical cross-check, not an external qualified Quant review, and does not validate live-market assumptions, estimation windows, tail risk or predictive performance.
+
+### New test coverage
+
+- `tests/test_entitlement_aware_candle_store.py`: missing, suspended, tenant-mismatched, provider-mismatched, storage-denied and expired-retention cases are denied before the persistence adapter is called; a valid entitlement permits the write.
+- `tests/test_p4_external_reference_reproduction.py`: executes the standalone independent benchmark with no imports from the production package.
+- These tests are pending exact-head GitHub Actions evidence until CI completes.
+
+### Updated P4 decision
+
+P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the entitlement-aware store into every ingestion composition path; establish a production trusted egress approval verifier or keep external AI disabled; define backup retention/deletion lineage; record a successful live ECB workflow; obtain external Quant sign-off; and approve a licensed real market-price feed plus authoritative instrument/calendar metadata before Staging.
