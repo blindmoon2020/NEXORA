@@ -15,7 +15,7 @@ def handlers():
 
 def base_env():
     return {
-        "NEXORA_WORKER_DSN": "postgresql://credentials-are-not-logged?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem",
+        "NEXORA_WORKER_DSN": "postgresql://worker@db.example/nexora?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem",
         "NEXORA_WORKER_TENANT_ID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
         "NEXORA_WORKER_ID": "worker-a",
         "NEXORA_WORKER_CONSUMER_NAME": "paper-fill-consumer",
@@ -116,7 +116,7 @@ def test_build_worker_fails_closed_when_handler_factory_returns_no_handlers():
 
 def test_worker_reads_database_dsn_from_protected_credential_file(tmp_path):
     dsn_file = tmp_path / "worker-dsn"
-    dsn_file.write_text("postgresql://secret-value-not-logged?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem", encoding="utf-8")
+    dsn_file.write_text("postgresql://worker@db.example/nexora?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem", encoding="utf-8")
     env = base_env()
     env.pop("NEXORA_WORKER_DSN")
     env["NEXORA_WORKER_DSN_FILE"] = str(dsn_file)
