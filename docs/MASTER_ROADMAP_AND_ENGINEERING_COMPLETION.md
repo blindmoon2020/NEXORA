@@ -151,3 +151,31 @@ See [P5–P8 Final Verification](audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) 
 **Stage 7 has NOT started.** Entry remains blocked until Stage 6 is genuinely completed, all Critical/High findings are closed or formally risk-accepted, P1–P8 evidence is independently reviewed, authorized data rights and required Staging evidence exist, and the agreed 99% acceptance criteria are measured and met. Synthetic data, internal CI, or a passing PR cannot substitute for those gates.
 
 Paper Trading remains the only execution mode. No live broker route or client-asset handling is authorized.
+
+
+
+## 2026-12-14 — P2 tenant-key boundary remediation and P3 policy gate
+
+### P2 — Tenant-bound context signing keys
+
+- PR #268 merged as commit 988a70a14414f025693599232a3a036bfa9749d8.
+- Migration 0028 binds context-signing keys to a tenant UUID and changes the key identity to the composite (key_id, tenant_id).
+- Both write-context and read-only assertion verification require the key's tenant binding to match the signed tenant.
+- Tenant ID and key ID are immutable after provisioning. Revocation and provisioning are tenant-scoped.
+- Active or unrevoked legacy keys block migration. Revoked legacy keys are represented only by SHA-256 retirement evidence; their secret rows are removed rather than silently mapped to a tenant.
+- The controlled provisioner supports legacy revocation and tenant-specific provisioning. The operator procedure is in docs/security/TENANT_CONTEXT_KEY_MIGRATION_0028_RUNBOOK.md.
+- Exact final PR head c01357642f6f4e7d3da7b1f9b9e21f912f359b67: NEXORA CI, PostgreSQL 16 Integration, full NEXORA PostgreSQL Integration, Security Checks, OIDC/JWT and Browser E2E all passed.
+
+**P2 engineering decision:** ACCEPTED for code, schema migration logic and automated test scope. **Operational deployment remains outstanding:** no Staging/production database was migrated in this work; legacy key revocation, per-tenant secret-manager provisioning, runtime configuration rollout and post-deployment verification must be completed in a controlled maintenance window before declaring operational Tenant Key remediation complete.
+
+### P3 — Suitability and liquidity
+
+- The profile engine now exposes a versioned policy state and defaults to SUITABILITY_POLICY_APPROVED = false.
+- The five profile drawdown budgets and minimum horizons remain provisional design references and are not applied as suitability decisions while the policy is unapproved.
+- A complete client mandate remains UNASSESSED until an approved policy exists; explicit jurisdiction denial or incomplete required data remain non-compensable NOT_ELIGIBLE gates.
+- Liquidity need is mandatory, preserved and surfaced for human review; no unsupported numeric liquidity cutoff is applied.
+- The payload explicitly discloses non-validated psychometrics, no suitability approval, no investment recommendation and no execution authority.
+- Expanded tests cover malformed types, booleans used as numbers, NaN/infinity, negative boundaries, unknown/duplicate profile IDs, missing liquidity, zero/extreme liquidity and the unapproved-policy fail-closed behavior.
+- Governance decisions and remaining approvals are recorded in docs/governance/SUITABILITY_LIQUIDITY_POLICY_DECISIONS.md.
+
+**P3 current decision:** ACCEPT the fail-closed engineering foundation only. Suitability policy remains NOT APPROVED pending independent expert, Risk Governance, legal/jurisdiction and human-review workflow sign-off. No client profile can become eligible while the policy gate remains false. Paper-only mode remains in force.

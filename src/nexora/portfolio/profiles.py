@@ -16,6 +16,10 @@ class ProfileSuitabilityStatus(str, Enum):
     UNASSESSED = "unassessed"
 
 
+SUITABILITY_POLICY_VERSION = "2026-12-14-draft-1"
+SUITABILITY_POLICY_APPROVED = False
+
+
 @dataclass(frozen=True, slots=True)
 class PortfolioProfile:
     profile_id: str
@@ -25,7 +29,7 @@ class PortfolioProfile:
     minimum_horizon_months: int
     liquidity_emphasis: str
     principal_cautions: tuple[str, ...]
-    policy_status: str = "DESIGNED"
+    policy_status: str = "PROVISIONAL_NOT_APPROVED"
 
 
 PROFILES: tuple[PortfolioProfile, ...] = (
@@ -76,9 +80,13 @@ def _optional_nonnegative(value: float | None, field: str) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field} must be a finite non-negative number or None")
-    if not math.isfinite(float(value)) or value < 0:
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{field} must be a finite non-negative number or None") from exc
+    if not math.isfinite(numeric) or numeric < 0:
         raise ValueError(f"{field} must be a finite non-negative number or None")
-    return float(value)
+    return numeric
 
 
 def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, ...]:
@@ -88,6 +96,9 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
             profile, ProfileSuitabilityStatus.UNASSESSED,
             ("client_mandate_not_supplied",), None
         ) for profile in PROFILES)
+
+    if not isinstance(mandate, ClientMandate):
+        raise TypeError("mandate must be a ClientMandate instance or None")
 
     for name, value in (("jurisdiction_approved", mandate.jurisdiction_approved),
                         ("data_complete", mandate.data_complete)):
@@ -140,15 +151,20 @@ def assess_profiles(mandate: ClientMandate | None) -> tuple[ProfileAssessment, .
             reasons.append("required_data_incomplete")
         if allowed is not None and profile.profile_id not in allowed:
             reasons.append("profile_outside_client_mandate")
-        if effective is not None and effective < profile.required_drawdown_budget_pct:
-            reasons.append("required_drawdown_budget_exceeds_client_capacity_or_tolerance")
-        if mandate.horizon_months is not None and mandate.horizon_months < profile.minimum_horizon_months:
-            reasons.append("investment_horizon_below_profile_minimum")
+        if SUITABILITY_POLICY_APPROVED:
+            if effective is not None and effective < profile.required_drawdown_budget_pct:
+                reasons.append("required_drawdown_budget_exceeds_client_capacity_or_tolerance")
+            if mandate.horizon_months is not None and mandate.horizon_months < profile.minimum_horizon_months:
+                reasons.append("investment_horizon_below_profile_minimum")
         if reasons:
             status = ProfileSuitabilityStatus.NOT_ELIGIBLE
         elif missing:
             status = ProfileSuitabilityStatus.UNASSESSED
             reasons.append("missing_mandatory_facts:" + ",".join(missing))
+        elif not SUITABILITY_POLICY_APPROVED:
+            status = ProfileSuitabilityStatus.UNASSESSED
+            reasons.append("suitability_policy_not_approved")
+            reasons.append("provisional_profile_thresholds_not_applied")
         else:
             status = ProfileSuitabilityStatus.ELIGIBLE_FOR_HUMAN_REVIEW
             reasons.append("hard_gates_passed_human_review_still_required")
@@ -180,6 +196,9 @@ def build_profile_comparison_payload(mandate: ClientMandate | None) -> dict:
             "visible": True,
         } for item in assessments],
         "profile_count": len(assessments),
+        "suitability_policy_version": SUITABILITY_POLICY_VERSION,
+        "suitability_policy_approved": SUITABILITY_POLICY_APPROVED,
+        "provisional_profile_thresholds_applied": SUITABILITY_POLICY_APPROVED,
         "client_liquidity_need_days": (
             None if mandate is None else mandate.liquidity_need_days
         ),
