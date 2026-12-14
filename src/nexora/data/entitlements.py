@@ -200,6 +200,67 @@ class EntitlementAwareDataGateway:
         )
 
 
+class EntitlementAwareCandleStore:
+    """Require a tenant-scoped storage entitlement before persisting candles.
+
+    The raw SQLite adapter remains a low-level component. Application ingestion
+    paths that persist provider observations must use this wrapper so storage
+    rights and retention are checked before the store receives any data.
+    """
+
+    def __init__(self, store: object, resolver: DataEntitlementResolver):
+        if not callable(getattr(store, "append", None)):
+            raise TypeError("store must implement append()")
+        if not callable(getattr(resolver, "resolve", None)):
+            raise TypeError("resolver must implement resolve()")
+        self.store = store
+        self.resolver = resolver
+
+    def append(
+        self,
+        instrument: str,
+        timeframe: str,
+        candles: tuple,
+        *,
+        source: str,
+        fetched_at: int,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+    ) -> int:
+        if not isinstance(source, str) or not source.strip() or source != source.strip():
+            raise ValueError("source must be a normalized provider identifier")
+        if isinstance(fetched_at, bool) or not isinstance(fetched_at, int) or fetched_at < 0:
+            raise ValueError("fetched_at must be a non-negative integer")
+        if fetched_at > now_ts:
+            raise ValueError("fetched_at cannot be later than authorization time")
+        entitlement = self.resolver.resolve(
+            bearer_token=bearer_token,
+            tenant_id=tenant_id,
+            provider_id=source,
+            instrument=instrument,
+            purpose=DataUsePurpose.RESEARCH,
+            will_store=True,
+            now_ts=now_ts,
+        )
+        if entitlement is None:
+            raise DataEntitlementError("no matching storage entitlement")
+        decision = evaluate_data_entitlement(
+            entitlement,
+            tenant_id=tenant_id,
+            provider_id=source,
+            instrument=instrument,
+            purpose=DataUsePurpose.RESEARCH,
+            now_ts=now_ts,
+            will_store=True,
+        )
+        if not decision.allowed:
+            raise DataEntitlementError(decision.reason)
+        return self.store.append(
+            instrument, timeframe, candles, source=source, fetched_at=fetched_at
+        )
+
+
 class PostgresDataEntitlementResolver:
     """Resolve licence evidence through an authenticated, tenant-scoped PostgreSQL session."""
 
