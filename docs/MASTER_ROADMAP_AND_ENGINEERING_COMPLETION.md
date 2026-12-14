@@ -259,3 +259,14 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - The API role receives SELECT-only market data/entitlement metadata access under forced RLS.
 - Worker-role template and Phase 11 role ACL tests updated. Real PostgreSQL 16 integration test exercises the writer as the execute-only role.
 - No Staging LOGIN or secret was provisioned. API/worker composition, scope assignment and licensed provider activation remain outstanding.
+
+
+## 2026-12-14 — PR #278 least-privilege ingestion acceptance
+
+- PR #278 merged as `77cdd1caae6c0f5a1e5e2d423368e1092dc53009`; exact PR head `4b6de027861439340b58c9740c5e9eecb29fd3cd`.
+- Exact-head NEXORA CI: **1018 passed, 148 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, Browser E2E and OIDC/JWT succeeded.
+- Post-merge main NEXORA CI: **1018 passed, 148 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks and OIDC/JWT succeeded.
+- The real PostgreSQL integration test ran the market-data writer as `nexora_market_data_runtime`, proving EXECUTE-only operation without direct SELECT/INSERT/UPDATE/DELETE on market data or entitlement tables. The SECURITY DEFINER function owner is NOLOGIN/NOBYPASSRLS and has only narrow fixed-function privileges.
+- Migration lifecycle test now includes migration 0029 and validates repeatable clean install/checksum tracking.
+- Retry-enabled ECB live smoke test passed on P4 branch run `49240429137`.
+- No Staging LOGIN, secret or scope assignment was provisioned. Production ingestion worker wiring and licensed provider activation remain open.
