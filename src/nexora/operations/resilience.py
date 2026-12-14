@@ -111,6 +111,14 @@ class ReconciliationBreak:
             raise ValueError("invalid reconciliation severity")
 
 
+class RecoveryEvidenceVerifier(Protocol):
+    """Trusted adapter that verifies provider/KMS receipts independently of caller flags."""
+
+    def verify(
+        self, evidence: "RecoveryEvidence", *, tenant_id: str, now_ts: int
+    ) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class RecoveryEvidence:
     tenant_id: str
