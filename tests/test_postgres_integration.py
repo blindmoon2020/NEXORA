@@ -4797,8 +4797,10 @@ def test_tenant_context_key_is_bound_to_exactly_one_tenant(postgres):
         (key_id, tenant_a, tenant_a_secret),
     )
 
-    def establish_for(tenant_id):
+    def establish_for(tenant_id, *, read_only=False):
         connection.execute("BEGIN")
+        if read_only:
+            connection.execute("SET TRANSACTION READ ONLY")
         backend_pid, transaction_id = connection.execute(
             "SELECT pg_backend_pid(),pg_current_xact_id()::text"
         ).fetchone()
@@ -4825,16 +4827,31 @@ def test_tenant_context_key_is_bound_to_exactly_one_tenant(postgres):
         )
 
     establish_for(tenant_a)
+    assert connection.execute("SELECT nexora_private.current_tenant_id()").fetchone() == (str(tenant_a),)
+    connection.execute("ROLLBACK")
+
+    establish_for(tenant_a, read_only=True)
+    assert connection.execute("SELECT nexora_private.current_tenant_id()").fetchone() == (str(tenant_a),)
     connection.execute("ROLLBACK")
 
     with pytest.raises(psycopg.Error, match="signing key is unavailable"):
         establish_for(tenant_b)
     connection.execute("ROLLBACK")
 
+    with pytest.raises(psycopg.Error, match="signing key is unavailable"):
+        establish_for(tenant_b, read_only=True)
+    connection.execute("ROLLBACK")
+
     with pytest.raises(psycopg.Error, match="tenant context key tenant binding is immutable"):
         connection.execute(
             "UPDATE nexora_private.tenant_context_keys SET tenant_id=%s WHERE key_id=%s AND tenant_id=%s",
             (tenant_b, key_id, tenant_a),
+        )
+
+    with pytest.raises(psycopg.Error, match="tenant context key tenant binding is immutable"):
+        connection.execute(
+            "UPDATE nexora_private.tenant_context_keys SET key_id=%s WHERE key_id=%s AND tenant_id=%s",
+            ("changed-" + key_id, key_id, tenant_a),
         )
 
     connection.execute(
