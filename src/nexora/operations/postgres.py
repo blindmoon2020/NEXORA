@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from nexora.operations.resilience import (
     ControlState, ReconciliationBreak, RecoveryEvidence, RecoveryEvidenceVerifier,
+    OperationalApprovalVerifier,
 )
 from nexora.security.signing import KeyStatus, SigningKeyMetadata
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -23,11 +24,13 @@ class PostgresOperationsStore:
     def __init__(
         self, database: PostgresTenantDatabase, *,
         recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+        operational_approval_verifier: OperationalApprovalVerifier | None = None,
     ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
         self._database = database
         self._recovery_evidence_verifier = recovery_evidence_verifier
+        self._operational_approval_verifier = operational_approval_verifier
 
     def _transaction(self, *, bearer_token: str, tenant_id: str, now_ts: int):
         return self._database.tenant_transaction(
@@ -38,6 +41,18 @@ class PostgresOperationsStore:
     def _require_scope(principal, scope: str) -> None:
         if scope not in principal.scopes:
             raise PermissionError(f"{scope} scope is required")
+
+    def _require_operational_approval(
+        self, *, principal, action: str, evidence_sha256: str, now_ts: int,
+    ) -> None:
+        verifier = self._operational_approval_verifier
+        if verifier is None:
+            raise RuntimeError("trusted operational approval verifier is not configured")
+        if verifier.verify(
+            tenant_id=principal.tenant_id, actor=principal.subject, action=action,
+            evidence_sha256=evidence_sha256, now_ts=now_ts,
+        ) is not True:
+            raise PermissionError("independent operational approval verification failed")
 
     def is_halted(self, *, tenant_id: str, bearer_token: str, now_ts: int) -> bool:
         """ExecutionHaltCheck adapter; missing control state is fail-closed."""
@@ -86,6 +101,11 @@ class PostgresOperationsStore:
             if not halted and (not isinstance(clearance_evidence, str)
                                or not _HASH.fullmatch(clearance_evidence)):
                 raise PermissionError("independent clearance must be a SHA-256 evidence digest")
+            if not halted:
+                self._require_operational_approval(
+                    principal=principal, action="risk:control:resume",
+                    evidence_sha256=clearance_evidence, now_ts=now_ts,
+                )
             audit_actor = actor if halted else actor + "|clearance:" + clearance_evidence
             row = db.execute(
                 """WITH requested AS (
@@ -142,6 +162,11 @@ class PostgresOperationsStore:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
             self._require_scope(principal, "reconciliation:resolve")
+            self._require_operational_approval(
+                principal=principal,
+                action="reconciliation:accept_risk" if accepted_risk else "reconciliation:resolve",
+                evidence_sha256=resolution_evidence_hash, now_ts=now_ts,
+            )
             row = db.execute(
                 """UPDATE nexora.reconciliation_breaks
                    SET status=%s, resolved_at=clock_timestamp(),
@@ -263,6 +288,10 @@ class PostgresOperationsStore:
         with self._transaction(bearer_token=bearer_token, tenant_id=tenant_id,
                                now_ts=now_ts) as (db, principal):
             self._require_scope(principal, "outbox:quarantine:release")
+            self._require_operational_approval(
+                principal=principal, action="outbox:quarantine:release",
+                evidence_sha256=release_evidence_sha256, now_ts=now_ts,
+            )
             row = db.execute(
                 """UPDATE nexora.outbox_quarantine
                    SET released_at=clock_timestamp(),released_by=%s,

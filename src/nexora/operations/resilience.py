@@ -119,6 +119,15 @@ class RecoveryEvidenceVerifier(Protocol):
     ) -> bool: ...
 
 
+class OperationalApprovalVerifier(Protocol):
+    """Resolves and verifies a signed, tenant-bound independent operational approval."""
+
+    def verify(
+        self, *, tenant_id: str, actor: str, action: str,
+        evidence_sha256: str, now_ts: int,
+    ) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class RecoveryEvidence:
     tenant_id: str
