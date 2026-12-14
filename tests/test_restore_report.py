@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import os
 import stat
@@ -16,6 +17,38 @@ from nexora.security.restore_report import (
     write_restore_verification_artifact,
 )
 from nexora.security.restore_verification import RestoreVerificationReport
+
+
+class EphemeralHmacProvider:
+    """Test-only signer; never use as a production KMS/HSM substitute."""
+
+    def __init__(self):
+        self._key = b"unit-test-only-not-a-production-key"
+
+    def sign(self, *, key_id, algorithm, payload):
+        assert key_id == "test-restore-key"
+        assert algorithm == "HMAC-SHA256-TEST"
+        return hmac.new(self._key, payload, hashlib.sha256).digest()
+
+    def verify(self, *, key_id, algorithm, payload, signature):
+        if key_id != "test-restore-key" or algorithm != "HMAC-SHA256-TEST":
+            return False
+        return hmac.compare_digest(
+            hmac.new(self._key, payload, hashlib.sha256).digest(), signature
+        )
+
+
+def _signer():
+    return EphemeralHmacProvider()
+
+
+def _create(report, *, decided_at=None, signer=None):
+    provider = signer or _signer()
+    return create_restore_verification_artifact(
+        report, decided_at=decided_at or datetime.now(timezone.utc),
+        signature_provider=provider, signature_algorithm="HMAC-SHA256-TEST",
+        signer_key_id="test-restore-key",
+    )
 
 
 def _report(*, evidence_verified=True, restore_verified=True, issues=()):
@@ -42,13 +75,14 @@ def _report(*, evidence_verified=True, restore_verified=True, issues=()):
 
 def test_restore_report_is_canonical_and_allows_only_verified_promotion():
     timestamp = datetime(2026, 12, 12, tzinfo=timezone.utc)
-    first = create_restore_verification_artifact(_report(), decided_at=timestamp)
-    second = create_restore_verification_artifact(_report(), decided_at=timestamp)
+    signer = _signer()
+    first = _create(_report(), decided_at=timestamp, signer=signer)
+    second = _create(_report(), decided_at=timestamp, signer=signer)
     assert first.content == second.content
     assert first.artifact_sha256 == hashlib.sha256(first.content).hexdigest()
     assert first.decision.allowed is True
     assert first.decision.reasons == ()
-    assert require_restore_promotion_allowed(first).allowed is True
+    assert require_restore_promotion_allowed(first, signature_provider=signer).allowed is True
     decoded = json.loads(first.content)
     assert decoded["promotion_decision"]["allowed"] is True
     assert decoded["report"]["restore"]["verified"] is True
@@ -63,24 +97,22 @@ def test_restore_report_is_canonical_and_allows_only_verified_promotion():
     ],
 )
 def test_restore_report_blocks_promotion_on_any_failed_gate(report):
-    artifact = create_restore_verification_artifact(
-        report, decided_at=datetime.now(timezone.utc)
-    )
+    signer = _signer()
+    artifact = _create(report, signer=signer)
     assert artifact.decision.allowed is False
     assert artifact.decision.reasons
     with pytest.raises(RestorePromotionBlocked, match="restore promotion blocked"):
-        require_restore_promotion_allowed(artifact)
+        require_restore_promotion_allowed(artifact, signature_provider=signer)
 
 
 def test_restore_report_persists_atomically_without_overwrite(tmp_path):
-    artifact = create_restore_verification_artifact(
-        _report(), decided_at=datetime.now(timezone.utc)
-    )
-    path = write_restore_verification_artifact(tmp_path / "restore-report.json", artifact)
+    signer = _signer()
+    artifact = _create(_report(), signer=signer)
+    path = write_restore_verification_artifact(tmp_path / "restore-report.json", artifact, signature_provider=signer)
     assert path.read_bytes() == artifact.content
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     with pytest.raises(FileExistsError):
-        write_restore_verification_artifact(path, artifact)
+        write_restore_verification_artifact(path, artifact, signature_provider=signer)
 
 
 def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
@@ -94,13 +126,14 @@ def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
         decision=artifact.decision,
     )
     with pytest.raises(ValueError, match="artifact digest mismatch"):
-        write_restore_verification_artifact(tmp_path / "tampered.json", tampered)
+        write_restore_verification_artifact(tmp_path / "tampered.json", tampered, signature_provider=signer)
 
 
 def test_restore_promotion_gate_rejects_rehashed_artifact_with_stale_report_digest():
     artifact = create_restore_verification_artifact(
         _report(), decided_at=datetime.now(timezone.utc)
     )
+    signer = _signer()
     decoded = json.loads(artifact.content)
     decoded["report"]["restore"]["verified"] = False
     tampered_content = json.dumps(
@@ -113,4 +146,4 @@ def test_restore_promotion_gate_rejects_rehashed_artifact_with_stale_report_dige
         decision=artifact.decision,
     )
     with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
-        require_restore_promotion_allowed(tampered)
+        require_restore_promotion_allowed(tampered, signature_provider=signer)
