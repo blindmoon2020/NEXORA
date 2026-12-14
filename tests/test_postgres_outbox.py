@@ -1504,7 +1504,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                 (quarantine_id,),
             ).fetchall() == []
 
-    def make_store(scopes):
+    def make_store(scopes, *, approval_verifier=None):
         database = object.__new__(PostgresTenantDatabase)
         principal = SimpleNamespace(
             tenant_id=tenant_a, subject="risk-operator",
@@ -1527,7 +1527,9 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
                 connection.close()
 
         database.tenant_transaction = tenant_transaction
-        return PostgresOperationsStore(database)
+        return PostgresOperationsStore(
+            database, operational_approval_verifier=approval_verifier
+        )
 
     unauthorized = make_store({"outbox:quarantine:read"})
     with pytest.raises(PermissionError, match="outbox:quarantine:release"):
@@ -1536,7 +1538,18 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             quarantine_id=quarantine_id, release_evidence_sha256="a" * 64,
         )
 
-    store = make_store({"outbox:quarantine:release"})
+    class TestApprovalVerifier:
+        def verify(self, *, tenant_id, actor, action, evidence_sha256, now_ts):
+            return (
+                tenant_id == tenant_a and actor == "risk-operator"
+                and action == "outbox:quarantine:release"
+                and evidence_sha256 == "b" * 64
+            )
+
+    store = make_store(
+        {"outbox:quarantine:release"},
+        approval_verifier=TestApprovalVerifier(),
+    )
     released_event = store.release_quarantined_outbox(
         bearer_token="opaque-test-token", tenant_id=tenant_a, now_ts=int(start.timestamp()),
         quarantine_id=quarantine_id, release_evidence_sha256="b" * 64,
