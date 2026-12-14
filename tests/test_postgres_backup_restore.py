@@ -488,7 +488,9 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             dump_path, encrypted_path, tenant_id=tenant_id, backup_id=backup_id, kms=kms
         )
         decrypted_metadata = decrypt_backup_file(
-            encrypted_path, restored_dump_path, tenant_id=tenant_id, backup_id=backup_id, kms=kms
+            encrypted_path, restored_dump_path, tenant_id=tenant_id, backup_id=backup_id,
+            expected_plaintext_sha256=encrypted_metadata["plaintext_sha256"],
+            expected_plaintext_bytes=encrypted_metadata["plaintext_bytes"], kms=kms
         )
         assert decrypted_metadata["restored_bytes"] == encrypted_metadata["plaintext_bytes"]
         restored_digest = hashlib.sha256()
