@@ -194,3 +194,17 @@ This is a public-terms screen, not legal advice or a signed licence review. No p
 7. Approved entitlement records per tenant/provider/instrument/purpose/territory/time before ingestion.
 
 **Decision:** As of this screen, no free multi-asset source is approved as an institutional client-facing source of executable or authoritative market prices. biquote is a conditional indicative-data candidate only. ECB remains a bounded statistical reference source. Personal/free tiers from commercial data vendors are not a substitute for a commercial licence.
+
+
+### P4-2026-010 — Application role had no least-privilege path to atomic entitlement locking
+**Severity:** HIGH — production database ACL blocker.
+
+- The first PostgreSQL writer prototype performed `SELECT ... FOR SHARE` and INSERT directly from the application role. The reviewed staging role template intentionally grants no broad DML on entitlement/market tables; `FOR SHARE` also requires UPDATE privilege on the locked table. Granting table-wide UPDATE to the application would be an unacceptable privilege expansion.
+- Migration `0029_least_privilege_market_ingestion.sql` introduces a fixed SECURITY DEFINER function `nexora.ingest_market_observation(...)`. It reads the signed transaction tenant and `market_data:write` scope, locks the matching entitlement `FOR SHARE`, checks provider/instrument/territory/research/storage/validity/retention, then inserts the observation and entitlement provenance in the same transaction.
+- Dedicated `nexora_market_data_owner` is NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT, owns no tables, and receives only the fixed function's required table privileges. Its only UPDATE privilege is column-level on `data_entitlements.created_at`, required by PostgreSQL for row locking; it cannot update status, scopes, validity, agreement hash or other entitlement columns.
+- Dedicated `nexora_market_data_runtime` is NOLOGIN/NOSUPERUSER/NOBYPASSRLS/NOINHERIT and receives EXECUTE on the ingestion function plus signed tenant-context functions only; it receives no direct table SELECT/INSERT/UPDATE/DELETE.
+- `nexora_api_runtime` receives SELECT-only access to market observations, entitlements and tenant/instrument metadata. Forced RLS and application `market_data:read` scope remain required.
+- The worker role template now requires a separate LOGIN identity for the market-data ingestion service, provisioned outside GitHub. No LOGIN/password/secret was created here.
+- The real PostgreSQL integration test uses `SET LOCAL ROLE nexora_market_data_runtime`, verifies it has no direct table privileges, and exercises allowed persistence, provenance and unlicensed-provider rejection under PostgreSQL 16.
+
+**Residual:** the role/function/migration have not been deployed to an actual Staging service database; the service login, secret, API/worker composition and authorized scope assignment are not provisioned. The database migration and CI integration evidence must pass before any activation.
