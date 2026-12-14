@@ -28,7 +28,8 @@ SECURITY DEFINER
 SET search_path=pg_catalog
 AS $function$
 BEGIN
-    IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id THEN
+    IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id
+       OR OLD.key_id IS DISTINCT FROM NEW.key_id THEN
         RAISE EXCEPTION 'tenant context key tenant binding is immutable'
             USING ERRCODE='42501';
     END IF;
@@ -39,7 +40,7 @@ ALTER FUNCTION nexora_private.guard_tenant_context_key_tenant()
     OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.guard_tenant_context_key_tenant() FROM PUBLIC;
 CREATE TRIGGER tenant_context_key_tenant_immutable
-BEFORE UPDATE OF tenant_id ON nexora_private.tenant_context_keys
+BEFORE UPDATE OF tenant_id,key_id ON nexora_private.tenant_context_keys
 FOR EACH ROW EXECUTE FUNCTION nexora_private.guard_tenant_context_key_tenant();
 
 -- Patch the legacy write-context verifier retained by migration 0024.
