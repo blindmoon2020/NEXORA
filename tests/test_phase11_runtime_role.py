@@ -50,7 +50,7 @@ def runtime_db():
         BEGIN
           INSERT INTO nexora_private.tenant_context_keys
               (key_id,tenant_id,secret,active,revoked_at)
-          VALUES ('phase11-test-v1',NEW.tenant_id,decode(repeat('44',32),'hex'),true,NULL)
+          VALUES ('phase11-test-v1',NEW.tenant_id,public.digest(decode(repeat('44',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
           ON CONFLICT (key_id,tenant_id) DO UPDATE
              SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
           RETURN NEW;
