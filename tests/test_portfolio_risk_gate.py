@@ -273,3 +273,38 @@ def test_portfolio_risk_gate_rejects_factor_variance_and_component_reconciliatio
     )
     assert not decision.accepted
     assert "factor_risk_evidence_integrity_invalid" in decision.reasons
+
+
+def test_risk_policy_copies_and_freezes_nested_limit_mappings():
+    concentration = {"country": 0.5}
+    factor_limits = {"market": 0.8}
+    item = policy(
+        max_concentration_by_dimension=concentration,
+        max_abs_factor_exposure=factor_limits,
+    )
+
+    concentration["country"] = 1.0
+    factor_limits["market"] = 1.0
+    assert item.max_concentration_by_dimension["country"] == 0.5
+    assert item.max_abs_factor_exposure["market"] == 0.8
+
+    with pytest.raises(TypeError):
+        item.max_concentration_by_dimension["country"] = 1.0
+    with pytest.raises(TypeError):
+        item.max_abs_factor_exposure["market"] = 1.0
+
+
+def test_portfolio_risk_decision_freezes_factor_exposure_mapping():
+    from nexora.portfolio.risk_gate import PortfolioRiskDecision
+
+    exposures = {"market": 0.25}
+    decision = PortfolioRiskDecision(
+        accepted=True, reasons=(), policy_id="p", policy_version="1",
+        portfolio_volatility=0.1, observation_count=10,
+        latest_observation_ts=100, base_currency="EUR",
+        factor_exposure=exposures,
+    )
+    exposures["market"] = 0.9
+    assert decision.factor_exposure["market"] == 0.25
+    with pytest.raises(TypeError):
+        decision.factor_exposure["market"] = 0.9
