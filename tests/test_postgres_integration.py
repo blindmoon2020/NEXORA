@@ -679,6 +679,25 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
     assert len(page_one.observations) == 2
     assert page_one.has_more is True
     assert all(item.quality_status == "accepted" for item in page_one.observations)
+
+    # A tenant territory change invalidates a previously matching provider
+    # entitlement for reads; the store must enforce this independently.
+    connection.execute(
+        "UPDATE nexora.tenants SET territory_code='FR' WHERE tenant_id=%s",
+        (tenant_id,),
+    )
+    territory_mismatch_page = store.list_page(
+        bearer_token="market-page-token", tenant_id=str(tenant_id),
+        now_ts=int(now.timestamp()), instrument_id=instrument_id,
+        interval_code="1h", start_at=now - timedelta(days=1),
+        end_at=now + timedelta(seconds=1), page_size=10,
+    )
+    assert territory_mismatch_page.observations == ()
+    connection.execute(
+        "UPDATE nexora.tenants SET territory_code='DE' WHERE tenant_id=%s",
+        (tenant_id,),
+    )
+
     page_two = store.list_page(
         bearer_token="market-page-token", tenant_id=str(tenant_id),
         now_ts=int(now.timestamp()), instrument_id=instrument_id,
