@@ -1228,7 +1228,9 @@ def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres
 
 
 
-def _make_real_postgres_operations_store(connection, tenant_id, scopes):
+def _make_real_postgres_operations_store(
+    connection, tenant_id, scopes, *, recovery_evidence_verifier=None
+):
     from contextlib import contextmanager
 
     from nexora.operations.postgres import PostgresOperationsStore
@@ -1289,7 +1291,9 @@ def _make_real_postgres_operations_store(connection, tenant_id, scopes):
         statement_timeout_ms=5000, lock_timeout_ms=1000,
         idle_transaction_timeout_ms=5000,
     )
-    return PostgresOperationsStore(database)
+    return PostgresOperationsStore(
+        database, recovery_evidence_verifier=recovery_evidence_verifier
+    )
 
 
 def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(postgres):
@@ -4598,3 +4602,72 @@ def test_postgres_risk_state_read_methods_validate_account_key(postgres, method_
             now_ts=1_000,
             account_id=" ",
         )
+
+
+
+def test_phase9_recovery_evidence_requires_independent_provider_verifier(postgres):
+    from datetime import datetime, timezone
+    from nexora.operations.resilience import RecoveryEvidence
+
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"phase9-recovery-{tenant_id}", "Phase 9 Recovery Tenant"),
+    )
+    evidence = RecoveryEvidence(
+        tenant_id=str(tenant_id), operation="restore_drill", provider="test-provider",
+        immutable_reference="immutable://test/backup", manifest_sha256="a" * 64,
+        encryption_key_id="test-kms-key", source_watermark=datetime.now(timezone.utc),
+        completed_at=datetime.now(timezone.utc), duration_seconds=2.5,
+        integrity_verified=True, tenant_scope_verified=True,
+    )
+    no_verifier = _make_real_postgres_operations_store(
+        connection, tenant_id, {"backup:evidence:write"}
+    )
+    with pytest.raises(RuntimeError, match="verifier is not configured"):
+        no_verifier.record_recovery_evidence(
+            bearer_token="phase9-operations-token", tenant_id=str(tenant_id),
+            now_ts=int(datetime.now(timezone.utc).timestamp()), evidence=evidence,
+        )
+
+    class RejectingVerifier:
+        def verify(self, item, *, tenant_id, now_ts):
+            return False
+
+    rejecting = _make_real_postgres_operations_store(
+        connection, tenant_id, {"backup:evidence:write"},
+        recovery_evidence_verifier=RejectingVerifier(),
+    )
+    with pytest.raises(PermissionError, match="verification failed"):
+        rejecting.record_recovery_evidence(
+            bearer_token="phase9-operations-token", tenant_id=str(tenant_id),
+            now_ts=int(datetime.now(timezone.utc).timestamp()), evidence=evidence,
+        )
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.backup_restore_evidence WHERE tenant_id=%s",
+        (tenant_id,),
+    ).fetchone()[0] == 0
+
+    class TrustedTestVerifier:
+        def verify(self, item, *, tenant_id, now_ts):
+            return (
+                item.tenant_id == tenant_id
+                and item.manifest_sha256 == "a" * 64
+                and item.encryption_key_id == "test-kms-key"
+                and now_ts >= int(item.completed_at.timestamp())
+            )
+
+    accepted = _make_real_postgres_operations_store(
+        connection, tenant_id, {"backup:evidence:write"},
+        recovery_evidence_verifier=TrustedTestVerifier(),
+    )
+    evidence_id = accepted.record_recovery_evidence(
+        bearer_token="phase9-operations-token", tenant_id=str(tenant_id),
+        now_ts=int(datetime.now(timezone.utc).timestamp()), evidence=evidence,
+    )
+    row = connection.execute(
+        "SELECT integrity_verified,tenant_scope_verified FROM nexora.backup_restore_evidence WHERE tenant_id=%s AND evidence_id=%s",
+        (tenant_id, evidence_id),
+    ).fetchone()
+    assert row == (True, True)
