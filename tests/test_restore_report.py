@@ -42,6 +42,26 @@ def _signer():
     return EphemeralHmacProvider()
 
 
+TRUSTED_KEYS = frozenset({"test-restore-key"})
+TRUSTED_ALGORITHMS = frozenset({"HMAC-SHA256-TEST"})
+
+
+def _require(artifact, signer):
+    return require_restore_promotion_allowed(
+        artifact, signature_provider=signer,
+        trusted_signer_key_ids=TRUSTED_KEYS,
+        trusted_signature_algorithms=TRUSTED_ALGORITHMS,
+    )
+
+
+def _write(path, artifact, signer):
+    return write_restore_verification_artifact(
+        path, artifact, signature_provider=signer,
+        trusted_signer_key_ids=TRUSTED_KEYS,
+        trusted_signature_algorithms=TRUSTED_ALGORITHMS,
+    )
+
+
 def _create(report, *, decided_at=None, signer=None):
     provider = signer or _signer()
     return create_restore_verification_artifact(
@@ -82,7 +102,7 @@ def test_restore_report_is_canonical_and_allows_only_verified_promotion():
     assert first.artifact_sha256 == hashlib.sha256(first.content).hexdigest()
     assert first.decision.allowed is True
     assert first.decision.reasons == ()
-    assert require_restore_promotion_allowed(first, signature_provider=signer).allowed is True
+    assert _require(first, signer).allowed is True
     decoded = json.loads(first.content)
     assert decoded["promotion_decision"]["allowed"] is True
     assert decoded["report"]["restore"]["verified"] is True
@@ -102,7 +122,7 @@ def test_restore_report_blocks_promotion_on_any_failed_gate(report):
     assert artifact.decision.allowed is False
     assert artifact.decision.reasons
     with pytest.raises(RestorePromotionBlocked, match="restore promotion blocked"):
-        require_restore_promotion_allowed(artifact, signature_provider=signer)
+        _require(artifact, signer)
 
 
 def test_restore_report_persists_atomically_without_overwrite(tmp_path):
@@ -128,9 +148,7 @@ def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
         signature_b64=artifact.signature_b64,
     )
     with pytest.raises(ValueError, match="artifact digest mismatch"):
-        write_restore_verification_artifact(
-            tmp_path / "tampered.json", tampered, signature_provider=signer
-        )
+        _write(tmp_path / "tampered.json", tampered, signer)
 
 
 def test_restore_promotion_gate_rejects_rehashed_report_with_invalid_signature():
@@ -154,7 +172,7 @@ def test_restore_promotion_gate_rejects_rehashed_report_with_invalid_signature()
         signature_b64=artifact.signature_b64,
     )
     with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
-        require_restore_promotion_allowed(tampered, signature_provider=signer)
+        _require(tampered, signer)
 
 
 def test_restore_promotion_gate_recomputes_decision_instead_of_trusting_allowed_flag():
