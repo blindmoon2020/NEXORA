@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import hashlib
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -71,10 +72,18 @@ def test_streaming_encrypted_backup_round_trip_and_tenant_binding(tmp_path: Path
     assert encrypted.stat().st_mode & 0o777 == 0o600
 
     with pytest.raises(BackupEncryptionError, match="tenant or identity"):
-        decrypt_backup_file(encrypted, restored, tenant_id="tenant-b", backup_id="backup-001", kms=kms)
+        decrypt_backup_file(
+            encrypted, restored, tenant_id="tenant-b", backup_id="backup-001",
+            expected_plaintext_sha256=hashlib.sha256(original).hexdigest(),
+            expected_plaintext_bytes=len(original), kms=kms,
+        )
     assert not restored.exists()
 
-    result = decrypt_backup_file(encrypted, restored, tenant_id="tenant-a", backup_id="backup-001", kms=kms)
+    result = decrypt_backup_file(
+        encrypted, restored, tenant_id="tenant-a", backup_id="backup-001",
+        expected_plaintext_sha256=hashlib.sha256(original).hexdigest(),
+        expected_plaintext_bytes=len(original), kms=kms,
+    )
     assert result["restored_bytes"] == len(original)
     assert restored.read_bytes() == original
     assert restored.stat().st_mode & 0o777 == 0o600
@@ -92,7 +101,11 @@ def test_encrypted_backup_authentication_failure_never_publishes_plaintext(tmp_p
     damaged[-17] ^= 0x01
     encrypted.write_bytes(damaged)
     with pytest.raises(BackupEncryptionError, match="authentication failed"):
-        decrypt_backup_file(encrypted, restored, tenant_id="tenant-a", backup_id="backup-002", kms=kms)
+        decrypt_backup_file(
+            encrypted, restored, tenant_id="tenant-a", backup_id="backup-002",
+            expected_plaintext_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            expected_plaintext_bytes=source.stat().st_size, kms=kms,
+        )
     assert not restored.exists()
     assert not list(tmp_path.glob(".restored.dump.*.tmp"))
 
@@ -111,13 +124,21 @@ def test_key_rotation_keeps_old_backup_decryptable_until_revocation(tmp_path: Pa
     assert new["key_id"] == new_key_id
     assert new["key_id"] != old["key_id"]
 
-    decrypt_backup_file(old_encrypted, old_restored, tenant_id="tenant-a", backup_id="backup-old", kms=kms)
+    decrypt_backup_file(
+        old_encrypted, old_restored, tenant_id="tenant-a", backup_id="backup-old",
+        expected_plaintext_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        expected_plaintext_bytes=source.stat().st_size, kms=kms,
+    )
     assert old_restored.read_bytes() == source.read_bytes()
 
     kms.revoke_key(tenant_id="tenant-a", key_id=old["key_id"])
     denied = tmp_path / "denied.dump"
     with pytest.raises(PermissionError, match="revoked"):
-        decrypt_backup_file(old_encrypted, denied, tenant_id="tenant-a", backup_id="backup-old", kms=kms)
+        decrypt_backup_file(
+                old_encrypted, denied, tenant_id="tenant-a", backup_id="backup-old",
+                expected_plaintext_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+                expected_plaintext_bytes=source.stat().st_size, kms=kms,
+            )
     assert not denied.exists()
 
 
@@ -270,3 +291,21 @@ def test_atomic_publish_never_overwrites_destination_created_after_preflight(tmp
         )
     assert destination.read_bytes() == b"pre-existing concurrent artifact"
     assert not list(tmp_path.glob(".raced.enc.*.tmp"))
+
+
+def test_decryption_rejects_manifest_plaintext_mismatch_without_publishing(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "source.enc"
+    restored = tmp_path / "restored.dump"
+    source.write_bytes(b"manifest-bound plaintext")
+    encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-003", kms=kms)
+
+    with pytest.raises(BackupEncryptionError, match="does not match manifest"):
+        decrypt_backup_file(
+            encrypted, restored, tenant_id="tenant-a", backup_id="backup-003",
+            expected_plaintext_sha256=hashlib.sha256(b"wrong plaintext").hexdigest(),
+            expected_plaintext_bytes=len(b"manifest-bound plaintext"), kms=kms,
+        )
+    assert not restored.exists()
+    assert not list(tmp_path.glob(".restored.dump.*.tmp"))
