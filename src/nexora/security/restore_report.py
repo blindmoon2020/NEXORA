@@ -288,9 +288,15 @@ def _fsync_directory(directory: Path) -> None:
 def write_restore_verification_artifact(
     destination: str | Path, artifact: RestoreVerificationArtifact,
     *, signature_provider: SnapshotSignatureProvider,
+    trusted_signer_key_ids: frozenset[str],
+    trusted_signature_algorithms: frozenset[str],
 ) -> Path:
     """Persist a report with mode 0600 and same-directory no-replace atomic publication."""
-    _validate_artifact(artifact, signature_provider=signature_provider)
+    _validate_artifact(
+        artifact, signature_provider=signature_provider,
+        trusted_signer_key_ids=trusted_signer_key_ids,
+        trusted_signature_algorithms=trusted_signature_algorithms,
+    )
     dst = Path(destination)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
