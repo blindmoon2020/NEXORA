@@ -1543,7 +1543,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             return (
                 tenant_id == tenant_a and actor == "risk-operator"
                 and action == "outbox:quarantine:release"
-                and evidence_sha256 == "b" * 64
+                and evidence_sha256 in {"b" * 64, "c" * 64}
             )
 
     store = make_store(
