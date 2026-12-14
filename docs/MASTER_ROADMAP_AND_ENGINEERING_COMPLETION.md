@@ -216,3 +216,12 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Independent Quant script reproduces the two-asset and three-asset/two-FX deterministic reference outputs. This remains an internal technical reproduction, not a signed external Quant opinion.
 - The entitlement-aware storage boundary is exported through `nexora.data`. It requires a tenant-aware persistence delegate; the raw SQLite adapter remains intentionally incompatible because it has no tenant key.
 - P4 remains open for production ingestion wiring, tenant-keyed durable storage, external AI approval verifier, dataset-level backup retention/deletion, licensed market-price feeds, authoritative instrument/calendar metadata and independent Quant sign-off.
+
+
+## 2026-12-14 — P4 atomic PostgreSQL licensed-ingestion boundary
+
+- Added `PostgresMarketObservationWriter` with authenticated tenant transaction, `market_data:write` permission, active provider/instrument/territory/research/storage entitlement, retention and observation-time checks.
+- Entitlement rows are locked `FOR SHARE` in the same transaction as persistence to prevent authorization/write TOCTOU races. A failed row denies the entire bounded batch.
+- Stored provenance records entitlement ID and agreement hash; numeric OHLCV remains Decimal.
+- Added unit and real PostgreSQL integration coverage for allowed writes, missing rights, scope denial, atomic batch rollback, future timestamps and tenant RLS/provenance.
+- Production API/worker composition wiring and role/scope governance remain outstanding. Raw SQLite remains excluded from licensed multi-tenant persistence.

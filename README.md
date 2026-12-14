@@ -70,6 +70,7 @@ NEXORA maintains two related but separate roadmaps: **eight product/operational 
 - [Independent Quant Reference Validation](docs/quant/independent-reference-validation.md) — reproducible internal benchmarks and external sign-off gates.
 - [P4 standalone Quant reproduction](tools/independent_quant/p4_reference_reproduction.py) — standard-library-only benchmark script with no NEXORA production imports.
 - [Entitlement-aware storage boundary](src/nexora/data/entitlements.py) — storage rights, retention and tenant-aware persistence checks.
+- [PostgreSQL market observation writer](src/nexora/data/postgres_store.py) — atomic entitlement-checked, tenant-scoped persistence with provenance.
 - [P4 Independent Quant and Data Rights Audit (2026-12-14)](docs/audits/P4_INDEPENDENT_QUANT_AND_DATA_RIGHTS_AUDIT_2026-12-14.md) — entitlement rights regression matrix, opt-in live ECB reference-data smoke test, and remaining independent/Staging blockers.
 - [P4 Market Data Staging Gate](docs/staging/p4-market-data-staging-gate.md) — explicit blockers before real-market-data Staging acceptance.
 - [P5–P8 Final Verification](docs/audits/P5_P8_FINAL_VERIFICATION_2026-12-13.md) — tenant/runtime, paper execution, Risk Gate and backup/recovery operational blockers.

@@ -147,3 +147,14 @@ P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the
 - Validations: HTTP 200, CSV content type, bounded payload, required columns, exact fully qualified series key `EXR.D.USD.EUR.SP00.A`, currency/denominator identity, finite positive observations, unique ascending dates and freshness within seven calendar days.
 - Initial attempt failed because the CSV `KEY` field includes the `EXR.` dataset prefix; this assertion was corrected and the subsequent live run passed.
 - No response body or observations are persisted by this test; the check is transient and non-redistributive.
+
+
+### P4-2026-009 — No atomic licensed PostgreSQL market-data write boundary
+**Severity:** HIGH — ingestion acceptance blocker.
+
+- The existing PostgreSQL market-observation store was read-only. The new `PostgresMarketObservationWriter` adds a write boundary that requires `market_data:write`, authenticated tenant context and a matching active provider/instrument/territory/research/storage entitlement.
+- The entitlement row is selected `FOR SHARE` inside the same transaction as the insert. This prevents a concurrent entitlement revocation/update from racing between the authorization decision and the persistence operation.
+- The insert stores the entitlement ID and agreement hash in provenance, uses Decimal values, and is atomic across a bounded batch. If any observation lacks rights, the transaction fails rather than partially persisting the batch.
+- Real PostgreSQL 16 integration coverage provisions a tenant, instrument and entitlement, persists an accepted observation, verifies provenance under RLS, and rejects an unlicensed provider.
+- **Residual:** the writer requires an authorized `market_data:write` scope. No production API/worker composition path is yet wired to it; this PR establishes the storage boundary and test evidence only. Raw SQLite remains unsuitable for licensed multi-tenant observations.
+

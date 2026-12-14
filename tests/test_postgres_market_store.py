@@ -235,3 +235,198 @@ def test_market_observation_store_rejects_invalid_entitlement_purpose():
 class NeverRevoked:
     def is_revoked(self, *, issuer: str, token_id: str) -> bool:
         return False
+
+
+
+class WriterResult:
+    def __init__(self, rowcount=0, rows=()):
+        self.rowcount = rowcount
+        self.rows = list(rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class WriterConnection:
+    def __init__(self, entitlement_results):
+        self.entitlement_results = list(entitlement_results)
+        self.entitlement_queries = []
+        self.insert_calls = []
+        self.in_transaction = False
+
+    @contextmanager
+    def transaction(self):
+        before = len(self.insert_calls)
+        self.in_transaction = True
+        try:
+            yield self
+        except Exception:
+            del self.insert_calls[before:]
+            raise
+        finally:
+            self.in_transaction = False
+
+    def execute(self, query, params=()):
+        assert self.in_transaction
+        if "pg_backend_pid" in query:
+            return WriterResult(rows=[(123, "456")])
+        if "SELECT e.entitlement_id" in query:
+            self.entitlement_queries.append((query, params))
+            rows = self.entitlement_results.pop(0) if self.entitlement_results else []
+            return WriterResult(rows=rows)
+        if "INSERT INTO nexora.market_observations" in query:
+            self.insert_calls.append((query, params))
+            return WriterResult(rowcount=1)
+        return WriterResult()
+
+
+class WriterPool:
+    def __init__(self, connection):
+        self.connection_obj = connection
+
+    @contextmanager
+    def connection(self):
+        yield self.connection_obj
+
+    def close(self):
+        pass
+
+
+def make_writer(*, tenant_id, entitlement_results, scopes=frozenset({"market_data:write"})):
+    from nexora.data.postgres_store import PostgresMarketObservationWriter
+
+    connection = WriterConnection(entitlement_results)
+
+    class ScopedMemberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1":
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}), scopes, True,
+            )
+
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=ScopedMemberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
+    database = PostgresTenantDatabase(
+        pool=WriterPool(connection), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    return PostgresMarketObservationWriter(database), connection
+
+
+def market_observation(*, instrument_id, source_id="licensed-feed", fetched_at=None):
+    from decimal import Decimal
+    from nexora.data.postgres_store import PostgresMarketObservation
+
+    now = datetime.fromtimestamp(1_700_000_000, timezone.utc)
+    return PostgresMarketObservation(
+        observed_at=now - timedelta(seconds=5),
+        observation_id=uuid4(),
+        instrument_id=instrument_id,
+        interval_code="1m",
+        source_id=source_id,
+        fetched_at=fetched_at or now,
+        open=Decimal("1.1000000000"),
+        high=Decimal("1.2000000000"),
+        low=Decimal("1.0000000000"),
+        close=Decimal("1.1500000000"),
+        volume=Decimal("100.0000000000"),
+        quality_status="accepted",
+    )
+
+
+def test_postgres_market_writer_checks_rights_and_inserts_with_provenance():
+    tenant_id = str(uuid4())
+    instrument_id = uuid4()
+    entitlement_id = uuid4()
+    writer, connection = make_writer(
+        tenant_id=tenant_id,
+        entitlement_results=[[(entitlement_id, "a" * 64)]],
+    )
+    count = writer.append_batch(
+        (market_observation(instrument_id=instrument_id),),
+        bearer_token="valid", tenant_id=tenant_id, now_ts=1_700_000_000,
+    )
+    assert count == 1
+    assert len(connection.entitlement_queries) == 1
+    rights_query, rights_params = connection.entitlement_queries[0]
+    assert "e.allow_storage" in rights_query
+    assert "e.status = 'active'" in rights_query
+    assert "e.territory_code = t.territory_code" in rights_query
+    assert "e.retention_until IS NOT NULL" in rights_query
+    assert "FOR SHARE OF e" in rights_query
+    assert rights_params[1] == __import__("uuid").UUID(tenant_id)
+    insert_query, insert_params = connection.insert_calls[0]
+    assert "INSERT INTO nexora.market_observations" in insert_query
+    assert insert_params[0] == __import__("uuid").UUID(tenant_id)
+    assert str(entitlement_id) in insert_params[-1]
+    assert "agreement_hash" in insert_params[-1]
+
+
+def test_postgres_market_writer_denies_missing_entitlement_before_insert():
+    tenant_id = str(uuid4())
+    writer, connection = make_writer(tenant_id=tenant_id, entitlement_results=[[]])
+    with pytest.raises(PermissionError, match="no active storage entitlement"):
+        writer.append_batch(
+            (market_observation(instrument_id=uuid4()),),
+            bearer_token="valid", tenant_id=tenant_id, now_ts=1_700_000_000,
+        )
+    assert connection.insert_calls == []
+
+
+def test_postgres_market_writer_requires_dedicated_write_scope():
+    tenant_id = str(uuid4())
+    writer, connection = make_writer(
+        tenant_id=tenant_id,
+        entitlement_results=[[(uuid4(), "b" * 64)]],
+        scopes=frozenset({"market_data:read"}),
+    )
+    with pytest.raises(PermissionError, match="market_data:write"):
+        writer.append_batch(
+            (market_observation(instrument_id=uuid4()),),
+            bearer_token="valid", tenant_id=tenant_id, now_ts=1_700_000_000,
+        )
+    assert connection.entitlement_queries == []
+    assert connection.insert_calls == []
+
+
+def test_postgres_market_writer_batch_is_atomic_when_later_entitlement_is_missing():
+    tenant_id = str(uuid4())
+    writer, connection = make_writer(
+        tenant_id=tenant_id,
+        entitlement_results=[[(uuid4(), "c" * 64)], []],
+    )
+    observations = (
+        market_observation(instrument_id=uuid4()),
+        market_observation(instrument_id=uuid4()),
+    )
+    with pytest.raises(PermissionError, match="no active storage entitlement"):
+        writer.append_batch(
+            observations, bearer_token="valid", tenant_id=tenant_id,
+            now_ts=1_700_000_000,
+        )
+    assert len(connection.entitlement_queries) == 2
+    assert connection.insert_calls == []
+
+
+def test_postgres_market_writer_rejects_future_fetched_timestamp_before_database_access():
+    from datetime import timedelta
+
+    tenant_id = str(uuid4())
+    writer, connection = make_writer(
+        tenant_id=tenant_id,
+        entitlement_results=[[(uuid4(), "d" * 64)]],
+    )
+    future = datetime.fromtimestamp(1_700_000_001, timezone.utc)
+    observation = market_observation(instrument_id=uuid4(), fetched_at=future)
+    with pytest.raises(ValueError, match="future"):
+        writer.append_batch(
+            (observation,), bearer_token="valid", tenant_id=tenant_id,
+            now_ts=1_700_000_000,
+        )
+    assert connection.entitlement_queries == []
+    assert connection.insert_calls == []
