@@ -235,3 +235,6 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Post-merge main NEXORA CI: **1018 passed, 146 skipped**. PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks, OIDC/JWT and live ECB succeeded; Browser E2E passed on the PR head.
 - The PostgreSQL market writer checks a tenant/provider/instrument/territory/research/storage entitlement and locks the entitlement row FOR SHARE in the same transaction as the write. It writes provenance with entitlement ID and agreement hash and rejects the whole batch if any observation is not licensed.
 - Remaining P4 work: wire the writer to a trusted ingestion worker/API composition, provision the dedicated market_data:write scope through an authorized identity policy, establish licensed real market-price provider(s), and obtain independent Quant/Data Rights sign-off. No Staging acceptance or Live Trading authorization is implied.
+
+
+- ECB live-test reliability hardened after a post-merge TLS read timeout: three bounded attempts with backoff now handle transient transport/5xx/429 responses. The live workflow runs on P4 branch pushes, manual dispatch and weekday schedule, not every main push. Fresh retry-enabled live success remains pending.
