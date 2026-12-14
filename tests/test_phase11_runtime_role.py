@@ -874,3 +874,45 @@ def test_api_runtime_cannot_mutate_or_advance_append_only_outbox_audit(runtime_d
         assert exc.type.__name__ == "InsufficientPrivilege"
     finally:
         runtime_db.execute("ROLLBACK")
+
+
+
+def test_market_data_roles_have_only_the_reviewed_function_and_read_privileges(runtime_db):
+    writer_function = (
+        "nexora.ingest_market_observation(timestamptz,uuid,uuid,text,text,"
+        "timestamptz,numeric,numeric,numeric,numeric,numeric)"
+    )
+    assert runtime_db.execute(
+        "SELECT has_function_privilege('nexora_market_data_runtime',%s,'EXECUTE')",
+        (writer_function,),
+    ).fetchone()[0] is True
+
+    for table in ("market_observations", "data_entitlements"):
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            allowed = runtime_db.execute(
+                "SELECT has_table_privilege('nexora_market_data_runtime',%s,%s)",
+                (f"nexora.{table}", privilege),
+            ).fetchone()[0]
+            assert allowed is False, (
+                f"market-data runtime must not have direct {privilege} on {table}"
+            )
+
+    for table in ("market_observations", "data_entitlements", "tenants", "instruments"):
+        assert runtime_db.execute(
+            "SELECT has_table_privilege('nexora_api_runtime',%s,'SELECT')",
+            (f"nexora.{table}",),
+        ).fetchone()[0] is True
+        for privilege in ("INSERT", "UPDATE", "DELETE"):
+            assert runtime_db.execute(
+                "SELECT has_table_privilege('nexora_api_runtime',%s,%s)",
+                (f"nexora.{table}", privilege),
+            ).fetchone()[0] is False
+
+    assert runtime_db.execute(
+        "SELECT has_column_privilege('nexora_market_data_owner',"
+        "'nexora.data_entitlements','created_at','UPDATE')"
+    ).fetchone()[0] is True
+    assert runtime_db.execute(
+        "SELECT has_column_privilege('nexora_market_data_owner',"
+        "'nexora.data_entitlements','status','UPDATE')"
+    ).fetchone()[0] is False
