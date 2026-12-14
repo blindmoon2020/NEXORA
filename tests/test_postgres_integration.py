@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from nexora.security.tenant_context import establish_tenant_context
+from nexora.security.tenant_context import establish_tenant_context, sign_tenant_context
 
 
 TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
@@ -5078,6 +5078,41 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
             signing_key=key_a,
             key_id=TEST_CONTEXT_KEY_ID,
         )
+
+    # The read-only RLS assertion verifier must enforce the same binding.
+    connection.execute("BEGIN")
+    try:
+        backend_pid, transaction_id = connection.execute(
+            "SELECT pg_backend_pid(), pg_current_xact_id()::text"
+        ).fetchone()
+        issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        nonce = str(uuid4())
+        material = "\\n".join((
+            str(tenant_b), "cross-tenant-read-test", "portfolio:read",
+            str(backend_pid), str(transaction_id), str(issued_at_ms),
+            nonce, TEST_CONTEXT_KEY_ID,
+        ))
+        signature = sign_tenant_context(
+            key_a,
+            tenant_id=str(tenant_b),
+            subject_id="cross-tenant-read-test",
+            scopes=("portfolio:read",),
+            backend_pid=int(backend_pid),
+            transaction_id=str(transaction_id),
+            issued_at_ms=issued_at_ms,
+            nonce=nonce,
+            key_id=TEST_CONTEXT_KEY_ID,
+        )
+        connection.execute(
+            "SELECT set_config('nexora.tenant_assertion',%s,true), "
+            "set_config('nexora.tenant_signature',%s,true)",
+            (material.encode("utf-8").hex(), signature),
+        )
+        assert connection.execute(
+            "SELECT * FROM nexora_private.verified_tenant_context()"
+        ).fetchall() == []
+    finally:
+        connection.execute("ROLLBACK")
 
     # PostgreSQL itself rejects duplicate secret material under another tenant
     # binding; this is the database invariant, not merely an application check.
