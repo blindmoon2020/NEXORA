@@ -116,34 +116,68 @@ def test_restore_report_persists_atomically_without_overwrite(tmp_path):
 
 
 def test_restore_report_writer_rejects_tampered_artifact_bytes(tmp_path):
-    artifact = create_restore_verification_artifact(
-        _report(), decided_at=datetime.now(timezone.utc)
-    )
+    signer = _signer()
+    artifact = _create(_report(), signer=signer)
     tampered = type(artifact)(
         content=artifact.content + b" ",
         report_sha256=artifact.report_sha256,
         artifact_sha256=artifact.artifact_sha256,
         decision=artifact.decision,
+        signature_algorithm=artifact.signature_algorithm,
+        signer_key_id=artifact.signer_key_id,
+        signature_b64=artifact.signature_b64,
     )
     with pytest.raises(ValueError, match="artifact digest mismatch"):
-        write_restore_verification_artifact(tmp_path / "tampered.json", tampered, signature_provider=signer)
+        write_restore_verification_artifact(
+            tmp_path / "tampered.json", tampered, signature_provider=signer
+        )
 
 
-def test_restore_promotion_gate_rejects_rehashed_artifact_with_stale_report_digest():
-    artifact = create_restore_verification_artifact(
-        _report(), decided_at=datetime.now(timezone.utc)
-    )
+def test_restore_promotion_gate_rejects_rehashed_report_with_invalid_signature():
     signer = _signer()
+    artifact = _create(_report(), signer=signer)
     decoded = json.loads(artifact.content)
     decoded["report"]["restore"]["verified"] = False
     tampered_content = json.dumps(
         decoded, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")
+    report_bytes = json.dumps(
+        decoded["report"], sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    tampered = type(artifact)(
+        content=tampered_content,
+        report_sha256=hashlib.sha256(report_bytes).hexdigest(),
+        artifact_sha256=hashlib.sha256(tampered_content).hexdigest(),
+        decision=artifact.decision,
+        signature_algorithm=artifact.signature_algorithm,
+        signer_key_id=artifact.signer_key_id,
+        signature_b64=artifact.signature_b64,
+    )
+    with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
+        require_restore_promotion_allowed(tampered, signature_provider=signer)
+
+
+def test_restore_promotion_gate_recomputes_decision_instead_of_trusting_allowed_flag():
+    signer = _signer()
+    artifact = _create(_report(evidence_verified=False), signer=signer)
+    decoded = json.loads(artifact.content)
+    decoded["promotion_decision"]["allowed"] = True
+    decoded["promotion_decision"]["reasons"] = []
+    tampered_content = json.dumps(
+        decoded, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    forged_decision = type(artifact.decision)(
+        allowed=True, reasons=(), report_sha256=artifact.report_sha256,
+        decided_at=artifact.decision.decided_at,
+    )
     tampered = type(artifact)(
         content=tampered_content,
         report_sha256=artifact.report_sha256,
         artifact_sha256=hashlib.sha256(tampered_content).hexdigest(),
-        decision=artifact.decision,
+        decision=forged_decision,
+        signature_algorithm=artifact.signature_algorithm,
+        signer_key_id=artifact.signer_key_id,
+        signature_b64=artifact.signature_b64,
     )
     with pytest.raises(RestorePromotionBlocked, match="artifact integrity failure"):
         require_restore_promotion_allowed(tampered, signature_provider=signer)
