@@ -130,3 +130,9 @@ def test_observation_timestamp_must_be_inside_licensed_validity_and_retention(
             bearer_token="trusted-token", tenant_id="tenant-a", now_ts=450,
         )
     assert store.calls == []
+
+
+def test_entitlement_aware_candle_store_is_exported_from_data_package():
+    from nexora.data import EntitlementAwareCandleStore as PublicStoreBoundary
+
+    assert PublicStoreBoundary is EntitlementAwareCandleStore
