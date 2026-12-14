@@ -13,6 +13,17 @@ import sys
 _KEY_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
+def _require_verified_tls(dsn: str, conninfo_to_dict) -> None:
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise SystemExit("administrative PostgreSQL DSN is required")
+    try:
+        options = conninfo_to_dict(dsn)
+    except Exception as exc:
+        raise SystemExit("administrative PostgreSQL DSN is invalid") from exc
+    if options.get("sslmode") != "verify-full":
+        raise SystemExit("administrative PostgreSQL DSN must set sslmode=verify-full")
+
+
 def main() -> int:
     operation = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_OPERATION", "provision")
     key_id = os.environ.get("NEXORA_TENANT_CONTEXT_KEY_ID", "")
@@ -22,8 +33,10 @@ def main() -> int:
 
     try:
         import psycopg
+        from psycopg.conninfo import conninfo_to_dict
     except ImportError as exc:
         raise SystemExit("install the reviewed PostgreSQL dependency before provisioning") from exc
+    _require_verified_tls(dsn, conninfo_to_dict)
 
     if operation == "provision":
         key_hex = os.environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "")
