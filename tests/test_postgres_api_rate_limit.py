@@ -41,13 +41,24 @@ def api_pool():
             $api_test_role$
         """)
         admin.execute("GRANT nexora_api_runtime TO nexora_api_ci")
-        admin.execute(
-            """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-               VALUES (%s,%s,true,NULL)
-               ON CONFLICT (key_id) DO UPDATE
-               SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-            (CONTEXT_KEY_ID, CONTEXT_KEY),
-        )
+        admin.execute("""
+            CREATE OR REPLACE FUNCTION public.nexora_api_test_provision_key()
+            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path=pg_catalog,nexora_private
+            AS $test$
+            BEGIN
+              INSERT INTO nexora_private.tenant_context_keys
+                  (key_id,tenant_id,secret,active,revoked_at)
+              VALUES ('api-rate-limit-test-v1',NEW.tenant_id,decode(repeat('66',32),'hex'),true,NULL)
+              ON CONFLICT (key_id,tenant_id) DO UPDATE
+                 SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+              RETURN NEW;
+            END
+            $test$;
+            DROP TRIGGER IF EXISTS nexora_api_test_key ON nexora.tenants;
+            CREATE TRIGGER nexora_api_test_key AFTER INSERT ON nexora.tenants
+            FOR EACH ROW EXECUTE FUNCTION public.nexora_api_test_provision_key();
+        """)
 
     from psycopg.conninfo import make_conninfo
     api_dsn = make_conninfo(DSN, user="nexora_api_ci", password="nexora-api-ci-only")
@@ -76,8 +87,21 @@ def rate_limit_store(api_pool):
     )
 
 
+
+
+def _create_tenant(tenant_id):
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_id,tenant_key,display_name,territory_code)
+               VALUES (%s,%s,'API Rate Limit Test Tenant','DE')
+               ON CONFLICT (tenant_id) DO NOTHING""",
+            (tenant_id, f"api-rate-limit-{tenant_id}"),
+        )
+
 def test_api_rate_limit_role_isolated_and_counter_is_atomic(rate_limit_store, api_pool):
-    tenant_id = "tenant-" + uuid.uuid4().hex
+    tenant_id = str(uuid.uuid4())
+    _create_tenant(tenant_id)
     policy = RateLimitPolicy(requests=2, window_seconds=60)
 
     first = rate_limit_store.consume(tenant_id, 1_800_000_000, policy)
@@ -97,8 +121,10 @@ def test_api_rate_limit_role_isolated_and_counter_is_atomic(rate_limit_store, ap
 
 
 def test_api_rate_limit_rls_ignores_mutable_tenant_guc(rate_limit_store, api_pool):
-    tenant_a = "tenant-a-" + uuid.uuid4().hex
-    tenant_b = "tenant-b-" + uuid.uuid4().hex
+    tenant_a = str(uuid.uuid4())
+    tenant_b = str(uuid.uuid4())
+    _create_tenant(tenant_a)
+    _create_tenant(tenant_b)
     policy = RateLimitPolicy(requests=10, window_seconds=60)
     rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
     rate_limit_store.consume(tenant_b, 1_800_000_000, policy)
