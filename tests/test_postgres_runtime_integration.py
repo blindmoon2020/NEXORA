@@ -72,11 +72,19 @@ def real_postgres_tenant_database():
     with pool.connection() as connection:
         with connection.transaction():
             connection.execute(
-                """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-                   VALUES (%s,%s,true,NULL)
-                   ON CONFLICT (key_id) DO UPDATE
+                """INSERT INTO nexora.tenants
+                   (tenant_id,tenant_key,display_name,territory_code)
+                   VALUES (%s,'runtime-test-tenant','Runtime Test Tenant','DE')
+                   ON CONFLICT (tenant_id) DO NOTHING""",
+                (RUNTIME_TENANT_ID,),
+            )
+            connection.execute(
+                """INSERT INTO nexora_private.tenant_context_keys
+                   (key_id,tenant_id,secret,active,revoked_at)
+                   VALUES (%s,%s,%s,true,NULL)
+                   ON CONFLICT (key_id,tenant_id) DO UPDATE
                    SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-                (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
+                (TEST_CONTEXT_KEY_ID, RUNTIME_TENANT_ID, TEST_CONTEXT_KEY),
             )
     auth = AuthenticationBoundary(
         verifier=_Verifier(),
@@ -246,8 +254,8 @@ def test_real_postgres_tenant_context_key_rotation_and_revocation(
         with connection.transaction():
             connection.execute(
                 """INSERT INTO nexora_private.tenant_context_keys
-                   (key_id,secret,active,revoked_at) VALUES (%s,%s,true,NULL)""",
-                (rotated_key_id, rotated_key),
+                   (key_id,tenant_id,secret,active,revoked_at) VALUES (%s,%s,%s,true,NULL)""",
+                (rotated_key_id, RUNTIME_TENANT_ID, rotated_key),
             )
         with connection.transaction():
             establish_tenant_context(
@@ -265,8 +273,8 @@ def test_real_postgres_tenant_context_key_rotation_and_revocation(
             connection.execute(
                 """UPDATE nexora_private.tenant_context_keys
                    SET active=false,revoked_at=clock_timestamp()
-                   WHERE key_id=%s""",
-                (TEST_CONTEXT_KEY_ID,),
+                   WHERE key_id=%s AND tenant_id=%s""",
+                (TEST_CONTEXT_KEY_ID, RUNTIME_TENANT_ID),
             )
         with pytest.raises(Exception, match="signing key is unavailable"):
             with connection.transaction():
