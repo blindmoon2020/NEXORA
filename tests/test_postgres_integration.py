@@ -55,13 +55,27 @@ def postgres():
         END $$;
     """)
     connection.execute("ALTER ROLE nexora_runtime_test NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION")
-    connection.execute(
-        """INSERT INTO nexora_private.tenant_context_keys(key_id,secret,active,revoked_at)
-           VALUES (%s,%s,true,NULL)
-           ON CONFLICT (key_id) DO UPDATE
-           SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-        (TEST_CONTEXT_KEY_ID, TEST_CONTEXT_KEY),
-    )
+    # Test-only provisioning fixture: every inserted tenant receives a separate
+    # (key_id, tenant_id) row. Production keys are independently generated per tenant.
+    connection.execute("""
+        CREATE OR REPLACE FUNCTION public.nexora_test_provision_tenant_context_key()
+        RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path=pg_catalog,nexora_private
+        AS $test$
+        BEGIN
+          INSERT INTO nexora_private.tenant_context_keys
+              (key_id,tenant_id,secret,active,revoked_at)
+          VALUES ('postgres-integration-v1',NEW.tenant_id,decode(repeat('dd',32),'hex'),true,NULL)
+          ON CONFLICT (key_id,tenant_id) DO UPDATE
+             SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+          RETURN NEW;
+        END
+        $test$;
+        DROP TRIGGER IF EXISTS nexora_test_tenant_context_key ON nexora.tenants;
+        CREATE TRIGGER nexora_test_tenant_context_key
+        AFTER INSERT ON nexora.tenants
+        FOR EACH ROW EXECUTE FUNCTION public.nexora_test_provision_tenant_context_key();
+    """)
     connection.execute("GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime_test")
     connection.execute("GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(), nexora_private.current_subject_id(), nexora_private.current_has_scope(text) TO nexora_runtime_test")
     connection.execute(
@@ -4199,10 +4213,14 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
 
     connection = postgres
     tenant_id = str(uuid4())
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"key-test-{tenant_id}", "Tenant Key Test"),
+    )
     connection.execute("BEGIN")
     stored_key = connection.execute(
-        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s",
-        (TEST_CONTEXT_KEY_ID,),
+        "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s AND tenant_id=%s",
+        (TEST_CONTEXT_KEY_ID, tenant_id),
     ).fetchone()[0]
     assert stored_key == TEST_CONTEXT_KEY
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
