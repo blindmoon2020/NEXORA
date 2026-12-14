@@ -143,6 +143,8 @@ def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_val
     query, params = connection.queries[-1]
     assert "m.quality_status='accepted'" in query
     assert "FROM nexora.data_entitlements AS e" in query
+    assert "JOIN nexora.tenants AS t ON t.tenant_id = m.tenant_id" in query
+    assert "e.territory_code = t.territory_code" in query
     assert "e.valid_until > to_timestamp(%s)" in query
     assert "e.allow_storage" in query
     assert "ORDER BY observed_at DESC, observation_id DESC" in query
