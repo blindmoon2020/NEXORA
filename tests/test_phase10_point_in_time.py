@@ -174,3 +174,11 @@ def test_snapshot_rejects_duplicate_revision_identity_within_same_source_only():
     )
     snapshot = build_dataset_snapshot("prices", independent_sources, as_of_ts=20)
     assert len(snapshot.observations) == 2
+
+
+def test_point_in_time_universe_rejects_invalid_sequence_items_before_filtering():
+    valid = UniverseMembership("ACTIVE", 1, None, 1, "index-provider")
+    with pytest.raises(TypeError, match="only UniverseMembership"):
+        point_in_time_universe((valid, object()), as_of_ts=20)
+    with pytest.raises(TypeError, match="finite sequence"):
+        point_in_time_universe(iter((valid,)), as_of_ts=20)
