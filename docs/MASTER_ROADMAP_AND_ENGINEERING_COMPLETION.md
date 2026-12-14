@@ -191,3 +191,16 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Post-merge main workflows: NEXORA CI **1001 passed, 145 skipped**; PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Security Checks and OIDC/JWT all succeeded.
 - This is not external Quant sign-off. The live ECB test is not counted as passed because it was skipped in ordinary CI and no dedicated live workflow run has yet been recorded.
 - P4 remains **OPEN / NOT 99% ACCEPTED**: external Quant reproduction, approved real market-price feed, authoritative calendar/instrument metadata, downstream egress review and real-price Staging remain outstanding.
+
+
+## 2026-12-14 — P4 storage/egress follow-through and standalone Quant reproduction
+
+- Added `EntitlementAwareCandleStore` so tenant/provider/instrument research-storage rights and retention are checked before persistence, and `tenant_id` is passed to the delegate. The current raw SQLite adapter is intentionally rejected because its schema is not tenant-isolated; production use requires a tenant-keyed store and complete ingestion wiring.
+- Added a standard-library-only independent Quant script at `tools/independent_quant/p4_reference_reproduction.py`; it imports no NEXORA production module and independently reproduces the two-asset covariance/risk and three-asset/two-FX reference values.
+- Added tests for storage entitlement denial before adapter invocation and for standalone Quant reproduction. Exact-head CI is pending; no test result is claimed until GitHub Actions completes.
+- Egress review confirms external AI remains fail-closed: a trusted production approval verifier is not present in the reviewed source tree. No non-public data may leave NEXORA; external AI must remain disabled until this gap is closed.
+- Raw SQLite persistence remains a low-level API; all production ingestion callers must be proven to use the entitlement-aware wrapper. Backup retention/deletion lineage for licensed datasets remains open.
+- P4 remains OPEN; external Quant sign-off, live ECB workflow evidence, licensed real-price data, authoritative instrument/calendar metadata and real-data Staging remain outstanding.
+
+
+- **Live ECB check now evidenced:** workflow run [49235799627](https://github.com/blindmoon2020/NEXORA/actions/runs/49235799627), commit `2dabe280ecd70515cc29a6ae07359f4f48cfd988`, job `151470220177`: **success, 1 passed** after correcting the full SDMX CSV key expectation. This validates only the official daily reference-series response and freshness, not executable FX quotes or commercial rights for other uses.

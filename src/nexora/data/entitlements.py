@@ -200,6 +200,81 @@ class EntitlementAwareDataGateway:
         )
 
 
+class EntitlementAwareCandleStore:
+    """Require a tenant-scoped storage entitlement before persisting candles.
+
+    The delegate must itself be tenant-aware and accept tenant_id on append.
+    The current raw SQLite adapter is not tenant-isolated and is intentionally
+    incompatible; it must not receive multi-tenant licensed observations.
+    """
+
+    def __init__(self, store: object, resolver: DataEntitlementResolver):
+        if not callable(getattr(store, "append", None)):
+            raise TypeError("store must implement append()")
+        if not callable(getattr(resolver, "resolve", None)):
+            raise TypeError("resolver must implement resolve()")
+        self.store = store
+        self.resolver = resolver
+
+    def append(
+        self,
+        instrument: str,
+        timeframe: str,
+        candles: tuple,
+        *,
+        source: str,
+        fetched_at: int,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+    ) -> int:
+        for name, value in (
+            ("instrument", instrument), ("timeframe", timeframe),
+            ("bearer_token", bearer_token), ("tenant_id", tenant_id),
+            ("source", source),
+        ):
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ValueError(f"{name} must be a normalized non-empty string")
+        if not isinstance(candles, tuple):
+            raise TypeError("candles must be an immutable tuple")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+        if isinstance(fetched_at, bool) or not isinstance(fetched_at, int) or fetched_at < 0:
+            raise ValueError("fetched_at must be a non-negative integer")
+        if fetched_at > now_ts:
+            raise ValueError("fetched_at cannot be later than authorization time")
+        entitlement = self.resolver.resolve(
+            bearer_token=bearer_token,
+            tenant_id=tenant_id,
+            provider_id=source,
+            instrument=instrument,
+            purpose=DataUsePurpose.RESEARCH,
+            will_store=True,
+            now_ts=now_ts,
+        )
+        if entitlement is None:
+            raise DataEntitlementError("no matching storage entitlement")
+        if not entitlement.valid_from_ts <= fetched_at < entitlement.valid_until_ts:
+            raise DataEntitlementError("observation_outside_entitlement_validity_window")
+        if fetched_at >= entitlement.retention_until_ts:
+            raise DataEntitlementError("observation_outside_entitlement_retention_window")
+        decision = evaluate_data_entitlement(
+            entitlement,
+            tenant_id=tenant_id,
+            provider_id=source,
+            instrument=instrument,
+            purpose=DataUsePurpose.RESEARCH,
+            now_ts=now_ts,
+            will_store=True,
+        )
+        if not decision.allowed:
+            raise DataEntitlementError(decision.reason)
+        return self.store.append(
+            instrument, timeframe, candles, source=source, fetched_at=fetched_at,
+            tenant_id=tenant_id,
+        )
+
+
 class PostgresDataEntitlementResolver:
     """Resolve licence evidence through an authenticated, tenant-scoped PostgreSQL session."""
 

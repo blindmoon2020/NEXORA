@@ -53,7 +53,7 @@ def test_live_ecb_usd_per_eur_reference_series_is_well_formed_and_fresh():
     dates = []
     values = []
     for row in rows:
-        assert row["KEY"] == ECB_SERIES
+        assert row["KEY"] == f"EXR.{ECB_SERIES}"
         assert row["CURRENCY"] == "USD"
         assert row["CURRENCY_DENOM"] == "EUR"
         dates.append(date.fromisoformat(row["TIME_PERIOD"]))
