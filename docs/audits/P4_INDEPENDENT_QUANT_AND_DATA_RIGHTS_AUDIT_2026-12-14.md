@@ -169,3 +169,28 @@ P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the
 - The smoke test now retries bounded transient network failures and retryable HTTP statuses up to three attempts with short backoff. Non-retryable HTTP status, schema, series identity, stale data and numeric validation failures still fail immediately.
 - The live workflow no longer runs on every push to `main`; it remains manual, scheduled weekdays, and runs on P4 branch pushes. This prevents a third-party endpoint outage from making unrelated main-branch CI appear broken.
 - Prior live success remains evidenced; the new retry behavior must pass a fresh exact-commit live run before it is treated as verified.
+
+
+## 6. Public provider rights screen — 2026-12-14
+
+This is a public-terms screen, not legal advice or a signed licence review. No provider is activated by this table.
+
+| Provider/source | Public terms and technical scope | NEXORA decision |
+|---|---|---|
+| ECB Data Portal | Official daily statistical reference series; reuse subject to ECB policy, accurate reproduction and attribution. Not executable bid/ask or intraday market data. | **APPROVED FOR BOUNDED REFERENCE-STATISTICS RESEARCH** only. The live smoke test validates one USD/EUR series. |
+| biquote | Terms dated 2026-09-30 say commercial product use, display to paying users and storage may be allowed to the extent biquote can grant the rights; raw-feed resale/redistribution/public API/bulk data product are prohibited. The feed aggregates third-party broker, crypto/derivatives venue and dealer sources; original-source terms may also apply. Data is indicative and may be delayed, interrupted, incomplete or wrong; no SLA or accuracy warranty. | **CONDITIONAL CANDIDATE — NOT APPROVED FOR CLIENT/PRODUCTION USE.** No source-level chain-of-rights evidence or written confirmation for each instrument/territory/use has been obtained. No raw redistribution, AI transfer, production decisioning or execution. |
+| Financial Modeling Prep Free/Individual | Terms effective 2026-11-17 restrict the individual agreement to personal capacity; organizational/commercial use requires a separate commercial or enterprise agreement. Display/redistribution require a specific data display/licensing agreement. | **REJECT FREE TIER FOR NEXORA INSTITUTIONAL USE.** Reconsider only after a signed commercial agreement covering the datasets, users, use and territory. |
+| Alpaca default access | Published terms default to personal/non-commercial use. Commercial use or a user application requires 30 days' advance written notice; Alpaca may restrict or disallow connectivity. Exchange/third-party market data terms may add restrictions. | **NOT APPROVED FOR CLIENT USE** until written approval and exchange-level entitlements are evidenced. |
+| Wiener Börse market data | Market Data Agreement effective 2026-10-01 states that redistribution and non-display use require an agreement; real-time feed/API dissemination requires prior written permission. | **NOT A FREE APPROVED SOURCE** for institutional redistribution or non-display use. |
+
+### Required evidence before activating a commercial provider
+
+1. Legal entity and contractual counterparty; upstream exchange/broker/data-vendor chain.
+2. Exact symbols, asset classes, venues, countries/territories and data types (tick, quote, OHLCV, EOD, fundamentals).
+3. Written rights for internal research, algorithmic/non-display use, customer display, storage/cache, historical retention, backups, derived outputs and external AI separately.
+4. Explicit raw-data redistribution/API/download permissions and any end-user/device/user-class limits.
+5. Attribution, delay, rate limits, audit/reporting, retention/deletion, termination and change-notice requirements.
+6. SLA, correction policy, outage handling, data quality guarantees (or explicit lack thereof), and liability terms.
+7. Approved entitlement records per tenant/provider/instrument/purpose/territory/time before ingestion.
+
+**Decision:** As of this screen, no free multi-asset source is approved as an institutional client-facing source of executable or authoritative market prices. biquote is a conditional indicative-data candidate only. ECB remains a bounded statistical reference source. Personal/free tiers from commercial data vendors are not a substitute for a commercial licence.
