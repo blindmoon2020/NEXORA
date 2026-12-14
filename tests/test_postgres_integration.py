@@ -20,6 +20,17 @@ TEST_CONTEXT_SCOPES = (
 )
 
 
+
+def _create_test_tenant(connection, tenant_id, *, label="context-test"):
+    connection.execute(
+        """INSERT INTO nexora.tenants
+           (tenant_id,tenant_key,display_name,territory_code)
+           VALUES (%s,%s,%s,'DE')
+           ON CONFLICT (tenant_id) DO NOTHING""",
+        (str(tenant_id), f"{label}-{tenant_id}", f"{label} tenant"),
+    )
+
+
 def _bind_test_tenant(
     connection, tenant_id, *, subject_id="postgres-integration-test",
     scopes=TEST_CONTEXT_SCOPES,
@@ -964,8 +975,10 @@ def test_postgres_shared_rate_limiter_is_atomic_under_concurrency(postgres):
         )
         policy = RateLimitPolicy(requests=5, window_seconds=60)
         limiter = TenantRateLimiter(store, policy, require_shared_store=True)
-        tenant_a = f"parallel-{uuid4()}"
-        tenant_b = f"parallel-{uuid4()}"
+        tenant_a = str(uuid4())
+        tenant_b = str(uuid4())
+        _create_test_tenant(postgres, tenant_a, label="parallel-a")
+        _create_test_tenant(postgres, tenant_b, label="parallel-b")
         barrier = threading.Barrier(12)
 
         def consume(_):
@@ -1419,7 +1432,8 @@ def test_postgres_shared_rate_limiter_uses_database_clock_and_rolls_window(postg
             with raw_pool.connection() as raw:
                 yield RuntimeConnection(raw)
 
-    tenant = f"window-{uuid4()}"
+    tenant = str(uuid4())
+    _create_test_tenant(postgres, tenant, label="window")
     try:
         limiter = TenantRateLimiter(
             PostgresAtomicWindowStore(
@@ -1484,7 +1498,9 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
             with raw_pool.connection() as raw:
                 yield RuntimeConnection(raw)
 
-    tenant_a, tenant_b = f"prune-a-{uuid4()}", f"prune-b-{uuid4()}"
+    tenant_a, tenant_b = str(uuid4()), str(uuid4())
+    _create_test_tenant(postgres, tenant_a, label="prune-a")
+    _create_test_tenant(postgres, tenant_b, label="prune-b")
     store = PostgresAtomicWindowStore(
             pool=RuntimePool(),
             tenant_context_signing_key=TEST_CONTEXT_KEY,
@@ -2008,7 +2024,9 @@ def test_phase9_operational_evidence_is_immutable_and_state_transitions_are_guar
 
 def test_tenant_rate_limit_rows_are_isolated_by_rls(postgres):
     connection = postgres
-    tenant_a, tenant_b = f"rls-{uuid4()}", f"rls-{uuid4()}"
+    tenant_a, tenant_b = str(uuid4()), str(uuid4())
+    _create_test_tenant(connection, tenant_a, label="rate-rls-a")
+    _create_test_tenant(connection, tenant_b, label="rate-rls-b")
     now = datetime.now(timezone.utc)
     connection.execute(
         """INSERT INTO nexora.tenant_rate_limits
