@@ -59,6 +59,7 @@ BEGIN
         RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch legacy context verifier';
     END IF;
     v_definition := replace(v_definition,v_old,v_new);
+    v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
     EXECUTE v_definition;
 END
 $write_verifier$;
@@ -69,7 +70,7 @@ DO $readonly_verifier$
 DECLARE
     v_definition text;
     v_old text := 'WHERE key_id=v_fields[8] AND active=true AND revoked_at IS NULL;';
-    v_new text := 'WHERE key_id=v_fields[8] AND tenant_id=v_fields[1]::uuid AND active=true AND revoked_at IS NULL;';
+    v_new text := 'WHERE context_key.key_id=v_fields[8] AND context_key.tenant_id=v_fields[1]::uuid AND context_key.active=true AND context_key.revoked_at IS NULL;';
 BEGIN
     SELECT pg_get_functiondef('nexora_private.verified_tenant_context()'::regprocedure)
       INTO v_definition;
