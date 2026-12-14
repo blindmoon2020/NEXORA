@@ -93,3 +93,23 @@ def test_valid_tenant_provider_and_retention_right_allows_storage():
     assert persist(wrapper) == 1
     assert len(store.calls) == 1
     assert store.calls[0][1]["source"] == "official-provider"
+
+
+@pytest.mark.parametrize(
+    "fetched_at,reason",
+    [
+        (99, "observation_outside_entitlement_validity_window"),
+        (400, "observation_outside_entitlement_retention_window"),
+    ],
+)
+def test_observation_timestamp_must_be_inside_licensed_validity_and_retention(
+    fetched_at, reason
+):
+    store = Store()
+    wrapper = EntitlementAwareCandleStore(store, Resolver(licensed_entitlement()))
+    with pytest.raises(DataEntitlementError, match=reason):
+        wrapper.append(
+            "EURUSD", "1d", (), source="official-provider", fetched_at=fetched_at,
+            bearer_token="trusted-token", tenant_id="tenant-a", now_ts=450,
+        )
+    assert store.calls == []
