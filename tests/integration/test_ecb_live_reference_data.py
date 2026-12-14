@@ -10,6 +10,8 @@ import csv
 import io
 import math
 import os
+import time
+from urllib.error import HTTPError, URLError
 from datetime import date, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -39,10 +41,25 @@ def test_live_ecb_usd_per_eur_reference_series_is_well_formed_and_fresh():
             "User-Agent": "NEXORA-P4-DataRights-Validation/1.0",
         },
     )
-    with urlopen(request, timeout=25) as response:
-        assert response.status == 200
-        assert "text/csv" in response.headers.get("Content-Type", "").lower()
-        payload = response.read(1_000_001)
+    payload = None
+    last_network_error = None
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=15) as response:
+                assert response.status == 200
+                assert "text/csv" in response.headers.get("Content-Type", "").lower()
+                payload = response.read(1_000_001)
+            break
+        except HTTPError as exc:
+            if exc.code not in {429, 500, 502, 503, 504}:
+                raise
+            last_network_error = exc
+        except (TimeoutError, URLError, OSError) as exc:
+            last_network_error = exc
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+    if payload is None:
+        raise AssertionError("ECB request failed after three bounded attempts") from last_network_error
     assert payload and len(payload) <= 1_000_000
 
     rows = list(csv.DictReader(io.StringIO(payload.decode("utf-8-sig"))))

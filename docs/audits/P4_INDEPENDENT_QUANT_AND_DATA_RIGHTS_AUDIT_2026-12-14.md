@@ -161,3 +161,11 @@ P4 remains **OPEN / NOT 99% ACCEPTED**. The next engineering gates are: wire the
 - The first PostgreSQL integration attempt exposed a test helper signature mismatch; it was corrected and the rerun passed. No production defect was hidden or waived.
 - **Residual:** the writer requires an authorized `market_data:write` scope. No production API/worker composition path is yet wired to it; this PR establishes the storage boundary and test evidence only. Raw SQLite remains unsuitable for licensed multi-tenant observations.
 
+
+
+### Live-data transport reliability note — 2026-12-14
+
+- A post-merge ECB workflow run timed out during TLS response reading. This was an external transport failure, not a schema/data validation failure.
+- The smoke test now retries bounded transient network failures and retryable HTTP statuses up to three attempts with short backoff. Non-retryable HTTP status, schema, series identity, stale data and numeric validation failures still fail immediately.
+- The live workflow no longer runs on every push to `main`; it remains manual, scheduled weekdays, and runs on P4 branch pushes. This prevents a third-party endpoint outage from making unrelated main-branch CI appear broken.
+- Prior live success remains evidenced; the new retry behavior must pass a fresh exact-commit live run before it is treated as verified.
