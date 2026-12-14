@@ -1229,7 +1229,8 @@ def test_phase9_kill_switch_resume_requires_generation_and_reason_clear(postgres
 
 
 def _make_real_postgres_operations_store(
-    connection, tenant_id, scopes, *, recovery_evidence_verifier=None
+    connection, tenant_id, scopes, *, recovery_evidence_verifier=None,
+    operational_approval_verifier=None,
 ):
     from contextlib import contextmanager
 
@@ -1292,7 +1293,8 @@ def _make_real_postgres_operations_store(
         idle_transaction_timeout_ms=5000,
     )
     return PostgresOperationsStore(
-        database, recovery_evidence_verifier=recovery_evidence_verifier
+        database, recovery_evidence_verifier=recovery_evidence_verifier,
+        operational_approval_verifier=operational_approval_verifier,
     )
 
 
@@ -1305,8 +1307,19 @@ def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(po
         "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
         (tenant_id, f"phase9-ops-{tenant_id}", "Phase 9 Operations Tenant"),
     )
+    class TestOperationalApprovalVerifier:
+        def verify(self, *, tenant_id, actor, action, evidence_sha256, now_ts):
+            return (
+                tenant_id == str(tenant_id_value)
+                and actor == "risk-operator"
+                and action == "risk:control:resume"
+                and evidence_sha256 == "e" * 64
+            )
+
+    tenant_id_value = tenant_id
     store = _make_real_postgres_operations_store(
-        connection, tenant_id, {"risk:control:read", "risk:control:write"}
+        connection, tenant_id, {"risk:control:read", "risk:control:write"},
+        operational_approval_verifier=TestOperationalApprovalVerifier(),
     )
     switch = KillSwitch(store)
     token = "phase9-operations-token"
@@ -4678,3 +4691,50 @@ def test_phase9_recovery_evidence_requires_independent_provider_verifier(postgre
         (tenant_id, evidence_id),
     ).fetchone()
     assert row == (True, True)
+
+
+
+def test_phase9_sensitive_operations_fail_closed_without_signed_approval_verifier(postgres):
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        "INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code) VALUES (%s,%s,%s,'DE')",
+        (tenant_id, f"phase9-approval-{tenant_id}", "Phase 9 Approval Tenant"),
+    )
+    store = _make_real_postgres_operations_store(
+        connection, tenant_id,
+        {"risk:control:write", "reconciliation:resolve", "outbox:quarantine:release"},
+    )
+    token = "phase9-operations-token"
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    with pytest.raises(RuntimeError, match="approval verifier is not configured"):
+        store.compare_and_set(
+            bearer_token=token, tenant_id=str(tenant_id), now_ts=now_ts,
+            expected_generation=0, halted=False, reason=None, actor="risk-operator",
+            clearance_evidence="e" * 64,
+        )
+    with pytest.raises(RuntimeError, match="approval verifier is not configured"):
+        store.resolve_reconciliation_break(
+            bearer_token=token, tenant_id=str(tenant_id), now_ts=now_ts,
+            break_id=uuid4(), resolution_evidence_hash="f" * 64, accepted_risk=True,
+        )
+    with pytest.raises(RuntimeError, match="approval verifier is not configured"):
+        store.release_quarantined_outbox(
+            bearer_token=token, tenant_id=str(tenant_id), now_ts=now_ts,
+            quarantine_id=1, release_evidence_sha256="a" * 64,
+        )
+
+    class RejectingVerifier:
+        def verify(self, *, tenant_id, actor, action, evidence_sha256, now_ts):
+            return False
+
+    rejecting = _make_real_postgres_operations_store(
+        connection, tenant_id, {"risk:control:write"},
+        operational_approval_verifier=RejectingVerifier(),
+    )
+    with pytest.raises(PermissionError, match="approval verification failed"):
+        rejecting.compare_and_set(
+            bearer_token=token, tenant_id=str(tenant_id), now_ts=now_ts,
+            expected_generation=0, halted=False, reason=None, actor="risk-operator",
+            clearance_evidence="e" * 64,
+        )
