@@ -68,6 +68,10 @@ def test_instrument_rejects_nonfinite_or_nonpositive_contract_metadata():
         instrument(tick_size=float("nan"))
     with pytest.raises(ValueError):
         Venue("bad", "Bad venue", "US", "Unknown/Timezone", "USD", True)
+    with pytest.raises(ValueError, match="ISO-3166"):
+        Venue("bad-country", "Bad country", "de", "Europe/Berlin", "EUR", True)
+    with pytest.raises(ValueError, match="ISO-3166"):
+        Venue("bad-country", "Bad country", "DEU", "Europe/Berlin", "EUR", True)
     with pytest.raises(ValueError):
         instrument(lot_size_increment=0)
     with pytest.raises(ValueError):
