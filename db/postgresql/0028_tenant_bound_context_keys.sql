@@ -48,7 +48,7 @@ DO $write_verifier$
 DECLARE
     v_definition text;
     v_old text := 'WHERE key_id=p_key_id AND active=true AND revoked_at IS NULL;';
-    v_new text := 'WHERE key_id=p_key_id AND tenant_id=p_tenant_id::uuid AND active=true AND revoked_at IS NULL;';
+    v_new text := 'WHERE context_key.key_id=p_key_id AND context_key.tenant_id=p_tenant_id::uuid AND context_key.active=true AND context_key.revoked_at IS NULL;';
 BEGIN
     IF to_regprocedure('nexora_private.establish_tenant_context_legacy(text,text,text[],integer,xid8,bigint,uuid,text,text)') IS NULL THEN
         RAISE EXCEPTION 'TENANT-KEY-001: legacy context verifier is missing';
@@ -78,6 +78,7 @@ BEGIN
         RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch read-only context verifier';
     END IF;
     v_definition := replace(v_definition,v_old,v_new);
+    v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
     v_definition := replace(
         v_definition,
         'IF cardinality(v_fields)<>8',
