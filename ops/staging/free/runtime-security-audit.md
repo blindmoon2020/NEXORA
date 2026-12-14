@@ -50,3 +50,10 @@ Exit code 0 and the NOTICE message mean all checks in this script passed. Any mi
 ## Limits
 
 This is a catalog/ACL audit, not a penetration test and not proof of actual login authentication, TLS, KMS/HSM custody, off-site immutable audit storage, network isolation, backup restore, alerting, or independent Security/Risk/Database approval. Run separate connection-level integration tests and independent operational reviews. A database superuser or administrator can alter in-database catalogs and audit rows; an external immutable audit anchor is required to detect/withstand privileged database compromise.
+
+
+## Additional mandatory gate — tenant-bound context keys
+
+The current tenant_context_keys table has no tenant_id binding, and the context establishment/verification functions resolve by key_id only. This is TENANT-KEY-001 (Critical). The current catalog audit checks private-table ownership and grants but does not prove that a signing key is authorized for exactly one tenant. Do not accept Stage 5 tenant isolation or activate multi-tenant workers until the approved migration adds tenant binding, rejects legacy unbound keys, and this audit verifies the constraint and cross-tenant negative tests.
+
+The operations API also requires a configured OperationalApprovalVerifier for kill-switch resume, reconciliation resolution and quarantine release (PR #263). A hash reference is not itself a signature; production verifier deployment remains an external gate.
