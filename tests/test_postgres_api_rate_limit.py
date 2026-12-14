@@ -201,8 +201,10 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
     from nexora.security.identity import AuthenticationBoundary
     from nexora.storage.postgres import PostgresTenantDatabase
 
-    tenant_a = "stage5-a-" + uuid.uuid4().hex
-    tenant_b = "stage5-b-" + uuid.uuid4().hex
+    tenant_a = str(uuid.uuid4())
+    tenant_b = str(uuid.uuid4())
+    _create_tenant(tenant_a)
+    _create_tenant(tenant_b)
     policy = RateLimitPolicy(requests=10, window_seconds=60)
     rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
     rate_limit_store.consume(tenant_b, 1_800_000_000, policy)
