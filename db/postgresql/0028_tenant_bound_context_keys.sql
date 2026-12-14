@@ -3,7 +3,11 @@
 -- tenant-specific keys through the controlled deployment process before rollout.
 DO $preflight$
 BEGIN
-    IF EXISTS (SELECT 1 FROM nexora_private.tenant_context_keys) THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+         WHERE table_schema='nexora_private'
+           AND table_name='tenant_context_keys' AND column_name='tenant_id'
+    ) AND EXISTS (SELECT 1 FROM nexora_private.tenant_context_keys) THEN
         RAISE EXCEPTION
           'TENANT-KEY-001: legacy unbound keys exist; revoke and remove them through the approved key lifecycle before applying migration 0028';
     END IF;
@@ -16,6 +20,8 @@ ALTER TABLE nexora_private.tenant_context_keys
     DROP CONSTRAINT tenant_context_keys_pkey;
 ALTER TABLE nexora_private.tenant_context_keys
     ADD CONSTRAINT tenant_context_keys_pkey PRIMARY KEY (key_id,tenant_id);
+ALTER TABLE nexora_private.tenant_context_keys
+    DROP CONSTRAINT IF EXISTS tenant_context_keys_tenant_fk;
 ALTER TABLE nexora_private.tenant_context_keys
     ADD CONSTRAINT tenant_context_keys_tenant_fk
     FOREIGN KEY (tenant_id) REFERENCES nexora.tenants(tenant_id)
@@ -39,6 +45,7 @@ $function$;
 ALTER FUNCTION nexora_private.guard_tenant_context_key_tenant()
     OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.guard_tenant_context_key_tenant() FROM PUBLIC;
+DROP TRIGGER IF EXISTS tenant_context_key_tenant_immutable ON nexora_private.tenant_context_keys;
 CREATE TRIGGER tenant_context_key_tenant_immutable
 BEFORE UPDATE OF tenant_id,key_id ON nexora_private.tenant_context_keys
 FOR EACH ROW EXECUTE FUNCTION nexora_private.guard_tenant_context_key_tenant();
@@ -55,11 +62,14 @@ BEGIN
     END IF;
     SELECT pg_get_functiondef('nexora_private.establish_tenant_context_legacy(text,text,text[],integer,xid8,bigint,uuid,text,text)'::regprocedure)
       INTO v_definition;
-    IF position(v_old IN v_definition)=0 THEN
+    IF position(v_old IN v_definition)>0 THEN
+        v_definition := replace(v_definition,v_old,v_new);
+    ELSIF position('WHERE context_key.key_id=p_key_id AND context_key.tenant_id=p_tenant_id::uuid' IN v_definition)=0 THEN
         RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch legacy context verifier';
     END IF;
-    v_definition := replace(v_definition,v_old,v_new);
-    v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
+    IF position('FROM nexora_private.tenant_context_keys AS context_key' IN v_definition)=0 THEN
+        v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
+    END IF;
     EXECUTE v_definition;
 END
 $write_verifier$;
@@ -74,11 +84,14 @@ DECLARE
 BEGIN
     SELECT pg_get_functiondef('nexora_private.verified_tenant_context()'::regprocedure)
       INTO v_definition;
-    IF position(v_old IN v_definition)=0 THEN
+    IF position(v_old IN v_definition)>0 THEN
+        v_definition := replace(v_definition,v_old,v_new);
+    ELSIF position('WHERE context_key.key_id=v_fields[8] AND context_key.tenant_id=v_fields[1]::uuid' IN v_definition)=0 THEN
         RAISE EXCEPTION 'TENANT-KEY-001: cannot safely patch read-only context verifier';
     END IF;
-    v_definition := replace(v_definition,v_old,v_new);
-    v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
+    IF position('FROM nexora_private.tenant_context_keys AS context_key' IN v_definition)=0 THEN
+        v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
+    END IF;
     v_definition := replace(
         v_definition,
         'IF cardinality(v_fields)<>8',
