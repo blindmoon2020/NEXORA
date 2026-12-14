@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
       - "p4/**"
   schedule:
     - cron: "30 16 * * 1-5"
@@ -19,7 +18,7 @@ concurrency:
 jobs:
   ecb-live-reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
