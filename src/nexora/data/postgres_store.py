@@ -6,8 +6,9 @@ Decimal values; this adapter never converts database prices to binary floats.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
+import json
 from uuid import UUID
 
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -177,3 +178,121 @@ class PostgresMarketObservationStore:
             next_cursor=next_cursor,
             has_more=has_more,
         )
+
+
+class PostgresMarketObservationWriter:
+    """Atomically persist licensed market observations under tenant RLS.
+
+    The entitlement row is locked FOR SHARE in the same transaction as inserts,
+    preventing a concurrent revocation/update from racing the authorization
+    decision. The caller must supply observations that have already passed the
+    Data Gateway quality checks; only accepted records are representable here.
+    """
+
+    _ENTITLEMENT = """SELECT e.entitlement_id, e.agreement_hash
+        FROM nexora.data_entitlements AS e
+        JOIN nexora.tenants AS t ON t.tenant_id = e.tenant_id
+        JOIN nexora.instruments AS i ON i.instrument_id = %s
+        WHERE e.tenant_id = %s
+          AND e.provider_id = %s
+          AND i.canonical_symbol = ANY(e.instrument_scope)
+          AND e.purpose_scope @> ARRAY['research']::text[]
+          AND e.allow_storage
+          AND e.territory_code = t.territory_code
+          AND e.status = 'active'
+          AND e.valid_from <= %s
+          AND e.valid_until > %s
+          AND e.retention_until IS NOT NULL
+          AND e.retention_until > %s
+          AND e.valid_from <= %s
+          AND e.valid_until > %s
+          AND e.retention_until > %s
+        ORDER BY e.valid_until DESC
+        LIMIT 1
+        FOR SHARE OF e"""
+
+    def __init__(self, database: PostgresTenantDatabase):
+        if not isinstance(database, PostgresTenantDatabase):
+            raise TypeError("PostgresTenantDatabase is required")
+        self._database = database
+
+    def append_batch(
+        self,
+        observations: tuple[PostgresMarketObservation, ...],
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+    ) -> int:
+        if not isinstance(observations, tuple) or not observations:
+            raise ValueError("observations must be a non-empty immutable tuple")
+        if len(observations) > 1000:
+            raise ValueError("observation batch cannot exceed 1000 rows")
+        if any(not isinstance(item, PostgresMarketObservation) for item in observations):
+            raise TypeError("observations must contain PostgresMarketObservation values")
+        if not isinstance(bearer_token, str) or not bearer_token.strip():
+            raise ValueError("trusted bearer_token is required")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required")
+        try:
+            tenant_uuid = UUID(tenant_id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("tenant_id must be a UUID") from exc
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative Unix timestamp")
+        now = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+        if any(item.fetched_at > now for item in observations):
+            raise ValueError("market observation cannot be fetched in the future")
+
+        inserted = 0
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token,
+            requested_tenant_id=str(tenant_uuid),
+            now_ts=now_ts,
+        ) as (connection, principal):
+            if principal.tenant_id != str(tenant_uuid):
+                raise PermissionError("authenticated tenant does not match requested tenant")
+            if "market_data:write" not in principal.scopes:
+                raise PermissionError("market_data:write scope is required")
+
+            for item in observations:
+                entitlement = connection.execute(
+                    self._ENTITLEMENT,
+                    (
+                        item.instrument_id, tenant_uuid, item.source_id,
+                        now, now, now, item.fetched_at, item.fetched_at,
+                        item.fetched_at,
+                    ),
+                ).fetchone()
+                if entitlement is None:
+                    raise PermissionError(
+                        "no active storage entitlement covers this tenant, provider, "
+                        "instrument, territory and observation timestamp"
+                    )
+                entitlement_id, agreement_hash = entitlement
+                provenance = json.dumps(
+                    {
+                        "entitlement_id": str(entitlement_id),
+                        "agreement_hash": str(agreement_hash),
+                        "rights_checked_at": now_ts,
+                        "purpose": "research",
+                    },
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
+                result = connection.execute(
+                    """INSERT INTO nexora.market_observations
+                       (tenant_id, observed_at, observation_id, instrument_id,
+                        interval_code, source_id, fetched_at, open, high, low,
+                        close, volume, quality_status, provenance)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'accepted',%s::jsonb)
+                       ON CONFLICT DO NOTHING""",
+                    (
+                        tenant_uuid, item.observed_at, item.observation_id,
+                        item.instrument_id, item.interval_code, item.source_id,
+                        item.fetched_at, item.open, item.high, item.low,
+                        item.close, item.volume, provenance,
+                    ),
+                )
+                inserted += max(0, int(result.rowcount))
+        return inserted
