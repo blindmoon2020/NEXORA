@@ -25,7 +25,7 @@ BEGIN
           FROM nexora_private.tenant_context_keys;
         DELETE FROM nexora_private.tenant_context_keys;
     END IF;
-END
+END;
 $preflight$;
 
 ALTER TABLE nexora_private.tenant_context_keys
@@ -54,7 +54,7 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     RETURN NEW;
-END
+END;
 $function$;
 ALTER FUNCTION nexora_private.guard_tenant_context_key_tenant()
     OWNER TO nexora_security_owner;
@@ -85,7 +85,7 @@ BEGIN
         v_definition := replace(v_definition,'FROM nexora_private.tenant_context_keys','FROM nexora_private.tenant_context_keys AS context_key');
     END IF;
     EXECUTE v_definition;
-END
+END;
 $write_verifier$;
 
 -- Patch read-only assertion verification. The assertion tenant must be a UUID and
@@ -112,7 +112,7 @@ BEGIN
         'IF cardinality(v_fields)<>8 OR v_fields[1] !~* ''^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'''
     );
     EXECUTE v_definition;
-END
+END;
 $readonly_verifier$;
 
 COMMENT ON COLUMN nexora_private.tenant_context_keys.tenant_id IS
@@ -134,7 +134,7 @@ AS $retirement$
 BEGIN
     RAISE EXCEPTION 'tenant context key retirement evidence is append-only'
         USING ERRCODE='42501';
-END
+END;
 $retirement$;
 ALTER FUNCTION nexora_private.reject_tenant_context_key_retirement_mutation()
     OWNER TO nexora_security_owner;
