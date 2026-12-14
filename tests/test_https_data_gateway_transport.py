@@ -134,3 +134,9 @@ def test_https_transport_rejects_hostname_mismatch_and_non_json_content_type(tls
     transport = HttpsJsonTransport(allowed_hosts={"localhost"}, ssl_context=context)
     with pytest.raises(ValueError, match="application/json"):
         transport.get_json(f"{base_url}/text")
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), float("-inf")])
+def test_https_transport_rejects_nonfinite_timeout(timeout):
+    with pytest.raises(ValueError, match="finite and positive"):
+        HttpsJsonTransport(allowed_hosts={"localhost"}, timeout_seconds=timeout)
