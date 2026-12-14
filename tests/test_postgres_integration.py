@@ -1310,7 +1310,7 @@ def test_phase9_postgres_kill_switch_adapter_end_to_end_and_scope_enforcement(po
     class TestOperationalApprovalVerifier:
         def verify(self, *, tenant_id, actor, action, evidence_sha256, now_ts):
             return (
-                tenant_id == str(tenant_id_value)
+                str(tenant_id) == str(tenant_id_value)
                 and actor == "risk-operator"
                 and action == "risk:control:resume"
                 and evidence_sha256 == "e" * 64
