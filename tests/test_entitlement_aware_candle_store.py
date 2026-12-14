@@ -93,6 +93,23 @@ def test_valid_tenant_provider_and_retention_right_allows_storage():
     assert persist(wrapper) == 1
     assert len(store.calls) == 1
     assert store.calls[0][1]["source"] == "official-provider"
+    assert store.calls[0][1]["tenant_id"] == "tenant-a"
+
+
+def test_non_tenant_aware_raw_store_is_incompatible_and_never_called():
+    class RawStore:
+        def __init__(self):
+            self.called = False
+
+        def append(self, instrument, timeframe, candles, *, source, fetched_at):
+            self.called = True
+            return 1
+
+    raw = RawStore()
+    wrapper = EntitlementAwareCandleStore(raw, Resolver(licensed_entitlement()))
+    with pytest.raises(TypeError):
+        persist(wrapper)
+    assert raw.called is False
 
 
 @pytest.mark.parametrize(
