@@ -247,7 +247,7 @@ def test_tenant_context_key_migration_refuses_unbound_legacy_keys():
                VALUES ('legacy-unbound-key',decode(repeat('ee',32),'hex'),true,NULL)"""
         )
         migration_0028 = (migration_dir / "0028_tenant_bound_context_keys.sql").read_text(encoding="utf-8")
-        with pytest.raises(psycopg.errors.RaiseException, match="legacy unbound keys exist"):
+        with pytest.raises(psycopg.errors.RaiseException, match="active or unrevoked legacy keys exist"):
             with target.transaction():
                 target.execute(migration_0028)
 
