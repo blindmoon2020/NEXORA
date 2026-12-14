@@ -204,3 +204,15 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 
 
 - **Live ECB check now evidenced:** workflow run [49235799627](https://github.com/blindmoon2020/NEXORA/actions/runs/49235799627), commit `2dabe280ecd70515cc29a6ae07359f4f48cfd988`, job `151470220177`: **success, 1 passed** after correcting the full SDMX CSV key expectation. This validates only the official daily reference-series response and freshness, not executable FX quotes or commercial rights for other uses.
+
+
+## 2026-12-14 — PR #272 P4 storage/Quant implementation accepted by CI
+
+- PR #272 merged as `5b80b5d653e4957ffad600bb5acb26fecdbb0f6c`; exact PR head `342cb06fd4871898cf515e32297f27bfebbd8902`.
+- Exact PR-head NEXORA CI: **1012 passed, 145 skipped**. Security Checks, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Browser E2E and OIDC/JWT succeeded.
+- Post-merge main NEXORA CI: **1012 passed, 145 skipped**. Security Checks, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration and OIDC/JWT succeeded; Browser E2E passed on PR head.
+- Live ECB validation passed on the PR branch and after merge: [run 49235799627](https://github.com/blindmoon2020/NEXORA/actions/runs/49235799627) and [post-merge run 49236195742](https://github.com/blindmoon2020/NEXORA/actions/runs/49236195742).
+- The first live run identified and the second run verified correction of the CSV fully-qualified series-key expectation.
+- Independent Quant script reproduces the two-asset and three-asset/two-FX deterministic reference outputs. This remains an internal technical reproduction, not a signed external Quant opinion.
+- The entitlement-aware storage boundary is exported through `nexora.data`. It requires a tenant-aware persistence delegate; the raw SQLite adapter remains intentionally incompatible because it has no tenant key.
+- P4 remains open for production ingestion wiring, tenant-keyed durable storage, external AI approval verifier, dataset-level backup retention/deletion, licensed market-price feeds, authoritative instrument/calendar metadata and independent Quant sign-off.
