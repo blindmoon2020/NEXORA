@@ -6,6 +6,7 @@ TLS certificate and hostname verification are enabled by default.
 from __future__ import annotations
 
 import json
+import math
 import ssl
 from typing import Mapping
 from urllib.error import HTTPError, URLError
@@ -46,8 +47,11 @@ class HttpsJsonTransport:
             raise ValueError("allowed_hosts must contain unique non-empty host names")
         if any("/" in host or ":" in host or "@" in host for host in hosts):
             raise ValueError("allowed_hosts must contain host names only")
-        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if (isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(float(timeout_seconds))
+                or timeout_seconds <= 0):
+            raise ValueError("timeout_seconds must be finite and positive")
         if isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int) or max_response_bytes < 1:
             raise ValueError("max_response_bytes must be a positive integer")
         if ssl_context is not None and not isinstance(ssl_context, ssl.SSLContext):
