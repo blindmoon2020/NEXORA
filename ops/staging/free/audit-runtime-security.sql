@@ -227,6 +227,20 @@ BEGIN
     IF v_relation_oid IS NULL THEN
         v_violations := array_append(v_violations,'missing private tenant_context_keys table');
     ELSE
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid=v_relation_oid AND attname='tenant_id'
+               AND attnum>0 AND NOT attisdropped
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-001: context signing keys are not tenant-bound');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+             WHERE conrelid=v_relation_oid AND contype='c'
+               AND pg_get_constraintdef(oid) ILIKE '%tenant_id IS NOT NULL%'
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-001: context signing key tenant binding is not enforced');
+        END IF;
         FOREACH v_role IN ARRAY v_runtime_roles LOOP
             IF has_table_privilege(v_role,v_relation_oid,'SELECT')
                OR has_table_privilege(v_role,v_relation_oid,'INSERT')
