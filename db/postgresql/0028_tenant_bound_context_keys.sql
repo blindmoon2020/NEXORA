@@ -15,7 +15,7 @@ END
 $preflight$;
 
 ALTER TABLE nexora_private.tenant_context_keys
-    ADD COLUMN tenant_id uuid NOT NULL;
+    ADD COLUMN IF NOT EXISTS tenant_id uuid NOT NULL;
 ALTER TABLE nexora_private.tenant_context_keys
     DROP CONSTRAINT tenant_context_keys_pkey;
 ALTER TABLE nexora_private.tenant_context_keys
