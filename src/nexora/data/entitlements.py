@@ -228,8 +228,17 @@ class EntitlementAwareCandleStore:
         tenant_id: str,
         now_ts: int,
     ) -> int:
-        if not isinstance(source, str) or not source.strip() or source != source.strip():
-            raise ValueError("source must be a normalized provider identifier")
+        for name, value in (
+            ("instrument", instrument), ("timeframe", timeframe),
+            ("bearer_token", bearer_token), ("tenant_id", tenant_id),
+            ("source", source),
+        ):
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ValueError(f"{name} must be a normalized non-empty string")
+        if not isinstance(candles, tuple):
+            raise TypeError("candles must be an immutable tuple")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
         if isinstance(fetched_at, bool) or not isinstance(fetched_at, int) or fetched_at < 0:
             raise ValueError("fetched_at must be a non-negative integer")
         if fetched_at > now_ts:
