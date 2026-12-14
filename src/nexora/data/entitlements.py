@@ -254,6 +254,10 @@ class EntitlementAwareCandleStore:
         )
         if entitlement is None:
             raise DataEntitlementError("no matching storage entitlement")
+        if not entitlement.valid_from_ts <= fetched_at < entitlement.valid_until_ts:
+            raise DataEntitlementError("observation_outside_entitlement_validity_window")
+        if fetched_at >= entitlement.retention_until_ts:
+            raise DataEntitlementError("observation_outside_entitlement_retention_window")
         decision = evaluate_data_entitlement(
             entitlement,
             tenant_id=tenant_id,
