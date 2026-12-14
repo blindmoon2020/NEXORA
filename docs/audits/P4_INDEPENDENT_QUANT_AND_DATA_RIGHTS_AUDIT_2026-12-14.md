@@ -129,7 +129,9 @@ The independent reproduction matches the published deterministic reference outpu
 - `tests/test_entitlement_aware_candle_store.py`: missing, suspended, tenant-mismatched, provider-mismatched, storage-denied and expired-retention cases are denied before the persistence adapter is called; a valid entitlement permits the write.
 - `tests/test_p4_external_reference_reproduction.py`: executes the standalone independent benchmark with no imports from the production package.
 - Tests additionally prove the storage delegate receives tenant_id and that a non-tenant-aware raw adapter is rejected before its append method executes.
-- These tests are pending exact-head GitHub Actions evidence until CI completes.
+- Exact PR #272 head `342cb06fd4871898cf515e32297f27bfebbd8902`: NEXORA CI **1012 passed, 145 skipped**; Security Checks, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration, Browser E2E and OIDC/JWT all succeeded.
+- Post-merge commit `5b80b5d653e4957ffad600bb5acb26fecdbb0f6c`: NEXORA CI **1012 passed, 145 skipped**; Security Checks, PostgreSQL 16 Integration, NEXORA PostgreSQL Integration and OIDC/JWT all succeeded. Browser E2E passed on the exact PR head.
+- Post-merge live ECB workflow run [49236195742](https://github.com/blindmoon2020/NEXORA/actions/runs/49236195742) also succeeded.
 
 ### Updated P4 decision
 
