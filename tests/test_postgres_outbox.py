@@ -16,7 +16,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 from nexora.execution.postgres_outbox import (
-    LeaseLost, OutboxConflict, PermanentEventError, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
+    LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
 from nexora.handlers.paper import build_handlers\nfrom nexora.runtime.paper_execution import PostgresOutboxWorker\n\nNOW = datetime.now(timezone.utc)
