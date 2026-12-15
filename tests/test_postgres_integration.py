@@ -1,17 +1,25 @@
 """Real PostgreSQL integration checks; skipped unless NEXORA_TEST_POSTGRES_DSN is set."""
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from nexora.security.tenant_context import establish_tenant_context
+from nexora.security.tenant_context import establish_tenant_context, sign_tenant_context
 
 
 TEST_CONTEXT_KEY = bytes.fromhex("dd" * 32)
+
+
+def _tenant_test_key(tenant_id):
+    """Deterministic test-only key material unique to one tenant UUID."""
+    return hashlib.sha256(TEST_CONTEXT_KEY + str(UUID(str(tenant_id))).encode("ascii")).digest()
+
+
 TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
 TEST_CONTEXT_SCOPES = (
     "api:rate-limit", "audit:write", "market_data:read",
@@ -40,7 +48,7 @@ def _bind_test_tenant(
         tenant_id=str(tenant_id),
         subject_id=subject_id,
         scopes=scopes,
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
 
@@ -76,7 +84,7 @@ def postgres():
         BEGIN
           INSERT INTO nexora_private.tenant_context_keys
               (key_id,tenant_id,secret,active,revoked_at)
-          VALUES ('postgres-integration-v1',NEW.tenant_id,decode(repeat('dd',32),'hex'),true,NULL)
+          VALUES ('postgres-integration-v1',NEW.tenant_id,public.digest(decode(repeat('dd',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
           ON CONFLICT (key_id,tenant_id) DO UPDATE
              SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
           RETURN NEW;
@@ -4240,7 +4248,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s AND tenant_id=%s",
         (TEST_CONTEXT_KEY_ID, tenant_id),
     ).fetchone()[0]
-    assert stored_key == TEST_CONTEXT_KEY
+    assert stored_key == _tenant_test_key(tenant_id)
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
     backend_pid, transaction_id = connection.execute(
         "SELECT pg_backend_pid(),pg_current_xact_id()::text"
@@ -4256,7 +4264,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         issued_at_ms=issued_at_ms,
         nonce=nonce,
         key_id=TEST_CONTEXT_KEY_ID,
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
     )
     material = "\n".join((
         tenant_id,
@@ -4270,7 +4278,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
     ))
     sql_signature = connection.execute(
         "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
-        (material, TEST_CONTEXT_KEY),
+        (material, _tenant_test_key(tenant_id)),
     ).fetchone()[0]
     assert sql_signature == signature
     connection.execute(
@@ -4495,7 +4503,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
     pool = RuntimePool()
     membership_store = PostgresTenantMembershipStore(
         pool=pool,
-        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_signing_key=_tenant_test_key(tenant_id),
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
     )
     membership = membership_store.get_membership(
@@ -4544,7 +4552,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         tenant_id=str(tenant_id),
         subject_id="identity-admin",
         scopes=("identity:session:revoke",),
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
     revoked = token_store.revoke_in_transaction(
@@ -4578,7 +4586,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         tenant_id=str(tenant_id),
         subject_id="ordinary-analyst",
         scopes=("market_data:read",),
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -5044,4 +5052,74 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
         writer.append_batch(
             (denied,), bearer_token="p4-market-writer-token",
             tenant_id=str(tenant_id), now_ts=now_ts,
+        )
+
+
+
+def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
+    """A valid key for tenant A must not authenticate tenant B."""
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="key-isolation-a")
+    _create_test_tenant(connection, tenant_b, label="key-isolation-b")
+
+    key_a = _tenant_test_key(tenant_a)
+    key_b = _tenant_test_key(tenant_b)
+    assert key_a != key_b
+
+    # A's secret cannot authenticate a signed assertion naming B, even though
+    # the test fixture provisions the same key_id for both tenants.
+    with pytest.raises(Exception, match="tenant context (signature is invalid|assertion is not bound to this transaction)"):
+        establish_tenant_context(
+            connection,
+            tenant_id=str(tenant_b),
+            subject_id="cross-tenant-forgery-test",
+            scopes=("portfolio:read",),
+            signing_key=key_a,
+            key_id=TEST_CONTEXT_KEY_ID,
+        )
+
+    # The read-only RLS assertion verifier must enforce the same binding.
+    connection.execute("BEGIN")
+    try:
+        backend_pid, transaction_id = connection.execute(
+            "SELECT pg_backend_pid(), pg_current_xact_id()::text"
+        ).fetchone()
+        issued_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        nonce = str(uuid4())
+        material = "\n".join((
+            str(tenant_b), "cross-tenant-read-test", "portfolio:read",
+            str(backend_pid), str(transaction_id), str(issued_at_ms),
+            nonce, TEST_CONTEXT_KEY_ID,
+        ))
+        signature = sign_tenant_context(
+            key_a,
+            tenant_id=str(tenant_b),
+            subject_id="cross-tenant-read-test",
+            scopes=("portfolio:read",),
+            backend_pid=int(backend_pid),
+            transaction_id=str(transaction_id),
+            issued_at_ms=issued_at_ms,
+            nonce=nonce,
+            key_id=TEST_CONTEXT_KEY_ID,
+        )
+        connection.execute(
+            "SELECT set_config('nexora.tenant_assertion',%s,true), "
+            "set_config('nexora.tenant_signature',%s,true)",
+            (material.encode("utf-8").hex(), signature),
+        )
+        assert connection.execute(
+            "SELECT * FROM nexora_private.verified_tenant_context()"
+        ).fetchall() == []
+    finally:
+        connection.execute("ROLLBACK")
+
+    # PostgreSQL itself rejects duplicate secret material under another tenant
+    # binding; this is the database invariant, not merely an application check.
+    with pytest.raises(Exception, match="duplicate key value|unique constraint"):
+        connection.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )

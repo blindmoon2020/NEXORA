@@ -227,6 +227,63 @@ BEGIN
     IF v_relation_oid IS NULL THEN
         v_violations := array_append(v_violations,'missing private tenant_context_keys table');
     ELSE
+        -- Verify the schema-level tenant authorization boundary, not just private ACLs.
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid=v_relation_oid AND attname='tenant_id'
+               AND attnum>0 AND NOT attisdropped
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context signing keys are not tenant-bound');
+        ELSIF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid=v_relation_oid AND attname='tenant_id'
+               AND attnum>0 AND NOT attisdropped AND attnotnull
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant_id must be NOT NULL');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid=v_relation_oid AND attname='tenant_id'
+               AND atttypid='uuid'::regtype AND attnum>0 AND NOT attisdropped
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant_id must be UUID');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+             WHERE conrelid=v_relation_oid AND contype='p'
+               AND pg_get_constraintdef(oid) ILIKE '%(key_id, tenant_id)%'
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context key primary key must bind key_id and tenant_id');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+             WHERE conrelid=v_relation_oid AND contype='f'
+               AND pg_get_constraintdef(oid) ILIKE '%(tenant_id)%'
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant_id must reference tenants');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger
+             WHERE tgrelid=v_relation_oid AND NOT tgisinternal
+               AND tgname='tenant_context_key_tenant_immutable'
+               AND tgenabled IN ('O','A')
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant binding must be immutable');
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1
+              FROM pg_class index_class
+              JOIN pg_namespace index_namespace ON index_namespace.oid=index_class.relnamespace
+             WHERE index_namespace.nspname='nexora_private'
+               AND index_class.relname='tenant_context_keys_secret_sha256_uq'
+               AND index_class.relkind='i'
+               AND EXISTS (
+                   SELECT 1 FROM pg_index
+                    WHERE indexrelid=index_class.oid AND indisunique AND indisvalid
+               )
+        ) THEN
+            v_violations := array_append(v_violations,'TENANT-KEY-002: tenant context key material must be unique');
+        END IF;
         FOREACH v_role IN ARRAY v_runtime_roles LOOP
             IF has_table_privilege(v_role,v_relation_oid,'SELECT')
                OR has_table_privilege(v_role,v_relation_oid,'INSERT')

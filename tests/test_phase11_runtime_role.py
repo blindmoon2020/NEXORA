@@ -6,9 +6,10 @@ negative SQL paths rather than only inspecting migration text.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -16,6 +17,12 @@ import pytest
 RUNTIME_ROLE = "nexora_phase11_runtime_test"
 TEST_CONTEXT_KEY = bytes.fromhex("44" * 32)
 TEST_CONTEXT_KEY_ID = "phase11-test-v1"
+
+
+def _tenant_test_key(tenant_id):
+    """Match the database fixture deterministic tenant-scoped test key."""
+    canonical_tenant = str(UUID(str(tenant_id)))
+    return hashlib.sha256(TEST_CONTEXT_KEY + canonical_tenant.encode("utf-8")).digest()
 APPEND_ONLY_TABLES = (
     "audit_events",
     "model_decisions",
@@ -50,7 +57,7 @@ def runtime_db():
         BEGIN
           INSERT INTO nexora_private.tenant_context_keys
               (key_id,tenant_id,secret,active,revoked_at)
-          VALUES ('phase11-test-v1',NEW.tenant_id,decode(repeat('44',32),'hex'),true,NULL)
+          VALUES ('phase11-test-v1',NEW.tenant_id,public.digest(decode(repeat('44',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
           ON CONFLICT (key_id,tenant_id) DO UPDATE
              SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
           RETURN NEW;
@@ -204,7 +211,7 @@ def test_runtime_role_cannot_read_other_tenants_without_context(runtime_db):
             runtime_db,
             tenant_id=str(tenant_a),
             subject_id="phase11-isolation-subject",
-            signing_key=TEST_CONTEXT_KEY,
+            signing_key=_tenant_test_key(tenant_a),
             key_id=TEST_CONTEXT_KEY_ID,
         )
         visible = runtime_db.execute(
@@ -351,7 +358,7 @@ def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
             runtime_db,
             tenant_id=str(tenant_a),
             subject_id="phase11-test-subject",
-            signing_key=TEST_CONTEXT_KEY,
+            signing_key=_tenant_test_key(tenant_a),
             key_id=TEST_CONTEXT_KEY_ID,
         )
         assert runtime_db.execute(
@@ -398,7 +405,7 @@ def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
             runtime_db,
             tenant_id=str(tenant_id),
             subject_id="phase11-audit-worker",
-            signing_key=TEST_CONTEXT_KEY,
+            signing_key=_tenant_test_key(tenant_id),
             key_id=TEST_CONTEXT_KEY_ID,
         )
         runtime_db.execute(

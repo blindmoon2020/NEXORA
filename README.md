@@ -11,6 +11,8 @@ NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence pla
 
 > **Latest engineering gate (2026-12-13):** P1–P4 remediation PRs #223–#230 and P5/P6 hardening PRs #232, #233, #235 and #237 have been merged after exact-head CI success. PostgreSQL egress audit, identity membership/revocation, liquidity review boundaries, independent internal Quant/data-rights evidence, pool-construction cleanup, signed outbox worker-scope enforcement and PostgreSQL RiskState snapshot-integrity and future-timestamp verification have been strengthened. Stage 6 is still **NOT COMPLETE**; 75 of the 331 baseline files have focused review records and 256 remain NOT_REVIEWED. External Quant sign-off and licensed real-price Staging remain open, and Stage 7 has **NOT STARTED**. See the [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
 
+- [Tenant-bound context key remediation (2026-12-15)](docs/audits/TENANT_BOUND_KEY_REMEDIATION_2026-12-15.md)
+
 ## Why NEXORA
 
 Investment teams often work across fragmented data providers, research tools, risk systems, spreadsheets and operational workflows. NEXORA is designed to make the chain from evidence to decision more coherent and reviewable:

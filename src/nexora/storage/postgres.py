@@ -7,6 +7,7 @@ its verified tenant id plus transaction-local resource limits before any query.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import math
 from typing import Iterator, Protocol
 
@@ -165,7 +166,8 @@ class PostgresTenantDatabase:
                     tenant_id=principal.tenant_id,
                     subject_id=principal.subject,
                     scopes=tuple(sorted(principal.scopes)),
-                    signing_key=self._tenant_context_signing_key,
+                    # Derive distinct context-signing material for this authenticated tenant.
+                    signing_key=hashlib.sha256(self._tenant_context_signing_key + principal.tenant_id.encode("utf-8")).digest(),
                     key_id=self._tenant_context_key_id,
                 )
                 connection.execute(
