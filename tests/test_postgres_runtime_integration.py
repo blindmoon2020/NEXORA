@@ -226,7 +226,7 @@ def test_real_postgres_rejects_replay_of_context_from_prior_transaction(
                 connection,
                 tenant_id=RUNTIME_TENANT_ID,
                 subject_id="runtime-test-user",
-                signing_key=TEST_CONTEXT_KEY,
+                signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                 key_id=TEST_CONTEXT_KEY_ID,
             )
         assert connection.execute(
