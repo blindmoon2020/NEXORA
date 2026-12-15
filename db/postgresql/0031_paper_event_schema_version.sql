@@ -45,7 +45,7 @@ BEGIN
           FROM nexora.transactional_outbox
          WHERE tenant_id=NEW.tenant_id AND event_id=NEW.fill_id::text;
         IF v_existing_hash IS DISTINCT FROM v_payload_hash THEN
-            RAISE EXCEPTION 'paper-fill lifecycle outbox identity conflicts with existing payload';
+            RAISE EXCEPTION 'outbox event identity conflicts with existing paper-fill payload';
         END IF;
     END IF;
     RETURN NEW;
@@ -92,7 +92,7 @@ BEGIN
           FROM nexora.transactional_outbox
          WHERE tenant_id=NEW.tenant_id AND event_id=NEW.lifecycle_event_id::text;
         IF v_existing_hash IS DISTINCT FROM v_payload_hash THEN
-            RAISE EXCEPTION 'paper-order lifecycle outbox identity conflicts with existing payload';
+            RAISE EXCEPTION 'outbox event identity conflicts with existing paper-order payload';
         END IF;
     END IF;
     RETURN NEW;
