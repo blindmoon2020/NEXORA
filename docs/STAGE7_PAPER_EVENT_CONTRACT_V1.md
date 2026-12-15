@@ -62,3 +62,8 @@ PostgreSQL 16 must prove: exact topic allow-list; exact payload key sets; source
 ## 5. Activation blockers
 
 This contract does not prove a deployed Linux worker, production DB grants, external immutable audit anchor, KMS/HSM key custody, Staging, operational monitoring or independent Product/Risk/Security/Database/Operations approval. The systemd handler-factory placeholder must remain disabled until those gates and exact-head CI pass. Live execution remains prohibited.
+
+
+## Runtime database privileges
+
+The worker runtime role receives SELECT-only access to `paper_fills` and `paper_order_lifecycle_events` through `ops/staging/free/worker-roles.sql`. Forced RLS and the signed tenant context restrict those reads; the worker receives no source-table DML privilege. The PostgreSQL 16 run exposed the missing SELECT grants, and the role manifest was corrected rather than weakening the handler or test.
