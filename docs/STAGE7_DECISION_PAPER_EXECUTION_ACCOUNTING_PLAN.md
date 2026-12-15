@@ -127,3 +127,14 @@ The systemd runbook's `nexora.handlers.paper:build_handlers` reference is explic
 5. Obtain independent Security, Risk, Database and Operations sign-offs.
 
 PR #286 proves only the runtime composition boundary. It does not create handlers, activate the worker or approve Staging. Stage 7 remains IN PROGRESS; live execution remains prohibited.
+
+
+## 7.2 — Paper event contract v1 and first DB-local validators (2026-12-15)
+
+- `docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md` records the four actual PostgreSQL-emitted topics: `paper.fill.recorded`, `paper.order.accepted`, `paper.order.cancelled` and `paper.order.rejected`.
+- `src/nexora/handlers/paper.py` implements exact-key/schema validation and verifies each event against its immutable source row under the worker's signed tenant context. It does not duplicate fills, accounting, order transitions or external effects.
+- A permanent integrity failure is now classified separately and immediately quarantined as `invalid_event`; transient database failures retain bounded retry behavior.
+- Unit tests cover the allow-list, valid fill source comparison, malformed fields, missing source and wrong topic.
+- A PostgreSQL integration test exercises the real worker, signed tenant context, outbox transition, quarantine and inbox absence for a fill event whose authoritative source row is missing. This test is assigned to the PostgreSQL 16 workflow through the existing outbox integration suite.
+- **Versioning limitation:** existing SQL producers do not yet persist an explicit `schema_version`. The current payload shape is pinned as v1 in the contract; a forward-only producer migration adding explicit version metadata remains required before production worker activation.
+- This slice does not enable the systemd worker, establish Staging, prove all four successful source-row paths, or close independent approvals. Exact-head CI is required; skipped tests are not passes.
