@@ -31,6 +31,15 @@ ALTER ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
 ALTER ROLE nexora_market_data_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
+-- Keep the append-only outbox ledger owned by the dedicated paper-execution owner,
+-- never by an API/runtime role. This also prevents ownership from bypassing REVOKE.
+ALTER TABLE nexora.outbox_audit OWNER TO nexora_paper_execution_owner;
+ALTER SEQUENCE nexora.outbox_audit_audit_id_seq OWNER TO nexora_paper_execution_owner;
+REVOKE ALL PRIVILEGES ON TABLE nexora.outbox_audit FROM PUBLIC,
+    nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq FROM PUBLIC,
+    nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
 -- The API role may append its dedicated egress audit records, but must never
 -- mutate or forge the independent transactional outbox audit ledger.
