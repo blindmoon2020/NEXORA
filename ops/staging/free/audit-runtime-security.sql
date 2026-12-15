@@ -269,7 +269,14 @@ BEGIN
         ) THEN
             v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant binding must be immutable');
         END IF;
-        IF to_regclass('nexora_private.tenant_context_keys_secret_sha256_uq') IS NULL THEN
+        IF NOT EXISTS (
+            SELECT 1
+              FROM pg_class index_class
+              JOIN pg_namespace index_namespace ON index_namespace.oid=index_class.relnamespace
+             WHERE index_namespace.nspname='nexora_private'
+               AND index_class.relname='tenant_context_keys_secret_sha256_uq'
+               AND index_class.relkind='i'
+        ) THEN
             v_violations := array_append(v_violations,'TENANT-KEY-002: tenant context key material must be unique');
         END IF;
         FOREACH v_role IN ARRAY v_runtime_roles LOOP
