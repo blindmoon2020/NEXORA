@@ -86,3 +86,15 @@ No arbitrary 99% score is assigned. Software implementation, test pass rate, tes
 ## 6. First delivery from this branch
 
 This branch establishes the Stage 7 charter and records the current-main findings. Subsequent code changes must be incremental, independently tested and submitted through dedicated PRs. No production service or live execution configuration is changed here.
+
+
+## 7.1 first executable slice — PostgreSQL runtime composition contract
+
+Branch `stage7/postgres-runtime-composition-tests-2026-12-15` adds `tests/test_paper_execution_runtime_composition.py`. The tests instantiate the actual composition root and assert:
+- Approval, order, operations, reconciliation and workflow all share the exact same `PostgresTenantDatabase` object.
+- The workflow references the composed PostgreSQL stores and the supplied trusted approval verifier/Risk Gate.
+- Composition does not open a database connection or apply migrations as a side effect.
+- Authentication without a token-revocation store is rejected.
+- Missing/short tenant-context signing keys, missing approval verifier and an invalid pool contract fail closed.
+
+This is unit-level composition evidence. It does not replace PostgreSQL 16 integration, deployment-entry-point inventory, actual staging runtime grants, KMS/HSM, worker process deployment or independent review. Exact-head GitHub Actions must pass before this slice is accepted.
