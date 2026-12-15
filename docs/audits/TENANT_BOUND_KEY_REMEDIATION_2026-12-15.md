@@ -2,37 +2,65 @@
 
 ## Scope and evidence
 
-This report records the remediation of the tenant-context HMAC key reuse finding on PR #281. It supersedes the earlier assumption that the tenant binding column itself was missing.
+This report records the repository remediation merged by PR #281 and the follow-up provisioning alignment identified during the Stage 6 re-audit.
 
-The current `main` already contains migration `0028_tenant_bound_context_keys.sql`, which binds key rows to `(key_id, tenant_id)` and makes the verifier resolve a key using both identifiers. Do not add a duplicate tenant_id migration.
+The original finding was not that migration 0028 was absent from main: main already contained migration 0028, which binds key rows to (key_id, tenant_id) and makes both write and read-only verification resolve the key by both identifiers. PR #281 added migration 0030 to prevent duplicate stored signing material and aligned every application signing path.
 
-## Finding
+## Findings and remediation
 
-Migration `0030_unique_tenant_context_key_material.sql` adds a fail-closed preflight for duplicate HMAC secret material and a unique index over `public.digest(secret, 'sha256')`. This prevents the same secret bytes from being registered for multiple tenant rows. Existing duplicate material requires controlled per-tenant rotation/re-provisioning before the migration can complete.
+### TENANT-KEY-001 — Critical: tenant binding
 
-## Application and test changes
+- Migration 0028 enforces tenant UUID binding, composite primary key (key_id, tenant_id), tenant foreign key and immutable tenant identity.
+- Verification resolves key material by both key ID and tenant ID.
+- Runtime roles cannot read or mutate private context-key rows.
 
-- API rate-limit store derives a tenant-scoped signing key from the injected root key and the canonical tenant UUID.
-- Authenticated PostgreSQL tenant transactions use the same derivation rule.
-- Outbox tenant context uses the same derivation rule for the tenant selected by the transaction.
-- PostgreSQL API Rate Limit and Outbox fixtures provision distinct test key bytes per tenant using the equivalent SHA-256 derivation.
-- API assertion tests derive the tenant-specific key rather than signing with the shared root key.
-- Existing negative tests cover cross-tenant write-context forgery, read-only assertion forgery and duplicate key-material rejection.
+### TENANT-KEY-002 — High: duplicate signing material
 
-Derivation is currently implemented as SHA-256(root-key bytes concatenated with UTF-8 canonical tenant UUID). This is a compatibility bridge for the injected root secret and is not a replacement for production KMS/HSM custody, key rotation, versioned derivation, or an independent cryptographic review. Production multi-tenant deployment remains blocked pending those controls and independent approval.
+- Migration 0030 fails closed if identical stored key bytes exist for more than one tenant row.
+- A unique index over SHA-256(secret) prevents future reuse of identical stored signing material.
+- Existing duplicate material requires controlled rotation/re-provisioning; the migration never rewrites production secrets.
 
-## Exact-head CI status
+### Application signing paths
+
+The following services derive the signing key as SHA-256(root-key bytes concatenated with the canonical tenant UUID):
+- API rate-limit persistence.
+- Authenticated PostgreSQL tenant transactions.
+- Outbox worker tenant context.
+- Restore verification.
+
+The read-only runtime catalog audit verifies tenant_id existence, NOT NULL, UUID type, composite primary key, tenant FK, enabled immutable-binding trigger and valid unique signing-material index. It performs catalog inspection without requiring the audit LOGIN to have USAGE on the private schema.
+
+Audit integrity remains protected by a SECURITY DEFINER transition function owned by the NOLOGIN security owner. Runtime roles retain SELECT-only access to the outbox audit ledger and no USAGE/UPDATE privileges on its sequence. No direct runtime Audit write grants were added.
+
+## Exact-head CI evidence
 
 PR: [#281](https://github.com/blindmoon2020/NEXORA/pull/281)  
-Branch: `security/tenant-bound-key-isolation-2026-12-14`  
-Commit under validation: `b1c274c811b01f92264e21929f74333e5c51d4b5`
+Branch: security/tenant-bound-key-isolation-2026-12-14  
+Validated code head: acdc04eb0e8123ab3424b2e92550970100086eb6  
+Merge commit: 787e21216aee3a74344363414ba8f473cd96effa
 
-At report preparation, GitHub Actions had started the exact-head workflows. NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT were still in progress. No passing result is claimed here. Recheck the exact head before any merge decision.
+All six exact-head workflows passed before merge:
+- NEXORA CI
+- NEXORA Security Checks
+- NEXORA PostgreSQL Integration, including WAL/PITR recovery drill
+- PostgreSQL 16 Integration
+- NEXORA Browser E2E
+- NEXORA OIDC/JWT Verification
 
-## Merge and deployment decision
+The CI result proves repository-level integration tests only. It does not certify a production database, production key custody, deployed service identities, or external immutable audit anchoring.
 
-- PR #281 is not merged.
-- PR #265 remains stale/diverged and must not be merged as-is.
-- Do not activate multi-tenant production workers or live execution based solely on this repository change.
-- Keep paper-only execution.
-- Require all mandatory exact-head CI checks to pass, plus independent Security/Database review and production key-custody/rotation approval.
+## Follow-up finding — PROVISIONER-DERIVATION-001 (High)
+
+The post-merge Stage 6 audit found that the administrative provisioner inserted the raw root secret while application services sign with the tenant-derived key. This mismatch would prevent a provisioned tenant from authenticating successfully.
+
+A follow-up branch, `fix/tenant-key-provisioning-and-stage6-reconcile-2026-12-15`, changes the provisioner to store the same tenant-derived key, refuses legacy revocation after migration 0028, adds deterministic derivation/UUID tests, and updates operator instructions. This follow-up remains pending its own PR and exact-head CI; do not treat it as merged or operationally accepted.
+
+## Production and deployment gates
+
+- KMS/HSM-backed root-secret custody, tenant-specific secret injection, versioned derivation and rotation/revocation drills.
+- Independent cryptographic, Security and Database review.
+- Actual Staging migration and connection-level verification with approved tenant identities.
+- External immutable audit anchoring, witnessed restore, offsite immutable backups and measured RPO/RTO.
+- Independent Quant sign-off and licensed/authorized market-data Staging remain separate blockers.
+
+Paper execution remains the default. Live trading remains disabled.
