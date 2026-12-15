@@ -252,3 +252,8 @@ The 375-file Stage 6 inventory and focused review pass is closed: 366 focused re
 ### Stage 7 implementation status — PR #291
 
 The Paper Event Contract v1 now defines four database-emitted topics, and migration `0031` persists explicit `schema_version: 1`. DB-local handlers validate source rows under signed tenant context; they do not perform external side effects. Exact-head CI at `71d8eafc6b0ff16a187d3f8da33307de2f2e8b6a` passed all seven workflows (base suite: 1,045 passed / 149 skipped). Full PostgreSQL 16 success-path tests for all four paper topics and a persistent TLS-enabled synthetic Staging host remain open. The worker remains disabled and Stage 6 external/independent gates remain mandatory. See [Stage 7 plan](docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md) and [Paper Event Contract](docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md).
+
+
+### Stage 7 ephemeral worker smoke
+
+PR #293 adds a disposable PostgreSQL 16 TLS smoke using a generated test CA, synthetic tenant/key and the actual `nexora-worker` CLI with the real paper handler factory. Exact workflow run `49571893037` passed: `sslmode=verify-full`, worker startup, empty-queue polling and graceful SIGTERM shutdown. This is not a persistent Staging deployment or systemd/production approval. See [Stage 7 plan](docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md) and [secret-free worker environment template](ops/systemd/nexora-worker.env.example).

@@ -147,3 +147,14 @@ Stage 7 remains IN PROGRESS; Stage 6 external and independent release gates rema
 ### Paper event contract v1 update
 
 Migration `0031_paper_event_schema_version.sql` replaces both existing database producer functions with forward-only definitions that persist `schema_version: 1`. Handler validation requires the integer version exactly and rejects booleans/unknown versions. The unit suite now exercises valid source-row verification for all three lifecycle topics in addition to fill verification; PostgreSQL 16 remains the authoritative runtime integration gate.
+
+
+### 7.3 — Ephemeral TLS worker staging smoke (PR #293)
+
+- Added `.github/workflows/stage7-worker-smoke.yml`: a disposable Linux runner plus PostgreSQL 16 service, generated test-only CA/server certificate, and a real `sslmode=verify-full` connection with explicit CA verification.
+- Applied all migrations and the reviewed least-privilege worker role manifest; provisioned one synthetic tenant and tenant-bound HMAC key. No customer records or customer credentials are used.
+- Started the installed `nexora-worker` CLI using the actual `nexora.handlers.paper:build_handlers` factory and the non-superuser `nexora_runtime` role. Verified repeated empty-queue polls and graceful SIGTERM shutdown.
+- Exact workflow run `49571893037` succeeded. Logs show verified PostgreSQL 16 TLS, `worker_started`, batches with zero claimed events and `worker_stopped` with exit code 0.
+- Added `ops/systemd/nexora-worker.env.example` with non-secret per-tenant configuration only. DSN and tenant signing key remain systemd credentials, not environment literals.
+
+**Boundary:** this is an ephemeral synthetic Staging smoke, not a persistent Staging deployment, not a systemd-managed host test, and not production operational acceptance. The systemd service remains disabled until a real disposable host, approved DB identity/credentials, monitoring, backup/restore evidence and independent approvals are provisioned. Stage 6 gates remain mandatory.

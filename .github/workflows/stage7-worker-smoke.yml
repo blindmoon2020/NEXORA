@@ -1,0 +1,182 @@
+name: Stage 7 Ephemeral Worker Staging Smoke
+
+on:
+  push:
+    branches: ["main", "phase7/**", "stage7/**"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  worker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora
+          POSTGRES_PASSWORD: nexora_test_only
+          POSTGRES_DB: nexora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora -d nexora_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install NEXORA and PostgreSQL dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[postgres]"
+      - name: Configure disposable PostgreSQL 16 TLS with a test-only CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nexora-tls"
+          cd "$RUNNER_TEMP/nexora-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt \
+            -subj "/CN=NEXORA CI Ephemeral CA" -days 1
+          cat > server.cnf <<'EOF'
+          [req]
+          prompt = no
+          distinguished_name = dn
+          req_extensions = req_ext
+          [dn]
+          CN = localhost
+          [req_ext]
+          subjectAltName = @alt_names
+          [alt_names]
+          DNS.1 = localhost
+          IP.1 = 127.0.0.1
+          EOF
+          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -config server.cnf
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+            -out server.crt -days 1 -extensions req_ext -extfile server.cnf
+          container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
+          test -n "$container_id"
+          docker cp server.crt "$container_id:/var/lib/postgresql/data/server.crt"
+          docker cp server.key "$container_id:/var/lib/postgresql/data/server.key"
+          docker exec "$container_id" chown postgres:postgres \
+            /var/lib/postgresql/data/server.crt /var/lib/postgresql/data/server.key
+          docker exec "$container_id" chmod 600 /var/lib/postgresql/data/server.key
+          docker exec -u postgres "$container_id" psql -U nexora -d nexora_test -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl='on'" \
+            -c "ALTER SYSTEM SET ssl_cert_file='server.crt'" \
+            -c "ALTER SYSTEM SET ssl_key_file='server.key'"
+          docker restart "$container_id"
+          python - <<'PY'
+          import os, time, psycopg
+          dsn = (
+              "postgresql://nexora:nexora_test_only@localhost:5432/nexora_test"
+              f"?sslmode=verify-full&sslrootcert={os.environ['RUNNER_TEMP']}/nexora-tls/ca.crt"
+          )
+          last = None
+          for _ in range(40):
+              try:
+                  with psycopg.connect(dsn, connect_timeout=2) as conn:
+                      assert conn.execute("SHOW ssl").fetchone()[0] == "on"
+                      print("PostgreSQL 16 verified TLS connection established.")
+                      break
+              except Exception as exc:
+                  last = exc
+                  time.sleep(1)
+          else:
+              raise RuntimeError("PostgreSQL 16 TLS readiness failed") from last
+          PY
+      - name: Apply migrations and provision disposable tenant-scoped worker identity
+        env:
+          NEXORA_TEST_POSTGRES_DSN: postgresql://nexora:nexora_test_only@localhost:5432/nexora_test
+        run: |
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import psycopg
+          from uuid import UUID
+
+          dsn = __import__("os").environ["NEXORA_TEST_POSTGRES_DSN"]
+          tenant_id = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+          root_key = bytes.fromhex("33" * 32)
+          key_id = "stage7-ci-v1"
+          with psycopg.connect(dsn, autocommit=True) as conn:
+              for migration in sorted(Path("db/postgresql").glob("*.sql")):
+                  conn.execute(migration.read_text(encoding="utf-8"))
+              conn.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+              conn.execute("""
+                  CREATE ROLE nexora_worker_ci LOGIN PASSWORD 'nexora-worker-ci-only'
+                      NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION
+              """)
+              conn.execute("GRANT nexora_runtime TO nexora_worker_ci")
+              conn.execute(
+                  """INSERT INTO nexora.tenants(tenant_id,tenant_key,display_name,territory_code)
+                     VALUES (%s,'stage7-ephemeral-worker','NEXORA synthetic worker smoke','DE')""",
+                  (tenant_id,),
+              )
+              tenant_secret = hashlib.sha256(root_key + str(tenant_id).encode("utf-8")).digest()
+              conn.execute(
+                  """INSERT INTO nexora_private.tenant_context_keys
+                     (key_id,tenant_id,secret,active,revoked_at)
+                     VALUES (%s,%s,%s,true,NULL)""",
+                  (key_id,tenant_id,tenant_secret),
+              )
+          PY
+      - name: Prepare protected ephemeral worker credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          tls_dir="$RUNNER_TEMP/nexora-tls"
+          printf '%s' \
+            "postgresql://nexora_worker_ci:nexora-worker-ci-only@localhost:5432/nexora_test?sslmode=verify-full&sslrootcert=$tls_dir/ca.crt" \
+            > "$RUNNER_TEMP/worker-dsn"
+          printf '%s' "$(printf '33%.0s' {1..32})" > "$RUNNER_TEMP/tenant-context-key"
+          chmod 600 "$RUNNER_TEMP/worker-dsn" "$RUNNER_TEMP/tenant-context-key"
+          {
+            echo "NEXORA_WORKER_DSN_FILE=$RUNNER_TEMP/worker-dsn"
+            echo "NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE=$RUNNER_TEMP/tenant-context-key"
+            echo "NEXORA_TENANT_CONTEXT_KEY_ID=stage7-ci-v1"
+            echo "NEXORA_WORKER_TENANT_ID=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            echo "NEXORA_WORKER_ID=nexora-stage7-ci-worker"
+            echo "NEXORA_WORKER_CONSUMER_NAME=paper-event-contract-v1"
+            echo "NEXORA_WORKER_HANDLER_FACTORY=nexora.handlers.paper:build_handlers"
+            echo "NEXORA_WORKER_DB_ROLE=nexora_runtime"
+            echo "NEXORA_WORKER_POLL_INTERVAL_SECONDS=0.2"
+            echo "NEXORA_WORKER_BATCH_LIMIT=10"
+            echo "NEXORA_WORKER_MAX_CONSECUTIVE_FAILURES=3"
+          } >> "$GITHUB_ENV"
+      - name: Start real worker CLI over verify-full TLS and stop gracefully
+        run: |
+          python - <<'PY'
+          import os
+          import signal
+          import subprocess
+          import time
+
+          process = subprocess.Popen(
+              ["nexora-worker"],
+              env=os.environ.copy(),
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+          )
+          time.sleep(2)
+          if process.poll() is None:
+              process.send_signal(signal.SIGTERM)
+          output, _ = process.communicate(timeout=10)
+          print(output, end="")
+          assert process.returncode == 0, f"worker exited with {process.returncode}"
+          assert '"event": "worker_started"' in output
+          assert '"event": "worker_batch"' in output and '"claimed": 0' in output
+          assert '"event": "worker_stopped"' in output
+          assert "worker_configuration_failed" not in output
+          assert "nexora-worker-ci-only" not in output
+          PY
