@@ -89,7 +89,8 @@ def _ensure_authenticated_tenant_context(connection: Any, tenant_id: str) -> Non
             connection,
             tenant_id=tenant_id,
             subject_id=subject_id,
-            signing_key=signing_key,
+            # Match the tenant-scoped derivation used by the API, worker and outbox.
+            signing_key=hashlib.sha256(signing_key + tenant_id.encode("utf-8")).digest(),
             key_id=key_id,
         )
     except (ValueError, PermissionError, RuntimeError) as exc:
