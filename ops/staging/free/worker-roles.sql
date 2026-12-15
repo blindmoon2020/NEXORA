@@ -39,6 +39,17 @@ REVOKE ALL PRIVILEGES ON TABLE nexora.outbox_audit FROM PUBLIC,
     nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq FROM PUBLIC,
     nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+-- Column-level ACLs survive table-level REVOKE; clear every column capability explicitly.
+REVOKE SELECT (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       INSERT (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       UPDATE (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       REFERENCES (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+                   payload_sha256,previous_hash,entry_hash,recorded_at)
+    ON TABLE nexora.outbox_audit
+    FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
 -- The API role may append its dedicated egress audit records, but must never
