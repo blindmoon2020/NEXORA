@@ -237,3 +237,8 @@ NEXORA is a software development project and decision-support platform in develo
 - Operator audit: ops/staging/free/audit-runtime-security.sql. Run instructions: ops/staging/free/runtime-security-audit.md.
 
 **Production boundary:** this closure is not a 99% source-line coverage claim (coverage was not measured), Production Readiness, regulatory approval, or Live Trading authorization. Production KMS/HSM, independent signer custody, off-database immutable audit anchoring, real IAM/LOGIN management, TLS/ingress, persistent Staging, monitoring/incident response and independent Security/Database/Risk sign-off remain outstanding. Paper Trading only; Live Trading remains disabled.
+
+
+## Stage 7 — Paper event contract
+
+The approved v1 database-emitted paper topics and strict DB-local source-verification handlers are documented in [the Paper Event Contract](docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md). The worker remains fail-closed; explicit payload schema-version metadata, PostgreSQL 16 exact-head tests, Staging and independent operational approvals remain gates. Paper-only; live execution is disabled.
