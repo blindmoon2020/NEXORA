@@ -1,6 +1,7 @@
 """PostgreSQL 16 integration tests for signed tenant-scoped API quotas."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import uuid
@@ -49,7 +50,7 @@ def api_pool():
             BEGIN
               INSERT INTO nexora_private.tenant_context_keys
                   (key_id,tenant_id,secret,active,revoked_at)
-              VALUES ('api-rate-limit-test-v1',NEW.tenant_id,decode(repeat('66',32),'hex'),true,NULL)
+              VALUES ('api-rate-limit-test-v1',NEW.tenant_id,public.digest(decode(repeat('66',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
               ON CONFLICT (key_id,tenant_id) DO UPDATE
                  SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
               RETURN NEW;
