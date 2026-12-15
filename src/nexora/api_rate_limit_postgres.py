@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import hashlib
 import math
 from typing import Protocol
 
@@ -56,7 +57,7 @@ class PostgresAtomicWindowStore:
             tenant_id=tenant_id,
             subject_id=self._service_subject_id,
             scopes=("api:rate-limit",),
-            signing_key=self._tenant_context_signing_key,
+            signing_key=hashlib.sha256(self._tenant_context_signing_key + tenant_id.encode("utf-8")).digest(),
             key_id=self._tenant_context_key_id,
         )
 
