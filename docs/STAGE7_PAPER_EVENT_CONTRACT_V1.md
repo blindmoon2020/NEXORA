@@ -72,3 +72,8 @@ The worker runtime role receives SELECT-only access to `paper_fills` and `paper_
 ### Verified tenant identity correction
 
 The PostgreSQL integration audit detected that the first forward-only producer replacement referenced the legacy mutable `nexora.tenant_id` GUC. Migration 0031 now uses `nexora_private.current_tenant_id()` (the authenticated, signed tenant-context verifier) in both SECURITY DEFINER trigger functions. The audit must pass on the next exact-head run; this correction is not waived by the PG16 outbox test passing.
+
+
+### Append-only ledger ownership finding
+
+The PostgreSQL integration audit then exposed a separate Stage 6 runtime-role issue: `nexora_api_runtime` effectively retained write privileges on `outbox_audit`. The worker-role provisioning manifest now transfers table and identity-sequence ownership to the dedicated `nexora_paper_execution_owner` before revoking runtime grants. This preserves the ledger's append-only boundary and must be revalidated by the PostgreSQL integration and security audits; it is not considered closed until those workflows pass.
