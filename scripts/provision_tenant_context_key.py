@@ -5,6 +5,7 @@ secret-manager injected environment variables. The key is never printed.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -12,6 +13,14 @@ from uuid import UUID
 
 
 _KEY_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _tenant_scoped_key(root_secret: bytes, tenant_id: str) -> bytes:
+    """Derive the exact per-tenant HMAC key used by application services."""
+    if not isinstance(root_secret, bytes) or len(root_secret) < 32:
+        raise ValueError("tenant context root key must contain at least 32 bytes")
+    canonical_tenant_id = str(UUID(tenant_id))
+    return hashlib.sha256(root_secret + canonical_tenant_id.encode("ascii")).digest()
 
 
 def _require_verified_tls(dsn: str, conninfo_to_dict) -> None:
@@ -42,6 +51,17 @@ def main() -> int:
     if operation == "revoke-legacy":
         with psycopg.connect(dsn) as connection:
             with connection.transaction():
+                tenant_binding_exists = connection.execute(
+                    """SELECT EXISTS (
+                           SELECT 1 FROM pg_attribute
+                            WHERE attrelid='nexora_private.tenant_context_keys'::regclass
+                              AND attname='tenant_id' AND attnum>0 AND NOT attisdropped
+                       )"""
+                ).fetchone()[0]
+                if tenant_binding_exists:
+                    raise SystemExit(
+                        "revoke-legacy is only valid before migration 0028; use tenant-scoped revoke"
+                    )
                 changed = connection.execute(
                     """UPDATE nexora_private.tenant_context_keys
                        SET active=false,revoked_at=clock_timestamp()
@@ -67,6 +87,7 @@ def main() -> int:
             raise SystemExit("tenant context key must be valid hexadecimal") from exc
         if len(secret) < 32:
             raise SystemExit("tenant context key must contain at least 32 bytes")
+        tenant_secret = _tenant_scoped_key(secret, tenant_id)
         with psycopg.connect(dsn) as connection:
             with connection.transaction():
                 inserted = connection.execute(
@@ -75,7 +96,7 @@ def main() -> int:
                        VALUES (%s,%s,%s,true,NULL)
                        ON CONFLICT (key_id,tenant_id) DO NOTHING
                        RETURNING key_id""",
-                    (key_id, tenant_id, secret),
+                    (key_id, tenant_id, tenant_secret),
                 ).fetchone()
                 if inserted is None:
                     raise SystemExit("key ID already exists; use a new key ID for rotation")
