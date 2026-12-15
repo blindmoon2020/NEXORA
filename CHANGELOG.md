@@ -5,7 +5,7 @@
 - Merged PR #281 after all six exact-head workflows passed: NEXORA CI, Security Checks, PostgreSQL Integration including WAL/PITR, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT.
 - Migrations 0028 and 0030 bind context-signing keys to tenant UUIDs, enforce immutable (key_id, tenant_id) identity, and prevent duplicate stored per-tenant signing material.
 - Runtime catalog audit now verifies tenant binding, NOT NULL/UUID/FK, composite key, enabled immutability trigger and valid unique signing-material index without requiring private-schema USAGE from the read-only auditor.
-- Follow-up work corrects the administrative provisioner to store the same SHA-256-derived tenant key used by application services; tenant-key provisioning tests and operator runbooks are being expanded.
+- Merged PR #282 after all six exact-head workflows passed: the administrative provisioner now stores the same SHA-256-derived tenant key used by API, PostgreSQL, Outbox and Restore services; legacy revocation is guarded to pre-0028 schemas; derivation/UUID regression tests and operator runbooks are included.
 - Reconciled Stage 6 inventory: 373 tracked files; 372 audit targets excluding the matrix itself; 267 focused review records; 105 NOT_REVIEWED. This is inventory coverage only, not engineering completion. Stage 6 remains open; Stage 7 has not started.
 - Production KMS/HSM custody, independent restore witness, production approval verifiers, independent Quant sign-off and licensed real-price Staging remain external blockers.
 
