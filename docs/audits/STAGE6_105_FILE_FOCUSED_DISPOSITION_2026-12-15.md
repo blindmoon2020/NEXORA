@@ -1,6 +1,6 @@
 # Stage 6 — Focused Disposition of 105 Previously Unreviewed Files
 
-**Baseline:** `main` at `a3d0126a64605a32fe1bd62ad1fd3af4510c49aa`  
+**Initial review baseline:** `main` at `a3d0126a64605a32fe1bd62ad1fd3af4510c49aa`\n**Current matrix baseline after Stage 7 kickoff:** `main` at `ec0cf183230740ca38afee00722ff5f4145b77b8`  
 **Date:** 2026-12-15  
 **Review type:** focused repository review; not independent third-party or production certification.
 
@@ -61,3 +61,8 @@ No skip has been relabeled as pass. The final Stage 6 PR must be rechecked after
 - Current `evaluate_data_egress()` denies every non-public external destination regardless of caller-supplied flags. `EgressGateway` requires a trusted external-approval verifier even for public external-AI use; missing/unverified approval and audit failure block transmission.
 - `PostgresEgressAuditSink` and real PostgreSQL integration tests exist. The tests verify authenticated tenant context, RLS isolation, append-only mutation denial and persistence under a non-owner role. Production orchestration wiring and production entitlement/approval verifier remain unproven.
 - `AuthenticationBoundary` requires a revocation store and checks issuer-scoped `jti` on every authentication. PostgreSQL membership and token-revocation stores have integration tests. Production IdP, account-disable/logout propagation, revocation SLA, role-specific MFA and operational security remain open.
+
+
+## Matrix refresh after Stage 7 kickoff
+
+PR #284 and PR #286 merged two additional tracked files into current main: `docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md` and `tests/test_paper_execution_runtime_composition.py`. The current recursive tree now contains 375 tracked files and 374 audit targets. Both Stage 7 files were inspected and added to the Stage 6 matrix. Current matrix: 374 unique paths, 365 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED; exact path-set equality is rechecked on this branch.
