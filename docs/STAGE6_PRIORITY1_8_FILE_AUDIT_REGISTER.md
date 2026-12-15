@@ -1,8 +1,8 @@
 # Stage 6 — Comprehensive File-by-File Audit of Priorities 1–8
 
-**Status:** IN PROGRESS — repository inventory complete; focused Priority 1–8 audit slices recorded; exhaustive 331-file disposition and remediation verification remain open.  
+**Status:** REPOSITORY INVENTORY AND FOCUSED AUDIT CLOSED; FORMAL STAGE 6 ACCEPTANCE OPEN — see `docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md`. Independent and external gates remain mandatory.  
 **Started:** 2026-12-13  
-**Latest audit base:** `main` at `9c18265484590ada2482fa058908037d4822fded`  
+**Latest audit base:** `main` at `a3eaf856577f5b4767ad510d3fa117d14b23e0cd` (2026-12-15)  
 **Audit branch:** `audit/stage6-priority1-8-file-audit`  
 **Policy:** no direct edits to `main`; no destructive changes; paper execution only; no customer data, production secrets, or paid services assumed.
 
@@ -147,3 +147,11 @@ Confirmed updates:
 - The standalone Quant reference was reproduced in a separate Python calculation context; external independent Quant sign-off remains absent.
 
 Stage 6 remains NOT COMPLETE and no 99% completion score is claimed. Remaining P1/P2/P3/P4/P5/P6/P7/P8 blockers are detailed in the focused disposition report. Paper-only; live trading disabled.
+
+
+## 7. Final inventory reconciliation — 2026-12-15
+
+- 376 tracked files; 375 audit targets; 375 unique matrix paths.
+- 366 `REVIEWED_FOCUSED`, 9 `REVIEWED`, 0 `NOT_REVIEWED`; exact path-set equality verified.
+- The 105 previously unreviewed paths have focused dispositions. Independent reviewer status remains `PENDING_INDEPENDENT`.
+- Repository inventory/focused audit is closed as a work package. Stage 6 formal acceptance is **OPEN** until all P1–P8 external and independent gates in the closeout report are evidenced.
