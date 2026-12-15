@@ -98,3 +98,32 @@ Branch `stage7/postgres-runtime-composition-tests-2026-12-15` adds `tests/test_p
 - Missing/short tenant-context signing keys, missing approval verifier and an invalid pool contract fail closed.
 
 This is unit-level composition evidence. It does not replace PostgreSQL 16 integration, deployment-entry-point inventory, actual staging runtime grants, KMS/HSM, worker process deployment or independent review. Exact-head GitHub Actions must pass before this slice is accepted.
+
+
+## 7.1 entry-point audit addendum — 2026-12-15
+
+### Confirmed runtime entry point
+
+- `pyproject.toml` exposes `nexora-worker = nexora.runtime.worker_cli:main`.
+- `src/nexora/runtime/worker_cli.py` validates TLS with `sslmode=verify-full` and an explicit CA, requires one explicit tenant UUID, a fixed `nexora_runtime` database role, protected DSN input, bounded retry/batch settings and an application-owned handler factory under the `nexora.*` package.
+- The systemd unit uses a dedicated non-root OS identity, systemd credentials, restricted filesystem, no-new-privileges, bounded restart and SIGTERM handling.
+- `tests/test_worker_cli.py` covers environment validation, package-only handler loading, missing/empty handler rejection, secret-safe logging, TLS rejection and graceful lifecycle callbacks.
+- The worker's tenant context is established with the tenant-derived signing key from the protected credential file; it does not discover tenants or grant database privileges.
+
+### ST7-HANDLER-008 — Critical: no real application handler factory exists yet
+
+The systemd runbook's `nexora.handlers.paper:build_handlers` reference is explicitly a placeholder. No `src/nexora/handlers/paper.py` or equivalent production handler module exists in the current repository. The CLI intentionally fails closed if the configured handler factory cannot be imported or returns an empty mapping. Test-only handlers in `tests/test_worker_cli.py` are not production handlers.
+
+**Decision:** do not enable the systemd worker and do not point it at Staging or customer data. Do not add a no-op handler merely to make startup succeed. Before implementation, define each paper event topic's business effect, payload schema/version, tenant/portfolio binding, idempotency key, permitted DB-local mutations, audit record, retryability and terminal failure semantics. Handlers must perform only database-local work on the supplied connection; no broker, email, external API or other side effect is allowed.
+
+**Acceptance tests:** real PostgreSQL 16 tests must prove tenant A/B isolation, exact topic allow-list, schema validation, idempotent duplicate delivery, rollback on partial handler failure, replay after process crash, poison-message quarantine, retry cap/dead-letter, and immutable audit. A handler's DB-local effects must be committed atomically with the inbox/ack transaction.
+
+### Updated Stage 7 order
+
+1. Finalize the event contract and topic allow-list with product, Risk and Operations ownership.
+2. Implement only the approved DB-local paper handlers and their real PostgreSQL 16 tests.
+3. Prove the worker CLI, environment/secret loading and systemd service in a disposable Linux Staging host; no customer credentials.
+4. Add external reconciliation input/provenance and independent break-resolution workflow.
+5. Obtain independent Security, Risk, Database and Operations sign-offs.
+
+PR #286 proves only the runtime composition boundary. It does not create handlers, activate the worker or approve Staging. Stage 7 remains IN PROGRESS; live execution remains prohibited.
