@@ -36,3 +36,8 @@ P1 trusted egress evidence and external immutable audit; P2 production IdP/membe
 Latest verified main CI before this review: 1,021 passed / 149 skipped. Skipped tests are not counted as passed. PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E and OIDC/JWT passed on the last verified main commit. The ECB live run passed on its own exact workflow head. No source-line coverage percentage is measured.
 
 **Stage 6 remains OPEN / NOT ACCEPTED at 99%.** Focused review of the 105-file pending inventory is complete; that is not equivalent to engineering completion, external data approval, independent sign-off or 99% source coverage. Paper-only; live trading disabled.
+
+
+## Test observability hardening on this review branch
+
+The six primary GitHub Actions workflows were updated to invoke pytest with `-ra` so skipped-test reasons appear in exact-head logs rather than only an aggregate skip count. This does not change skip behavior or weaken tests. It is intended to identify which skips are covered by separate PostgreSQL 16/Browser/OIDC workflows and which remain unexecuted. The final acceptance report must keep skipped cases separate from passed cases.
