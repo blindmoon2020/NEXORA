@@ -116,17 +116,17 @@ The earlier finding that `nexora.handlers.paper:build_handlers` was only a place
 
 The database producers now persist explicit integer `schema_version: 1` through forward-only migration `0031_paper_event_schema_version.sql`. The handlers reject absent, boolean and unsupported schema versions. The worker's read-only access to source rows is provisioned through the free worker-role manifest, with forced RLS retained.
 
-**Verified CI on PR #291 exact head `71d8eafc6b0ff16a187d3f8da33307de2f2e8b6a`:** NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E, OIDC/JWT and Portfolio Optimizer all succeeded. Base suite: 1,045 passed / 149 skipped; skips are not counted as passes. The PostgreSQL integration job passed its migration, runtime-role audit and backup/restore drill; the PostgreSQL 16 outbox job passed. No line-coverage percentage or 99% engineering acceptance is inferred from these counts.
+**Verified CI:** PR #291 passed all seven exact-head checks; PR #292 passed all seven exact-head checks; PR #293 passed its dedicated ephemeral TLS worker-smoke workflow. The post-merge `main` head `f465716cd81b733940f39186fb51e2d4cef4c3fb` also passed all seven push workflows. Base suite: 1,045 passed / 149 skipped; skips are not counted as passes. PostgreSQL Integration and PostgreSQL 16 Integration passed, including the migration/runtime-role/backup-restore checks and the new four-topic worker success test. The ephemeral worker smoke verified PostgreSQL 16 TLS `verify-full`, real handler factory loading, empty-queue polling and graceful SIGTERM. No line-coverage percentage or 99% engineering acceptance is inferred from these counts.
 
-**Remaining acceptance tests:** unit success-path source verification now covers all four handlers. PostgreSQL 16 exercises the real worker's signed tenant context, invalid/missing-source quarantine, and the existing outbox integration suite's tenant isolation, idempotent duplicate delivery, rollback, lease expiry/reclaim after crash, retry and dead-letter behavior. A full PostgreSQL source-row-to-worker success path for each of the four domain topics, plus explicit paper-topic cross-tenant forgery and replay evidence, remains to be added before Stage 7 acceptance.
+**Verified Paper handler coverage:** PR #292 adds `test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deliver`. It creates synthetic PostgreSQL source rows for all four topics, lets the actual producer triggers write versioned outbox events, and runs the real worker. Assertions require four delivered events, zero retries/dead letters and four durable inbox receipts. The PostgreSQL 16 suite also covers worker-level tenant isolation, duplicate/idempotent delivery, rollback, lease expiry/reclaim after crash, retry and dead-letter behavior. **Remaining:** explicit forged cross-tenant payload tests for the four paper topics and event-specific crash/replay after the handler has validated its source row.
 
-**Decision:** keep the systemd worker disabled. The CI PostgreSQL 16 service is an ephemeral synthetic test database, not a persistent Staging host. No disposable Linux host with TLS CA, systemd, approved runtime DSN and operational monitoring is currently provisioned. Do not use customer data or credentials. No live trading is enabled.
+**Decision:** keep the systemd worker disabled. PR #293 has completed an ephemeral Linux/PostgreSQL 16 TLS smoke using only synthetic tenant data and disposable CI credentials; it starts the actual CLI, uses `sslmode=verify-full` and the real handler factory, polls an empty queue, and stops cleanly. This does not validate a systemd-managed service on a persistent Staging host, production DSN/key custody, monitoring, or incident response. No customer data or credentials were used. No live trading is enabled.
 
 ### Updated Stage 7 order
 
 1. Keep the four-topic contract and v1 payload version pinned; obtain product/Risk/Operations ownership.
-2. Add full PostgreSQL 16 source-row success tests for each paper topic and explicit tenant-A/B isolation/forgery tests.
-3. Complete worker CLI, credential loading and systemd smoke test on a disposable TLS-enabled Linux Staging host with synthetic data only.
+2. Add explicit forged cross-tenant payload and event-specific crash/replay tests for the four paper topics.
+3. Provision a persistent disposable TLS-enabled Linux Staging host and validate the systemd unit, credential loading, monitoring and graceful recovery with synthetic data only.
 4. Add external reconciliation input/provenance and independent break-resolution workflow.
 5. Obtain independent Security, Risk, Database and Operations sign-offs.
 
@@ -139,9 +139,9 @@ Stage 7 remains IN PROGRESS; Stage 6 external and independent release gates rema
 - `src/nexora/handlers/paper.py` implements exact-key/schema validation and verifies each event against its immutable source row under the worker's signed tenant context. It does not duplicate fills, accounting, order transitions or external effects.
 - A permanent integrity failure is now classified separately and immediately quarantined as `invalid_event`; transient database failures retain bounded retry behavior.
 - Unit tests cover the allow-list, valid fill source comparison, malformed fields, missing source and wrong topic.
-- A PostgreSQL integration test exercises the real worker, signed tenant context, outbox transition, quarantine and inbox absence for a fill event whose authoritative source row is missing. This test is assigned to the PostgreSQL 16 workflow through the existing outbox integration suite.
+- PostgreSQL 16 tests exercise both permanent invalid/missing-source quarantine and successful real-worker delivery for all four producer topics. PR #292 asserts four delivered events and four durable inbox receipts.
 - Migration `0031_paper_event_schema_version.sql` now persists explicit integer `schema_version: 1` in both producer payloads; the handler rejects unsupported versions.
-- The systemd worker remains disabled; persistent Staging and full PostgreSQL success-path tests for all four topics remain open. Exact-head CI must pass; skipped tests are not passes.
+- The systemd worker remains disabled; persistent systemd Staging, explicit paper-topic cross-tenant forgery and event-specific crash/replay tests remain open. Exact-head CI must pass; skipped tests are not passes.
 
 
 ### Paper event contract v1 update
