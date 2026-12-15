@@ -176,3 +176,17 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - The administrative provisioner now derives SHA-256(root secret || canonical tenant UUID) before inserting tenant_context_keys.secret, matching API, PostgreSQL, Outbox and Restore services. The legacy revoke operation refuses to run after migration 0028; tenant-scoped revoke is required thereafter.
 - Repository-level provisioning mismatch PROVISIONER-DERIVATION-001 is resolved by PR #282. Production KMS/HSM custody, protected tenant-specific secret injection, rotation/revocation drills and independent Security/Database review remain deployment gates.
 - PR #265 was closed as superseded; its useful documentation, education and Stage 6 matrix changes were selectively rebuilt and merged through PR #282.
+
+
+## 2026-12-15 — Stage 6 105-file focused review and Stage 7 kickoff
+
+- Baseline reviewed: `main` at `a3d0126a64605a32fe1bd62ad1fd3af4510c49aa`.
+- Recursive tree: Initial 105-file review baseline: 373 tracked files / 372 audit targets. After Stage 7 PRs #284/#286 added two files, current main is 375 tracked files / 374 audit targets excluding the matrix; both new files were reviewed and added to the matrix.
+- All 105 previously NOT_REVIEWED paths received focused dispositions: matrix totals 365 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED. See `docs/audits/STAGE6_105_FILE_FOCUSED_DISPOSITION_2026-12-15.md`.
+- P3 liquidity implementation gap is closed in current code: liquidity_need_days is mandatory, preserved and flagged; all profiles remain UNASSESSED while policy approval is false. P3 policy itself remains unapproved.
+- P2 TENANT-KEY-001 repository defect is closed by merged PRs #281/#282; production IdP/membership/session revocation/KMS and independent review remain open.
+- ECB live statistical-reference workflow passed run #49240429137 on its exact code head; this is not a licensed commercial market-price source.
+- A separate Python calculation reproduced the standalone synthetic two-asset and three-asset/two-FX Quant known answers. External independent Quant sign-off remains open.
+- Migration 0029 provides an EXECUTE-only PostgreSQL market-data writer and passed PostgreSQL 16 integration in PR #278; deployed ingestion composition and approved Staging remain absent.
+- Stage 6 remains OPEN; no 99% engineering completion or source-line coverage claim is made. Remaining P1/P2/P3/P4/P5/P6/P7/P8 and production gates are recorded in the focused disposition report.
+- Stage 7 (Decision, Paper Execution and Accounting) started on PR #284; PR #286 merged the first PostgreSQL runtime-composition test slice after all six exact-head workflows passed. Stage 6 acceptance remains a hard gate; no live execution is authorized.

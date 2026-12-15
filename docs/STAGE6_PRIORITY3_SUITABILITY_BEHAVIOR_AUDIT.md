@@ -55,3 +55,10 @@ No 99% score is assigned.
 
 ---
 **Last updated:** 2026-12-13.
+
+
+## Superseding code recheck — 2026-12-15
+
+The earlier P3-F-002 finding (liquidity_need_days validated but unused) is **closed for repository implementation** on current main. The current `src/nexora/portfolio/profiles.py` includes liquidity_need_days among mandatory facts, preserves it in the comparison payload, and adds `liquidity_requirement_requires_approved_policy_and_human_review` when supplied. Missing, zero and extreme liquidity values have explicit regression tests in `tests/test_portfolio_profiles.py`. Because `SUITABILITY_POLICY_APPROVED=False`, otherwise complete profiles remain UNASSESSED and provisional thresholds are not applied.
+
+P3 remains NOT ACCEPTED for client suitability: numeric liquidity rules, profile policy thresholds, validated psychometrics, questionnaire reliability/fairness, consent, jurisdictional review and independent Risk/Compliance approval are not established. Do not invent a numeric liquidity cutoff.

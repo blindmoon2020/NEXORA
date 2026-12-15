@@ -91,3 +91,17 @@ This is a cross-cutting P2/P5 prerequisite. P2 cannot be accepted as tenant-safe
 **Live trading:** remains disabled; paper-only.
 
 No schema migration, key invalidation, credential rotation or production configuration was changed by this audit.
+
+
+## Superseding repository finding — 2026-12-15
+
+The Critical tenant-context key binding finding (TENANT-KEY-001) is remediated in repository code by PR #281, merged at `787e21216aee3a74344363414ba8f473cd96effa`. PR #282, merged at `4a4713fd01dd242af8f14d3cf810810063a995d0`, aligns the administrative provisioner with the tenant-derived signing key and adds deterministic derivation/UUID tests. All six exact-head workflows passed on both PRs.
+
+This supersedes the earlier statement in this report that tenant-bound key schema/remediation was absent. It does **not** close P2: production IdP/JWKS configuration, tenant membership directory, jti/session revocation, MFA/step-up lifecycle, KMS/HSM custody, actual deployed grants and independent Security review remain unverified. P2 remains NOT ACCEPTED for production.
+
+
+## Additional authentication recheck — 2026-12-15
+
+The earlier P2-F-002 statement that the token ID is not consulted is superseded by current source. `AuthenticationBoundary.authenticate()` requires a configured revocation store, calls `is_revoked(issuer, token_id)`, and fails closed on missing, unavailable or invalid revocation results. PostgreSQL tenant membership and token-revocation stores and real PostgreSQL integration tests exist. The repository-level jti/revocation boundary is therefore implemented.
+
+The remaining P2 production gaps are actual IdP/JWKS/issuer/audience configuration, production membership provisioning, logout/account-disable propagation into the revocation store, revocation latency/SLA and incident response, role-specific MFA/step-up policy, production key custody and independent Security acceptance. P2 remains NOT ACCEPTED for production.

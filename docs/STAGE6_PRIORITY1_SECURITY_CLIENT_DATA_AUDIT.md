@@ -137,3 +137,17 @@ A 99% score is not assigned yet: file inventory and the full test/acceptance den
 
 ---
 **Last updated:** 2026-12-13.
+
+
+## Superseding source recheck — 2026-12-15
+
+The current-main implementation materially supersedes parts of the 2026-12-13 findings:
+
+- **P1-F-001 — Partially closed in repository scope:** `evaluate_data_egress()` now denies every non-public external destination regardless of caller-supplied approval booleans. `EgressGateway` also requires a trusted `EgressApprovalVerifier` even for PUBLIC external-AI use; missing, false or throwing verifier fails closed and is durably audited before any adapter call. Public-data license entitlement still requires a production trusted verifier and source-specific rights evidence.
+- **P1-F-002 — Repository adapter/test gap closed; production composition remains open:** `PostgresEgressAuditSink` exists and authenticates a tenant transaction before insert. PostgreSQL integration tests verify tenant isolation, append-only UPDATE/DELETE/TRUNCATE denial and persistence under a non-owner runtime role. The AI orchestrator requires an `EgressGateway`, but no production composition wiring or production-grade trusted approval verifier has been evidenced. No external AI route is enabled by this audit.
+- **P1-F-003 — Repository default-deny is stronger than the old policy finding:** all non-public external processing (INTERNAL, RESTRICTED and CONFIDENTIAL) is denied pending trusted approval provenance; caller booleans cannot authorize it. This is a safe interim gate, not a production exception/approval process.
+- **P1-F-004 — Still unverified:** GitHub private vulnerability reporting and incident intake configuration must be checked in repository settings before external onboarding.
+- **P1-F-005 — Still open external gate:** TLS ingress, HSTS, DDoS controls, deployed OIDC, observability, incident response and persistent Staging require operational evidence.
+- **P1-F-006 — Authentication source implementation is present:** `AuthenticationBoundary` requires a revocation store and checks issuer-scoped `jti` on every authentication. A PostgreSQL membership/revocation store and real PostgreSQL integration tests exist. Actual production IdP configuration, session/logout event propagation, revocation SLA, privileged MFA policy and independent review remain open.
+
+P1 remains NOT ACCEPTED for production/customer data until the production composition, trusted entitlement/approval verifier, actual identity provider, settings, Staging edge controls and independent Security sign-off are demonstrated.

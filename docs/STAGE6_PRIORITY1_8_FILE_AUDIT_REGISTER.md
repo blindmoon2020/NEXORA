@@ -131,3 +131,19 @@ These observations are limited to the exact files fetched during the initial aud
 Stage 6 is **NOT COMPLETE**. The audit register and priority findings are now durable in `main`, but exhaustive per-file disposition, corrective implementation, targeted adversarial regression, independent reviews and exact-main verification remain. No 99% engineering completion claim is justified yet.
 
 **Next execution order:** close P1-F-001 through P1-F-003 with trusted evidence and durable audit implementation; then P2 revocation/membership; P3 liquidity policy; P4 licensed data/Quant; then verify P5–P8 deployment gates. All source changes must use dedicated branches and PRs.
+
+
+## 2026-12-15 — Reconciled 373-file inventory and 105-file focused disposition
+
+The current main baseline is `a3d0126a64605a32fe1bd62ad1fd3af4510c49aa`. GitHub's recursive tree returned 373 tracked files (`truncated=false`). The Stage 6 matrix contains 372 unique audit targets, excluding the matrix itself, with exact path-set equality: no missing or stale matrix paths.
+
+The 105 rows previously marked NOT_REVIEWED have now received a focused disposition and are recorded as REVIEWED_FOCUSED. The matrix now records 365 REVIEWED_FOCUSED, 9 REVIEWED and 0 NOT_REVIEWED. This is focused review coverage, not source-line coverage, engineering completion or independent acceptance. The path-level disposition and findings are recorded in `docs/audits/STAGE6_105_FILE_FOCUSED_DISPOSITION_2026-12-15.md`.
+
+Confirmed updates:
+- P3-F-002 (liquidity_need_days unused) is closed for repository implementation; the current profile engine keeps all profiles UNASSESSED while suitability policy is unapproved and preserves/flags liquidity need for human review.
+- TENANT-KEY-001 is closed for repository implementation by PRs #281/#282; production IdP, membership/session revocation, KMS/HSM and independent review remain open.
+- The live ECB statistical reference smoke test passed on its own exact workflow head (run #49240429137); it is not an executable market quote or licensed commercial multi-asset price source.
+- Migration 0029 and the market-data SECURITY DEFINER writer have PostgreSQL 16 exact-head CI evidence (PR #278); deployed ingestion composition and approved Staging remain absent.
+- The standalone Quant reference was reproduced in a separate Python calculation context; external independent Quant sign-off remains absent.
+
+Stage 6 remains NOT COMPLETE and no 99% completion score is claimed. Remaining P1/P2/P3/P4/P5/P6/P7/P8 blockers are detailed in the focused disposition report. Paper-only; live trading disabled.
