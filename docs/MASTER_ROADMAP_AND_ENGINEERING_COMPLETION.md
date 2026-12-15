@@ -200,3 +200,8 @@ PR #287 merged at `7f1dfc321454342d9b752ad094809b2ad1a3ee52` after all six exact
 ### Stage 7 operational entrypoint decision — PR #289
 
 PR #289 merged at `f2c96f170d9c8318e05ded7c3bd1c2247abf9938`. The repository has a hardened `nexora-worker` CLI and systemd template, but the documented `nexora.handlers.paper:build_handlers` factory is a placeholder and no production handler module exists. This is intentionally fail-closed. Do not start the worker or add a no-op handler. The next Stage 7 package must define approved paper-event topics and payload contracts, then implement only idempotent database-local handlers with PostgreSQL 16 crash/replay tests. No broker or live side-effect handlers are permitted.
+
+
+## Stage 6 audit closeout — 2026-12-15
+
+The Stage 6 repository inventory/focused file audit is closed as an engineering work package (375 targets reconciled; 366 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED). Formal Stage 6 acceptance remains OPEN: independent Quant, authorized tradable OHLCV and Staging, production KMS/HSM and off-database immutable audit anchoring, witnessed restore/RPO/RTO, and independent Security/Risk/Database/Operations sign-offs are still required. See `docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md`. Stage 7 is active; it does not waive Stage 6 gates.

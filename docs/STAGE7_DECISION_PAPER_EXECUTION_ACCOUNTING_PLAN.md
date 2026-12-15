@@ -110,20 +110,40 @@ This is unit-level composition evidence. It does not replace PostgreSQL 16 integ
 - `tests/test_worker_cli.py` covers environment validation, package-only handler loading, missing/empty handler rejection, secret-safe logging, TLS rejection and graceful lifecycle callbacks.
 - The worker's tenant context is established with the tenant-derived signing key from the protected credential file; it does not discover tenants or grant database privileges.
 
-### ST7-HANDLER-008 — Critical: no real application handler factory exists yet
+### ST7-HANDLER-008 — initial missing-handler blocker resolved; operational acceptance remains open
 
-The systemd runbook's `nexora.handlers.paper:build_handlers` reference is explicitly a placeholder. No `src/nexora/handlers/paper.py` or equivalent production handler module exists in the current repository. The CLI intentionally fails closed if the configured handler factory cannot be imported or returns an empty mapping. Test-only handlers in `tests/test_worker_cli.py` are not production handlers.
+The earlier finding that `nexora.handlers.paper:build_handlers` was only a placeholder is superseded by PR #291. The repository now contains `src/nexora/handlers/paper.py` and an exact four-topic handler registry. Each handler validates the v1 schema and re-reads the immutable source row under the signed tenant context. The handlers do not duplicate accounting, mutate order state, or perform network/external side effects.
 
-**Decision:** do not enable the systemd worker and do not point it at Staging or customer data. Do not add a no-op handler merely to make startup succeed. Before implementation, define each paper event topic's business effect, payload schema/version, tenant/portfolio binding, idempotency key, permitted DB-local mutations, audit record, retryability and terminal failure semantics. Handlers must perform only database-local work on the supplied connection; no broker, email, external API or other side effect is allowed.
+The database producers now persist explicit integer `schema_version: 1` through forward-only migration `0031_paper_event_schema_version.sql`. The handlers reject absent, boolean and unsupported schema versions. The worker's read-only access to source rows is provisioned through the free worker-role manifest, with forced RLS retained.
 
-**Acceptance tests:** real PostgreSQL 16 tests must prove tenant A/B isolation, exact topic allow-list, schema validation, idempotent duplicate delivery, rollback on partial handler failure, replay after process crash, poison-message quarantine, retry cap/dead-letter, and immutable audit. A handler's DB-local effects must be committed atomically with the inbox/ack transaction.
+**Verified CI on PR #291 exact head `71d8eafc6b0ff16a187d3f8da33307de2f2e8b6a`:** NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E, OIDC/JWT and Portfolio Optimizer all succeeded. Base suite: 1,045 passed / 149 skipped; skips are not counted as passes. The PostgreSQL integration job passed its migration, runtime-role audit and backup/restore drill; the PostgreSQL 16 outbox job passed. No line-coverage percentage or 99% engineering acceptance is inferred from these counts.
+
+**Remaining acceptance tests:** unit success-path source verification now covers all four handlers. PostgreSQL 16 exercises the real worker's signed tenant context, invalid/missing-source quarantine, and the existing outbox integration suite's tenant isolation, idempotent duplicate delivery, rollback, lease expiry/reclaim after crash, retry and dead-letter behavior. A full PostgreSQL source-row-to-worker success path for each of the four domain topics, plus explicit paper-topic cross-tenant forgery and replay evidence, remains to be added before Stage 7 acceptance.
+
+**Decision:** keep the systemd worker disabled. The CI PostgreSQL 16 service is an ephemeral synthetic test database, not a persistent Staging host. No disposable Linux host with TLS CA, systemd, approved runtime DSN and operational monitoring is currently provisioned. Do not use customer data or credentials. No live trading is enabled.
 
 ### Updated Stage 7 order
 
-1. Finalize the event contract and topic allow-list with product, Risk and Operations ownership.
-2. Implement only the approved DB-local paper handlers and their real PostgreSQL 16 tests.
-3. Prove the worker CLI, environment/secret loading and systemd service in a disposable Linux Staging host; no customer credentials.
+1. Keep the four-topic contract and v1 payload version pinned; obtain product/Risk/Operations ownership.
+2. Add full PostgreSQL 16 source-row success tests for each paper topic and explicit tenant-A/B isolation/forgery tests.
+3. Complete worker CLI, credential loading and systemd smoke test on a disposable TLS-enabled Linux Staging host with synthetic data only.
 4. Add external reconciliation input/provenance and independent break-resolution workflow.
 5. Obtain independent Security, Risk, Database and Operations sign-offs.
 
-PR #286 proves only the runtime composition boundary. It does not create handlers, activate the worker or approve Staging. Stage 7 remains IN PROGRESS; live execution remains prohibited.
+Stage 7 remains IN PROGRESS; Stage 6 external and independent release gates remain mandatory; live execution remains prohibited.
+
+
+## 7.2 — Paper event contract v1 and first DB-local validators (2026-12-15)
+
+- `docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md` records the four actual PostgreSQL-emitted topics: `paper.fill.recorded`, `paper.order.accepted`, `paper.order.cancelled` and `paper.order.rejected`.
+- `src/nexora/handlers/paper.py` implements exact-key/schema validation and verifies each event against its immutable source row under the worker's signed tenant context. It does not duplicate fills, accounting, order transitions or external effects.
+- A permanent integrity failure is now classified separately and immediately quarantined as `invalid_event`; transient database failures retain bounded retry behavior.
+- Unit tests cover the allow-list, valid fill source comparison, malformed fields, missing source and wrong topic.
+- A PostgreSQL integration test exercises the real worker, signed tenant context, outbox transition, quarantine and inbox absence for a fill event whose authoritative source row is missing. This test is assigned to the PostgreSQL 16 workflow through the existing outbox integration suite.
+- Migration `0031_paper_event_schema_version.sql` now persists explicit integer `schema_version: 1` in both producer payloads; the handler rejects unsupported versions.
+- The systemd worker remains disabled; persistent Staging and full PostgreSQL success-path tests for all four topics remain open. Exact-head CI must pass; skipped tests are not passes.
+
+
+### Paper event contract v1 update
+
+Migration `0031_paper_event_schema_version.sql` replaces both existing database producer functions with forward-only definitions that persist `schema_version: 1`. Handler validation requires the integer version exactly and rejects booleans/unknown versions. The unit suite now exercises valid source-row verification for all three lifecycle topics in addition to fill verification; PostgreSQL 16 remains the authoritative runtime integration gate.

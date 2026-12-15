@@ -19,6 +19,9 @@ from nexora.execution.postgres_outbox import (
     LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
+from nexora.handlers.paper import build_handlers
+from nexora.runtime.paper_execution import PostgresOutboxWorker
+
 NOW = datetime.now(timezone.utc)
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 WORKER_DSN = DSN
@@ -1996,3 +1999,61 @@ def test_outbox_worker_state_changes_require_worker_scope_and_subject_binding():
                             WHERE tenant_id=%s AND event_id=%s""",
                         (tenant_id, event_id),
                     )
+
+
+def test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgres():
+    t = tenant()
+    fill_id, order_id = str(uuid.uuid4()), str(uuid.uuid4())
+    start = now()
+    payload = {
+        "schema_version": 1,
+        "event_type": "paper.fill.recorded",
+        "tenant_id": t,
+        "fill_id": fill_id,
+        "order_id": order_id,
+        "execution_price": "10.25",
+        "executed_quantity": "2",
+        "fee_amount": "0.5",
+        "fee_currency": "EUR",
+        "executed_at": start.isoformat(),
+    }
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=fill_id,
+                    topic="paper.fill.recorded", payload=payload, occurred_at=start)
+
+    worker = PostgresOutboxWorker(
+        connect=db,
+        worker_id="paper-contract-worker",
+        consumer_name="paper-event-contract-v1",
+        handlers=build_handlers(),
+        max_attempts=8,
+    )
+    result = worker.run_once(tenant_id=t, now=start + timedelta(seconds=1), limit=1)
+    assert result.claimed == 1
+    assert result.dead_lettered == 1
+    assert result.retried == 0
+    assert result.failure_types == ("PermanentEventError",)
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            state = conn.execute(
+                "SELECT state FROM nexora.transactional_outbox WHERE tenant_id=%s AND event_id=%s",
+                (t, fill_id),
+            ).fetchone()
+            quarantine = conn.execute(
+                """SELECT reason_code,attempts,payload_sha256
+                   FROM nexora.outbox_quarantine WHERE tenant_id=%s AND event_id=%s""",
+                (t, fill_id),
+            ).fetchone()
+            inbox_count = conn.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+                (t, "paper-event-contract-v1", fill_id),
+            ).fetchone()[0]
+    assert state == ("dead",)
+    assert quarantine is not None
+    assert quarantine[0] == "invalid_event"
+    assert quarantine[1] == 1
+    assert inbox_count == 0

@@ -626,6 +626,25 @@ def test_read_only_runtime_security_audit_script_passes_and_detects_acl_drift(ru
     )
     audit_dsn = make_conninfo(dsn, user=audit_login, password=audit_password)
 
+    # Assert the effective ACL and owner before the independent audit executes;
+    # this gives a precise regression location if a stale table/column grant remains.
+    ledger_acl = runtime_db.execute(
+        """SELECT pg_get_userbyid(relation.relowner),relation.relacl::text,
+                  has_table_privilege('nexora_api_runtime',relation.oid,'INSERT'),
+                  has_table_privilege('nexora_api_runtime',relation.oid,'UPDATE'),
+                  has_table_privilege('nexora_api_runtime',relation.oid,'DELETE'),
+                  has_sequence_privilege('nexora_api_runtime',
+                      'nexora.outbox_audit_audit_id_seq','USAGE'),
+                  has_sequence_privilege('nexora_api_runtime',
+                      'nexora.outbox_audit_audit_id_seq','UPDATE')
+             FROM pg_class relation
+             JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+            WHERE namespace.nspname='nexora' AND relation.relname='outbox_audit'"""
+    ).fetchone()
+    assert ledger_acl is not None and ledger_acl[2:] == (False,False,False,False,False), (
+        f"outbox audit effective ownership/ACL is unsafe: {ledger_acl}"
+    )
+
     try:
         # Run the audit using a real non-superuser LOGIN with no application
         # memberships or table grants.

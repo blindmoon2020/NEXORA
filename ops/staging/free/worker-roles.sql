@@ -31,6 +31,26 @@ ALTER ROLE nexora_api_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
 ALTER ROLE nexora_market_data_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
+-- Keep the append-only outbox ledger owned by the dedicated paper-execution owner,
+-- never by an API/runtime role. This also prevents ownership from bypassing REVOKE.
+ALTER TABLE nexora.outbox_audit OWNER TO nexora_paper_execution_owner;
+ALTER SEQUENCE nexora.outbox_audit_audit_id_seq OWNER TO nexora_paper_execution_owner;
+REVOKE ALL PRIVILEGES ON TABLE nexora.outbox_audit FROM PUBLIC,
+    nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+REVOKE ALL PRIVILEGES ON SEQUENCE nexora.outbox_audit_audit_id_seq FROM PUBLIC,
+    nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+-- Column-level ACLs survive table-level REVOKE; clear every column capability explicitly.
+REVOKE SELECT (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       INSERT (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       UPDATE (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+               payload_sha256,previous_hash,entry_hash,recorded_at),
+       REFERENCES (audit_id,tenant_id,event_id,action,worker_id,lease_token,
+                   payload_sha256,previous_hash,entry_hash,recorded_at)
+    ON TABLE nexora.outbox_audit
+    FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+
 -- Revoke any stale/broader grants before applying the reviewed least-privilege set.
 -- The API role may append its dedicated egress audit records, but must never
 -- mutate or forge the independent transactional outbox audit ledger.
@@ -49,6 +69,8 @@ GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
               delivered_at,updated_at)
     ON nexora.transactional_outbox TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime;
+-- Paper event validators are read-only; forced RLS binds these reads to the signed tenant.
+GRANT SELECT ON nexora.paper_fills,nexora.paper_order_lifecycle_events TO nexora_runtime;
 GRANT SELECT ON nexora.outbox_audit TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime;
 GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_runtime;
