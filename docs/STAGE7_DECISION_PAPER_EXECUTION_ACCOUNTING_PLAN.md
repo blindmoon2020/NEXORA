@@ -138,3 +138,8 @@ PR #286 proves only the runtime composition boundary. It does not create handler
 - A PostgreSQL integration test exercises the real worker, signed tenant context, outbox transition, quarantine and inbox absence for a fill event whose authoritative source row is missing. This test is assigned to the PostgreSQL 16 workflow through the existing outbox integration suite.
 - **Versioning limitation:** existing SQL producers do not yet persist an explicit `schema_version`. The current payload shape is pinned as v1 in the contract; a forward-only producer migration adding explicit version metadata remains required before production worker activation.
 - This slice does not enable the systemd worker, establish Staging, prove all four successful source-row paths, or close independent approvals. Exact-head CI is required; skipped tests are not passes.
+
+
+### Paper event contract v1 update
+
+Migration `0031_paper_event_schema_version.sql` replaces both existing database producer functions with forward-only definitions that persist `schema_version: 1`. Handler validation requires the integer version exactly and rejects booleans/unknown versions. The unit suite now exercises valid source-row verification for all three lifecycle topics in addition to fill verification; PostgreSQL 16 remains the authoritative runtime integration gate.
