@@ -190,3 +190,8 @@ Paper Trading remains the only execution mode. No live broker route or client-as
 - Migration 0029 provides an EXECUTE-only PostgreSQL market-data writer and passed PostgreSQL 16 integration in PR #278; deployed ingestion composition and approved Staging remain absent.
 - Stage 6 remains OPEN; no 99% engineering completion or source-line coverage claim is made. Remaining P1/P2/P3/P4/P5/P6/P7/P8 and production gates are recorded in the focused disposition report.
 - Stage 7 (Decision, Paper Execution and Accounting) started on PR #284; PR #286 merged the first PostgreSQL runtime-composition test slice after all six exact-head workflows passed. Stage 6 acceptance remains a hard gate; no live execution is authorized.
+
+
+### PR #287 exact-head test outcome
+
+PR #287 merged at `7f1dfc321454342d9b752ad094809b2ad1a3ee52` after all six exact-head workflows passed (NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT). NEXORA CI: 1,029 passed / 149 skipped. The PostgreSQL Integration workflow includes `tests/test_postgres_storage.py` so its psycopg/TLS factory case is run with the PostgreSQL dependency installed. Skips remain explicitly separated from passes; no 99% source coverage or Stage 6 acceptance claim is made.
