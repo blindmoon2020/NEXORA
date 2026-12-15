@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from datetime import datetime, timedelta, timezone
 import multiprocessing
 import os
@@ -170,6 +171,15 @@ def tenant():
                (tenant_id,tenant_key,display_name,territory_code)
                VALUES (%s,%s,%s,'DE')""",
             (tenant_id, f"outbox-{tenant_id}", "Outbox Integration Tenant"),
+        )
+        # Explicit test provisioning keeps this helper independent of trigger state.
+        conn.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES ('outbox-test-v1',%s,%s,true,NULL)
+               ON CONFLICT (key_id,tenant_id) DO UPDATE
+               SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
+            (tenant_id, hashlib.sha256(bytes.fromhex("33" * 32) + tenant_id.encode("utf-8")).digest()),
         )
     return tenant_id
 
