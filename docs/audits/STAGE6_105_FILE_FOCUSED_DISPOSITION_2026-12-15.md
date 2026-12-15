@@ -54,3 +54,10 @@ The NEXORA CI log on this branch's prior head listed the 149 skips with reasons.
 - One PostgreSQL storage TLS-factory test was skipped in the base job because psycopg was not installed and was not in the dedicated PostgreSQL test command. The PostgreSQL Integration workflow is now updated on this branch to include `tests/test_postgres_storage.py`, so that case executes with the PostgreSQL dependency installed. Exact-head PostgreSQL workflow evidence is pending.
 
 No skip has been relabeled as pass. The final Stage 6 PR must be rechecked after the new PostgreSQL integration command completes.
+
+
+## P1/P2 cross-module recheck — 2026-12-15
+
+- Current `evaluate_data_egress()` denies every non-public external destination regardless of caller-supplied flags. `EgressGateway` requires a trusted external-approval verifier even for public external-AI use; missing/unverified approval and audit failure block transmission.
+- `PostgresEgressAuditSink` and real PostgreSQL integration tests exist. The tests verify authenticated tenant context, RLS isolation, append-only mutation denial and persistence under a non-owner role. Production orchestration wiring and production entitlement/approval verifier remain unproven.
+- `AuthenticationBoundary` requires a revocation store and checks issuer-scoped `jti` on every authentication. PostgreSQL membership and token-revocation stores have integration tests. Production IdP, account-disable/logout propagation, revocation SLA, role-specific MFA and operational security remain open.
