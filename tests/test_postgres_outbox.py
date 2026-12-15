@@ -19,7 +19,10 @@ from nexora.execution.postgres_outbox import (
     LeaseLost, OutboxConflict, acknowledge, claim, consume_once, enqueue, renew, reject, set_tenant,
 )
 
-from nexora.handlers.paper import build_handlers\nfrom nexora.runtime.paper_execution import PostgresOutboxWorker\n\nNOW = datetime.now(timezone.utc)
+from nexora.handlers.paper import build_handlers
+from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+NOW = datetime.now(timezone.utc)
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 WORKER_DSN = DSN
 OPS_DSN = DSN
