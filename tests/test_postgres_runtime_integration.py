@@ -287,7 +287,7 @@ def test_real_postgres_tenant_context_key_rotation_and_revocation(
                     connection,
                     tenant_id=RUNTIME_TENANT_ID,
                     subject_id="runtime-test-user",
-                    signing_key=TEST_CONTEXT_KEY,
+                    signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                     key_id=TEST_CONTEXT_KEY_ID,
                 )
 
@@ -336,7 +336,7 @@ def test_completed_transaction_contexts_are_pruned_on_subsequent_establishment(
                 connection,
                 tenant_id=RUNTIME_TENANT_ID,
                 subject_id="context-prune-test",
-                signing_key=TEST_CONTEXT_KEY,
+                signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                 key_id=TEST_CONTEXT_KEY_ID,
             )
         with connection.transaction():
@@ -344,7 +344,7 @@ def test_completed_transaction_contexts_are_pruned_on_subsequent_establishment(
                 connection,
                 tenant_id=RUNTIME_TENANT_ID,
                 subject_id="context-prune-test",
-                signing_key=TEST_CONTEXT_KEY,
+                signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                 key_id=TEST_CONTEXT_KEY_ID,
             )
             stale_count = connection.execute(
@@ -374,7 +374,7 @@ def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
                 connection,
                 tenant_id=RUNTIME_TENANT_ID,
                 subject_id="readonly-restore-verifier",
-                signing_key=TEST_CONTEXT_KEY,
+                signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                 key_id=TEST_CONTEXT_KEY_ID,
                 scopes=("backup:verify",),
             )
@@ -391,7 +391,7 @@ def test_signed_tenant_context_works_in_repeatable_read_read_only_transaction(
                         connection,
                         tenant_id=RUNTIME_TENANT_ID,
                         subject_id="readonly-restore-verifier",
-                        signing_key=TEST_CONTEXT_KEY,
+                        signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                         key_id=TEST_CONTEXT_KEY_ID,
                         scopes=("backup:verify",),
                     )
@@ -441,7 +441,7 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
                 tenant_id=tenant_a,
                 subject_id="readonly-snapshot-verifier",
                 scopes=("backup:verify",),
-                signing_key=TEST_CONTEXT_KEY,
+                signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                 key_id=TEST_CONTEXT_KEY_ID,
             )
             original_assertion, original_signature = connection.execute(
@@ -466,7 +466,7 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
                         tenant_id=tenant_b,
                         subject_id="attacker-selected-subject",
                         scopes=("tenant:admin",),
-                        signing_key=TEST_CONTEXT_KEY,
+                        signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
                         key_id=TEST_CONTEXT_KEY_ID,
                     )
             assert repeated.value.sqlstate == "25001"
