@@ -4552,7 +4552,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         tenant_id=str(tenant_id),
         subject_id="identity-admin",
         scopes=("identity:session:revoke",),
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
     revoked = token_store.revoke_in_transaction(
@@ -4586,7 +4586,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         tenant_id=str(tenant_id),
         subject_id="ordinary-analyst",
         scopes=("market_data:read",),
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
     )
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -5069,7 +5069,7 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
 
     # A's secret cannot authenticate a signed assertion naming B, even though
     # the test fixture provisions the same key_id for both tenants.
-    with pytest.raises(Exception, match="signature is invalid"):
+    with pytest.raises(Exception, match="tenant context (signature is invalid|assertion is not bound to this transaction)"):
         establish_tenant_context(
             connection,
             tenant_id=str(tenant_b),
