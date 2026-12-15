@@ -37,7 +37,7 @@ jobs:
           python -m pip install -e ".[dev,browser,security]"
           python -m pip install pip-audit bandit detect-secrets pip-licenses cyclonedx-bom
       - name: Run unit tests
-        run: python -m pytest
+        run: python -m pytest -ra
       - name: Python SAST
         run: bandit -r src -ll
       - name: Dependency vulnerability audit
