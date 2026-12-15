@@ -73,7 +73,7 @@ def schema():
             BEGIN
               INSERT INTO nexora_private.tenant_context_keys
                   (key_id,tenant_id,secret,active,revoked_at)
-              VALUES ('outbox-test-v1',NEW.tenant_id,decode(repeat('33',32),'hex'),true,NULL)
+              VALUES ('outbox-test-v1',NEW.tenant_id,public.digest(decode(repeat('33',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
               ON CONFLICT (key_id,tenant_id) DO UPDATE
                  SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
               RETURN NEW;
