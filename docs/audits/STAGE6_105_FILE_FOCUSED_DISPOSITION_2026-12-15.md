@@ -65,4 +65,4 @@ No skip has been relabeled as pass. The final Stage 6 PR must be rechecked after
 
 ## Matrix refresh after Stage 7 kickoff
 
-PR #284 and PR #286 merged two additional tracked files into current main: `docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md` and `tests/test_paper_execution_runtime_composition.py`. The current recursive tree now contains 375 tracked files and 374 audit targets. Both Stage 7 files were inspected and added to the Stage 6 matrix. Current matrix: 374 unique paths, 365 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED; exact path-set equality is rechecked on this branch.
+PR #284 and PR #286 merged two additional tracked files into current main: `docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md` and `tests/test_paper_execution_runtime_composition.py`. The current recursive tree now contains 376 tracked files and 375 audit targets. Both Stage 7 files and this focused disposition report were inspected and added to the Stage 6 matrix. Current matrix: 375 unique paths, 366 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED; exact path-set equality is rechecked on this branch.
