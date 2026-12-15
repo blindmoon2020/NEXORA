@@ -86,7 +86,7 @@ def set_tenant(
         tenant_id=tenant_id,
         subject_id=selected_subject,
         scopes=selected_scopes,
-        signing_key=signing_key,
+        signing_key=hashlib.sha256(signing_key + tenant_id.encode("utf-8")).digest(),
         key_id=selected_key_id,
     )
 
