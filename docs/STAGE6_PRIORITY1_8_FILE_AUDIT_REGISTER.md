@@ -137,7 +137,7 @@ Stage 6 is **NOT COMPLETE**. The audit register and priority findings are now du
 
 The current main baseline is `a3d0126a64605a32fe1bd62ad1fd3af4510c49aa`. GitHub's recursive tree returned 373 tracked files (`truncated=false`). The Stage 6 matrix contains 372 unique audit targets, excluding the matrix itself, with exact path-set equality: no missing or stale matrix paths.
 
-The 105 rows previously marked NOT_REVIEWED have now received a focused disposition and are recorded as REVIEWED_FOCUSED. The matrix now records 365 REVIEWED_FOCUSED, 9 REVIEWED and 0 NOT_REVIEWED. This is focused review coverage, not source-line coverage, engineering completion or independent acceptance. The path-level disposition and findings are recorded in `docs/audits/STAGE6_105_FILE_FOCUSED_DISPOSITION_2026-12-15.md`.
+The 105 rows previously marked NOT_REVIEWED have now received a focused disposition and are recorded as REVIEWED_FOCUSED. The matrix now records 366 REVIEWED_FOCUSED, 9 REVIEWED and 0 NOT_REVIEWED. This is focused review coverage, not source-line coverage, engineering completion or independent acceptance. The path-level disposition and findings are recorded in `docs/audits/STAGE6_105_FILE_FOCUSED_DISPOSITION_2026-12-15.md`.
 
 Confirmed updates:
 - P3-F-002 (liquidity_need_days unused) is closed for repository implementation; the current profile engine keeps all profiles UNASSESSED while suitability policy is unapproved and preserves/flags liquidity need for human review.

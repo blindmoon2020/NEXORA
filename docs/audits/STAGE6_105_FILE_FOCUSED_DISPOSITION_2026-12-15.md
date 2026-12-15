@@ -65,4 +65,9 @@ No skip has been relabeled as pass. The final Stage 6 PR must be rechecked after
 
 ## Matrix refresh after Stage 7 kickoff
 
-PR #284 and PR #286 merged two additional tracked files into current main: `docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md` and `tests/test_paper_execution_runtime_composition.py`. The current recursive tree now contains 375 tracked files and 374 audit targets. Both Stage 7 files were inspected and added to the Stage 6 matrix. Current matrix: 374 unique paths, 365 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED; exact path-set equality is rechecked on this branch.
+PR #284 and PR #286 merged two additional tracked files into current main: `docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md` and `tests/test_paper_execution_runtime_composition.py`. The current recursive tree now contains 376 tracked files and 375 audit targets. Both Stage 7 files and this focused disposition report were inspected and added to the Stage 6 matrix. Current matrix: 375 unique paths, 366 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED; exact path-set equality is rechecked on this branch.
+
+
+## PR #287 exact-head verification
+
+PR #287 merged at `7f1dfc321454342d9b752ad094809b2ad1a3ee52`. On the exact PR head `b184ffbfb4a524ecb28dd1cbaaed6830d456aa8e`, all six required workflows passed: NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT. NEXORA CI reported 1,029 passed / 149 skipped. PostgreSQL Integration ran the expanded test command including `tests/test_postgres_storage.py`; the workflow completed successfully. Skips in the base suite remain disclosed and are not counted as passes.
