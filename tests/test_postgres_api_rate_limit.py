@@ -83,7 +83,7 @@ def api_pool():
 def rate_limit_store(api_pool):
     return PostgresAtomicWindowStore(
         pool=api_pool,
-        tenant_context_signing_key=CONTEXT_KEY,
+        tenant_context_signing_key=hashlib.sha256(CONTEXT_KEY + tenant_a.encode("utf-8")).digest(),
         tenant_context_key_id=CONTEXT_KEY_ID,
     )
 
