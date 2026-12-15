@@ -247,3 +247,8 @@ The approved v1 database-emitted paper topics and strict DB-local source-verific
 ## Stage 6 audit closeout (2026-12-15)
 
 The 375-file Stage 6 inventory and focused review pass is closed: 366 focused reviews, 9 full reviews, and zero unreviewed paths. This is **not** Stage 6 formal acceptance: independent Quant, authorized tradable OHLCV/Staging, production security controls, recovery evidence and independent sign-offs remain release gates. See [Stage 6 closeout](docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md) and [the audit register](docs/STAGE6_PRIORITY1_8_FILE_AUDIT_REGISTER.md).
+
+
+### Stage 7 implementation status — PR #291
+
+The Paper Event Contract v1 now defines four database-emitted topics, and migration `0031` persists explicit `schema_version: 1`. DB-local handlers validate source rows under signed tenant context; they do not perform external side effects. Exact-head CI at `71d8eafc6b0ff16a187d3f8da33307de2f2e8b6a` passed all seven workflows (base suite: 1,045 passed / 149 skipped). Full PostgreSQL 16 success-path tests for all four paper topics and a persistent TLS-enabled synthetic Staging host remain open. The worker remains disabled and Stage 6 external/independent gates remain mandatory. See [Stage 7 plan](docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md) and [Paper Event Contract](docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md).
