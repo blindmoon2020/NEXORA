@@ -101,7 +101,7 @@ def real_postgres_tenant_database():
     database = PostgresTenantDatabase(
         pool=pool,
         authentication=auth,
-        tenant_context_signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=4321,
         lock_timeout_ms=321,
