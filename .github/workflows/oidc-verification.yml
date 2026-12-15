@@ -32,4 +32,4 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,oidc]"
       - name: Verify signed JWT and rejection paths
-        run: python -m pytest -q tests/test_oidc_jwt_verifier.py
+        run: python -m pytest -q -ra tests/test_oidc_jwt_verifier.py
