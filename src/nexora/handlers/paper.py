@@ -20,11 +20,11 @@ _ORDER_TOPICS = {
     "paper.order.rejected": "rejected",
 }
 _FILL_KEYS = {
-    "event_type", "tenant_id", "fill_id", "order_id", "execution_price",
+    "schema_version", "event_type", "tenant_id", "fill_id", "order_id", "execution_price",
     "executed_quantity", "fee_amount", "fee_currency", "executed_at",
 }
 _ORDER_KEYS = {
-    "event_type", "tenant_id", "lifecycle_event_id", "order_id",
+    "schema_version", "event_type", "tenant_id", "lifecycle_event_id", "order_id",
     "actor_subject", "reason", "occurred_at",
 }
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -33,6 +33,8 @@ _CURRENCY = re.compile(r"^[A-Z]{3}$")
 def _object(payload: Any, keys: set[str], topic: str) -> dict[str, Any]:
     if not isinstance(payload, dict) or set(payload) != keys:
         raise PermanentEventError("paper event payload has an invalid key set")
+    if payload.get("schema_version") != 1 or isinstance(payload.get("schema_version"), bool):
+        raise PermanentEventError("paper event schema_version is unsupported")
     if payload.get("event_type") != topic:
         raise PermanentEventError("paper event type does not match its topic")
     try:
