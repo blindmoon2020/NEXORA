@@ -16,6 +16,7 @@ from nexora.data.gateway import DataGateway, MarketDataProvider
 from nexora.execution.postgres_approval import PostgresApprovalStore
 from nexora.execution.postgres_outbox import (
     OutboxLease,
+    PermanentEventError,
     acknowledge,
     claim,
     consume_once,
@@ -275,13 +276,14 @@ class PostgresOutboxWorker:
                 # lease is then released for bounded retry/dead-letter handling.
                 try:
                     with connection.transaction():
+                        permanent = isinstance(exc, PermanentEventError)
                         state = reject(
                             connection,
                             lease,
                             now=now,
                             retry_at=self._retry_at(now, lease.attempts),
-                            max_attempts=self.max_attempts,
-                            reason_code="handler_failure",
+                            max_attempts=lease.attempts if permanent else self.max_attempts,
+                            reason_code="invalid_event" if permanent else "handler_failure",
                         )
                     if state == "dead":
                         dead += 1
