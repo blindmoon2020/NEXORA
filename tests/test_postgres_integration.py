@@ -4248,7 +4248,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         "SELECT secret FROM nexora_private.tenant_context_keys WHERE key_id=%s AND tenant_id=%s",
         (TEST_CONTEXT_KEY_ID, tenant_id),
     ).fetchone()[0]
-    assert stored_key == TEST_CONTEXT_KEY
+    assert stored_key == _tenant_test_key(tenant_id)
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
     backend_pid, transaction_id = connection.execute(
         "SELECT pg_backend_pid(),pg_current_xact_id()::text"
@@ -4264,7 +4264,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
         issued_at_ms=issued_at_ms,
         nonce=nonce,
         key_id=TEST_CONTEXT_KEY_ID,
-        signing_key=TEST_CONTEXT_KEY,
+        signing_key=_tenant_test_key(tenant_id),
     )
     material = "\n".join((
         tenant_id,
@@ -4278,7 +4278,7 @@ def test_postgres_tenant_context_hmac_canonical_material_matches_python(postgres
     ))
     sql_signature = connection.execute(
         "SELECT encode(public.hmac(convert_to(%s,'UTF8'),%s,'sha256'::text),'hex')",
-        (material, TEST_CONTEXT_KEY),
+        (material, _tenant_test_key(tenant_id)),
     ).fetchone()[0]
     assert sql_signature == signature
     connection.execute(
@@ -4503,7 +4503,7 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
     pool = RuntimePool()
     membership_store = PostgresTenantMembershipStore(
         pool=pool,
-        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_signing_key=_tenant_test_key(tenant_id),
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
     )
     membership = membership_store.get_membership(
