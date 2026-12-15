@@ -22,6 +22,10 @@ class OutboxConflict(ValueError):
     """An event ID was reused with a different canonical payload."""
 
 
+class PermanentEventError(ValueError):
+    """A malformed or unverifiable domain event that must not be retried."""
+
+
 class LeaseLost(RuntimeError):
     """The worker no longer owns a live lease for this event."""
 
