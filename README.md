@@ -242,3 +242,8 @@ NEXORA is a software development project and decision-support platform in develo
 ## Stage 7 — Paper event contract
 
 The approved v1 database-emitted paper topics and strict DB-local source-verification handlers are documented in [the Paper Event Contract](docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md). The worker remains fail-closed; explicit payload schema-version metadata, PostgreSQL 16 exact-head tests, Staging and independent operational approvals remain gates. Paper-only; live execution is disabled.
+
+
+## Stage 6 audit closeout (2026-12-15)
+
+The 375-file Stage 6 inventory and focused review pass is closed: 366 focused reviews, 9 full reviews, and zero unreviewed paths. This is **not** Stage 6 formal acceptance: independent Quant, authorized tradable OHLCV/Staging, production security controls, recovery evidence and independent sign-offs remain release gates. See [Stage 6 closeout](docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md) and [the audit register](docs/STAGE6_PRIORITY1_8_FILE_AUDIT_REGISTER.md).
