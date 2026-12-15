@@ -405,7 +405,7 @@ def test_runtime_role_cannot_forge_outbox_audit_insert(runtime_db):
             runtime_db,
             tenant_id=str(tenant_id),
             subject_id="phase11-audit-worker",
-            signing_key=TEST_CONTEXT_KEY,
+            signing_key=_tenant_test_key(tenant_id),
             key_id=TEST_CONTEXT_KEY_ID,
         )
         runtime_db.execute(
