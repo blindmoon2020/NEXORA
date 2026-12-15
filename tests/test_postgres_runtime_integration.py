@@ -466,7 +466,7 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
                         tenant_id=tenant_b,
                         subject_id="attacker-selected-subject",
                         scopes=("tenant:admin",),
-                        signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
+                        signing_key=_tenant_test_key(tenant_b),
                         key_id=TEST_CONTEXT_KEY_ID,
                     )
             assert repeated.value.sqlstate == "25001"
