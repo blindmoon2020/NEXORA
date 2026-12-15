@@ -42,6 +42,8 @@ Exit code 0 and the NOTICE message mean all checks in this script passed. Any mi
 - Forced RLS and tenant-context-bound permissive policies for every tenant_id relation, including `nexora.tenants`.
 - No legacy mutable tenant-GUC identity in policies or database routines.
 - SECURITY DEFINER owners, pinned search_path and no PUBLIC EXECUTE.
+- Tenant-context key schema is bound to a non-null UUID tenant, composite `(key_id, tenant_id)` primary key, tenant foreign key and enabled immutable-binding trigger.
+- The unique index for per-tenant derived signing material exists, is valid and unique; the audit inspects catalogs without requiring schema USAGE.
 - No runtime access to private tenant-context keys/assertions.
 - No direct runtime INSERT/UPDATE/DELETE/TRUNCATE or sequence advancement of the outbox audit chain or append-only evidence tables; private context schema/table ownership is also checked.
 - Exact worker outbox and operations quarantine-release UPDATE column allow-lists.

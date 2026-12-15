@@ -44,3 +44,8 @@ Existing tests prove that runtime roles cannot read the private key table; they 
 - Do not claim tenant isolation is fully accepted while a shared key can authenticate arbitrary tenant IDs.
 - The schema change is security-sensitive and must not be implemented without explicit owner approval.
 - Stage 5 operational acceptance and Stage 6 remain open; 99% engineering acceptance is not established; Stage 7 remains blocked.
+
+
+## Superseding status — 2026-12-15
+
+The repository finding described above was remediated by PR #281, merged at 787e21216aee3a74344363414ba8f473cd96effa. Migration 0028 now binds keys to tenant UUIDs; migration 0030 prevents duplicate stored signing material; all six exact-head workflows passed. This 2026-12-14 document remains the historical discovery record, not the current implementation status. See TENANT_BOUND_KEY_REMEDIATION_2026-12-15.md for the merged evidence and the remaining production gates.

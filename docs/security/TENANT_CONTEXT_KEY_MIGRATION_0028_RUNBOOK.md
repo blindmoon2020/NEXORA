@@ -1,13 +1,13 @@
 # Tenant Context Key Migration 0028 Runbook
 
-**Scope:** TENANT-KEY-001 remediation  
+**Scope:** TENANT-KEY-001 / TENANT-KEY-002 remediation  
 **Applies to:** PostgreSQL 16+ NEXORA environments  
 **Execution mode:** controlled maintenance window; operator approval required  
 **Never run against a customer or production database without a verified backup and approved change ticket.**
 
 ## Security invariant
 
-Every context-signing key is bound to exactly one tenant UUID. The database checks both key_id and tenant_id when verifying write and read-only assertions. The (key_id, tenant_id) pair is unique; both fields are immutable after insertion. A key identifier or secret from Tenant A must not authorize Tenant B.
+Every context-signing key is bound to exactly one tenant UUID. The database checks both key_id and tenant_id when verifying write and read-only assertions. The (key_id, tenant_id) pair is unique; both fields are immutable after insertion. Migration 0030 additionally enforces uniqueness of the stored per-tenant signing-key bytes. A key identifier or secret from Tenant A must not authorize Tenant B.
 
 ## Pre-deployment checklist
 
@@ -15,7 +15,7 @@ Every context-signing key is bound to exactly one tenant UUID. The database chec
 2. Inventory all rows in nexora_private.tenant_context_keys; identify active legacy keys and every service instance using them.
 3. Pause authenticated application traffic and workers that establish tenant contexts. Do not allow old binaries to continue signing contexts during the schema transition.
 4. Ensure the operator DSN uses TLS with sslmode=verify-full and least-privilege administrative access.
-5. Generate a separate cryptographically random secret of at least 32 bytes for every tenant in an approved secret manager. Never reuse one tenant's secret for another tenant.
+5. Generate a separate cryptographically random root secret of at least 32 bytes for every tenant in an approved secret manager. Never reuse one tenant's root secret for another tenant.
 
 ## Retire legacy unbound keys
 
@@ -25,11 +25,11 @@ For each legacy key_id, invoke the controlled provisioner with:
 - NEXORA_TENANT_CONTEXT_KEY_ID=<legacy-key-id>
 - NEXORA_TENANT_CONTEXT_PROVISIONING_DSN=<verified TLS DSN>
 
-The operation marks the legacy key inactive and sets revoked_at. It does not print or export key material. The migration refuses to continue while any legacy key remains active or has no revocation timestamp.
+The operation marks the legacy key inactive and sets revoked_at. It does not print or export key material. It refuses to run after migration 0028 has added tenant binding; use the tenant-scoped `revoke` operation after that migration. The migration refuses to continue while any legacy key remains active or has no revocation timestamp.
 
 ## Apply migration 0028
 
-Apply the reviewed migration through the checksum migration runner. It:
+Apply migrations `0028_tenant_bound_context_keys.sql` and `0030_unique_tenant_context_key_material.sql` through the checksum migration runner. Migration 0028:
 
 1. Creates an append-only retirement evidence table.
 2. Stores only the SHA-256 digest and retirement metadata for revoked legacy keys.
@@ -37,7 +37,7 @@ Apply the reviewed migration through the checksum migration runner. It:
 4. Adds the tenant UUID binding, composite primary key, tenant foreign key and immutable identity trigger.
 5. Patches both context verification paths to require exact tenant binding.
 
-If preflight fails, stop. Do not bypass the preflight or manually assign old keys to tenants. Reconcile the remaining legacy key IDs, revoke them through the controlled process, and retry after review.
+Migration 0030 adds a fail-closed preflight and unique index over the digest of stored signing material, preventing identical per-tenant signing keys from being registered more than once. If either preflight fails, stop. Do not bypass a preflight or manually assign old keys to tenants. Reconcile legacy IDs, rotate/provision unique tenant keys, and retry after review.
 
 ## Provision independent tenant keys
 
@@ -49,7 +49,7 @@ For each tenant, generate a unique key ID and secret in the secret manager, then
 - NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX=<secret-manager injected hex>
 - NEXORA_TENANT_CONTEXT_PROVISIONING_DSN=<verified TLS DSN>
 
-The provisioner requires at least 32 secret bytes and refuses duplicate (key_id, tenant_id) pairs. Configure each service instance with only the key material and identifier authorized for its tenant. Do not put secrets in GitHub, source files, command history, CI variables visible to users, logs, or chat.
+The provisioner requires at least 32 root-secret bytes and refuses duplicate (key_id, tenant_id) pairs. It stores `SHA-256(root_secret || UTF-8 canonical tenant UUID)`, matching the derivation used by API, PostgreSQL, Outbox and Restore services. Configure each service instance with the same per-tenant root secret (not the derived database bytes) and its authorized key ID/tenant ID. The derived signing material is tenant-specific; do not reuse root secrets across tenants. Do not put secrets in GitHub, source files, command history, CI variables visible to users, logs, or chat.
 
 ## Post-migration verification
 

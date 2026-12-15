@@ -28,3 +28,8 @@
 - بازیابی کامل تاریخچه گفتگوها: **در انتظار Export و تطبیق**.
 - جزوه نهایی فصل‌ها: هنوز تولید و اعتبارسنجی نشده‌اند.
 - هیچ محتوای آموزشی در این Commit به‌عنوان فصل نهایی یا کامل اعلام نمی‌شود.
+
+
+## Source of truth and mirror status (2026-12-14)
+
+AURORA-CEO remains the education source of truth. NEXORA/education contains planning, traceability and recovery notes only. No CH-STR-01 DOCX/PDF or finalized chapter package is currently present in this repository. A conversation recovery note is not an approved source document. Do not mark a chapter COMPLETE or mirror it until the finalized Persian handout, exercises, answers, feedback, references and implementation mapping are retrieved from AURORA-CEO, reviewed and approved.

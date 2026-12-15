@@ -26,9 +26,9 @@ This runbook prepares a Linux systemd deployment. It does not mean a worker host
 3. Install `worker.env.example` as `/etc/nexora/worker.env`, replace every placeholder, and set ownership to root with mode 0600.
 4. Create `/etc/nexora/worker-dsn` containing the PostgreSQL DSN for the worker-only LOGIN identity. Set root ownership and mode 0600. Never commit or paste this file.
 5. Create `/etc/nexora/tenant-context-key` containing the hexadecimal HMAC key (at least 64 hex characters / 32 bytes). Set root ownership and mode 0600. Do not put the key in `worker.env`, source control or logs.
-6. Provision the same key into `nexora_private.tenant_context_keys` using `scripts/provision_tenant_context_key.py` from a controlled administrative shell. Inject `NEXORA_TENANT_CONTEXT_PROVISIONING_DSN`, `NEXORA_TENANT_CONTEXT_KEY_ID` and `NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX` through a secret manager. The script does not print the secret and refuses to overwrite an existing key ID.
+6. Provision the tenant-bound signing key using `scripts/provision_tenant_context_key.py` from a controlled administrative shell. Inject `NEXORA_TENANT_CONTEXT_PROVISIONING_DSN`, `NEXORA_TENANT_CONTEXT_TENANT_ID`, `NEXORA_TENANT_CONTEXT_KEY_ID` and `NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX` through a secret manager. The provisioner stores `SHA-256(root_secret || canonical tenant UUID)`, matching runtime derivation; the worker receives the same tenant-specific root secret via its protected credential file. It refuses duplicate key IDs and duplicate derived key material.
 7. Install `nexora-outbox-worker.service` under `/etc/systemd/system/`.
-8. Run `systemctl daemon-reload`, then enable/start the service only after the handler module, tenant context key, worker LOGIN membership and TLS settings have been reviewed.
+8. Run `systemctl daemon-reload`; keep the service disabled until migrations 0028 and 0030, tenant-specific key provisioning, the handler module, worker LOGIN membership, TLS, KMS/HSM custody and independent Security/Database review are complete.
 9. Review JSON lifecycle events with `journalctl -u nexora-outbox-worker`. Verify graceful stop and process restart in a non-customer environment before Staging acceptance.
 
 ## Operational behavior
