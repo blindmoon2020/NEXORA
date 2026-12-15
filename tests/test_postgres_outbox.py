@@ -2057,3 +2057,119 @@ def test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgre
     assert quarantine[0] == "invalid_event"
     assert quarantine[1] == 1
     assert inbox_count == 0
+
+
+def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deliver():
+    """Exercise all four producer topics through real PG16 source rows and worker."""
+    from decimal import Decimal
+
+    t = tenant()
+    now_at = now()
+    portfolio_id, instrument_id = uuid4(), uuid4()
+    approval_ids = [uuid4() for _ in range(4)]
+    order_ids = [uuid4() for _ in range(4)]
+    lifecycle_ids = [uuid4() for _ in range(3)]
+    fill_id = uuid4()
+
+    # Seed the authoritative domain rows as the disposable CI database owner.
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(
+            """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+               VALUES (%s,%s,'Paper event handler integration','EUR')""",
+            (t, portfolio_id),
+        )
+        admin.execute(
+            """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+               VALUES (%s,%s,'fx','EUR')""",
+            (instrument_id, f"PEH_{uuid4().hex[:10].upper()}"),
+        )
+        for index, (approval_id, order_id, status) in enumerate(zip(
+            approval_ids, order_ids, ("accepted", "accepted", "cancelled", "rejected")
+        )):
+            admin.execute(
+                """INSERT INTO nexora.human_approvals
+                   (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+                    decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at,
+                    portfolio_id,instrument_id)
+                   VALUES (%s,%s,%s,'paper-event-test','risk-reviewer',%s,
+                           'paper_order:create','mfa',%s,%s,%s,%s)""",
+                (t, approval_id, uuid4().hex + "0" * 32, "a" * 64,
+                 now_at - timedelta(seconds=5), now_at + timedelta(minutes=5),
+                 portfolio_id, instrument_id),
+            )
+            admin.execute(
+                """INSERT INTO nexora.paper_orders
+                   (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+                    idempotency_key,decision_hash,side,quantity,order_status)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,%s)""",
+                (t, order_id, portfolio_id, instrument_id, approval_id,
+                 f"paper-event-handler-{index}-{uuid4().hex[:8]}", "a" * 64, status),
+            )
+        admin.execute(
+            """INSERT INTO nexora.tenant_control_state
+               (tenant_id,halted,halt_reason,generation,changed_by)
+               VALUES (%s,false,NULL,0,NULL) ON CONFLICT (tenant_id) DO NOTHING""",
+            (t,),
+        )
+        admin.execute(
+            """INSERT INTO nexora.paper_accounting_accounts
+               (tenant_id,portfolio_id,base_currency,cash_base)
+               VALUES (%s,%s,'EUR',10000)""",
+            (t, portfolio_id),
+        )
+        with admin.transaction():
+            set_tenant(admin, t)
+            for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
+                ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
+            )):
+                event_time = now_at + timedelta(milliseconds=index)
+                admin.execute(
+                    """INSERT INTO nexora.paper_order_lifecycle_events
+                       (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
+                        actor_subject,reason,payload_sha256,occurred_at)
+                       VALUES (%s,%s,%s,%s,%s,'paper-event-test',%s,%s,%s)""",
+                    (t, lifecycle_id, order_id, event_type,
+                     f"paper-event-handler-lifecycle-{index}",
+                     f"source-backed {event_type} event",
+                     hashlib.sha256(f"{event_type}:{lifecycle_id}".encode()).hexdigest(),
+                     event_time),
+                )
+            admin.execute(
+                """SELECT nexora.record_paper_fill_and_accounting(
+                     %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (fill_id, order_ids[0], Decimal("10.25"), Decimal("1"),
+                 Decimal("0.10"), "EUR", now_at + timedelta(seconds=1),
+                 Decimal("1"), Decimal("1"), Decimal("1")),
+            )
+
+    worker = PostgresOutboxWorker(
+        connect=db,
+        worker_id="paper-event-success-worker",
+        consumer_name="paper-event-contract-v1",
+        handlers=build_handlers(),
+        max_attempts=5,
+    )
+    result = worker.run_once(tenant_id=t, now=now_at + timedelta(seconds=5), limit=10)
+    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (4, 4, 0, 0)
+    assert result.failure_types == ()
+
+    expected = {
+        (str(fill_id), "paper.fill.recorded"),
+        (str(lifecycle_ids[0]), "paper.order.accepted"),
+        (str(lifecycle_ids[1]), "paper.order.cancelled"),
+        (str(lifecycle_ids[2]), "paper.order.rejected"),
+    }
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            actual = set(conn.execute(
+                """SELECT event_id,topic FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND state='delivered'""", (t,)
+            ).fetchall())
+            inbox = conn.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s""",
+                (t, "paper-event-contract-v1"),
+            ).fetchone()[0]
+            assert actual == expected
+            assert inbox == 4
