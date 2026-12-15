@@ -49,6 +49,8 @@ GRANT UPDATE (state,available_at,worker_id,lease_token,lease_until,attempts,
               delivered_at,updated_at)
     ON nexora.transactional_outbox TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_inbox TO nexora_runtime;
+-- Paper event validators are read-only; forced RLS binds these reads to the signed tenant.
+GRANT SELECT ON nexora.paper_fills,nexora.paper_order_lifecycle_events TO nexora_runtime;
 GRANT SELECT ON nexora.outbox_audit TO nexora_runtime;
 GRANT SELECT,INSERT ON nexora.outbox_quarantine TO nexora_runtime;
 GRANT SELECT ON SEQUENCE nexora.outbox_audit_audit_id_seq TO nexora_runtime;
