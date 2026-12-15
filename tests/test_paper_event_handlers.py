@@ -37,7 +37,7 @@ def test_fill_handler_verifies_immutable_source_and_returns_receipt():
     tenant_id, fill_id, order_id = str(uuid4()), str(uuid4()), str(uuid4())
     executed_at = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
     payload = {
-        "event_type": "paper.fill.recorded", "tenant_id": tenant_id,
+        "schema_version": 1, "event_type": "paper.fill.recorded", "tenant_id": tenant_id,
         "fill_id": fill_id, "order_id": order_id, "execution_price": "10.25",
         "executed_quantity": "2", "fee_amount": "0.5", "fee_currency": "EUR",
         "executed_at": executed_at.isoformat(),
@@ -52,6 +52,7 @@ def test_fill_handler_verifies_immutable_source_and_returns_receipt():
 
 @pytest.mark.parametrize("mutate", [
     lambda p: p.update(extra="not-allowed"),
+    lambda p: p.update(schema_version=2),
     lambda p: p.update(event_type="paper.order.accepted"),
     lambda p: p.update(tenant_id="not-a-uuid"),
     lambda p: p.update(execution_price="NaN"),
@@ -87,7 +88,7 @@ def test_fill_handler_rejects_missing_authoritative_source_row():
 def test_order_lifecycle_handler_rejects_wrong_topic_or_missing_source():
     tenant_id, lifecycle_id, order_id = str(uuid4()), str(uuid4()), str(uuid4())
     payload = {
-        "event_type": "paper.order.accepted", "tenant_id": tenant_id,
+        "schema_version": 1, "event_type": "paper.order.accepted", "tenant_id": tenant_id,
         "lifecycle_event_id": lifecycle_id, "order_id": order_id,
         "actor_subject": "reviewer-1", "reason": "approved",
         "occurred_at": "2026-12-15T10:00:00+00:00",
