@@ -7,6 +7,7 @@ network, TLS endpoint, or managed database deployment.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 
 import pytest
@@ -21,6 +22,10 @@ from nexora.storage.postgres import PostgresTenantDatabase
 
 TEST_CONTEXT_KEY = bytes.fromhex('11' * 32)
 TEST_CONTEXT_KEY_ID = 'runtime-test-v1'
+
+
+def _tenant_test_key(tenant_id):
+    return hashlib.sha256(TEST_CONTEXT_KEY + tenant_id.encode("utf-8")).digest()
 RUNTIME_TENANT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 
@@ -84,7 +89,7 @@ def real_postgres_tenant_database():
                    VALUES (%s,%s,%s,true,NULL)
                    ON CONFLICT (key_id,tenant_id) DO UPDATE
                    SET secret=EXCLUDED.secret,active=true,revoked_at=NULL""",
-                (TEST_CONTEXT_KEY_ID, RUNTIME_TENANT_ID, TEST_CONTEXT_KEY),
+                (TEST_CONTEXT_KEY_ID, RUNTIME_TENANT_ID, _tenant_test_key(RUNTIME_TENANT_ID)),
             )
     auth = AuthenticationBoundary(
         verifier=_Verifier(),
@@ -96,7 +101,7 @@ def real_postgres_tenant_database():
     database = PostgresTenantDatabase(
         pool=pool,
         authentication=auth,
-        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_signing_key=_tenant_test_key(RUNTIME_TENANT_ID),
         tenant_context_key_id=TEST_CONTEXT_KEY_ID,
         statement_timeout_ms=4321,
         lock_timeout_ms=321,
