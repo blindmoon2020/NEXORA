@@ -41,3 +41,16 @@ Latest verified main CI before this review: 1,021 passed / 149 skipped. Skipped 
 ## Test observability hardening on this review branch
 
 The six primary GitHub Actions workflows were updated to invoke pytest with `-ra` so skipped-test reasons appear in exact-head logs rather than only an aggregate skip count. This does not change skip behavior or weaken tests. It is intended to identify which skips are covered by separate PostgreSQL 16/Browser/OIDC workflows and which remain unexecuted. The final acceptance report must keep skipped cases separate from passed cases.
+
+
+## Exact-head skip-reason audit and corrective workflow inclusion
+
+The NEXORA CI log on this branch's prior head listed the 149 skips with reasons. The categories are:
+- Browser E2E tests: run in the dedicated Browser E2E workflow.
+- OIDC/JWT tests: run in the dedicated OIDC workflow.
+- PostgreSQL API, outbox, runtime-role, approval-race, backup/restore, migration lifecycle and integration tests: run in the dedicated PostgreSQL Integration and PostgreSQL 16 workflows.
+- Optional CVXPY optimizer tests: run in the separate optional optimizer job.
+- Live ECB smoke test: opt-in and run in its dedicated scheduled/manual workflow (successful run #49240429137).
+- One PostgreSQL storage TLS-factory test was skipped in the base job because psycopg was not installed and was not in the dedicated PostgreSQL test command. The PostgreSQL Integration workflow is now updated on this branch to include `tests/test_postgres_storage.py`, so that case executes with the PostgreSQL dependency installed. Exact-head PostgreSQL workflow evidence is pending.
+
+No skip has been relabeled as pass. The final Stage 6 PR must be rechecked after the new PostgreSQL integration command completes.
