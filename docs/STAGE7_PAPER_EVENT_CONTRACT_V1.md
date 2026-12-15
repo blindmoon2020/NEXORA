@@ -13,15 +13,17 @@ Only these four topics are currently emitted by database triggers:
 | `paper.order.cancelled` | same lifecycle trigger | `lifecycle_event_id` |
 | `paper.order.rejected` | same lifecycle trigger | `lifecycle_event_id` |
 
-No other topic is approved by this contract. The current producer payloads do not yet contain an explicit `schema_version`; their shape is therefore pinned as contract v1 by this document. Before production activation, a forward-only migration must add an explicit version field or a versioned envelope and tests must prove compatibility. Handlers must reject unknown keys, missing keys, mismatched `event_type`, malformed identifiers, invalid numbers and tenant mismatch.
+No other topic is approved by this contract. The forward-only migration adds an explicit `schema_version` to both database producers; the contract validators reject absent, boolean, or unsupported versions. Handlers must reject unknown keys, missing keys, mismatched `event_type`, malformed identifiers, invalid numbers and tenant mismatch.
 
 ## 2. Payload schemas (exact key sets)
+
+Every event MUST include integer `schema_version: 1`. Boolean values and unknown versions are rejected. Producers persist this field via migration `0031_paper_event_schema_version.sql`.
 
 All values are JSON values produced by PostgreSQL `jsonb_build_object`. UUIDs are serialized as canonical UUID strings and timestamps as timezone-aware ISO-8601 values.
 
 ### `paper.fill.recorded`
 
-- `event_type`: exact string `paper.fill.recorded`
+- `schema_version`: integer `1`\n- `event_type`: exact string `paper.fill.recorded`
 - `tenant_id`: UUID string
 - `fill_id`: UUID string; equals outbox `event_id`
 - `order_id`: UUID string
@@ -35,7 +37,7 @@ The authoritative source is `nexora.paper_fills`. The consumer re-reads the immu
 
 ### `paper.order.{accepted,cancelled,rejected}`
 
-- `event_type`: exact topic string
+- `schema_version`: integer `1`\n- `event_type`: exact topic string
 - `tenant_id`: UUID string
 - `lifecycle_event_id`: UUID string; equals outbox `event_id`
 - `order_id`: UUID string
