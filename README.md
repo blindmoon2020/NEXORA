@@ -257,3 +257,8 @@ The Paper Event Contract v1 now defines four database-emitted topics, and migrat
 ### Stage 7 ephemeral worker smoke
 
 PR #293 adds a disposable PostgreSQL 16 TLS smoke using a generated test CA, synthetic tenant/key and the actual `nexora-worker` CLI with the real paper handler factory. Exact workflow run `49571893037` passed: `sslmode=verify-full`, worker startup, empty-queue polling and graceful SIGTERM shutdown. This is not a persistent Staging deployment or systemd/production approval. See [Stage 7 plan](docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md) and [secret-free worker environment template](ops/systemd/nexora-worker.env.example).
+
+
+### Stage 7 latest verification — 2026-12-15
+
+PR #292 is merged: PostgreSQL 16 successfully produced and delivered all four versioned paper topics through the real worker, with four durable inbox receipts and zero retries/dead letters. Existing PostgreSQL 16 outbox tests cover tenant RLS isolation, duplicate/idempotent delivery, rollback, lease reclaim after crash, retry and dead-letter. PR #293 is merged: ephemeral TLS `verify-full` worker CLI smoke passed with a synthetic tenant and graceful SIGTERM. Post-merge `main` head `f465716cd81b733940f39186fb51e2d4cef4c3fb` passed all seven push workflows; base suite 1,045 passed / 149 skipped. Remaining: explicit paper-topic cross-tenant forgery and event-specific crash/replay tests, persistent systemd Staging and independent approvals. Stage 6 gates remain mandatory; no 99% coverage or production acceptance is claimed.
