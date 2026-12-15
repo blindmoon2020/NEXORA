@@ -13,9 +13,9 @@ DECLARE
     v_payload_hash text;
     v_existing_hash text;
 BEGIN
-    IF NULLIF(current_setting('nexora.tenant_id', true),'') IS NULL
-       OR NULLIF(current_setting('nexora.tenant_id', true),'')::uuid <> NEW.tenant_id THEN
-        RAISE EXCEPTION 'trusted tenant context is required for paper-fill outbox';
+    IF nexora_private.current_tenant_id() IS NULL
+       OR nexora_private.current_tenant_id() <> NEW.tenant_id::text THEN
+        RAISE EXCEPTION 'authenticated tenant context is required for paper-fill outbox';
     END IF;
 
     v_payload := jsonb_build_object(
@@ -65,9 +65,9 @@ DECLARE
     v_payload_hash text;
     v_existing_hash text;
 BEGIN
-    IF NULLIF(current_setting('nexora.tenant_id',true),'') IS NULL
-       OR NULLIF(current_setting('nexora.tenant_id',true),'')::uuid <> NEW.tenant_id THEN
-        RAISE EXCEPTION 'trusted tenant context is required for paper-order lifecycle outbox';
+    IF nexora_private.current_tenant_id() IS NULL
+       OR nexora_private.current_tenant_id() <> NEW.tenant_id::text THEN
+        RAISE EXCEPTION 'authenticated tenant context is required for paper-order lifecycle outbox';
     END IF;
     v_payload := jsonb_build_object(
         'schema_version', 1,
