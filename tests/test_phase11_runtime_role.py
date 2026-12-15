@@ -358,7 +358,7 @@ def test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant(runtime_db):
             runtime_db,
             tenant_id=str(tenant_a),
             subject_id="phase11-test-subject",
-            signing_key=_tenant_test_key(tenant_id),
+            signing_key=_tenant_test_key(tenant_a),
             key_id=TEST_CONTEXT_KEY_ID,
         )
         assert runtime_db.execute(
