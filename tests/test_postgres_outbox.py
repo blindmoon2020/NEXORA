@@ -2006,6 +2006,7 @@ def test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgre
     fill_id, order_id = str(uuid.uuid4()), str(uuid.uuid4())
     start = now()
     payload = {
+        "schema_version": 1,
         "event_type": "paper.fill.recorded",
         "tenant_id": t,
         "fill_id": fill_id,
