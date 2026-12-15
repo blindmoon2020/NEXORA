@@ -266,6 +266,7 @@ BEGIN
             SELECT 1 FROM pg_trigger
              WHERE tgrelid=v_relation_oid AND NOT tgisinternal
                AND tgname='tenant_context_key_tenant_immutable'
+               AND tgenabled IN ('O','A')
         ) THEN
             v_violations := array_append(v_violations,'TENANT-KEY-002: context key tenant binding must be immutable');
         END IF;
@@ -276,6 +277,10 @@ BEGIN
              WHERE index_namespace.nspname='nexora_private'
                AND index_class.relname='tenant_context_keys_secret_sha256_uq'
                AND index_class.relkind='i'
+               AND EXISTS (
+                   SELECT 1 FROM pg_index
+                    WHERE indexrelid=index_class.oid AND indisunique AND indisvalid
+               )
         ) THEN
             v_violations := array_append(v_violations,'TENANT-KEY-002: tenant context key material must be unique');
         END IF;
