@@ -53,7 +53,7 @@ The CI result proves repository-level integration tests only. It does not certif
 
 The post-merge Stage 6 audit found that the administrative provisioner inserted the raw root secret while application services sign with the tenant-derived key. This mismatch would prevent a provisioned tenant from authenticating successfully.
 
-A follow-up branch, `fix/tenant-key-provisioning-and-stage6-reconcile-2026-12-15`, changes the provisioner to store the same tenant-derived key, refuses legacy revocation after migration 0028, adds deterministic derivation/UUID tests, and updates operator instructions. This follow-up remains pending its own PR and exact-head CI; do not treat it as merged or operationally accepted.
+PR #282 merged at `4a4713fd01dd242af8f14d3cf810810063a995d0` after all six exact-head workflows passed. It changes the provisioner to store the same tenant-derived key, refuses legacy revocation after migration 0028, adds deterministic derivation/UUID tests, and updates operator instructions. NEXORA CI reported 1021 passed and 149 skipped. This is repository-level acceptance only; it does not mean any production or Staging secret has been provisioned.
 
 ## Production and deployment gates
 
@@ -64,3 +64,12 @@ A follow-up branch, `fix/tenant-key-provisioning-and-stage6-reconcile-2026-12-15
 - Independent Quant sign-off and licensed/authorized market-data Staging remain separate blockers.
 
 Paper execution remains the default. Live trading remains disabled.
+
+
+## Follow-up verification — PR #282
+
+- Exact code head: 4823bbfe54436f41eac035b9d97bd57f34a1faab
+- Merge commit: 4a4713fd01dd242af8f14d3cf810810063a995d0
+- Exact-head workflows: NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT — all passed.
+- Unit suite: 1021 passed, 149 skipped. Skipped tests remain excluded from the pass count.
+- Repository provisioning mismatch PROVISIONER-DERIVATION-001 is resolved. Production KMS/HSM custody, secret delivery, actual Staging provisioning and independent operational approval remain open.
