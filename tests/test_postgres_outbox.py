@@ -397,8 +397,7 @@ def test_consumer_inbox_makes_crash_before_ack_replay_idempotent():
                     payload={"fill_id": event, "quantity": "1"}, occurred_at=start)
 
     with db() as conn:
-        with conn.transaction():
-            first_lease = claim(conn, tenant_id=t, worker_id="consumer-worker-1",
+        with conn.transaction():            first_lease = claim(conn, tenant_id=t, worker_id="consumer-worker-1",
                                 now=start + timedelta(seconds=1), lease_seconds=5, limit=1)[0]
 
     def handler(connection, payload):
@@ -797,8 +796,7 @@ def test_sigkill_after_ack_sql_before_commit_rolls_back_ack_and_audit_then_recov
             assert row == ("leased", None)
             assert conn.execute(
                 "SELECT count(*) FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s AND action='delivered'",
-                (t, event),
-            ).fetchone() == (0,)
+                (t, event),            ).fetchone() == (0,)
 
     restarted = start + timedelta(seconds=7)
     with db() as conn:
@@ -1197,8 +1195,7 @@ def test_restored_runtime_role_cannot_read_or_write_another_tenant():
             assert visible == [(uuid.UUID(tenant_a), event_a)]
             assert conn.execute(
                 "SELECT count(*) FROM nexora.outbox_consumer_probe WHERE tenant_id=%s",
-                (tenant_b,),
-            ).fetchone()[0] == 0
+                (tenant_b,),            ).fetchone()[0] == 0
             with pytest.raises(InsufficientPrivilege):
                 with conn.transaction():
                     conn.execute(
@@ -1597,8 +1594,7 @@ def test_quarantine_is_tenant_scoped_immutable_and_requires_evidenced_release():
             audit_rows = conn.execute(
                 """SELECT action,worker_id,lease_token::text,payload_sha256,
                           evidence_sha256,previous_hash,entry_hash,recorded_at
-                   FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s
-                   ORDER BY audit_id""",
+                   FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s                   ORDER BY audit_id""",
                 (tenant_a, event),
             ).fetchall()
             assert [row[0] for row in audit_rows] == ["claimed", "dead", "released"]
@@ -1997,8 +1993,7 @@ def test_outbox_worker_state_changes_require_worker_scope_and_subject_binding():
                            SELECT tenant_id,'unauthorized-consumer',event_id,payload_sha256,'{}'::jsonb
                              FROM nexora.transactional_outbox
                             WHERE tenant_id=%s AND event_id=%s""",
-                        (tenant_id, event_id),
-                    )
+                        (tenant_id, event_id),                    )
 
 
 def test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgres():
@@ -2173,3 +2168,283 @@ def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deli
             ).fetchone()[0]
             assert actual == expected
             assert inbox == 4
+
+def _seed_four_paper_event_sources(tenant_id):
+    """Create authoritative synthetic source rows and return their generated event IDs."""
+    from decimal import Decimal
+
+    now_at = now()
+    portfolio_id, instrument_id = uuid4(), uuid4()
+    approval_ids = [uuid4() for _ in range(4)]
+    order_ids = [uuid4() for _ in range(4)]
+    lifecycle_ids = [uuid4() for _ in range(3)]
+    fill_id = uuid4()
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(
+            """INSERT INTO nexora.portfolios(tenant_id,portfolio_id,name,base_currency)
+               VALUES (%s,%s,'Paper security integration','EUR')""",
+            (tenant_id, portfolio_id),
+        )
+        admin.execute(
+            """INSERT INTO nexora.instruments(instrument_id,canonical_symbol,asset_class,quote_currency)
+               VALUES (%s,%s,'fx','EUR')""",
+            (instrument_id, f"PSEC_{uuid4().hex[:10].upper()}"),
+        )
+        for index, (approval_id, order_id, status) in enumerate(zip(
+            approval_ids, order_ids, ("accepted", "accepted", "cancelled", "rejected")
+        )):
+            admin.execute(
+                """INSERT INTO nexora.human_approvals
+                   (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+                    decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at,
+                    portfolio_id,instrument_id)
+                   VALUES (%s,%s,%s,'paper-security-test','risk-reviewer',%s,
+                           'paper_order:create','mfa',%s,%s,%s,%s)""",
+                (tenant_id, approval_id, uuid4().hex + "0" * 32, "b" * 64,
+                 now_at - timedelta(seconds=5), now_at + timedelta(minutes=5),
+                 portfolio_id, instrument_id),
+            )
+            admin.execute(
+                """INSERT INTO nexora.paper_orders
+                   (tenant_id,order_id,portfolio_id,instrument_id,approval_id,
+                    idempotency_key,decision_hash,side,quantity,order_status)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,'buy',1,%s)""",
+                (tenant_id, order_id, portfolio_id, instrument_id, approval_id,
+                 f"paper-security-{index}-{uuid4().hex[:8]}", "b" * 64, status),
+            )
+        admin.execute(
+            """INSERT INTO nexora.tenant_control_state
+               (tenant_id,halted,halt_reason,generation,changed_by)
+               VALUES (%s,false,NULL,0,NULL) ON CONFLICT (tenant_id) DO NOTHING""",
+            (tenant_id,),
+        )
+        admin.execute(
+            """INSERT INTO nexora.paper_accounting_accounts
+               (tenant_id,portfolio_id,base_currency,cash_base)
+               VALUES (%s,%s,'EUR',10000)""",
+            (tenant_id, portfolio_id),
+        )
+        with admin.transaction():
+            set_tenant(admin, tenant_id)
+            for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
+                ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
+            )):
+                event_time = now_at + timedelta(milliseconds=index)
+                admin.execute(
+                    """INSERT INTO nexora.paper_order_lifecycle_events
+                       (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
+                        actor_subject,reason,payload_sha256,occurred_at)
+                       VALUES (%s,%s,%s,%s,%s,'paper-security-test',%s,%s,%s)""",
+                    (tenant_id, lifecycle_id, order_id, event_type,
+                     f"paper-security-lifecycle-{index}-{uuid4().hex}",
+                     f"source-backed {event_type} event",
+                     hashlib.sha256(f"{event_type}:{lifecycle_id}".encode()).hexdigest(),
+                     event_time),
+                )
+            admin.execute(
+                """SELECT nexora.record_paper_fill_and_accounting(
+                     %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (fill_id, order_ids[0], Decimal("10.25"), Decimal("1"),
+                 Decimal("0.10"), "EUR", now_at + timedelta(seconds=1),
+                 Decimal("1"), Decimal("1"), Decimal("1")),
+            )
+    return {
+        "fill_id": str(fill_id),
+        "fill_order_id": str(order_ids[0]),
+        "fill_executed_at": now_at + timedelta(seconds=1),
+        "lifecycle": [
+            {
+                "lifecycle_event_id": str(lifecycle_ids[index]),
+                "order_id": str(order_ids[index + 1]),
+                "event_type": event_type,
+                "actor_subject": "paper-security-test",
+                "reason": f"source-backed {event_type} event",
+                "occurred_at": now_at + timedelta(milliseconds=index),
+            }
+            for index, event_type in enumerate(("accepted", "cancelled", "rejected"))
+        ],
+    }
+
+
+def test_all_four_paper_topics_reject_forged_cross_tenant_source_references():
+    """Tenant A cannot validate paper events whose authoritative rows belong to tenant B."""
+    tenant_a, tenant_b = tenant(), tenant()
+    source_b = _seed_four_paper_event_sources(tenant_b)
+    forged_at = now()
+    forged_events = [
+        (
+            "paper.fill.recorded",
+            "forged-fill-" + uuid4().hex,
+            {
+                "schema_version": 1, "event_type": "paper.fill.recorded",
+                "tenant_id": tenant_a, "fill_id": source_b["fill_id"],
+                "order_id": source_b["fill_order_id"], "execution_price": "10.25",
+                "executed_quantity": "1", "fee_amount": "0.10",
+                "fee_currency": "EUR", "executed_at": source_b["fill_executed_at"].isoformat(),
+            },
+        ),
+    ]
+    for lifecycle in source_b["lifecycle"]:
+        topic = "paper.order." + lifecycle["event_type"]
+        forged_events.append((
+            topic,
+            "forged-lifecycle-" + uuid4().hex,
+            {
+                "schema_version": 1, "event_type": topic, "tenant_id": tenant_a,
+                "lifecycle_event_id": lifecycle["lifecycle_event_id"],
+                "order_id": lifecycle["order_id"],
+                "actor_subject": lifecycle["actor_subject"], "reason": lifecycle["reason"],
+                "occurred_at": lifecycle["occurred_at"].isoformat(),
+            },
+        ))
+
+    with db() as conn:
+        with conn.transaction():
+            for topic, event_id, payload in forged_events:
+                enqueue(conn, tenant_id=tenant_a, event_id=event_id,
+                        topic=topic, payload=payload, occurred_at=forged_at)
+
+    worker = PostgresOutboxWorker(
+        connect=db, worker_id="paper-cross-tenant-forgery",
+        consumer_name="paper-event-contract-v1", handlers=build_handlers(),
+        max_attempts=5,
+    )
+    result = worker.run_once(tenant_id=tenant_a, now=forged_at + timedelta(seconds=1), limit=10)
+    assert (result.claimed, result.delivered, result.retried, result.dead_lettered) == (4, 0, 0, 4)
+    assert result.failure_types == ("PermanentEventError",) * 4
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, tenant_a)
+            rows = conn.execute(
+                """SELECT topic,state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s ORDER BY topic""", (tenant_a,)
+            ).fetchall()
+            quarantined = conn.execute(
+                """SELECT reason_code,attempts FROM nexora.outbox_quarantine
+                   WHERE tenant_id=%s ORDER BY quarantine_id""", (tenant_a,)
+            ).fetchall()
+            assert rows == [
+                ("paper.fill.recorded", "dead"),
+                ("paper.order.accepted", "dead"),
+                ("paper.order.cancelled", "dead"),
+                ("paper.order.rejected", "dead"),
+            ]
+            assert quarantined == [("invalid_event", 1)] * 4
+            # Forced RLS makes the Tenant B source rows invisible to Tenant A.
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.paper_fills WHERE tenant_id=%s",
+                (tenant_b,),
+            ).fetchone()[0] == 0
+            assert conn.execute(
+                "SELECT count(*) FROM nexora.paper_order_lifecycle_events WHERE tenant_id=%s",
+                (tenant_b,),
+            ).fetchone()[0] == 0
+            assert conn.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s""",
+                (tenant_a, "paper-event-contract-v1"),
+            ).fetchone()[0] == 0
+
+
+def _crash_after_paper_handler_commit_before_ack(dsn, lease, pipe):
+    """Run the real topic validator, commit inbox/result, then die before outbox ack."""
+    import psycopg as child_psycopg
+    from nexora.handlers.paper import build_handlers
+    from nexora.execution.postgres_outbox import consume_once
+
+    conn = child_psycopg.connect(dsn)
+    conn.execute("SET ROLE nexora_runtime")
+    conn.commit()
+    handler = build_handlers()[lease.topic]
+    with conn.transaction():
+        applied, result = consume_once(
+            conn, lease, consumer_name="paper-event-crash-replay-v1",
+            now=lease.lease_until - timedelta(seconds=2), handler=handler,
+        )
+        if not applied or result.get("validated") is not True:
+            pipe.send(("unexpected_handler_result", applied, result))
+            os._exit(37)
+    pipe.send(("committed", lease.topic, result.get("source_id")))
+    os._exit(38)
+
+
+def test_all_four_paper_topics_replay_after_real_worker_process_crash_without_duplicate_effect():
+    """Crash after actual handler validation+inbox commit, before ack, for every Paper topic."""
+    t = tenant()
+    source = _seed_four_paper_event_sources(t)
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            leases = claim(
+                conn, tenant_id=t, worker_id="paper-pre-crash",
+                now=start + timedelta(seconds=1), lease_seconds=5, limit=4,
+            )
+    assert {lease.topic for lease in leases} == {
+        "paper.fill.recorded", "paper.order.accepted",
+        "paper.order.cancelled", "paper.order.rejected",
+    }
+
+    context = multiprocessing.get_context("spawn")
+    for lease in leases:
+        parent_pipe, child_pipe = context.Pipe(duplex=False)
+        process = context.Process(
+            target=_crash_after_paper_handler_commit_before_ack,
+            args=(WORKER_DSN, lease, child_pipe),
+        )
+        process.start()
+        child_pipe.close()
+        message = parent_pipe.recv()
+        process.join(timeout=15)
+        parent_pipe.close()
+        assert process.exitcode == 38
+        assert message[0] == "committed"
+        assert message[1] == lease.topic
+        assert message[2] is not None
+
+    recovered_at = start + timedelta(seconds=8)
+    with db() as conn:
+        with conn.transaction():
+            recovered = claim(
+                conn, tenant_id=t, worker_id="paper-after-crash",
+                now=recovered_at, lease_seconds=20, limit=4,
+            )
+    assert len(recovered) == 4
+    assert {lease.topic for lease in recovered} == {
+        "paper.fill.recorded", "paper.order.accepted",
+        "paper.order.cancelled", "paper.order.rejected",
+    }
+
+    from nexora.handlers.paper import build_handlers
+    handlers = build_handlers()
+    with db() as conn:
+        with conn.transaction():
+            for lease in recovered:
+                applied, replay_result = consume_once(
+                    conn, lease, consumer_name="paper-event-crash-replay-v1",
+                    now=recovered_at + timedelta(seconds=1), handler=handlers[lease.topic],
+                )
+                assert applied is False
+                assert replay_result["validated"] is True
+                acknowledge(conn, lease, now=recovered_at + timedelta(seconds=2))
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            delivered = conn.execute(
+                """SELECT topic,state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s ORDER BY topic""", (t,)
+            ).fetchall()
+            receipts = conn.execute(
+                """SELECT event_id,result FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s ORDER BY event_id""",
+                (t, "paper-event-crash-replay-v1"),
+            ).fetchall()
+            assert len(delivered) == 4
+            assert {row[0] for row in delivered} == {
+                "paper.fill.recorded", "paper.order.accepted",
+                "paper.order.cancelled", "paper.order.rejected",
+            }
+            assert {row[1] for row in delivered} == {"delivered"}
+            assert len(receipts) == 4
+            assert all(row[1]["validated"] is True for row in receipts)
