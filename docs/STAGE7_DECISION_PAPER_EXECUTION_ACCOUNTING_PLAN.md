@@ -158,3 +158,18 @@ Migration `0031_paper_event_schema_version.sql` replaces both existing database 
 - Added `ops/systemd/nexora-worker.env.example` with non-secret per-tenant configuration only. DSN and tenant signing key remain systemd credentials, not environment literals.
 
 **Boundary:** this is an ephemeral synthetic Staging smoke, not a persistent Staging deployment, not a systemd-managed host test, and not production operational acceptance. The systemd service remains disabled until a real disposable host, approved DB identity/credentials, monitoring, backup/restore evidence and independent approvals are provisioned. Stage 6 gates remain mandatory.
+
+## 7.4 — Cross-tenant forgery and event-specific crash/replay evidence (2026-12-16)
+
+PR #295 is merged at `5bc596646590aa6e3acd0fab0c4c53532fec5a99`.
+
+- `test_all_four_paper_topics_reject_forged_cross_tenant_source_references` seeds real synthetic Paper source rows under Tenant B, then creates four forged Tenant A events referencing those source identifiers. The real handlers run under Tenant A's signed context; forced RLS hides Tenant B's source rows. All four events are permanently quarantined as `invalid_event`, with no inbox receipt and no source-row disclosure.
+- `test_all_four_paper_topics_replay_after_real_worker_process_crash_without_duplicate_effect` runs each real handler in a child process, commits the validated inbox receipt, and terminates before outbox acknowledgement. The parent reclaims all four expired leases, replays through the actual handler registry, verifies the existing receipt suppresses duplicate handler execution, and acknowledges the recovered leases.
+- PR #295 exact-head CI passed all seven workflows: NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT, Browser E2E and Stage 7 Ephemeral Worker Staging Smoke.
+- Post-merge `main` at `5bc596646590aa6e3acd0fab0c4c53532fec5a99` passed six push workflows: NEXORA CI, Security Checks, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT and Stage 7 Ephemeral Worker Staging Smoke. Base suite: 1,045 passed / 149 skipped; skips are not passes.
+
+### Remaining Stage 7 activation boundary
+
+The four-topic forgery and event-specific crash/replay test gaps are closed at repository/CI level. The persistent systemd Staging host is still **not provisioned**. The current Free Staging blueprint explicitly provides only local PostgreSQL 16 and ephemeral GitHub Actions services; it does not claim a persistent free hosted host. No cloud resources, persistent PostgreSQL endpoint, Linux systemd host, monitoring backend, operational credentials, or production KMS/HSM have been provisioned. Do not enable the systemd unit or claim Stage 7 acceptance until a disposable Linux host and approved synthetic-only staging endpoint are supplied, the service is deployed and observed, and independent Security/Risk/Database/Operations approvals are recorded.
+
+Stage 7 remains IN PROGRESS. Paper-only; live execution remains disabled.

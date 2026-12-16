@@ -43,3 +43,13 @@ This runbook prepares a Linux systemd deployment. It does not mean a worker host
 ## Not provided by this template
 
 No Linux host, systemd service, PostgreSQL endpoint, TLS certificate, WAF, KMS/HSM, remote immutable storage, cross-region backup, metrics backend, alert routing, independent Security/Risk/Database sign-off or production RPO/RTO has been provisioned. The repository includes configuration and tests only. Windows 10 does not run this systemd unit; it requires a Linux host or Linux VM.
+
+## Current implementation and verification boundary — 2026-12-16
+
+The application-owned handler factory `nexora.handlers.paper:build_handlers` is implemented for the four versioned Paper topics. PostgreSQL 16 CI now verifies:
+- real source-row success delivery for all four topics;
+- forged Tenant A payloads referencing actual Tenant B source rows are quarantined under forced RLS;
+- child-process crash after handler validation and durable inbox commit but before ACK, followed by lease reclaim and idempotent replay for all four topics;
+- TLS `verify-full`, worker CLI startup, empty-queue polling and graceful SIGTERM in an ephemeral CI service.
+
+These checks are not a persistent systemd deployment. Before enabling this unit, provision a dedicated disposable Linux host and persistent synthetic-only PostgreSQL Staging endpoint, configure the actual least-privilege LOGIN identity and TLS CA, provision the tenant-bound key through an approved secret manager, configure monitoring/alerts and incident ownership, and complete witnessed recovery and independent reviews. Do not use GitHub Actions credentials or CI test keys on a persistent host. Do not enable live execution.

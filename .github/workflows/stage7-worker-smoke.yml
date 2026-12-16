@@ -39,6 +39,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[postgres]"
+      - name: Validate hardened systemd unit syntax on Linux runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_bin="$(command -v nexora-worker)"
+          test -x "$worker_bin"
+          sed "s|^ExecStart=.*|ExecStart=$worker_bin|" ops/systemd/nexora-outbox-worker.service > "$RUNNER_TEMP/nexora-outbox-worker.service"
+          systemd-analyze verify "$RUNNER_TEMP/nexora-outbox-worker.service"
       - name: Configure disposable PostgreSQL 16 TLS with a test-only CA
         shell: bash
         run: |
