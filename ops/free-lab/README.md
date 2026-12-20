@@ -120,3 +120,12 @@ Expected checks: Ubuntu 24.04, PostgreSQL major version 16, cluster/service acti
 - Persistent Staging acceptance and independent Security, Risk and Database approvals.
 
 These are explicit later funding gates. Until then, implement and test everything possible in repository CI and the disposable free lab.
+
+
+## PostgreSQL 16 acceptance drills
+
+The CI kit also runs:
+- `ops/free-lab/crash_recovery_lab.sh`: a disposable PostgreSQL 16 cluster with durable-commit settings, `pg_ctl -m immediate` crash-stop, restart, committed-row verification and post-recovery write verification.
+- `ops/free-lab/tenant_worker_acceptance.sh`: PostgreSQL Row-Level Security (RLS) tenant separation, cross-tenant read/write rejection, and Worker least-privilege checks.
+
+See [POSTGRES16_ACCEPTANCE.md](POSTGRES16_ACCEPTANCE.md) for the exact evidence boundary. These tests are synthetic and do not certify production RPO/RTO, hardware-failure tolerance, or the complete NEXORA application tenant context path.
