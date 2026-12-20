@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20  
 **Repository:** `blindmoon2020/NEXORA`  
-**Latest tested merge commit:** `613612d259c18508af413b712d167427362002fe`  
+**Latest verified main commit:** `6b81977cf90ee6758ecfc44c46833db1b1ee4fb4`  
 **CI workflow:** NEXORA PostgreSQL Integration (PostgreSQL 16.16 disposable service / containers)
 
 ## 1. Measured logical backup and restore
@@ -85,3 +85,10 @@ The following are still external operational gates:
 6. Measured and approved production RPO/RTO objectives with monitoring and independent Security/Risk/Database sign-off.
 
 No paid services, production/customer data, production secrets, broker credentials or live trading were used. All CI measurements above are synthetic disposable-environment evidence, not a production SLA.
+
+
+## 6. Post-PR #312 verification
+
+The current main head is 6b81977cf90ee6758ecfc44c46833db1b1ee4fb4. The post-merge push workflows for PostgreSQL 16 Integration and NEXORA PostgreSQL Integration completed successfully. The PR #312 exact-head run also passed both PostgreSQL workflows and the full set of seven PR workflows.
+
+This confirms the software-level logical backup/restore and isolated WAL/PITR CI drills pass after migration 0032 and the five-minute worker-pool soak changes. It does not change the external operational gates in Section 5: independent restore witness, real off-site immutable storage, production KMS/HSM, persistent Staging, representative data volumes, and approved RPO/RTO remain outstanding.
