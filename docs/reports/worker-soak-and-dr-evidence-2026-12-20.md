@@ -20,47 +20,58 @@ The pytest step for that earlier 10-minute run did not emit structured throughpu
 
 ## Two-hour measured PostgreSQL 16 worker soak — PASS
 
+### Latest designated PR run (current head)
+
 - Pull request: [#317](https://github.com/blindmoon2020/NEXORA/pull/317)
-- Tested head SHA: `1882b2a27a582fe9b7f9a0e7b6192b4f7c13c7ff`
-- Merge-test SHA: `78009bf8b9ce49c7fa2e90d7b5f588e8500feb17`
-- Workflow run (pull_request): [50635750389](https://github.com/blindmoon2020/NEXORA/actions/runs/50635750389)
-- Job ID: `156244479867`
-- Started: `2026-12-20T14:12:06Z`
-- Completed: `2026-12-20T16:12:43Z`
-- PostgreSQL service: `postgres:16`
-- Python: 3.12.16
+- Tested head SHA: `39c9228245553844363eecf76ffbade056c58a3a`
+- Workflow run: [50654692611](https://github.com/blindmoon2020/NEXORA/actions/runs/50654692611)
+- Job ID: `156303832783`
+- Started: `2026-12-20T17:08:51Z`
+- Completed: `2026-12-20T19:09:32Z`
+- PostgreSQL service: `postgres:16` (server log reports 16.16)
 - Configured and measured duration: 7,200 seconds (2 hours)
-- Result: SUCCESS; the soak step and artifact upload both completed successfully.
+- Result: SUCCESS; test step and artifact upload both completed successfully.
 
-### Independently inspected artifact
-
-Artifact `nexora-worker-soak-metrics`, ID `17375531366`, SHA-256 `da9475a92f6a17f26d2e58ed731ade43840e280e71e26befa66ea3e953213a78`. The ZIP was downloaded and its `worker-soak-metrics.json` extracted and inspected. Its values match the metrics line printed by the successful test job.
+The successful test job printed the following structured metrics line. The artifact was uploaded and its metadata/hash verified through the GitHub Actions API. The artifact ZIP contents were not independently downloaded and inspected in this review environment; therefore the values below are verified against the test log, not claimed as independently re-read from the JSON file.
 
 | Metric | Measured result |
 |---|---:|
 | Duration | 7,200 seconds |
 | Worker threads | 16 |
 | Pool min / max | 8 / 16 |
-| Successful operations | 3,811,480 |
+| Successful operations | 4,757,993 |
 | Failed operations | 0 |
 | Error rate | 0.0 |
-| Throughput | 529.372 operations/second |
-| P95 latency | 39.050 ms |
-| P99 latency | 43.371 ms |
-| Maximum sampled latency | 85.981 ms |
+| Throughput | 660.832 operations/second |
+| P95 latency | 31.802 ms |
+| P99 latency | 35.722 ms |
+| Maximum sampled latency | 138.425 ms |
 | Unique PostgreSQL backend PIDs observed | 48 |
 | Pool size at completion | 16 |
 | Available connections at completion | 16 |
 | Requests waiting at completion | 0 |
 | Connection errors | 0 |
 
-Acceptance assertions passed: zero operation errors; at least four distinct backend PIDs; pool size did not exceed 16; no pool connection errors; no queued waiters remained; and all pool connections were available after the worker threads completed.
+Acceptance assertions passed in the test job: zero operation errors; at least four distinct backend PIDs; pool size did not exceed 16; no pool connection errors; no queued waiters remained; and all pool connections were available after worker completion.
 
-Two additional runs were created by the original push plus pull_request triggers. Both also completed successfully on the same tested head SHA (run IDs `50635741624` and `50635692399`). They are duplicate executions, not additional independent acceptance criteria. The PR-triggered run above is the designated artifact reviewed for this report.
+Artifact metadata:
+- Name: `nexora-worker-soak-metrics`
+- Artifact ID: `17382448029`
+- Size: 460 bytes
+- SHA-256: `8bd493daad5b4b353665613dcf873ef138a6544eb0a966d62049fdbdbe23f44b`
+- Expiry: `2027-01-19T19:09:28Z`
+
+All nine check runs on the tested head SHA completed successfully: `worker-soak`, `security`, `portfolio-optimizer`, `oidc-verification`, `worker-smoke`, `chromium-e2e`, `postgres-integration`, `test`, and `postgres16`.
+
+### Earlier designated soak run (historical)
+
+The earlier run [50635750389](https://github.com/blindmoon2020/NEXORA/actions/runs/50635750389), job `156244479867`, also completed successfully for 7,200 seconds. Its artifact (ID `17375531366`, SHA-256 `da9475a92f6a17f26d2e58ed731ade43840e280e71e26befa66ea3e953213a78`) was downloaded and inspected during the earlier review. It recorded 3,811,480 successful operations, 0 failures, 529.372 operations/second, P95 39.050 ms, P99 43.371 ms, max latency 85.981 ms, 48 backend PIDs, 16/16 available pool connections, zero waiters and zero connection errors. These are historical metrics and are not substituted for the latest run above.
 
 ### Interpretation and limitations
 
-This is a successful two-hour, 16-worker sustained PostgreSQL 16 pool test under the GitHub-hosted CI environment. It validates the tested code path and its recorded metrics; it is not evidence of production capacity, availability, disaster recovery, or end-to-end external exactly-once delivery. P95/P99 use the test's implemented sorted-sample percentile calculation.
+This is a successful two-hour, 16-worker sustained PostgreSQL 16 pool test under GitHub-hosted CI. It validates the tested code path and recorded metrics; it is not evidence of production capacity, availability, disaster recovery, or end-to-end external exactly-once delivery.
+
+P95/P99 use the test's implemented sorted-sample percentile calculation with a floor-based index, not the Nearest-Rank convention. Treat these percentile values as measurements under that implementation, not as interchangeable with other percentile conventions.
 
 ## Lease Fencing and Crash/Replay
 
@@ -117,7 +128,7 @@ These are measured disposable CI synthetic-database results. The simulated RPO a
 - PostgreSQL 16 Integration #787: PASS.
 - Six post-merge main workflows: PASS.
 - Existing Lease Fencing / Crash-Replay / Pool tests: included in the passing PostgreSQL 16 suite.
-- Two-hour measured Worker Soak on PR #317: PASS; metrics artifact downloaded and inspected.
+- Latest two-hour measured Worker Soak on PR #317 (run 50654692611): PASS; metrics verified from the completed test log and artifact metadata verified. Latest artifact JSON contents were not independently inspected in this review environment.
 - Duplicate Soak executions from the original triggers: both PASS; redundant trigger removed from the workflow definition in the follow-up commit.
 - CI Backup/Restore and WAL/PITR drills: PASS with the synthetic measurements above.
 - Independent production-like restore and approved operational RPO/RTO: NOT YET ACCEPTED.
