@@ -111,3 +111,10 @@ This result does **not** certify 99% completion of NEXORA, production readiness,
 ## Follow-up soak duration extension
 
 PR #312 extends the Tenant Context pool soak default from 12 seconds to 300 seconds (five minutes), with an explicit 60–600 second test override range. This is still a bounded CI soak, not a multi-hour/day production soak. The updated duration is accepted only after the exact PR-head PostgreSQL 16 workflow and post-merge main workflows pass.
+
+
+## Five-minute soak deadlock finding and remediation
+
+The first five-minute CI run exposed a real PostgreSQL deadlock in stale Tenant Context reclamation inside `establish_tenant_context_legacy`. Concurrent transactions selected overlapping completed context rows and attempted to delete them. The failure occurred during the call to `set_tenant`, not during pool checkout.
+
+PR #312 now includes migration `0032_serialize_tenant_context_reclamation.sql`, which changes the bounded cleanup to select candidates in deterministic order with `FOR UPDATE SKIP LOCKED` before deletion. This avoids a global advisory-lock bottleneck while preventing concurrent transactions from claiming the same cleanup rows. The five-minute soak must be rerun on the exact updated PR head before acceptance; no success is claimed for the failed first run.
