@@ -9,7 +9,11 @@ fail() { printf '[nexora-free-lab-verify] ERROR: %s\n' "$*" >&2; exit 1; }
 command -v psql >/dev/null 2>&1 || fail "psql not installed"
 command -v pg_isready >/dev/null 2>&1 || fail "pg_isready not installed"
 
-systemctl is-active --quiet postgresql || fail "PostgreSQL service inactive"
+if [[ -d /run/systemd/system ]]; then
+  systemctl is-active --quiet postgresql || fail "PostgreSQL service inactive"
+else
+  pg_ctlcluster 16 main status >/dev/null 2>&1 || fail "PostgreSQL cluster inactive"
+fi
 version_num="$(sudo -u postgres psql -Atqc 'SHOW server_version_num')"
 [[ "$version_num" =~ ^160[0-9]+$ ]] || fail "Expected PostgreSQL 16; found server_version_num=$version_num"
 listen="$(sudo -u postgres psql -Atqc 'SHOW listen_addresses')"
