@@ -11,7 +11,6 @@ archive="$1"
 [[ "$NEXORA_RESTORE_DATABASE" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "Target database name contains unsupported characters"
 command -v pg_restore >/dev/null 2>&1 || fail "pg_restore is required"
 command -v createdb >/dev/null 2>&1 || fail "createdb is required"
-command -v dropdb >/dev/null 2>&1 || fail "dropdb is required"
 command -v psql >/dev/null 2>&1 || fail "psql is required"
 pg_restore --version | grep -Eq '^pg_restore \(PostgreSQL\) 16([.]|$)' || fail "pg_restore client major version 16 is required"
 
@@ -20,9 +19,6 @@ pg_restore --version | grep -Eq '^pg_restore \(PostgreSQL\) 16([.]|$)' || fail "
   sha256sum --check "$(basename "$archive").sha256"
 )
 pg_restore --list "$archive" >/dev/null
-if dropdb --if-exists --echo "$NEXORA_RESTORE_DATABASE" 2>/dev/null; then
-  : # Existing disposable target removed explicitly before restore.
-fi
 createdb "$NEXORA_RESTORE_DATABASE"
 pg_restore --exit-on-error --no-owner --no-acl --dbname="$NEXORA_RESTORE_DATABASE" "$archive"
 restored_name="$(psql --dbname="$NEXORA_RESTORE_DATABASE" --no-psqlrc --tuples-only --no-align --command='SELECT current_database()')"
