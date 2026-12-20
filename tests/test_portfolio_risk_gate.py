@@ -308,3 +308,74 @@ def test_portfolio_risk_decision_freezes_factor_exposure_mapping():
     assert decision.factor_exposure["market"] == 0.25
     with pytest.raises(TypeError):
         decision.factor_exposure["market"] = 0.9
+
+def test_portfolio_risk_gate_rejects_nonzero_contributions_for_zero_volatility_portfolio():
+    flat = assess_multi_asset_portfolio_risk(
+        {
+            "A": observations([0.0, 0.0, 0.0]),
+            "B": observations([0.0, 0.0, 0.0]),
+        },
+        {"A": "USD", "B": "USD"}, {},
+        {"A": 0.5, "B": 0.5},
+        base_currency="USD", now_ts=1_700_172_800, min_observations=3,
+    )
+    assert flat.risk.volatility == 0.0
+    corrupted_risk = replace(
+        flat.risk, risk_contribution={"A": 0.5, "B": 0.5}
+    )
+    decision = PortfolioRiskGate().evaluate(
+        result=replace(flat, risk=corrupted_risk),
+        exposures=exposures(), policy=policy(), now_ts=1_700_172_800,
+    )
+    assert not decision.accepted
+    assert "portfolio_risk_evidence_integrity_invalid" in decision.reasons
+
+
+@pytest.mark.parametrize(
+    ("field_name", "multiplier"),
+    [
+        ("factor_volatility", 1.5),
+        ("specific_volatility", 1.5),
+        ("total_volatility", 1.5),
+    ],
+)
+def test_portfolio_risk_gate_rejects_factor_volatility_variance_mismatch(field_name, multiplier):
+    valid = factor_report()
+    corrupted = replace(
+        valid,
+        **{field_name: getattr(valid, field_name) * multiplier},
+    )
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=corrupted,
+    )
+    assert not decision.accepted
+    assert "factor_risk_evidence_integrity_invalid" in decision.reasons
+
+
+@pytest.mark.parametrize(
+    "corrupted_fields",
+    [
+        {"factor_risk_contribution": {"market": 0.5}},
+        {"specific_risk_contribution": {"A": 0.5, "B": 0.5}},
+    ],
+)
+def test_portfolio_risk_gate_rejects_nonzero_factor_contributions_at_zero_total_variance(corrupted_fields):
+    from nexora.portfolio.factor_model import assess_factor_risk
+
+    zero_report = assess_factor_risk(
+        {"A": 0.5, "B": 0.5},
+        {"A": {"market": 0.0}, "B": {"market": 0.0}},
+        {"market": {"market": 0.0}},
+        {"A": 0.0, "B": 0.0},
+    )
+    assert zero_report.total_variance == 0.0
+    corrupted = replace(zero_report, **corrupted_fields)
+    decision = PortfolioRiskGate().evaluate(
+        result=result(), exposures=exposures(),
+        policy=policy(max_abs_factor_exposure={"market": 1.1}),
+        now_ts=1_700_172_800, factor_risk=corrupted,
+    )
+    assert not decision.accepted
+    assert "factor_risk_evidence_integrity_invalid" in decision.reasons
