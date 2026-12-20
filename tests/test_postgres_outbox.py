@@ -2780,8 +2780,8 @@ def test_multiworker_pool_stress_claims_each_paper_event_once_across_tenants():
     tenant_ids = [tenant() for _ in range(4)]
     expected = set()
     with db() as conn:
-        with conn.transaction():
-            for tenant_id in tenant_ids:
+        for tenant_id in tenant_ids:
+            with conn.transaction():
                 for index in range(32):
                     event_id = f"pool-stress-{tenant_id}-{index}"
                     expected.add((tenant_id, event_id))
@@ -2811,6 +2811,9 @@ def test_multiworker_pool_stress_claims_each_paper_event_once_across_tenants():
         barrier.wait(timeout=20)
         with pool.connection() as connection:
             local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+            # End the implicit transaction opened by pg_backend_pid() before
+            # establishing a transaction-scoped Tenant Context.
+            connection.commit()
             for _ in range(2):
                 for tenant_id in tenant_ids:
                     with connection.transaction():
@@ -2883,7 +2886,8 @@ def test_pool_recovery_after_sigkill_between_consumer_commit_and_ack_is_idempote
         pool.wait(timeout=20)
         with pool.connection() as connection:
             with connection.transaction():
-                set_tenant(connection, t)
+                # claim() establishes the authenticated Worker subject itself;
+                # do not pre-establish the default test subject in this transaction.
                 recovered = claim(
                     connection, tenant_id=t, worker_id="pool-crash-recovery",
                     now=start + timedelta(seconds=7), lease_seconds=30, limit=1,
