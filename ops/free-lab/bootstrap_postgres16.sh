@@ -6,7 +6,7 @@ fail() { printf '[nexora-free-lab] ERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ "$EUID" -eq 0 ]] || fail "Run as root: sudo bash bootstrap_postgres16.sh"
 [[ -r /etc/os-release ]] || fail "Cannot identify operating system"
-# shellcheck source=/etc/os-release
+# shellcheck disable=SC1091 # Runtime-provided Ubuntu release metadata
 . /etc/os-release
 [[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || fail "Only Ubuntu 24.04 LTS is supported by this bootstrap script"
 [[ "$(dpkg --print-architecture)" == "amd64" || "$(dpkg --print-architecture)" == "arm64" ]] || fail "Unsupported CPU architecture"
