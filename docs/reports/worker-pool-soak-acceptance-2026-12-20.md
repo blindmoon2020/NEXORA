@@ -106,3 +106,8 @@ The Browser E2E workflow passed on the PR head; it was not among the six workflo
 **Accepted for this scoped engineering test increment.** PR #309 is merged and all exact-head PR checks and post-merge main workflows listed above succeeded.
 
 This result does **not** certify 99% completion of NEXORA, production readiness, an RPO/RTO SLA, or live-execution safety. The next acceptance gate is a longer-duration soak with recorded throughput/latency/error metrics, followed by independent Backup/Restore and disaster-recovery evidence on an explicitly approved persistent Staging environment.
+
+
+## Follow-up soak duration extension
+
+PR #312 extends the Tenant Context pool soak default from 12 seconds to 300 seconds (five minutes), with an explicit 60–600 second test override range. This is still a bounded CI soak, not a multi-hour/day production soak. The updated duration is accepted only after the exact PR-head PostgreSQL 16 workflow and post-merge main workflows pass.
