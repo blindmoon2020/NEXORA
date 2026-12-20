@@ -56,7 +56,7 @@ PG_VERSION="$(sudo -u postgres psql -Atqc 'SHOW server_version_num')"
 LISTEN="$(sudo -u postgres psql -Atqc 'SHOW listen_addresses')"
 [[ "$LISTEN" == "127.0.0.1,::1" ]] || fail "Unexpected listen_addresses=$LISTEN"
 pg_isready -h 127.0.0.1 -p 5432
-systemctl is-active --quiet postgresql || fail "PostgreSQL service is not active"
+pg_ctlcluster 16 main status >/dev/null 2>&1 || fail "PostgreSQL 16 main cluster is not active"
 
 log "Bootstrap complete. No application role/password was created. PostgreSQL is not exposed publicly."
 log "Run ops/free-lab/verify_postgres16_lab.sh for the independent post-install check."
