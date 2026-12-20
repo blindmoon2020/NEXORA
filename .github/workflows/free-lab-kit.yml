@@ -180,4 +180,4 @@ jobs:
           pg_hba="$(find /etc/postgresql -path '*/main/pg_hba.conf' -print -quit)"
           test -n "$pg_hba"
           test "$(grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
-          test "$(grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/128[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
+          test "$(sudo grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/128[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
