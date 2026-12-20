@@ -18,6 +18,11 @@ apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 uf
 
 command -v pg_lsclusters >/dev/null 2>&1 || fail "PostgreSQL cluster tools missing"
 pg_lsclusters
+# Package installation may leave the cluster stopped (for example, on CI runners
+# with service-start policy disabled). Start it explicitly before applying SQL settings.
+if ! pg_ctlcluster 16 main status >/dev/null 2>&1; then
+  pg_ctlcluster 16 main start
+fi
 
 log "Applying loopback-only PostgreSQL network policy"
 sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
@@ -34,8 +39,10 @@ if ! grep -Eq '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/12
   printf '\nhost all all ::1/128 scram-sha-256' >> "$PG_HBA"
 fi
 
-systemctl enable --now postgresql
-systemctl restart postgresql
+if [[ -d /run/systemd/system ]]; then
+  systemctl enable postgresql
+fi
+pg_ctlcluster 16 main restart
 
 log "Configuring host firewall: deny inbound by default, allow SSH"
 ufw default deny incoming
