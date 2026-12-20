@@ -159,3 +159,25 @@ jobs:
         run: |
           set -euo pipefail
           bash ops/free-lab/tenant_worker_acceptance.sh
+
+  postgres16-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute Ubuntu 24.04 PostgreSQL 16 bootstrap on disposable runner
+        run: |
+          set -euo pipefail
+          sudo bash ops/free-lab/bootstrap_postgres16.sh
+          sudo bash ops/free-lab/verify_postgres16_lab.sh
+      - name: Verify bootstrap idempotence
+        run: |
+          set -euo pipefail
+          sudo bash ops/free-lab/bootstrap_postgres16.sh
+          sudo bash ops/free-lab/verify_postgres16_lab.sh
+          pg_hba="$(find /etc/postgresql -path '*/main/pg_hba.conf' -print -quit)"
+          test -n "$pg_hba"
+          test "$(grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
+          test "$(grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/128[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
