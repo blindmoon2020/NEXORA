@@ -40,7 +40,9 @@ pg_ctl -D "$PGDATA" -m immediate -w stop
 pg_ctl -D "$PGDATA" -l "$LOG" -o "-h 127.0.0.1 -p $PORT -k $SOCKET_DIR -c fsync=on -c full_page_writes=on -c synchronous_commit=on" -w start
 value="$(psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 --command='SELECT payload FROM crash_recovery_fixture WHERE id = 1')"
 [[ "$value" == "committed-before-immediate-stop" ]] || fail "Committed row missing after crash recovery"
-psql --no-psqlrc --set=ON_ERROR_STOP=1 --command='INSERT INTO crash_recovery_fixture VALUES (2, '''post-recovery-write''')'
+psql --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO crash_recovery_fixture VALUES (2, 'post-recovery-write');
+SQL
 count="$(psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 --command='SELECT count(*) FROM crash_recovery_fixture')"
 [[ "$count" == "2" ]] || fail "Post-recovery write/read verification failed"
 printf '[nexora-crash-recovery] PASS: PostgreSQL 16 immediate-stop crash recovery preserved committed data and accepted a new write.\n'
