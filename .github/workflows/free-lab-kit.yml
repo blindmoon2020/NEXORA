@@ -1,0 +1,44 @@
+name: NEXORA Free Lab Kit Validation
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "ops/free-lab/**"
+      - ".github/workflows/free-lab-kit.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "ops/free-lab/**"
+      - ".github/workflows/free-lab-kit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shell-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate Bash syntax
+        run: |
+          set -euo pipefail
+          bash -n ops/free-lab/bootstrap_postgres16.sh
+          bash -n ops/free-lab/verify_postgres16_lab.sh
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Run ShellCheck
+        run: |
+          shellcheck --severity=style ops/free-lab/bootstrap_postgres16.sh ops/free-lab/verify_postgres16_lab.sh
+      - name: Enforce safe PostgreSQL network defaults
+        run: |
+          set -euo pipefail
+          grep -Fq "ALTER SYSTEM SET listen_addresses = '127.0.0.1,::1';" ops/free-lab/bootstrap_postgres16.sh
+          grep -Fq "password_encryption = 'scram-sha-256'" ops/free-lab/bootstrap_postgres16.sh
+          ! grep -Eq '(^|[[:space:]])(0\.0\.0\.0|\*)[[:space:]]*:[[:space:]]*5432' ops/free-lab/*.sh
+          ! grep -RniE '(postgres(ql)?://[^[:space:]]+:[^[:space:]@]+@|BEGIN[ _-]?PRIVATE[ _-]?KEY)' ops/free-lab
