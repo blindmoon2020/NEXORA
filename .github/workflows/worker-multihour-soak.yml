@@ -8,6 +8,8 @@ on:
       - ".github/workflows/worker-multihour-soak.yml"
       - "nexora/**"
       - "db/postgresql/**"
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
