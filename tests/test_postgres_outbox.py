@@ -2452,6 +2452,8 @@ def test_all_four_paper_topics_replay_after_real_worker_process_crash_without_du
 
 def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commit_and_rollback():
     """A pooled backend must never carry Tenant A's signed context into Tenant B's checkout."""
+    from nexora.security.tenant_context import current_tenant_id
+
     tenant_a, tenant_b = tenant(), tenant()
     event_a = "pool-a-" + uuid.uuid4().hex
     event_b = "pool-b-" + uuid.uuid4().hex
@@ -2460,13 +2462,9 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
     try:
         # First checkout: establish Tenant A and commit a durable event.
         with connection.transaction():
-            assert __import__(
-                "nexora.security.tenant_context", fromlist=["current_tenant_id"]
-            ).current_tenant_id(connection) is None
+            assert current_tenant_id(connection) is None
             set_tenant(connection, tenant_a)
-            assert __import__(
-                "nexora.security.tenant_context", fromlist=["current_tenant_id"]
-            ).current_tenant_id(connection) == tenant_a
+            assert current_tenant_id(connection) == tenant_a
             enqueue(
                 connection, tenant_id=tenant_a, event_id=event_a,
                 topic="paper.pool_probe", payload={"tenant": tenant_a},
@@ -2476,7 +2474,6 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
         # The same physical backend simulates a pool checkout for Tenant B.
         # Transaction-bound context must have expired at COMMIT.
         with connection.transaction():
-            from nexora.security.tenant_context import current_tenant_id
             assert current_tenant_id(connection) is None
             set_tenant(connection, tenant_b)
             assert current_tenant_id(connection) == tenant_b
@@ -2490,7 +2487,6 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
 
         # Tenant A can see only its own event after another tenant used the backend.
         with connection.transaction():
-            from nexora.security.tenant_context import current_tenant_id
             assert current_tenant_id(connection) is None
             set_tenant(connection, tenant_a)
             visible = connection.execute(
