@@ -118,7 +118,7 @@ jobs:
           /usr/lib/postgresql/16/bin/initdb --version
       - name: Run immediate-stop crash and restart recovery drill
         env:
-          NEXORA_CRASH_LAB_DIR: ${{ runner.temp }}/nexora-crash-lab
+          NEXORA_CRASH_LAB_DIR: /tmp/nexora-crash-lab-${{ github.run_id }}
         run: |
           set -euo pipefail
           sudo install -d -o postgres -g postgres "$NEXORA_CRASH_LAB_DIR"
