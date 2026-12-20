@@ -206,3 +206,35 @@ Verified:
 - Production KMS/HSM, immutable remote backup, off-site storage, measured RPO/RTO, physical failure drills and independent Security/Risk/Database sign-offs remain outstanding.
 
 **Boundary:** Stage 4 closure is not Production Readiness, regulatory approval, or permission for Live Trading. Paper Trading remains the default.
+
+
+## 10. PostgreSQL 16 backup / restore / PITR re-verification (2026-12-20)
+
+### Latest observed CI evidence
+
+The PostgreSQL 16 integration workflow on merge commit `613612d259c18508af413b712d167427362002fe` completed successfully. Its structured output recorded:
+
+- Logical custom archive: 1,894 bytes; backup duration 0.116053 s; restore duration 0.084123 s; one synthetic row restored; post-backup commit excluded; simulated RPO window 0.196635 s.
+- Physical PostgreSQL 16.16 base backup: 40,401,472 bytes; `pg_verifybackup` manifest verification passed; four archived WAL segments observed.
+- PITR recovery reached queryable promotion in 0.655221 s in that ephemeral run; markers A and B were present and marker C after the recovery target was excluded.
+- The negative PITR control with a missing WAL archive failed closed.
+- These are CI measurements from a disposable runner and synthetic data; they are not contractual RPO/RTO or production performance claims.
+
+### Existing verified test coverage
+
+- `tests/test_postgres_backup_restore.py`: custom archive/restore, transactional rollback on restore conflict, encrypted backup round trip into a separate database, signed source evidence, tenant table digest comparison, and promotion blocking after same-row-count data tampering.
+- `tests/test_postgres_wal_pitr.py`: PostgreSQL 16 physical base backup, manifest verification, WAL archive, target-time recovery, promotion, and missing-WAL negative control.
+- `tests/test_backup_encryption.py`: AES-256-GCM authentication, tenant/backup binding, no plaintext publication on authentication failure, key rotation/revocation, source mutation and atomic publication failure paths.
+- `tests/test_backup_archive.py`: archive publication only after validation, cleanup on validator failure, SIGKILL during archive generation, and read-only orphan discovery.
+- `tests/test_backup_provider.py`: immutable retention receipt validation, tenant/object identity, digest/size verification, actual downloaded bytes, and legal-hold policy checks.
+- `tests/test_restore_evidence.py` and `tests/test_restore_report.py`: signed evidence, freshness, quiescence, tamper rejection and fail-closed promotion decisions.
+
+### External acceptance gates remain open
+
+- Independent restore witness in a separate administrative trust domain: **NOT ACCEPTED**.
+- Real off-site encrypted immutable object storage and provider receipt durability: **NOT IMPLEMENTED**.
+- Production KMS/HSM, key custody, IAM and provider audit evidence: **NOT CONFIGURED**; test KMS/signers are ephemeral test doubles.
+- Persistent Staging restore target, repeated full-volume drills, host/power/storage failure and regional recovery: **NOT VERIFIED**.
+- Production RPO/RTO objectives and Security/Risk/Database independent sign-offs: **PENDING**.
+
+Priority 8 therefore remains open at the external operational gates above. The successful CI drills establish reproducible software-level recovery behavior only.
