@@ -1,0 +1,108 @@
+# Worker Pool Capacity, Soak and Resilience Acceptance
+
+**Date:** 2026-12-20  
+**Repository:** `blindmoon2020/NEXORA`  
+**Pull request:** [#309](https://github.com/blindmoon2020/NEXORA/pull/309) — merged  
+**Tested PR head:** `5b46c1c76fe67bb6d5ef2326c7e044a3dda815a9`  
+**Merge commit:** `613612d259c18508af413b712d167427362002fe`
+
+## Scope implemented
+
+The PostgreSQL 16 integration suite gained three real database tests:
+
+1. **Worker competition at pool sizes 8, 16 and 32**
+   - Four synthetic tenants.
+   - 32 events per tenant (128 events per capacity run).
+   - One real `psycopg_pool.ConnectionPool` sized to the worker count.
+   - Concurrent claims through the production Outbox claim function.
+   - Assertions: complete expected event set, no duplicate claims, and multiple distinct PostgreSQL backend PIDs.
+
+2. **Connection-pool exhaustion and recovery**
+   - Pool maximum size: two connections.
+   - Holds both checkouts and verifies a third checkout raises bounded `PoolTimeout`.
+   - Returns both connections and verifies a subsequent checkout succeeds.
+
+3. **Sustained pool reuse / Tenant Context soak**
+   - 16 concurrent worker threads.
+   - Real PostgreSQL pool with min size 8 and max size 16.
+   - 12-second default sustained checkout loop; bounded override `NEXORA_SOAK_SECONDS` is clamped to 5–30 seconds.
+   - Two synthetic tenants alternate across threads.
+   - Every transaction verifies that no previous authenticated Tenant Context remains before establishing its own context.
+   - Checks repeated successful work, backend reuse and pool bounds.
+
+## Existing fencing and fault-injection coverage retained in the same suite
+
+The PostgreSQL 16 integration run also executes existing tests covering:
+
+- `test_stale_worker_is_fenced_from_renew_ack_reject_and_consume`
+- `test_postgres_connection_termination_leaves_lease_recoverable`
+- `test_z_postgres16_server_restart_recovers_committed_worker_lease`
+- `test_sigkill_during_postgres_consumer_transaction_rolls_back_and_worker_recovers`
+- `test_sigkill_after_consumer_commit_before_ack_replays_without_duplicate_effect`
+- `test_sigkill_after_ack_sql_before_commit_rolls_back_ack_and_audit_then_recovers`
+- `test_sigkill_after_outbox_insert_before_commit_leaves_no_visible_event`
+- Concurrent audit hash-chain serialization and multi-tenant pool recovery tests.
+
+These verify database transaction and lease boundaries. They do not prove exactly-once behavior for an external broker, custodian, bank, or payment rail.
+
+## CI evidence
+
+### Exact PR head
+
+PostgreSQL 16 command:
+
+```bash
+python -m pytest -q -ra tests/test_postgres_outbox.py
+```
+
+Observed output on the exact PR head:
+
+```
+.......................................................                  [100%]
+```
+
+**55 successful test outcomes; no failure reported.**
+
+All seven PR workflows passed on the exact tested head:
+
+| Workflow | Result |
+|---|---|
+| PostgreSQL 16 Integration | Success |
+| NEXORA PostgreSQL Integration | Success |
+| NEXORA CI | Success |
+| NEXORA Security Checks | Success |
+| NEXORA OIDC JWT Verification | Success |
+| NEXORA Browser E2E | Success |
+| Stage 7 Ephemeral Worker Staging Smoke | Success |
+
+### Post-merge verification on main
+
+Merge commit: `613612d259c18508af413b712d167427362002fe`
+
+All six workflows triggered by the push to `main` completed successfully:
+
+| Workflow | Result |
+|---|---|
+| PostgreSQL 16 Integration | Success |
+| NEXORA PostgreSQL Integration | Success |
+| NEXORA CI | Success |
+| NEXORA Security Checks | Success |
+| NEXORA OIDC JWT Verification | Success |
+| Stage 7 Ephemeral Worker Staging Smoke | Success |
+
+The Browser E2E workflow passed on the PR head; it was not among the six workflows triggered by this merge push.
+
+## Evidence boundary / remaining work
+
+- PostgreSQL 16 ran in disposable GitHub Actions service containers. No persistent Staging host or managed database was provisioned.
+- The 12-second soak is a bounded regression soak, not a multi-hour/day production soak or capacity certification.
+- Pool competition tests use synthetic events and four tenants. They are not a benchmark of production throughput, tail latency, or saturation under real client traffic.
+- Existing lease fencing and SIGKILL tests cover the named database boundaries; host power loss, storage corruption, kernel failure, regional outage, and external side-effect recovery remain outside this run.
+- Existing Backup/Restore and isolated WAL/PITR drills passed in the post-merge PostgreSQL integration workflow. They remain disposable CI drills, not an independently witnessed production disaster-recovery exercise.
+- No customer data, broker credentials, production secrets, paid services, or live trading were used.
+
+## Decision
+
+**Accepted for this scoped engineering test increment.** PR #309 is merged and all exact-head PR checks and post-merge main workflows listed above succeeded.
+
+This result does **not** certify 99% completion of NEXORA, production readiness, an RPO/RTO SLA, or live-execution safety. The next acceptance gate is a longer-duration soak with recorded throughput/latency/error metrics, followed by independent Backup/Restore and disaster-recovery evidence on an explicitly approved persistent Staging environment.
