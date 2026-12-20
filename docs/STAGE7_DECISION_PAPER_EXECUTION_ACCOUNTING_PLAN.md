@@ -173,3 +173,33 @@ PR #295 is merged at `5bc596646590aa6e3acd0fab0c4c53532fec5a99`.
 The four-topic forgery and event-specific crash/replay test gaps are closed at repository/CI level. The persistent systemd Staging host is still **not provisioned**. The current Free Staging blueprint explicitly provides only local PostgreSQL 16 and ephemeral GitHub Actions services; it does not claim a persistent free hosted host. No cloud resources, persistent PostgreSQL endpoint, Linux systemd host, monitoring backend, operational credentials, or production KMS/HSM have been provisioned. Do not enable the systemd unit or claim Stage 7 acceptance until a disposable Linux host and approved synthetic-only staging endpoint are supplied, the service is deployed and observed, and independent Security/Risk/Database/Operations approvals are recorded.
 
 Stage 7 remains IN PROGRESS. Paper-only; live execution remains disabled.
+
+
+## 7.5 — Persistent systemd Worker preflight correction (PR #298, 2026-12-20)
+
+A deployment-readiness review found that the earlier systemd environment example did not explicitly set the signed tenant-context subject and worker scope. The service unit loaded the tenant key credential, but the example did not prove the worker would establish the subject-bound outbox:worker context before claiming events.
+
+PR #298 corrected this fail-closed:
+- The worker CLI now requires exactly one HMAC key source (protected credential file or explicit hex input), validates that it contains at least 32 bytes, and never logs key material.
+- It requires a valid tenant-context key ID.
+- It requires NEXORA_TENANT_CONTEXT_SUBJECT_ID to equal NEXORA_WORKER_ID, because the outbox worker claims and acknowledges under that exact subject.
+- It requires the only configured tenant-context scope to be outbox:worker.
+- The systemd environment example and deployment runbook now contain these fields.
+- The ephemeral PostgreSQL 16 TLS worker smoke configures the same identity and scope and starts the actual worker CLI, polls the queue and stops with SIGTERM.
+- PR #298 exact-head checks: all seven passed. Post-merge main at f351043cde5dfa2dcc57cdc557063750789ce4af: all six push workflows passed. Base NEXORA CI: 1,048 passed / 149 skipped; dedicated PostgreSQL Integration and PostgreSQL 16 checks passed separately.
+
+This correction closes a repository-level worker-configuration gap. It does not prove a persistent systemd service. The actual host must still demonstrate the loaded credential directory, service UID/GID and file permissions, real PostgreSQL LOGIN role and grants, TLS CA trust, signed tenant context, worker health/alerts, SIGTERM and restart recovery, and a witnessed restore. The service remains disabled until those checks and independent reviews pass.
+
+## 7.6 — Current Stage 7 activation decision
+
+**Status remains IN PROGRESS / NOT ACCEPTED.** The four Paper topics, source validation, forged cross-tenant rejection and event-specific crash/replay/idempotency are now covered by PostgreSQL 16 tests and exact-head CI. The ephemeral TLS worker CLI smoke and systemd unit syntax check are also green.
+
+The following activation gates remain open:
+1. A persistent disposable Linux host with systemd and an approved synthetic-only PostgreSQL 16 Staging endpoint.
+2. Host-specific TLS CA, worker LOGIN identity and credential provisioning through an approved secret manager. CI credentials/test keys must never be reused.
+3. Actual service enable/start/restart/stop verification, including journal review and no secret/payload leakage.
+4. Monitoring, alert routing, incident owner and operational runbook.
+5. External immutable audit anchoring, offsite immutable backup, witnessed restore and measured RPO/RTO.
+6. Independent Security, Risk, Database and Operations sign-offs.
+
+No persistent host or database endpoint has been provisioned in this repository session. GitHub-hosted CI runners are ephemeral and cannot be represented as persistent Staging. The systemd unit must remain disabled until a real disposable host is available. Paper-only; live execution remains prohibited.
