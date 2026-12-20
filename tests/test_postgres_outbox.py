@@ -2769,3 +2769,159 @@ def test_concurrent_worker_pool_recovers_outbox_inbox_and_audit_after_postgres_r
                     (tenant_id,),
                 ).fetchall()
                 assert dict(action_counts) == {"claimed": 8, "delivered": 4}
+
+
+
+def test_multiworker_pool_stress_claims_each_paper_event_once_across_tenants():
+    """Sixteen concurrent workers must claim a synthetic workload without duplicate leases."""
+    from threading import Barrier, Lock
+    from psycopg_pool import ConnectionPool
+
+    tenant_ids = [tenant() for _ in range(4)]
+    expected = set()
+    with db() as conn:
+        with conn.transaction():
+            for tenant_id in tenant_ids:
+                for index in range(32):
+                    event_id = f"pool-stress-{tenant_id}-{index}"
+                    expected.add((tenant_id, event_id))
+                    enqueue(
+                        conn, tenant_id=tenant_id, event_id=event_id,
+                        topic="paper.fill.recorded",
+                        payload={"tenant_id": tenant_id, "event_id": event_id},
+                        occurred_at=now(),
+                    )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=4, max_size=16,
+        timeout=20, configure=configure, open=True,
+    )
+    barrier = Barrier(16)
+    result_lock = Lock()
+    claimed = []
+    backend_pids = set()
+
+    def worker(worker_index):
+        local = []
+        local_pids = set()
+        barrier.wait(timeout=20)
+        with pool.connection() as connection:
+            local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+            for _ in range(2):
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        set_tenant(connection, tenant_id)
+                        leases = claim(
+                            connection, tenant_id=tenant_id,
+                            worker_id=f"pool-stress-worker-{worker_index}",
+                            now=now(), lease_seconds=120, limit=2,
+                        )
+                        local.extend((tenant_id, lease.event_id) for lease in leases)
+        with result_lock:
+            claimed.extend(local)
+            backend_pids.update(local_pids)
+
+    try:
+        pool.wait(timeout=20)
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            list(executor.map(worker, range(16)))
+    finally:
+        pool.close()
+
+    assert len(claimed) == len(expected)
+    assert set(claimed) == expected
+    assert len(set(claimed)) == len(claimed)
+    assert len(backend_pids) >= 8
+
+
+def test_pool_recovery_after_sigkill_between_consumer_commit_and_ack_is_idempotent():
+    """A killed consumer is replayed through a fresh pool without repeating its DB effect."""
+    from psycopg_pool import ConnectionPool
+
+    t = tenant()
+    event = "pool-crash-replay-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(
+                conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                payload={"event_id": event}, occurred_at=start,
+            )
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(
+                conn, tenant_id=t, worker_id="pool-crash-before-ack",
+                now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
+            )[0]
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_crash_after_consumer_commit_before_ack,
+        args=(WORKER_DSN, lease, t, child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "consumer_transaction_committed"
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == 33
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=2, max_size=8,
+        timeout=20, configure=configure, open=True,
+    )
+    try:
+        pool.wait(timeout=20)
+        with pool.connection() as connection:
+            with connection.transaction():
+                set_tenant(connection, t)
+                recovered = claim(
+                    connection, tenant_id=t, worker_id="pool-crash-recovery",
+                    now=start + timedelta(seconds=7), lease_seconds=30, limit=1,
+                )[0]
+            assert recovered.event_id == event
+            assert recovered.lease_token != lease.lease_token
+
+            def must_not_apply_again(connection, payload):
+                raise AssertionError("Inbox idempotency must suppress a second Paper effect")
+
+            with connection.transaction():
+                applied, result = consume_once(
+                    connection, recovered, consumer_name="phase2-commit-before-ack",
+                    now=start + timedelta(seconds=8), handler=must_not_apply_again,
+                )
+                acknowledge(connection, recovered, now=start + timedelta(seconds=9))
+            assert applied is False
+            assert result == {"applied": True}
+
+            with connection.transaction():
+                set_tenant(connection, t)
+                assert connection.execute(
+                    "SELECT applied_count FROM nexora.outbox_consumer_probe "
+                    "WHERE tenant_id=%s AND event_id=%s", (t, event),
+                ).fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT count(*) FROM nexora.outbox_inbox "
+                    "WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s",
+                    (t, "phase2-commit-before-ack", event),
+                ).fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT state FROM nexora.transactional_outbox "
+                    "WHERE tenant_id=%s AND event_id=%s", (t, event),
+                ).fetchone() == ("delivered",)
+                assert connection.execute(
+                    "SELECT count(*) FROM nexora.outbox_audit "
+                    "WHERE tenant_id=%s AND event_id=%s AND action='delivered'",
+                    (t, event),
+                ).fetchone() == (1,)
+    finally:
+        pool.close()
