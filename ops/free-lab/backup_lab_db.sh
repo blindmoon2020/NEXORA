@@ -22,7 +22,7 @@ manifest="$archive.manifest"
 
 pg_dump --format=custom --compress=6 --no-owner --no-acl --file="$archive"
 pg_restore --list "$archive" >/dev/null
-sha256sum "$archive" > "$archive.sha256"
+(cd "$BACKUP_DIR" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
 {
   printf 'database=%s\n' "$PGDATABASE"
   printf 'created_at_utc=%s\n' "$timestamp"
