@@ -16,7 +16,7 @@ This runbook prepares a Linux systemd deployment. It does not mean a worker host
 1. A Linux host with Python 3.12+, systemd and network access to the approved PostgreSQL endpoint.
 2. NEXORA migrations applied and the separate `nexora_runtime` worker DB role provisioned using the reviewed role script.
 3. A dedicated LOGIN identity granted membership only in `nexora_runtime`; do not reuse the operations login.
-4. An application-owned `nexora.*` handler module exposing `build_handlers()`. Each handler must perform only DB-local work on the supplied connection and must be idempotent through the transactional inbox. The example `nexora.handlers.paper:build_handlers` is a placeholder until that module is implemented and reviewed; without it the worker exits fail-closed.
+4. The implemented application-owned `nexora.handlers.paper:build_handlers` factory. It validates the four versioned Paper topics against their authoritative source rows under the signed tenant context. Handlers remain DB-local and idempotent through the transactional inbox.
 5. A legally approved tenant UUID. The example UUID in `worker.env.example` is a placeholder, not a real tenant.
 
 ## Installation outline
@@ -25,8 +25,8 @@ This runbook prepares a Linux systemd deployment. It does not mean a worker host
 2. Create the virtual environment at `/opt/nexora/venv` and install the reviewed NEXORA package with its PostgreSQL extra.
 3. Install `worker.env.example` as `/etc/nexora/worker.env`, replace every placeholder, and set ownership to root with mode 0600.
 4. Create `/etc/nexora/worker-dsn` containing the PostgreSQL DSN for the worker-only LOGIN identity. Set root ownership and mode 0600. Never commit or paste this file.
-5. Create `/etc/nexora/tenant-context-key` containing the hexadecimal HMAC key (at least 64 hex characters / 32 bytes). Set root ownership and mode 0600. Do not put the key in `worker.env`, source control or logs.
-6. Provision the tenant-bound signing key using `scripts/provision_tenant_context_key.py` from a controlled administrative shell. Inject `NEXORA_TENANT_CONTEXT_PROVISIONING_DSN`, `NEXORA_TENANT_CONTEXT_TENANT_ID`, `NEXORA_TENANT_CONTEXT_KEY_ID` and `NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX` through a secret manager. The provisioner stores `SHA-256(root_secret || canonical tenant UUID)`, matching runtime derivation; the worker receives the same tenant-specific root secret via its protected credential file. It refuses duplicate key IDs and duplicate derived key material.
+5. Create `/etc/nexora/tenant-context-key` containing the hexadecimal tenant-context root key (at least 64 hex characters / 32 bytes). Set root ownership and mode 0600. Do not put the key in `worker.env`, source control or logs.
+6. In `/etc/nexora/worker.env`, set `NEXORA_TENANT_CONTEXT_KEY_ID` to the provisioned key ID, `NEXORA_TENANT_CONTEXT_SUBJECT_ID` to exactly the same value as `NEXORA_WORKER_ID`, and `NEXORA_TENANT_CONTEXT_SCOPES=outbox:worker`. The worker now validates the key file, minimum 32-byte key length, key ID, subject binding and exact least-privilege scope before it starts polling. Provision the tenant-bound database key using `scripts/provision_tenant_context_key.py` from a controlled administrative shell; inject provisioning inputs through an approved secret manager. The provisioner stores `SHA-256(root_secret || canonical tenant UUID)`, matching runtime derivation. Never use CI credentials or test keys on a persistent host.
 7. Install `nexora-outbox-worker.service` under `/etc/systemd/system/`.
 8. Run `systemctl daemon-reload`; keep the service disabled until migrations 0028 and 0030, tenant-specific key provisioning, the handler module, worker LOGIN membership, TLS, KMS/HSM custody and independent Security/Database review are complete.
 9. Review JSON lifecycle events with `journalctl -u nexora-outbox-worker`. Verify graceful stop and process restart in a non-customer environment before Staging acceptance.
@@ -53,3 +53,14 @@ The application-owned handler factory `nexora.handlers.paper:build_handlers` is 
 - TLS `verify-full`, worker CLI startup, empty-queue polling and graceful SIGTERM in an ephemeral CI service.
 
 These checks are not a persistent systemd deployment. Before enabling this unit, provision a dedicated disposable Linux host and persistent synthetic-only PostgreSQL Staging endpoint, configure the actual least-privilege LOGIN identity and TLS CA, provision the tenant-bound key through an approved secret manager, configure monitoring/alerts and incident ownership, and complete witnessed recovery and independent reviews. Do not use GitHub Actions credentials or CI test keys on a persistent host. Do not enable live execution.
+
+
+## Persistent Staging preflight correction — 2026-12-20
+
+A deployment review found that the earlier example omitted the tenant-context subject and worker scope. The service could start but fail when it first attempted to establish signed tenant context. The worker CLI now fails closed before polling unless:
+- exactly one protected HMAC key source is configured and contains at least 32 bytes;
+- a valid tenant-context key ID is configured;
+- the tenant-context subject exactly matches the worker ID; and
+- the only configured scope is `outbox:worker`.
+
+The ephemeral PostgreSQL 16 smoke workflow now supplies those explicit identity fields. This is a configuration and CI correction, not evidence that a persistent host has been deployed. Persistent Staging remains blocked on an approved Linux host, persistent synthetic-only PostgreSQL endpoint, real TLS CA, host-specific credentials, monitoring/alerts, witnessed restore and independent approvals.

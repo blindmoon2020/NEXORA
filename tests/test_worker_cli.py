@@ -20,6 +20,10 @@ def base_env():
         "NEXORA_WORKER_ID": "worker-a",
         "NEXORA_WORKER_CONSUMER_NAME": "paper-fill-consumer",
         "NEXORA_WORKER_HANDLER_FACTORY": "nexora.handlers.test_handlers:build_handlers",
+"NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX": "33" * 32,
+        "NEXORA_TENANT_CONTEXT_KEY_ID": "stage7-test-v1",
+        "NEXORA_TENANT_CONTEXT_SUBJECT_ID": "worker-a",
+        "NEXORA_TENANT_CONTEXT_SCOPES": "outbox:worker",
     }
 
 
@@ -40,6 +44,49 @@ def test_handler_factory_only_imports_valid_nexora_module(monkeypatch):
         load_handler_factory("external_package.handlers:build_handlers")
     with pytest.raises(ValueError, match="package.module:factory"):
         load_handler_factory("nexora.handlers.test_handlers")
+
+
+
+def test_worker_rejects_missing_or_overprivileged_tenant_context():
+    from nexora.runtime.worker_cli import build_worker_from_environment
+
+    invalid = [
+        ("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX", "", "exactly one"),
+        ("NEXORA_TENANT_CONTEXT_KEY_ID", "", "NEXORA_TENANT_CONTEXT_KEY_ID"),
+        ("NEXORA_TENANT_CONTEXT_SUBJECT_ID", "different-worker", "must match"),
+        ("NEXORA_TENANT_CONTEXT_SCOPES", "outbox:worker,portfolio:write", "only outbox:worker"),
+        ("NEXORA_TENANT_CONTEXT_SCOPES", "", "only outbox:worker"),
+    ]
+    for key, value, message in invalid:
+        env = base_env()
+        if key == "NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX" and value == "":
+            env.pop(key)
+        else:
+            env[key] = value
+        with pytest.raises(ValueError, match=message):
+            build_worker_from_environment(
+                env, connect_factory=lambda: None, handlers=handlers()
+            )
+
+
+def test_worker_rejects_short_or_malformed_tenant_context_key():
+    env = base_env()
+    env["NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"] = "abcd"
+    with pytest.raises(ValueError, match="at least 32 bytes"):
+        build_worker_from_environment(env, connect_factory=lambda: None, handlers=handlers())
+
+    env = base_env()
+    env["NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"] = "not-hex"
+    with pytest.raises(ValueError, match="unavailable or malformed"):
+        build_worker_from_environment(env, connect_factory=lambda: None, handlers=handlers())
+
+
+def test_worker_accepts_exact_worker_identity_and_minimum_scope():
+    worker, tenant_id, _ = build_worker_from_environment(
+        base_env(), connect_factory=lambda: None, handlers=handlers()
+    )
+    assert worker.worker_id == "worker-a"
+    assert tenant_id == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 
 def test_build_worker_requires_explicit_tenant_and_handler_factory():
