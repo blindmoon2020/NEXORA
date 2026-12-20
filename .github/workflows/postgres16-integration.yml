@@ -47,4 +47,4 @@ jobs:
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
       - name: Run PostgreSQL 16 outbox integration tests
-        run: python -m pytest -q -ra tests/test_postgres_outbox.py
+        run: python -m pytest -q -ra -s tests/test_postgres_outbox.py

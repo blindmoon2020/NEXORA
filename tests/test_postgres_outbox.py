@@ -3051,16 +3051,22 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
     lock = Lock()
     iterations = 0
     observed_pids = set()
-    failures = []
+    total_latency_seconds = 0.0
+    max_latency_seconds = 0.0
+    elapsed_seconds = 0.0
 
     def soak_worker(index):
-        nonlocal iterations
+        nonlocal iterations, total_latency_seconds, max_latency_seconds, elapsed_seconds
         tenant_id = tenant_ids[index % 2]
         local_iterations = 0
         local_pids = set()
+        local_total_latency = 0.0
+        local_max_latency = 0.0
         barrier.wait(timeout=20)
-        deadline = time.monotonic() + duration_seconds
+        worker_started = time.monotonic()
+        deadline = worker_started + duration_seconds
         while time.monotonic() < deadline:
+            operation_started = time.monotonic()
             with pool.connection(timeout=10) as connection:
                 with connection.transaction():
                     assert current_tenant_id(connection) is None
@@ -3068,10 +3074,17 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
                     assert current_tenant_id(connection) == tenant_id
                     assert connection.execute("SELECT 1").fetchone() == (1,)
                     local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
-                local_iterations += 1
+            operation_latency = time.monotonic() - operation_started
+            local_total_latency += operation_latency
+            local_max_latency = max(local_max_latency, operation_latency)
+            local_iterations += 1
+        worker_elapsed = time.monotonic() - worker_started
         with lock:
             iterations += local_iterations
             observed_pids.update(local_pids)
+            total_latency_seconds += local_total_latency
+            max_latency_seconds = max(max_latency_seconds, local_max_latency)
+            elapsed_seconds = max(elapsed_seconds, worker_elapsed)
 
     try:
         pool.open(wait=True, timeout=25)
@@ -3082,5 +3095,23 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
         stats = pool.get_stats()
         assert stats.get("pool_size", 0) <= 16
         assert stats.get("connections_errors", 0) == 0
+        metrics = {
+            "configured_duration_seconds": duration_seconds,
+            "observed_duration_seconds": round(elapsed_seconds, 3),
+            "worker_count": 16,
+            "pool_min_size": 8,
+            "pool_max_size": 16,
+            "tenant_count": len(tenant_ids),
+            "successful_context_transactions": iterations,
+            "transactions_per_second": round(iterations / elapsed_seconds, 3),
+            "mean_checkout_and_context_transaction_seconds": round(
+                total_latency_seconds / iterations, 6
+            ),
+            "max_checkout_and_context_transaction_seconds": round(max_latency_seconds, 6),
+            "distinct_backend_pids": len(observed_pids),
+            "pool_size_at_end": stats.get("pool_size"),
+            "pool_connection_errors_at_end": stats.get("connections_errors", 0),
+        }
+        print("NEXORA_TENANT_CONTEXT_SOAK_METRICS=" + json.dumps(metrics, sort_keys=True))
     finally:
         pool.close()
