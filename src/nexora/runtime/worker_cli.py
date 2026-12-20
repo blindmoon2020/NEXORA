@@ -133,6 +133,37 @@ def _postgres_connection_factory(dsn: str, role_name: str) -> Callable[[], Any]:
     return connect
 
 
+def _validate_tenant_context_environment(environ: Mapping[str, str], worker_id: str) -> None:
+    """Fail before polling when the worker cannot establish its least-privilege tenant identity."""
+    key_file = environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE")
+    key_hex = environ.get("NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX")
+    if bool(key_file) == bool(key_hex):
+        raise ValueError(
+            "configure exactly one of NEXORA_TENANT_CONTEXT_HMAC_KEY_FILE or "
+            "NEXORA_TENANT_CONTEXT_HMAC_KEY_HEX"
+        )
+    try:
+        raw_key = Path(key_file).read_text(encoding="ascii").strip() if key_file else str(key_hex).strip()
+        key = bytes.fromhex(raw_key)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError("tenant context signing key is unavailable or malformed") from exc
+    if len(key) < 32:
+        raise ValueError("tenant context signing key must contain at least 32 bytes")
+
+    key_id = _required(environ, "NEXORA_TENANT_CONTEXT_KEY_ID")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", key_id):
+        raise ValueError("NEXORA_TENANT_CONTEXT_KEY_ID has an invalid format")
+    subject_id = _required(environ, "NEXORA_TENANT_CONTEXT_SUBJECT_ID")
+    if subject_id != worker_id:
+        raise ValueError("NEXORA_TENANT_CONTEXT_SUBJECT_ID must match NEXORA_WORKER_ID")
+    scopes = tuple(sorted({
+        scope for scope in environ.get("NEXORA_TENANT_CONTEXT_SCOPES", "").split(",")
+        if scope
+    }))
+    if scopes != ("outbox:worker",):
+        raise ValueError("NEXORA_TENANT_CONTEXT_SCOPES must contain only outbox:worker")
+
+
 def build_worker_from_environment(
     environ: Mapping[str, str] | None = None,
     *,
@@ -158,6 +189,7 @@ def build_worker_from_environment(
 
     worker_id = _required(env, "NEXORA_WORKER_ID")
     consumer_name = _required(env, "NEXORA_WORKER_CONSUMER_NAME")
+    _validate_tenant_context_environment(env, worker_id)
     role_name = env.get("NEXORA_WORKER_DB_ROLE", "nexora_runtime")
     if role_name != "nexora_runtime":
         raise ValueError("NEXORA_WORKER_DB_ROLE must be nexora_runtime")
