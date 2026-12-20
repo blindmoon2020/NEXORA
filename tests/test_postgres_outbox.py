@@ -3455,3 +3455,90 @@ def test_supervised_worker_reconnects_after_real_postgres_backend_termination():
                    WHERE tenant_id=%s AND event_id=%s""",
                 (tenant_id, event_id),
             ).fetchone() == (1,)
+
+
+def _crash_during_claim_before_commit(dsn, tenant_id, event_id, claimed_at, pipe):
+    """Claim the event, notify the parent, and block before PostgreSQL COMMIT."""
+    connection = psycopg.connect(dsn)
+    connection.execute("SET ROLE nexora_runtime")
+    connection.commit()
+    with connection.transaction():
+        leases = claim(
+            connection, tenant_id=tenant_id, worker_id="claim-crash-worker",
+            now=claimed_at, lease_seconds=30, limit=1,
+        )
+        if len(leases) != 1 or leases[0].event_id != event_id:
+            pipe.send("unexpected_claim_result")
+            os._exit(41)
+        pipe.send(("claim_update_uncommitted", leases[0].lease_token))
+        pipe.recv()
+    os._exit(42)
+
+
+def test_sigkill_during_claim_transaction_rolls_back_lease_and_claim_audit():
+    """A crash after claim UPDATE but before COMMIT leaves no lease or audit trace."""
+    tenant_id = tenant()
+    event_id = "claim-crash-" + uuid.uuid4().hex
+    started_at = now()
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic="paper.claim.crash", payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=True)
+    process = context.Process(
+        target=_crash_during_claim_before_commit,
+        args=(WORKER_DSN, tenant_id, event_id, started_at + timedelta(seconds=1), child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    message = parent_pipe.recv()
+    assert message[0] == "claim_update_uncommitted"
+    process.kill()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == -9
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            row = connection.execute(
+                """SELECT state,worker_id,lease_token,attempts
+                   FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone()
+            assert row == ("pending", None, None, 0)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s AND action='claimed'""",
+                (tenant_id, event_id),
+            ).fetchone() == (0,)
+
+    with db() as connection:
+        with connection.transaction():
+            recovered = claim(
+                connection, tenant_id=tenant_id, worker_id="claim-recovery-worker",
+                now=started_at + timedelta(seconds=2), lease_seconds=30, limit=1,
+            )
+    assert len(recovered) == 1
+    assert recovered[0].event_id == event_id
+    assert recovered[0].attempts == 1
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state,attempts FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("leased", 1)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s AND action='claimed'""",
+                (tenant_id, event_id),
+            ).fetchone() == (1,)
