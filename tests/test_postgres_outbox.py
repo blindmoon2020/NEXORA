@@ -3037,7 +3037,7 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
     from nexora.security.tenant_context import current_tenant_id
 
     tenant_ids = (tenant(), tenant())
-    duration_seconds = max(5, min(30, int(os.getenv("NEXORA_SOAK_SECONDS", "12"))))
+    duration_seconds = max(60, min(600, int(os.getenv("NEXORA_SOAK_SECONDS", "300"))))
 
     def configure(connection):
         connection.execute("SET ROLE nexora_runtime")
