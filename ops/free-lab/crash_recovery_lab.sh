@@ -24,7 +24,8 @@ trap cleanup EXIT
 
 initdb -D "$PGDATA" --auth-local=trust --auth-host=scram-sha-256 >/dev/null
 pg_ctl -D "$PGDATA" -l "$LOG" -o "-h 127.0.0.1 -p $PORT -k $SOCKET_DIR -c fsync=on -c full_page_writes=on -c synchronous_commit=on" -w start
-export PGHOST=127.0.0.1 PGPORT="$PORT" PGUSER="$(id -un)" PGDATABASE=postgres
+PGUSER="$(id -un)"
+export PGHOST="$SOCKET_DIR" PGPORT="$PORT" PGUSER PGDATABASE=postgres
 psql --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE crash_recovery_fixture (
   id integer PRIMARY KEY,
