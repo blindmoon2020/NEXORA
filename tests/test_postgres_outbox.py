@@ -2817,7 +2817,8 @@ def test_multiworker_pool_stress_claims_each_paper_event_once_across_tenants():
             for _ in range(2):
                 for tenant_id in tenant_ids:
                     with connection.transaction():
-                        set_tenant(connection, tenant_id)
+                        # claim() binds the authenticated worker identity and scope.
+                        # A prior default-subject set_tenant() would be an identity switch.
                         leases = claim(
                             connection, tenant_id=tenant_id,
                             worker_id=f"pool-stress-worker-{worker_index}",
