@@ -2930,3 +2930,157 @@ def test_pool_recovery_after_sigkill_between_consumer_commit_and_ack_is_idempote
                 ).fetchone() == (1,)
     finally:
         pool.close()
+
+
+@pytest.mark.parametrize("worker_capacity", [8, 16, 32])
+def test_worker_pool_capacity_competition_claims_every_event_once(worker_capacity):
+    """Real PostgreSQL pool competition at 8/16/32 workers has no duplicate claims."""
+    from threading import Barrier, Lock
+    from psycopg_pool import ConnectionPool
+
+    tenant_ids = [tenant() for _ in range(4)]
+    expected = set()
+    for tenant_id in tenant_ids:
+        with db() as connection:
+            with connection.transaction():
+                for index in range(32):
+                    event_id = f"capacity-{worker_capacity}-{tenant_id}-{index}"
+                    expected.add((tenant_id, event_id))
+                    enqueue(
+                        connection, tenant_id=tenant_id, event_id=event_id,
+                        topic="paper.capacity.stress",
+                        payload={"tenant_id": tenant_id, "event_id": event_id},
+                        occurred_at=now(),
+                    )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=worker_capacity,
+        max_size=worker_capacity, timeout=30, configure=configure, open=False,
+    )
+    barrier = Barrier(worker_capacity)
+    result_lock = Lock()
+    claimed = []
+    backend_pids = set()
+
+    def worker(worker_index):
+        local_claims = []
+        local_pids = set()
+        with pool.connection(timeout=30) as connection:
+            connection.commit()
+            local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+            connection.commit()
+            barrier.wait(timeout=30)
+            # Multiple passes avoid treating another worker's in-flight lease as
+            # an empty queue. Each event remains protected by SKIP LOCKED + lease.
+            for _ in range(8):
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        leases = claim(
+                            connection, tenant_id=tenant_id,
+                            worker_id=f"capacity-{worker_capacity}-worker-{worker_index}",
+                            now=now(), lease_seconds=180, limit=8,
+                        )
+                        local_claims.extend((tenant_id, lease.event_id) for lease in leases)
+        with result_lock:
+            claimed.extend(local_claims)
+            backend_pids.update(local_pids)
+
+    try:
+        pool.open(wait=True, timeout=30)
+        with ThreadPoolExecutor(max_workers=worker_capacity) as executor:
+            list(executor.map(worker, range(worker_capacity)))
+    finally:
+        pool.close()
+
+    assert len(claimed) == len(expected)
+    assert set(claimed) == expected
+    assert len(claimed) == len(set(claimed))
+    assert len(backend_pids) >= max(4, worker_capacity // 2)
+
+
+def test_connection_pool_exhaustion_times_out_and_recovers_cleanly():
+    """Pool exhaustion is bounded; a returned connection is reusable afterwards."""
+    from psycopg_pool import ConnectionPool, PoolTimeout
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=1, max_size=2,
+        timeout=2, configure=configure, open=True,
+    )
+    try:
+        pool.wait(timeout=15)
+        with pool.connection(timeout=5) as first:
+            with pool.connection(timeout=5) as second:
+                assert first.execute("SELECT 1").fetchone() == (1,)
+                assert second.execute("SELECT 1").fetchone() == (1,)
+                with pytest.raises(PoolTimeout):
+                    with pool.connection(timeout=0.2):
+                        raise AssertionError("an exhausted pool must not issue a third connection")
+        # Both checkouts have been returned; the pool must become usable again.
+        with pool.connection(timeout=5) as recovered:
+            assert recovered.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        pool.close()
+
+
+def test_worker_pool_tenant_context_soak_under_repeated_checkout():
+    """Sustained real pool reuse must not leak authenticated tenant context."""
+    from threading import Barrier, Lock
+    from psycopg_pool import ConnectionPool
+    from nexora.security.tenant_context import current_tenant_id
+
+    tenant_ids = (tenant(), tenant())
+    duration_seconds = max(5, min(30, int(os.getenv("NEXORA_SOAK_SECONDS", "12"))))
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=8, max_size=16,
+        timeout=20, configure=configure, open=False,
+    )
+    barrier = Barrier(16)
+    lock = Lock()
+    iterations = 0
+    observed_pids = set()
+    failures = []
+
+    def soak_worker(index):
+        nonlocal iterations
+        tenant_id = tenant_ids[index % 2]
+        local_iterations = 0
+        local_pids = set()
+        barrier.wait(timeout=20)
+        deadline = time.monotonic() + duration_seconds
+        while time.monotonic() < deadline:
+            with pool.connection(timeout=10) as connection:
+                with connection.transaction():
+                    assert current_tenant_id(connection) is None
+                    set_tenant(connection, tenant_id)
+                    assert current_tenant_id(connection) == tenant_id
+                    assert connection.execute("SELECT 1").fetchone() == (1,)
+                    local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+                local_iterations += 1
+        with lock:
+            iterations += local_iterations
+            observed_pids.update(local_pids)
+
+    try:
+        pool.open(wait=True, timeout=25)
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            list(executor.map(soak_worker, range(16)))
+        assert iterations >= 16
+        assert len(observed_pids) >= 4
+        stats = pool.get_stats()
+        assert stats["requests_errors"] == 0
+        assert stats["pool_size"] <= 16
+    finally:
+        pool.close()
