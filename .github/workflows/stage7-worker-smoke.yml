@@ -154,6 +154,8 @@ jobs:
             echo "NEXORA_TENANT_CONTEXT_KEY_ID=stage7-ci-v1"
             echo "NEXORA_WORKER_TENANT_ID=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
             echo "NEXORA_WORKER_ID=nexora-stage7-ci-worker"
+            echo "NEXORA_TENANT_CONTEXT_SUBJECT_ID=nexora-stage7-ci-worker"
+            echo "NEXORA_TENANT_CONTEXT_SCOPES=outbox:worker"
             echo "NEXORA_WORKER_CONSUMER_NAME=paper-event-contract-v1"
             echo "NEXORA_WORKER_HANDLER_FACTORY=nexora.handlers.paper:build_handlers"
             echo "NEXORA_WORKER_DB_ROLE=nexora_runtime"
