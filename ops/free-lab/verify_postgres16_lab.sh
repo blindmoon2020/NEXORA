@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 fail() { printf '[nexora-free-lab-verify] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$EUID" -eq 0 ]] || fail "Run as root: sudo bash verify_postgres16_lab.sh"
-# shellcheck source=/etc/os-release
+# shellcheck disable=SC1091 # Runtime-provided Ubuntu release metadata
 . /etc/os-release
 [[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || fail "Expected Ubuntu 24.04"
 command -v psql >/dev/null 2>&1 || fail "psql not installed"
