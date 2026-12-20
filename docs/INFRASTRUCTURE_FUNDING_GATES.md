@@ -48,3 +48,13 @@ Do not procure these until architecture, retention, workload and security requir
 ## Current decision
 
 **No paid infrastructure is authorized by this document.** The current objective is to make the code, deployment templates, migration procedures, test suites, backup/restore smoke tests and acceptance evidence reproducible. The funding packet will be assembled only after these free engineering gates are complete.
+
+
+## Additional PostgreSQL 16 engineering evidence
+
+The free-lab CI suite includes an isolated immediate-stop crash/restart drill and a disposable RLS/Worker least-privilege fixture. These improve reproducibility for process-crash recovery and database permission boundaries. They do not replace:
+- power-loss or storage-device fault testing;
+- production WAL archiving and point-in-time recovery witness;
+- application-level cross-tenant forgery/replay tests against actual Paper event handlers;
+- connection-pool tenant-context reset tests;
+- independent Security, Risk and Database sign-off.
