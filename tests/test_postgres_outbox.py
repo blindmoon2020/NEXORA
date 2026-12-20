@@ -3097,8 +3097,8 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
     ] for tenant_id in tenant_ids}
     started = now()
     with db() as connection:
-        with connection.transaction():
-            for tenant_id, identifiers in event_ids.items():
+        for tenant_id, identifiers in event_ids.items():
+            with connection.transaction():
                 for event_id in identifiers:
                     enqueue(
                         connection, tenant_id=tenant_id, event_id=event_id,
@@ -3257,14 +3257,16 @@ def test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants():
                     tenant_id = tenant_ids[(sequence + offset) % len(tenant_ids)]
                     event_id = f"soak-{uuid4().hex}"
                     batch.append((tenant_id, event_id))
-                with connection.transaction():
-                    for tenant_id, event_id in batch:
-                        enqueue(
-                            connection, tenant_id=tenant_id, event_id=event_id,
-                            topic="paper.soak.probe",
-                            payload={"tenant_id": tenant_id, "event_id": event_id},
-                            occurred_at=now(),
-                        )
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        for batch_tenant, event_id in batch:
+                            if batch_tenant == tenant_id:
+                                enqueue(
+                                    connection, tenant_id=tenant_id, event_id=event_id,
+                                    topic="paper.soak.probe",
+                                    payload={"tenant_id": tenant_id, "event_id": event_id},
+                                    occurred_at=now(),
+                                )
                 with produced_lock:
                     produced.extend(batch)
                 sequence += len(batch)
