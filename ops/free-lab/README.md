@@ -71,7 +71,7 @@ CREATE DATABASE nexora_lab OWNER nexora_lab;
 \q
 ```
 
-For safer secret entry, use psql's interactive `\\password` command as shown. Keep the resulting DSN in a local secret file with restrictive permissions (0600), not in this repository. Do not grant this role membership in `nexora_runtime` unless a specific reviewed worker test requires it.
+For safer secret entry, use psql's interactive `\password` command as shown. Keep the resulting DSN in a local secret file with restrictive permissions (0600), not in this repository. Do not grant this role membership in `nexora_runtime` unless a specific reviewed worker test requires it.
 
 ## SSH tunnel from a workstation
 
