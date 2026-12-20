@@ -26,8 +26,11 @@ SQL
 
 PG_HBA="$(find /etc/postgresql -path '*/main/pg_hba.conf' -print -quit)"
 [[ -n "$PG_HBA" ]] || fail "Could not locate PostgreSQL main pg_hba.conf"
-if ! grep -Eq '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32[[:space:]]+scram-sha-256([[:space:]]|$)' "$PG_HBA"; then
-  printf '\n# NEXORA free lab: loopback TCP only, SCRAM authentication\nhost all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256\n' >> "$PG_HBA"
+if ! grep -Eq '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+127\\.0\\.0\\.1/32[[:space:]]+scram-sha-256([[:space:]]|$)' "$PG_HBA"; then
+  printf '\\nhost all all 127.0.0.1/32 scram-sha-256' >> "$PG_HBA"
+fi
+if ! grep -Eq '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/128[[:space:]]+scram-sha-256([[:space:]]|$)' "$PG_HBA"; then
+  printf '\\nhost all all ::1/128 scram-sha-256' >> "$PG_HBA"
 fi
 
 systemctl enable --now postgresql
