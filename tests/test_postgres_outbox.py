@@ -2484,6 +2484,9 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
                 topic="paper.pool_probe", payload={"tenant": tenant_b},
                 occurred_at=now(),
             )
+            assert connection.execute(
+                "SELECT event_id FROM nexora.transactional_outbox ORDER BY event_id"
+            ).fetchall() == [(event_b,)]
 
         # Tenant A can see only its own event after another tenant used the backend.
         with connection.transaction():
@@ -2507,7 +2510,6 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
 
         # ROLLBACK must clear the signed context and discard the partial write.
         with connection.transaction():
-            from nexora.security.tenant_context import current_tenant_id
             assert current_tenant_id(connection) is None
             set_tenant(connection, tenant_a)
             assert connection.execute(
