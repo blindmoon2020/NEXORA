@@ -117,4 +117,17 @@ PR #312 extends the Tenant Context pool soak default from 12 seconds to 300 seco
 
 The first five-minute CI run exposed a real PostgreSQL deadlock in stale Tenant Context reclamation inside `establish_tenant_context_legacy`. Concurrent transactions selected overlapping completed context rows and attempted to delete them. The failure occurred during the call to `set_tenant`, not during pool checkout.
 
-PR #312 now includes migration `0032_serialize_tenant_context_reclamation.sql`, which changes the bounded cleanup to select candidates in deterministic order with `FOR UPDATE SKIP LOCKED` before deletion. This avoids a global advisory-lock bottleneck while preventing concurrent transactions from claiming the same cleanup rows. The five-minute soak must be rerun on the exact updated PR head before acceptance; no success is claimed for the failed first run.
+PR #312 now includes migration `0032_serialize_tenant_context_reclamation.sql`, which changes the bounded cleanup to select candidates in deterministic order with `FOR UPDATE SKIP LOCKED` before deletion. This avoids a global advisory-lock bottleneck while preventing concurrent transactions from claiming the same cleanup rows. **Verification outcome:** the revised PR #312 head 02cbd65f61a08313b4039e89eaaa8d2083abe9cb passed the PostgreSQL 16 Integration workflow. The corresponding merge commit 6b81977cf90ee6758ecfc44c46833db1b1ee4fb4 is the current main head, and all six workflows triggered by its push completed successfully, including PostgreSQL 16 Integration and NEXORA PostgreSQL Integration. The earlier failed run remains documented as a real defect discovery; the revised migration and five-minute soak passed on the updated head.
+
+
+## Ten-minute CI soak extension
+
+A follow-up CI change sets NEXORA_SOAK_SECONDS=600 for the PostgreSQL 16 integration step. The existing test clamps this value to the supported 60–600 second range, retaining 16 concurrent workers, the 8–16 connection pool and Tenant Context reset assertions. This 10-minute run is pending exact-head CI and must not be treated as accepted until the workflow succeeds. It remains a bounded CI soak, not a multi-hour/day production soak.
+
+
+## Verified final status after PR #312
+
+- PR #312 exact-head: all seven PR workflows successful, including PostgreSQL 16 Integration and NEXORA PostgreSQL Integration.
+- Post-merge main at 6b81977cf90ee6758ecfc44c46833db1b1ee4fb4: all six push-triggered workflows completed successfully.
+- The five-minute soak uses 16 concurrent threads and a pool configured for 8–16 connections. This is a bounded CI test, not a long-duration operational soak.
+- Migration 0032 is included in the clean-install/repeat migration lifecycle expectation through version 0032.
