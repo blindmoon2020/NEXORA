@@ -46,5 +46,7 @@ jobs:
           container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
-      - name: Run PostgreSQL 16 outbox integration tests
+      - name: Run PostgreSQL 16 outbox integration tests (10-minute worker pool soak)
+        env:
+          NEXORA_SOAK_SECONDS: "600"
         run: python -m pytest -q -ra tests/test_postgres_outbox.py
