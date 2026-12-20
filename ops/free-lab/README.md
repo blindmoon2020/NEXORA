@@ -73,6 +73,28 @@ CREATE DATABASE nexora_lab OWNER nexora_lab;
 
 For safer secret entry, use psql's interactive `\password` command as shown. Keep the resulting DSN in a local secret file with restrictive permissions (0600), not in this repository. Do not grant this role membership in `nexora_runtime` unless a specific reviewed worker test requires it.
 
+## Lab backup and restore verification
+
+The following scripts create a local custom-format PostgreSQL dump, checksum and manifest, then restore it into a **new** disposable database. They require PostgreSQL 16 client tools and connection settings supplied through standard libpq environment variables or a protected passfile.
+
+```bash
+export PGHOST=127.0.0.1
+export PGPORT=5432
+export PGUSER=nexora_lab
+export PGDATABASE=nexora_lab
+export BACKUP_DIR="$HOME/nexora-lab-backups"
+bash ops/free-lab/backup_lab_db.sh
+```
+
+Use the archive path printed by the backup script. Set a target database name that does not already exist; the restore script intentionally refuses to overwrite a database.
+
+```bash
+export NEXORA_RESTORE_DATABASE=nexora_restore_check
+bash ops/free-lab/restore_verify_lab_db.sh "$BACKUP_DIR/nexora_lab_YYYYMMDDTHHMMSSZ.dump"
+```
+
+These lab archives are **not encrypted** and must contain synthetic data only. This is a restore smoke test, not a production backup system: encryption/key custody, offsite immutable storage, scheduled retention, independent restore witness, monitoring and RPO/RTO validation remain later engineering/funding gates.
+
 ## SSH tunnel from a workstation
 
 PostgreSQL remains private. Open a tunnel:
