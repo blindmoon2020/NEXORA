@@ -42,3 +42,56 @@ jobs:
           grep -Fq "password_encryption = 'scram-sha-256'" ops/free-lab/bootstrap_postgres16.sh
           ! grep -Eq '(^|[[:space:]])(0\.0\.0\.0|\*)[[:space:]]*:[[:space:]]*5432' ops/free-lab/*.sh
           ! grep -RniE '(postgres(ql)?://[^[:space:]]+:[^[:space:]@]+@|BEGIN[ _-]?PRIVATE[ _-]?KEY)' ops/free-lab
+
+  postgres-backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora_ci
+          POSTGRES_PASSWORD: nexora_ci_only
+          POSTGRES_DB: nexora_backup_source
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora_ci -d nexora_backup_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: nexora_ci
+      PGPASSWORD: nexora_ci_only
+      PGDATABASE: nexora_backup_source
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          pg_dump --version
+      - name: Create synthetic fixture
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE backup_fixture (fixture_id integer PRIMARY KEY, payload text NOT NULL);
+          INSERT INTO backup_fixture VALUES (1, 'nexora-synthetic-restore-check');
+          SQL
+      - name: Backup, checksum and restore into a new database
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/nexora-backups
+          NEXORA_RESTORE_DATABASE: nexora_restore_check
+        run: |
+          set -euo pipefail
+          output="$(bash ops/free-lab/backup_lab_db.sh)"
+          printf '%s\\n' "$output"
+          archive="$(printf '%s\\n' "$output" | sed -n 's/^.*PASS archive=//p' | tail -n 1)"
+          test -n "$archive"
+          bash ops/free-lab/restore_verify_lab_db.sh "$archive"
+          restored="$(psql --dbname=nexora_restore_check --no-psqlrc --tuples-only --no-align --command='SELECT payload FROM backup_fixture WHERE fixture_id = 1')"
+          test "$restored" = "nexora-synthetic-restore-check"
