@@ -1,7 +1,7 @@
 # Stage 6 — Implementation Audit Closeout and Acceptance Gates
 
 **Decision date:** 2026-12-15  
-**Repository baseline:** `main` at `f351043cde5dfa2dcc57cdc557063750789ce4af` (2026-12-20)  
+**Repository baseline:** `main` at `3660e5dfdf092588dc67f5e16deb2061213000f9` (2026-12-20)  
 **Status:** **Repository inventory and focused audit closed; formal Stage 6 acceptance remains OPEN.**  
 **Execution boundary:** paper-only; no live execution.
 
@@ -58,7 +58,7 @@ Stage 7 is active under PRs #284, #286, #289 and #290. The next implementation s
 - PR #298 corrected the persistent worker environment contract. The worker now fails closed before polling unless exactly one valid HMAC key source (minimum 32 bytes), a valid tenant-context key ID, a subject equal to the worker ID, and exactly the `outbox:worker` scope are present. The env example, systemd runbook and ephemeral PostgreSQL 16 smoke were updated.
 - PR #298 exact-head CI passed all seven workflows. The post-merge main at `f351043cde5dfa2dcc57cdc557063750789ce4af` passed six push workflows.
 - The ephemeral worker smoke is still not a persistent Linux systemd deployment. No persistent Staging host, approved persistent PostgreSQL endpoint, production KMS/HSM, monitoring backend, external immutable audit anchor, offsite immutable backup, witnessed restore or independent reviewer approvals have been supplied.
-- The Stage 6 matrix was refreshed against the complete recursive Git tree at the current main SHA. It contains 383 unique audit targets, 0 missing paths and 0 stale paths. All 383 have focused or prior review dispositions. Matrix reviewer-status labels (including prior CI/model review states) do not constitute independent third-party sign-off; the independent acceptance gate remains open.
+- The Stage 6 matrix was refreshed against the complete recursive Git tree at main `f351043cde5dfa2dcc57cdc557063750789ce4af`; the subsequent documentation-only PR #299 did not change the tracked-file path set. Post-merge main at `3660e5dfdf092588dc67f5e16deb2061213000f9` passed all five push workflows. The Stage 6 matrix was refreshed against the complete recursive Git tree at the current main SHA. It contains 383 unique audit targets, 0 missing paths and 0 stale paths. All 383 have focused or prior review dispositions. Matrix reviewer-status labels (including prior CI/model review states) do not constitute independent third-party sign-off; the independent acceptance gate remains open.
 
 ## 6. 99% target and decision
 
