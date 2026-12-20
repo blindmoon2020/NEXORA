@@ -1,16 +1,18 @@
 name: NEXORA Multi-hour Worker Soak
 
 on:
-  push:
-    branches: ["soak/**"]
+  pull_request:
+    branches: ["main"]
     paths:
       - "tests/test_postgres_outbox.py"
       - ".github/workflows/worker-multihour-soak.yml"
       - "nexora/**"
       - "db/postgresql/**"
-  pull_request:
-    branches: ["main"]
   workflow_dispatch:
+
+concurrency:
+  group: nexora-worker-soak-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
