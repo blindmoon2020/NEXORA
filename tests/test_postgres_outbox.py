@@ -2448,3 +2448,74 @@ def test_all_four_paper_topics_replay_after_real_worker_process_crash_without_du
             assert {row[1] for row in delivered} == {"delivered"}
             assert len(receipts) == 4
             assert all(row[1]["validated"] is True for row in receipts)
+
+
+def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commit_and_rollback():
+    """A pooled backend must never carry Tenant A's signed context into Tenant B's checkout."""
+    tenant_a, tenant_b = tenant(), tenant()
+    event_a = "pool-a-" + uuid.uuid4().hex
+    event_b = "pool-b-" + uuid.uuid4().hex
+    rolled_back_event = "pool-rollback-" + uuid.uuid4().hex
+    connection = db()
+    try:
+        # First checkout: establish Tenant A and commit a durable event.
+        with connection.transaction():
+            assert __import__(
+                "nexora.security.tenant_context", fromlist=["current_tenant_id"]
+            ).current_tenant_id(connection) is None
+            set_tenant(connection, tenant_a)
+            assert __import__(
+                "nexora.security.tenant_context", fromlist=["current_tenant_id"]
+            ).current_tenant_id(connection) == tenant_a
+            enqueue(
+                connection, tenant_id=tenant_a, event_id=event_a,
+                topic="paper.pool_probe", payload={"tenant": tenant_a},
+                occurred_at=now(),
+            )
+
+        # The same physical backend simulates a pool checkout for Tenant B.
+        # Transaction-bound context must have expired at COMMIT.
+        with connection.transaction():
+            from nexora.security.tenant_context import current_tenant_id
+            assert current_tenant_id(connection) is None
+            set_tenant(connection, tenant_b)
+            assert current_tenant_id(connection) == tenant_b
+            with pytest.raises(PermissionError, match="cannot switch tenant"):
+                set_tenant(connection, tenant_a)
+            enqueue(
+                connection, tenant_id=tenant_b, event_id=event_b,
+                topic="paper.pool_probe", payload={"tenant": tenant_b},
+                occurred_at=now(),
+            )
+
+        # Tenant A can see only its own event after another tenant used the backend.
+        with connection.transaction():
+            from nexora.security.tenant_context import current_tenant_id
+            assert current_tenant_id(connection) is None
+            set_tenant(connection, tenant_a)
+            visible = connection.execute(
+                "SELECT event_id FROM nexora.transactional_outbox ORDER BY event_id"
+            ).fetchall()
+            assert visible == [(event_a,)]
+
+        # Inject a failure after Tenant B context establishment and an outbox write.
+        with pytest.raises(RuntimeError, match="injected pooled-transaction failure"):
+            with connection.transaction():
+                set_tenant(connection, tenant_b)
+                enqueue(
+                    connection, tenant_id=tenant_b, event_id=rolled_back_event,
+                    topic="paper.pool_probe", payload={"rollback": True},
+                    occurred_at=now(),
+                )
+                raise RuntimeError("injected pooled-transaction failure")
+
+        # ROLLBACK must clear the signed context and discard the partial write.
+        with connection.transaction():
+            from nexora.security.tenant_context import current_tenant_id
+            assert current_tenant_id(connection) is None
+            set_tenant(connection, tenant_a)
+            assert connection.execute(
+                "SELECT event_id FROM nexora.transactional_outbox ORDER BY event_id"
+            ).fetchall() == [(event_a,)]
+    finally:
+        connection.close()
