@@ -2516,3 +2516,417 @@ def test_reused_postgres_backend_clears_authenticated_tenant_context_after_commi
             ).fetchall() == [(event_a,)]
     finally:
         connection.close()
+
+
+
+def test_psycopg_pool_concurrent_tenant_context_isolation_and_backend_reuse():
+    """Concurrent real pool checkouts never leak one tenant's signed context to another."""
+    from threading import Barrier, Lock
+    from psycopg_pool import ConnectionPool
+    from nexora.security.tenant_context import current_tenant_id
+
+    tenant_a, tenant_b = tenant(), tenant()
+    event_a = "pool-concurrent-a-" + uuid.uuid4().hex
+    event_b = "pool-concurrent-b-" + uuid.uuid4().hex
+    for tenant_id, event_id in ((tenant_a, event_a), (tenant_b, event_b)):
+        with db() as connection:
+            with connection.transaction():
+                enqueue(
+                    connection, tenant_id=tenant_id, event_id=event_id,
+                    topic="paper.pool.concurrent", payload={"tenant_id": tenant_id},
+                    occurred_at=now(),
+                )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=1, max_size=4, timeout=15,
+        configure=configure, open=False,
+    )
+    barrier = Barrier(4)
+    observed_pids = set()
+    observed_lock = Lock()
+    assignments = (
+        (tenant_a, event_a), (tenant_b, event_b),
+        (tenant_a, event_a), (tenant_b, event_b),
+    )
+
+    def exercise_pool(index, tenant_id, event_id):
+        for iteration in range(8):
+            with pool.connection(timeout=15) as connection:
+                if iteration == 0:
+                    barrier.wait(timeout=15)
+                backend_pid = connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+                # This assertion is the key pool-reset check: the previous checkout
+                # may have belonged to the other tenant on this same backend.
+                assert current_tenant_id(connection) is None
+                set_tenant(connection, tenant_id)
+                assert current_tenant_id(connection) == tenant_id
+                visible = connection.execute(
+                    "SELECT event_id FROM nexora.transactional_outbox ORDER BY event_id"
+                ).fetchall()
+                assert visible == [(event_id,)]
+                with observed_lock:
+                    observed_pids.add(backend_pid)
+        return index
+
+    try:
+        pool.open(wait=True, timeout=20)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            completed = list(executor.map(
+                lambda item: exercise_pool(item[0], item[1], item[2]),
+                [(i, *assignment) for i, assignment in enumerate(assignments)],
+            ))
+        assert completed == [0, 1, 2, 3]
+        assert len(observed_pids) >= 2, "the test did not exercise multiple pool backends"
+    finally:
+        pool.close()
+
+
+def test_concurrent_worker_pool_recovers_outbox_inbox_and_audit_after_postgres_restart():
+    """Concurrent leases survive PostgreSQL restart and are consumed exactly once."""
+    from psycopg_pool import ConnectionPool
+    from nexora.security.restore_verification import _audit_hash_v2
+
+    container_id = os.getenv("NEXORA_PG16_CONTAINER_ID")
+    if not container_id:
+        pytest.skip("NEXORA_PG16_CONTAINER_ID is required for the PostgreSQL restart drill")
+
+    tenant_ids = (tenant(), tenant())
+    start = now()
+    events_by_tenant = {}
+    for tenant_id in tenant_ids:
+        event_ids = [f"restart-pool-{uuid.uuid4().hex}" for _ in range(4)]
+        events_by_tenant[tenant_id] = event_ids
+        with db() as connection:
+            with connection.transaction():
+                for event_id in event_ids:
+                    enqueue(
+                        connection, tenant_id=tenant_id, event_id=event_id,
+                        topic="paper.pool.restart",
+                        payload={"tenant_id": tenant_id, "event_id": event_id},
+                        occurred_at=start,
+                    )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pre_restart_pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=1, max_size=4, timeout=15,
+        configure=configure, open=False,
+    )
+    try:
+        pre_restart_pool.open(wait=True, timeout=20)
+
+        def claim_batch(index):
+            tenant_id = tenant_ids[index % 2]
+            worker_id = f"pre-restart-worker-{index}"
+            with pre_restart_pool.connection(timeout=15) as connection:
+                with connection.transaction():
+                    leases = claim(
+                        connection, tenant_id=tenant_id, worker_id=worker_id,
+                        now=start + timedelta(seconds=1), lease_seconds=5, limit=2,
+                    )
+                return leases
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            first_leases = [
+                lease
+                for batch in executor.map(claim_batch, range(4))
+                for lease in batch
+            ]
+        expected_events = {
+            event_id for values in events_by_tenant.values() for event_id in values
+        }
+        assert {lease.event_id for lease in first_leases} == expected_events
+        assert len(first_leases) == len(expected_events)
+
+        # All leases and their first audit records are committed. Restart the
+        # disposable PostgreSQL 16 service while the real pool still owns idle
+        # physical connections; those server sessions are forcibly disconnected.
+        subprocess.run(
+            ["docker", "restart", container_id],
+            check=True, capture_output=True, text=True, timeout=45,
+        )
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                with psycopg.connect(DSN, connect_timeout=2) as ready:
+                    assert ready.execute("SELECT 1").fetchone() == (1,)
+                break
+            except psycopg.OperationalError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(1)
+    finally:
+        pre_restart_pool.close()
+
+    recovered_at = max(start + timedelta(seconds=7), now())
+    recovery_pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=1, max_size=4, timeout=15,
+        configure=configure, open=False,
+    )
+
+    def apply_probe(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id) DO UPDATE
+               SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (payload["tenant_id"], payload["event_id"]),
+        )
+        return {"applied": True, "event_id": payload["event_id"]}
+
+    def recover_batch(index):
+        tenant_id = tenant_ids[index % 2]
+        worker_id = f"post-restart-worker-{index}"
+        with recovery_pool.connection(timeout=15) as connection:
+            with connection.transaction():
+                leases = claim(
+                    connection, tenant_id=tenant_id, worker_id=worker_id,
+                    now=recovered_at, lease_seconds=30, limit=2,
+                )
+                assert len(leases) == 2
+                for lease in leases:
+                    applied, result = consume_once(
+                        connection, lease, consumer_name="restart-pool-consumer",
+                        now=recovered_at + timedelta(seconds=1), handler=apply_probe,
+                    )
+                    assert applied is True
+                    assert result["applied"] is True
+                    acknowledge(
+                        connection, lease, now=recovered_at + timedelta(seconds=2),
+                    )
+                return [lease.event_id for lease in leases]
+
+    try:
+        recovery_pool.open(wait=True, timeout=20)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            recovered_events = [
+                event_id
+                for batch in executor.map(recover_batch, range(4))
+                for event_id in batch
+            ]
+        assert set(recovered_events) == expected_events
+        assert len(recovered_events) == len(expected_events)
+    finally:
+        recovery_pool.close()
+
+    # Verify durable Outbox, Inbox, domain effect, and per-tenant audit hash chain.
+    for tenant_id, expected_ids in events_by_tenant.items():
+        with db() as connection:
+            with connection.transaction():
+                set_tenant(connection, tenant_id)
+                outbox_rows = connection.execute(
+                    """SELECT event_id,state FROM nexora.transactional_outbox
+                       WHERE tenant_id=%s ORDER BY event_id""",
+                    (tenant_id,),
+                ).fetchall()
+                assert outbox_rows == [(event_id, "delivered") for event_id in sorted(expected_ids)]
+
+                inbox_rows = connection.execute(
+                    """SELECT event_id FROM nexora.outbox_inbox
+                       WHERE tenant_id=%s AND consumer_name='restart-pool-consumer'
+                       ORDER BY event_id""",
+                    (tenant_id,),
+                ).fetchall()
+                assert inbox_rows == [(event_id,) for event_id in sorted(expected_ids)]
+
+                effects = connection.execute(
+                    """SELECT event_id,applied_count FROM nexora.outbox_consumer_probe
+                       WHERE tenant_id=%s ORDER BY event_id""",
+                    (tenant_id,),
+                ).fetchall()
+                assert effects == [(event_id, 1) for event_id in sorted(expected_ids)]
+
+                audit_rows = connection.execute(
+                    """SELECT tenant_id,event_id,action,worker_id,lease_token::text,
+                              payload_sha256,previous_hash,entry_hash,recorded_at,
+                              hash_version,actor_principal
+                       FROM nexora.outbox_audit
+                       WHERE tenant_id=%s ORDER BY audit_id""",
+                    (tenant_id,),
+                ).fetchall()
+                assert len(audit_rows) == 12
+                previous_hash = "0" * 64
+                for row in audit_rows:
+                    assert row[6].strip() == previous_hash
+                    assert row[9] == 2
+                    calculated = _audit_hash_v2(
+                        tenant_id=str(row[0]), event_id=row[1], action=row[2],
+                        worker_id=row[3], lease_token=row[4], payload_sha256=row[5],
+                        evidence_sha256=None, actor_principal=row[10],
+                        recorded_at=row[8], previous_hash=row[6].strip(),
+                    )
+                    assert calculated == row[7].strip()
+                    previous_hash = row[7].strip()
+                action_counts = connection.execute(
+                    """SELECT action,count(*) FROM nexora.outbox_audit
+                       WHERE tenant_id=%s GROUP BY action""",
+                    (tenant_id,),
+                ).fetchall()
+                assert dict(action_counts) == {"claimed": 8, "delivered": 4}
+
+
+
+def test_multiworker_pool_stress_claims_each_paper_event_once_across_tenants():
+    """Sixteen concurrent workers must claim a synthetic workload without duplicate leases."""
+    from threading import Barrier, Lock
+    from psycopg_pool import ConnectionPool
+
+    tenant_ids = [tenant() for _ in range(4)]
+    expected = set()
+    with db() as conn:
+        for tenant_id in tenant_ids:
+            with conn.transaction():
+                for index in range(32):
+                    event_id = f"pool-stress-{tenant_id}-{index}"
+                    expected.add((tenant_id, event_id))
+                    enqueue(
+                        conn, tenant_id=tenant_id, event_id=event_id,
+                        topic="paper.fill.recorded",
+                        payload={"tenant_id": tenant_id, "event_id": event_id},
+                        occurred_at=now(),
+                    )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=4, max_size=16,
+        timeout=20, configure=configure, open=True,
+    )
+    barrier = Barrier(16)
+    result_lock = Lock()
+    claimed = []
+    backend_pids = set()
+
+    def worker(worker_index):
+        local = []
+        local_pids = set()
+        barrier.wait(timeout=20)
+        with pool.connection() as connection:
+            local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+            # End the implicit transaction opened by pg_backend_pid() before
+            # establishing a transaction-scoped Tenant Context.
+            connection.commit()
+            for _ in range(2):
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        # claim() binds the authenticated worker identity and scope.
+                        # A prior default-subject set_tenant() would be an identity switch.
+                        leases = claim(
+                            connection, tenant_id=tenant_id,
+                            worker_id=f"pool-stress-worker-{worker_index}",
+                            now=now(), lease_seconds=120, limit=2,
+                        )
+                        local.extend((tenant_id, lease.event_id) for lease in leases)
+        with result_lock:
+            claimed.extend(local)
+            backend_pids.update(local_pids)
+
+    try:
+        pool.wait(timeout=20)
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            list(executor.map(worker, range(16)))
+    finally:
+        pool.close()
+
+    assert len(claimed) == len(expected)
+    assert set(claimed) == expected
+    assert len(set(claimed)) == len(claimed)
+    assert len(backend_pids) >= 8
+
+
+def test_pool_recovery_after_sigkill_between_consumer_commit_and_ack_is_idempotent():
+    """A killed consumer is replayed through a fresh pool without repeating its DB effect."""
+    from psycopg_pool import ConnectionPool
+
+    t = tenant()
+    event = "pool-crash-replay-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(
+                conn, tenant_id=t, event_id=event, topic="paper.fill.recorded",
+                payload={"event_id": event}, occurred_at=start,
+            )
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(
+                conn, tenant_id=t, worker_id="pool-crash-before-ack",
+                now=start + timedelta(seconds=1), lease_seconds=5, limit=1,
+            )[0]
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_crash_after_consumer_commit_before_ack,
+        args=(WORKER_DSN, lease, t, child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    assert parent_pipe.recv() == "consumer_transaction_committed"
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == 33
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=2, max_size=8,
+        timeout=20, configure=configure, open=True,
+    )
+    try:
+        pool.wait(timeout=20)
+        with pool.connection() as connection:
+            with connection.transaction():
+                # claim() establishes the authenticated Worker subject itself;
+                # do not pre-establish the default test subject in this transaction.
+                recovered = claim(
+                    connection, tenant_id=t, worker_id="pool-crash-recovery",
+                    now=start + timedelta(seconds=7), lease_seconds=30, limit=1,
+                )[0]
+            assert recovered.event_id == event
+            assert recovered.lease_token != lease.lease_token
+
+            def must_not_apply_again(connection, payload):
+                raise AssertionError("Inbox idempotency must suppress a second Paper effect")
+
+            with connection.transaction():
+                applied, result = consume_once(
+                    connection, recovered, consumer_name="phase2-commit-before-ack",
+                    now=start + timedelta(seconds=8), handler=must_not_apply_again,
+                )
+                acknowledge(connection, recovered, now=start + timedelta(seconds=9))
+            assert applied is False
+            assert result == {"applied": True}
+
+            with connection.transaction():
+                set_tenant(connection, t)
+                assert connection.execute(
+                    "SELECT applied_count FROM nexora.outbox_consumer_probe "
+                    "WHERE tenant_id=%s AND event_id=%s", (t, event),
+                ).fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT count(*) FROM nexora.outbox_inbox "
+                    "WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s",
+                    (t, "phase2-commit-before-ack", event),
+                ).fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT state FROM nexora.transactional_outbox "
+                    "WHERE tenant_id=%s AND event_id=%s", (t, event),
+                ).fetchone() == ("delivered",)
+                assert connection.execute(
+                    "SELECT count(*) FROM nexora.outbox_audit "
+                    "WHERE tenant_id=%s AND event_id=%s AND action='delivered'",
+                    (t, event),
+                ).fetchone() == (1,)
+    finally:
+        pool.close()
