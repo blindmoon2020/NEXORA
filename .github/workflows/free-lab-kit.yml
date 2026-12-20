@@ -95,3 +95,7 @@ jobs:
           bash ops/free-lab/restore_verify_lab_db.sh "$archive"
           restored="$(psql --dbname=nexora_restore_check --no-psqlrc --tuples-only --no-align --command='SELECT payload FROM backup_fixture WHERE fixture_id = 1')"
           test "$restored" = "nexora-synthetic-restore-check"
+          if bash ops/free-lab/restore_verify_lab_db.sh "$archive"; then
+            echo "Restore unexpectedly overwrote an existing database."
+            exit 1
+          fi
