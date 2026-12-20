@@ -3084,3 +3084,268 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
         assert stats.get("connections_errors", 0) == 0
     finally:
         pool.close()
+
+
+@pytest.mark.parametrize("pool_size", [8, 16, 32])
+def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_size):
+    """Exercise 8/16/32 real PostgreSQL pool backends under concurrent tenant work."""
+    from psycopg_pool import ConnectionPool
+
+    tenant_ids = [tenant() for _ in range(4)]
+    event_ids = {tenant_id: [
+        f"capacity-{pool_size}-{uuid4().hex}" for _ in range(pool_size * 2)
+    ] for tenant_id in tenant_ids}
+    started = now()
+    with db() as connection:
+        with connection.transaction():
+            for tenant_id, identifiers in event_ids.items():
+                for event_id in identifiers:
+                    enqueue(
+                        connection, tenant_id=tenant_id, event_id=event_id,
+                        topic="paper.capacity.probe",
+                        payload={"tenant_id": tenant_id, "event_id": event_id},
+                        occurred_at=started,
+                    )
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=1, max_size=pool_size,
+        timeout=30, configure=configure, open=False,
+    )
+    def run_worker(index):
+        handled = []
+        with pool.connection(timeout=30) as connection:
+            connection.execute("SELECT pg_backend_pid()").fetchone()
+            connection.commit()
+            for _ in range(pool_size * 2 + 4):
+                found = False
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        leases = claim(
+                            connection, tenant_id=tenant_id,
+                            worker_id=f"capacity-{pool_size}-worker-{index}",
+                            now=now(), lease_seconds=90, limit=1,
+                        )
+                    if not leases:
+                        continue
+                    found = True
+                    lease = leases[0]
+                    def apply_probe(conn, payload):
+                        conn.execute(
+                            """INSERT INTO nexora.outbox_consumer_probe
+                               (tenant_id,event_id,applied_count)
+                               VALUES (%s,%s,1)""",
+                            (tenant_id, payload["event_id"]),
+                        )
+                        return {"applied": True}
+                    with connection.transaction():
+                        applied, result = consume_once(
+                            connection, lease,
+                            consumer_name=f"capacity-{pool_size}-consumer",
+                            now=now(), handler=apply_probe,
+                        )
+                        assert applied is True
+                        assert result == {"applied": True}
+                        acknowledge(connection, lease, now=now())
+                    handled.append((tenant_id, lease.event_id))
+                if not found:
+                    break
+        return handled
+
+    try:
+        pool.open(wait=True, timeout=30)
+        with ThreadPoolExecutor(max_workers=pool_size) as executor:
+            batches = list(executor.map(run_worker, range(pool_size)))
+    finally:
+        pool.close()
+
+    completed = [item for batch in batches for item in batch]
+    expected = {
+        (tenant_id, event_id)
+        for tenant_id, identifiers in event_ids.items()
+        for event_id in identifiers
+    }
+    assert len(completed) == len(expected)
+    assert len(set(completed)) == len(expected)
+    assert set(completed) == expected
+
+    for tenant_id, identifiers in event_ids.items():
+        with db() as connection:
+            with connection.transaction():
+                set_tenant(connection, tenant_id)
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.transactional_outbox
+                       WHERE tenant_id=%s AND state='delivered'""",
+                    (tenant_id,),
+                ).fetchone()[0] == len(identifiers)
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.outbox_consumer_probe
+                       WHERE tenant_id=%s AND applied_count=1""",
+                    (tenant_id,),
+                ).fetchone()[0] == len(identifiers)
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.outbox_audit
+                       WHERE tenant_id=%s AND action='claimed'""",
+                    (tenant_id,),
+                ).fetchone()[0] == len(identifiers)
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.outbox_audit
+                       WHERE tenant_id=%s AND action='delivered'""",
+                    (tenant_id,),
+                ).fetchone()[0] == len(identifiers)
+
+
+def test_connection_pool_exhaustion_times_out_and_recovers_without_leaking_checkout():
+    """A full real pool fails bounded acquisition, then recovers after a checkout returns."""
+    from psycopg_pool import ConnectionPool, PoolTimeout
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=8, max_size=8,
+        timeout=2, configure=configure, open=False,
+    )
+    held = []
+    try:
+        pool.open(wait=True, timeout=20)
+        for _ in range(8):
+            held.append(pool.getconn(timeout=10))
+        with pytest.raises(PoolTimeout):
+            pool.getconn(timeout=0.25)
+        for connection in held:
+            pool.putconn(connection)
+        held.clear()
+        with pool.connection(timeout=5) as recovered:
+            assert recovered.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        for connection in held:
+            pool.putconn(connection)
+        pool.close()
+
+
+def test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants():
+    """Run a bounded 12-second real PostgreSQL producer/consumer soak with recovery checks."""
+    from threading import Event, Lock
+    from psycopg_pool import ConnectionPool
+
+    tenant_ids = [tenant() for _ in range(4)]
+    stop = Event()
+    produced_lock = Lock()
+    produced = []
+    started = now()
+
+    def configure(connection):
+        connection.execute("SET ROLE nexora_runtime")
+        connection.commit()
+
+    pool = ConnectionPool(
+        conninfo=WORKER_DSN, min_size=2, max_size=8,
+        timeout=20, configure=configure, open=False,
+    )
+
+    def producer():
+        sequence = 0
+        with pool.connection(timeout=20) as connection:
+            while not stop.is_set():
+                batch = []
+                for offset in range(8):
+                    tenant_id = tenant_ids[(sequence + offset) % len(tenant_ids)]
+                    event_id = f"soak-{uuid4().hex}"
+                    batch.append((tenant_id, event_id))
+                with connection.transaction():
+                    for tenant_id, event_id in batch:
+                        enqueue(
+                            connection, tenant_id=tenant_id, event_id=event_id,
+                            topic="paper.soak.probe",
+                            payload={"tenant_id": tenant_id, "event_id": event_id},
+                            occurred_at=now(),
+                        )
+                with produced_lock:
+                    produced.extend(batch)
+                sequence += len(batch)
+                time.sleep(0.1)
+
+    def consumer(index):
+        handled = []
+        idle_rounds = 0
+        with pool.connection(timeout=20) as connection:
+            while not stop.is_set() or idle_rounds < 5:
+                found = False
+                for tenant_id in tenant_ids:
+                    with connection.transaction():
+                        leases = claim(
+                            connection, tenant_id=tenant_id,
+                            worker_id=f"soak-worker-{index}",
+                            now=now(), lease_seconds=60, limit=4,
+                        )
+                    for lease in leases:
+                        found = True
+                        def apply_probe(conn, payload):
+                            conn.execute(
+                                """INSERT INTO nexora.outbox_consumer_probe
+                                   (tenant_id,event_id,applied_count)
+                                   VALUES (%s,%s,1)""",
+                                (tenant_id, payload["event_id"]),
+                            )
+                            return {"applied": True}
+                        with connection.transaction():
+                            applied, _ = consume_once(
+                                connection, lease,
+                                consumer_name="worker-soak-consumer",
+                                now=now(), handler=apply_probe,
+                            )
+                            assert applied is True
+                            acknowledge(connection, lease, now=now())
+                        handled.append((tenant_id, lease.event_id))
+                idle_rounds = 0 if found else idle_rounds + 1
+                if not found:
+                    time.sleep(0.02)
+        return handled
+
+    try:
+        pool.open(wait=True, timeout=20)
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            producer_future = executor.submit(producer)
+            consumer_futures = [
+                executor.submit(consumer, index) for index in range(7)
+            ]
+            time.sleep(12)
+            stop.set()
+            producer_future.result(timeout=30)
+            batches = [future.result(timeout=60) for future in consumer_futures]
+    finally:
+        stop.set()
+        pool.close()
+
+    completed = [item for batch in batches for item in batch]
+    expected = list(produced)
+    assert len(expected) >= 80, "soak producer did not sustain the minimum event volume"
+    assert len(completed) == len(expected)
+    assert len(set(completed)) == len(expected)
+    assert set(completed) == set(expected)
+
+    for tenant_id in tenant_ids:
+        expected_count = sum(1 for item_tenant, _ in expected if item_tenant == tenant_id)
+        with db() as connection:
+            with connection.transaction():
+                set_tenant(connection, tenant_id)
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.transactional_outbox
+                       WHERE tenant_id=%s AND state='delivered'""",
+                    (tenant_id,),
+                ).fetchone()[0] == expected_count
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.outbox_consumer_probe
+                       WHERE tenant_id=%s AND applied_count=1""",
+                    (tenant_id,),
+                ).fetchone()[0] == expected_count
+                assert connection.execute(
+                    """SELECT count(*) FROM nexora.outbox_inbox
+                       WHERE tenant_id=%s AND consumer_name='worker-soak-consumer'""",
+                    (tenant_id,),
+                ).fetchone()[0] == expected_count
