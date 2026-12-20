@@ -3351,3 +3351,107 @@ def test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants():
                        WHERE tenant_id=%s AND consumer_name='worker-soak-consumer'""",
                     (tenant_id,),
                 ).fetchone()[0] == expected_count
+
+
+def test_supervised_worker_reconnects_after_real_postgres_backend_termination():
+    """A terminated PostgreSQL session is discarded; supervision reconnects and delivers once."""
+    from threading import Event
+    from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+    tenant_id = tenant()
+    event_id = "worker-reconnect-" + uuid.uuid4().hex
+    started_at = now()
+    topic = "paper.reconnect.probe"
+
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic=topic, payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    factory_calls = 0
+
+    def reconnecting_factory():
+        nonlocal factory_calls
+        factory_calls += 1
+        connection = db()
+        if factory_calls == 1:
+            backend_pid = connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+            connection.commit()
+            with psycopg.connect(DSN, autocommit=True) as admin:
+                terminated = admin.execute(
+                    "SELECT pg_terminate_backend(%s)", (backend_pid,)
+                ).fetchone()[0]
+            assert terminated is True
+        return connection
+
+    def apply_once(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id) DO UPDATE
+               SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (tenant_id, payload["event_id"]),
+        )
+        return {"applied": True, "event_id": payload["event_id"]}
+
+    worker = PostgresOutboxWorker(
+        connect=reconnecting_factory,
+        worker_id="real-reconnect-worker",
+        consumer_name="real-reconnect-consumer",
+        handlers={topic: apply_once},
+        lease_seconds=30,
+        max_attempts=3,
+        retry_delay_seconds=1,
+    )
+    stop_event = Event()
+    retry_events = []
+    recovered_events = []
+    batch_results = []
+
+    def on_batch(result):
+        batch_results.append(result)
+        if result.delivered == 1:
+            stop_event.set()
+
+    worker.serve_supervised(
+        tenant_id=tenant_id,
+        stop_event=stop_event,
+        poll_interval_seconds=0.01,
+        base_backoff_seconds=0.01,
+        max_backoff_seconds=0.02,
+        max_consecutive_failures=3,
+        clock=lambda: started_at + timedelta(seconds=2),
+        on_retry=lambda count, delay, error: retry_events.append((count, error)),
+        on_recovered=recovered_events.append,
+        on_batch_result=on_batch,
+    )
+
+    assert factory_calls >= 2
+    assert len(retry_events) == 1
+    assert retry_events[0][0] == 1
+    assert recovered_events == [1]
+    assert len(batch_results) == 1
+    assert (batch_results[0].claimed, batch_results[0].delivered,
+            batch_results[0].retried, batch_results[0].dead_lettered) == (1, 1, 0, 0)
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("delivered",)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+                (tenant_id, "real-reconnect-consumer", event_id),
+            ).fetchone() == (1,)
+            assert connection.execute(
+                """SELECT applied_count FROM nexora.outbox_consumer_probe
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == (1,)
