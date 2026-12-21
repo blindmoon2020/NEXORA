@@ -3542,3 +3542,95 @@ def test_sigkill_during_claim_transaction_rolls_back_lease_and_claim_audit():
                    WHERE tenant_id=%s AND event_id=%s AND action='claimed'""",
                 (tenant_id, event_id),
             ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("competitor_count", [8, 16, 32])
+def test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition(competitor_count):
+    """Only one concurrent contender takes an expired lease; prior owner stays fenced."""
+    from threading import Barrier
+
+    tenant_id = tenant()
+    event_id = "lease-race-" + str(competitor_count) + "-" + uuid.uuid4().hex
+    started_at = now()
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic="paper.lease.race", payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    with db() as connection:
+        with connection.transaction():
+            stale = claim(
+                connection, tenant_id=tenant_id, worker_id="expired-lease-owner",
+                now=started_at + timedelta(seconds=1), lease_seconds=5, limit=1,
+            )[0]
+
+    takeover_time = started_at + timedelta(seconds=7)
+    barrier = Barrier(competitor_count)
+
+    def contender(index):
+        barrier.wait(timeout=30)
+        with db() as connection:
+            with connection.transaction():
+                leases = claim(
+                    connection, tenant_id=tenant_id,
+                    worker_id=f"lease-race-{competitor_count}-{index}",
+                    now=takeover_time, lease_seconds=30, limit=1,
+                )
+                return leases
+
+    with ThreadPoolExecutor(max_workers=competitor_count) as executor:
+        results = list(executor.map(contender, range(competitor_count)))
+
+    winners = [lease for leases in results for lease in leases]
+    assert len(winners) == 1
+    current = winners[0]
+    assert current.event_id == event_id
+    assert current.lease_token != stale.lease_token
+
+    def forbidden_stale_effect(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)""",
+            (tenant_id, payload["event_id"]),
+        )
+        return {"stale_effect": True}
+
+    with db() as connection:
+        with connection.transaction():
+            with pytest.raises(LeaseLost):
+                consume_once(
+                    connection, stale, consumer_name="lease-race-fencing",
+                    now=takeover_time + timedelta(seconds=1),
+                    handler=forbidden_stale_effect,
+                )
+    with db() as connection:
+        with connection.transaction():
+            applied, _ = consume_once(
+                connection, current, consumer_name="lease-race-fencing",
+                now=takeover_time + timedelta(seconds=2),
+                handler=lambda connection, payload: {"current_worker": True},
+            )
+            acknowledge(connection, current, now=takeover_time + timedelta(seconds=3))
+            assert applied is True
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("delivered",)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+                (tenant_id, "lease-race-fencing", event_id),
+            ).fetchone() == (1,)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_consumer_probe
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == (0,)
