@@ -3,7 +3,7 @@
 **Date:** 2026-12-22  
 **Base:** `49def05da94cbf555451e67283213312e695da22`  
 **Review scope:** S3 adapter, provider-neutral receipt validation, unit tests, and disposable SeaweedFS integration workflow.  
-**Disposition:** remediation branch adds fail-closed endpoint TLS validation. This is an engineering review, not an independent human Security approval.
+**Disposition:** remediation branch adds fail-closed endpoint TLS validation and snapshot-based upload hashing to address the source mutation race. This is an engineering review, not an independent human Security approval.
 
 ## Findings
 
@@ -14,11 +14,11 @@
 - **Verification:** add unit coverage for HTTP rejection, explicit local opt-in, HTTPS normalization, and malformed/credential-bearing URLs. CI must pass on this branch before merge.
 - **Operational rule:** never set the insecure opt-in in a shared, staging, or production environment.
 
-### S3-02 — Upload digest is initially computed before the upload stream is consumed
+### S3-02 — Upload source mutation between hashing and upload
 - **Severity:** Medium
-- **Evidence:** `put_immutable` hashes the source path and subsequently reopens it for upload. If another process mutates the source between those operations, metadata may describe the pre-upload bytes. The download path verifies the actual bytes, and the encrypted SeaweedFS round-trip test checks byte equality, but the generic upload receipt does not independently read back and hash every remote object.
-- **Required follow-up:** upload from a private immutable snapshot (or an equivalent file-descriptor/locking design), and/or verify the exact returned object version by downloading and hashing it before issuing a trusted receipt. Add a mutation-race regression test.
-- **Status:** open; do not claim upload-path race resistance until tested.
+- **Evidence:** the original implementation hashed the source path and then reopened it for upload, permitting a time-of-check/time-of-use (TOCTOU) race.
+- **Remediation in this branch:** copy source bytes into a private mode-0600 temporary snapshot while computing SHA-256 and byte count; fsync the snapshot; upload from that exact snapshot; remove it in a `finally` block. A regression test mutates the original source immediately before the fake S3 client consumes the request body and asserts the stored bytes still match the snapshot digest.
+- **Verification status:** implementation and regression test added; exact-head CI is required before this finding can be marked verified/closed.
 
 ### S3-03 — Provider IAM and trust-domain separation are external controls
 - **Severity:** High for production deployment; not a code defect by itself.
