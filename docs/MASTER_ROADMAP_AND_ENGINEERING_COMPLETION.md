@@ -248,3 +248,83 @@ No overall percentage is published until a weighted, auditable work breakdown an
 
 
 - Independent PostgreSQL 16 restore and RPO/RTO drill runbook: [runbook](runbooks/postgres16-independent-restore-rpo-rto-drill.md). It defines independent trust domains, failure matrix, witness-based RPO and end-to-end RTO evidence. It is design only; no independent Staging restore or production RPO/RTO has been executed.
+
+
+---
+
+## 2026-12-22 — Authoritative remaining roadmap and product/architecture decisions
+
+**Authority:** This section is the current execution baseline from this date forward. When older dated notes conflict with it, use this section and record a dated amendment rather than silently rewriting history. The roadmap is a gated sequence, not a calendar promise or completion percentage.
+
+### A. Verified repository checkpoint
+
+- PR #325 merged by squash as `29118998e11eaa2ad62e571d8ea92652199347ac`: read-only Cloudflare R2 bucket-lock policy verifier and its tests/design.
+- PR #327 merged by squash as `604cf22a4245b59363a72cb681a53afdcc6381a4`: structured PostgreSQL 16 recovery metrics and downloadable CI artifact workflow.
+- PR #326 merged by squash as `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`: project status, competitive benchmark, master-roadmap refresh and independent restore runbook.
+- The latest `main` checkpoint is `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`. Post-merge workflows for this commit were queued/pending/in progress at the time this section was authored; they are not represented as passed here. Re-check the exact main commit before declaring the post-merge gate complete.
+- The owner-provided Windows SeaweedFS 4.51 local S3 suite passed 14/14 with zero failures, errors or skips. This proves local S3-compatible behavior only; it is not a Cloudflare R2 test, remote immutable backup or independent restore.
+- PR #327's synthetic PostgreSQL 16 recovery artifact is engineering evidence only. Its logical backup window is not RPO; its PITR data-loss interval is synthetic; its local recovery duration is not end-to-end production RTO.
+- PR #325 is a read-only policy verifier, not an enabled R2 storage integration. No R2 account activation, purchase, bucket, API token, remote upload or paid action was performed.
+
+### B. Product decisions — binding until formally amended
+
+| ID | Decision | Rationale and guardrail |
+|---|---|---|
+| PD-01 | NEXORA remains a research-first, risk-centric, multi-asset portfolio intelligence and wealth-workflow platform. | Preserve the governed chain: Data → Research/AI → Suitability → Portfolio → Independent Risk Gate → Human Approval → Paper Execution → Reconciliation → Accounting → Audit/Reporting. |
+| PD-02 | The first product wedge is decision support and portfolio/risk workflow for professional investment teams; family offices and wealth managers are candidate segments, not yet validated customers. | Validate the wedge with interviews/design partners before building a broad CRM, retail trading terminal or generic AI assistant. |
+| PD-03 | Initial geographic focus remains a hypothesis: Middle East first, then selected European jurisdictions. | No customer onboarding or marketing in a jurisdiction until qualified legal review, service classification, licensing and data-protection requirements are approved. |
+| PD-04 | Paper-only execution is the default and only permitted mode in the current release line. | Live broker dispatch, custody, client-money handling and discretionary management remain disabled until separate legal, operational, quantitative and human approvals. |
+| PD-05 | AI is advisory and evidence-linked; it cannot bypass deterministic controls or directly authorize sensitive execution. | Independent Risk Gate may reject; signed tenant-bound human approval is required where configured; every material decision is auditable and reproducible. |
+| PD-06 | Risk, suitability, liquidity and data-quality constraints precede return optimization. | Missing, stale, unauthorized, contradictory or unverified inputs fail closed; no unsupported performance/profitability claims. |
+| PD-07 | The product must preserve multi-tenant isolation, least privilege and tenant-scoped evidence from ingestion through accounting. | Tenant context is not inferred from user-supplied object paths; runtime roles and database RLS remain mandatory. |
+| PD-08 | Web/API/mobile are delivery channels over one governed domain/API contract, not separate business logic implementations. | Build core domain and API contracts first; mobile and broad localization follow stable workflows and accessibility/security review. |
+
+### C. Architecture decisions — binding direction
+
+1. **Provider-neutral core:** define stable internal contracts for market data, identity, KMS, object storage, notification and broker interfaces. Provider adapters are replaceable; no business rule may depend on one vendor's proprietary semantics.
+2. **Data Gateway:** separate raw immutable observations from normalized/canonical data and derived analytics. Every observation carries provider/source, instrument identity, event/observation time, ingestion time, timezone, currency/unit, quality flags, entitlement reference and provenance digest. Enforce freshness, schema, range, ordering, duplicate and cross-source checks before downstream use.
+3. **Entitlement before ingestion:** every dataset must have documented rights for intended storage, display, redistribution and derived use. A free endpoint is not presumed commercially reusable. Unapproved data is blocked from customer/pilot workflows.
+4. **Canonical financial domain:** maintain explicit instrument, account, portfolio, currency, calendar, corporate-action, order, fill, cash, position, fee, tax, settlement and ledger models. Use Decimal/fixed precision, explicit FX provenance and deterministic rounding. Preserve immutable source events and append corrections/reversals rather than rewriting financial history.
+5. **Portfolio and Quant:** deterministic calculations and versioned assumptions are the source of truth; AI can explain or propose but cannot silently change model parameters. Record model/data versions, constraints, scenarios, sensitivities and reproducibility inputs.
+6. **Independent Risk Gate:** isolate policy evaluation from optimizer/AI proposal code. Risk Gate consumes validated portfolio/order state and versioned limits; failures, missing dependencies and stale approvals reject by default. Risk overrides require authorized dual control and immutable audit.
+7. **Approval and execution:** signed, tenant-bound, expiring, single-use approvals bind to the exact action/portfolio/risk snapshot. Paper execution uses transactional state transitions, idempotent inbox/outbox, replay-safe handlers and reconciliation. External broker adapters remain disabled.
+8. **Audit and evidence:** append-only decision/audit records, integrity digests, source lineage and evidence manifests. Hashes alone are not a substitute for independent off-host anchoring and custody.
+9. **Backup/DR:** generic backup receipts must distinguish provider version IDs from immutable object identities. R2 cannot be used through the existing S3 provider unchanged because its documented S3 versioning/Object Lock compatibility differs. Any future R2 adapter must use unique create-only keys, conditional writes, NEXORA-side encryption, digest verification, policy read-back/drift detection and independent restore evidence.
+10. **Security/runtime:** production secrets belong in an approved secret/KMS system, never source or CI logs. Runtime identities are distinct by service and tenant; use TLS, rotation/revocation, egress controls, monitoring, incident response and tested recovery.
+11. **Interfaces:** versioned API contracts and authorization are shared across web/mobile. Persian/English/Arabic RTL/LTR support is an early design requirement; other target languages require professional translation and locale review before release.
+
+### D. Remaining execution roadmap — ordered gates
+
+| Order | Work package | Required outputs | Exit/acceptance gate | Depends on |
+|---:|---|---|---|---|
+| 0 | Post-merge integrity | Re-run and inspect all required workflows on exact `main` SHA; confirm artifacts, branch state and docs links; resolve any regression | All required main workflows completed success; no unreviewed drift | Merged #325–#327 |
+| 1 | P1/P5/P8 security and recovery closure | Threat model refresh; production IAM/runtime roles; secret/KMS custody and rotation; TLS/egress; immutable off-host audit; backup encryption; remote copy; restore-only identity; worker supervision; incident runbooks | Independent Security/Database/Operations review; witnessed restore in separate trust domain; measured and owner-approved RPO/RTO; no shared source/restore credentials | 0 |
+| 2 | Stage 2 identity and compliance foundations | Jurisdiction matrix; service classification; KYC/KYB/UBO/sanctions/PEP requirements; consent, retention/deletion, manual review and appeal workflow; provider entitlement/legal review | Qualified counsel and compliance owner approve operating model and pilot jurisdiction; no real identity provider assumed until contract/approval | 1 |
+| 3 | P3 suitability and behavioral policy | Expert-reviewed questionnaire; capacity vs tolerance; knowledge/experience; objectives/horizon/liquidity; contradictions; vulnerability/bias/locale tests; versioned consent and reassessment | Independent suitability/compliance review; explainable fail-closed policy; human escalation and audit evidence | 2 |
+| 4 | P4 Data Gateway and data rights | Provider/dataset entitlement registry; canonical instrument/reference master; FX cross-rate/triangulation; point-in-time history; calendars/corporate actions; ingestion/replay; quality/freshness monitoring | Approved real-data Staging with documented rights; independent Quant reproduces critical results; Security/Risk/Data owners sign off. Synthetic fixtures do not satisfy this gate | 0, 2 |
+| 5 | Stage 5 Research and AI governance | Evidence-linked research pipeline; model/provider registry; prompt-injection and untrusted-content isolation; evaluations/drift; privacy/retention review; cost/latency budgets and safe fallback | Independent Quant/Security review; traceable model/data versions; AI cannot bypass Risk Gate or approve execution | 3, 4 |
+| 6 | Stage 6 Portfolio and independent risk | Multi-asset optimizer; suitability coupling; liquidity/concentration/turnover/currency/fees/tax constraints; nonlinear and stress testing; scenario/version ledger | Independent Quant validation; approved risk limits; reproducible calculations and fail-closed integration tests | 3, 4, 5 |
+| 7 | Stage 7 complete paper decision-to-accounting | End-to-end workflow; full ledger/ABOR; settlement, fees, financing, tax, corporate actions; partial fill/cancel/replace/reject; correction/reversal; reconciliation exceptions; worker supervision and recovery | Independent Risk/Database/Operations acceptance; balanced ledger and idempotent replay under failure; persistent synthetic-only Staging; live mode remains disabled | 1, 3, 6 |
+| 8 | Stage 8 customer-facing product | Production API/web; role workflows; accessible dashboards; portfolio/risk/reporting; mobile; audit export; RTL/LTR and expert-reviewed localization | Security/privacy/accessibility tests, customer workflow acceptance and operational monitoring | 2–7 |
+| 9 | Controlled paper pilot | Design partners; pilot scope/limitations; DPA/security pack; approved data; onboarding and support; stop criteria; incident and recovery drills | Written sponsor, legal, compliance, Security, Risk, Quant and Operations approvals; no custody/live execution | 1–8 |
+| 10 | Commercial release and scale | Jurisdiction licensing/registration; data contracts; service SLAs; pricing/unit economics; support/on-call; HA/DR; independent pen test/model validation; ongoing governance | Formal release board approval for each jurisdiction and product capability; no implied approval from engineering CI | 9 |
+
+**Critical-path rule:** work packages 1–4 can proceed in parallel only where dependencies permit; Stage 5 depends on approved data and suitability constraints; Stage 6 depends on independently validated data/models; Stage 7 depends on Risk Gate and approved workflow; pilot and commercial release are blocked until all preceding gates pass.
+
+### E. Immediate next engineering sequence
+
+1. Confirm post-merge `main` CI for `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`; inspect any failed/cancelled runs and rerun only where appropriate.
+2. Reconcile this roadmap with the project status report and README, then merge the documentation update only after exact-head checks pass.
+3. Run a focused file-by-file audit of the remaining P1/P5/P8 controls, mapping each finding to code, test, owner, evidence and blocker.
+4. Design the provider-neutral immutable object identity/receipt contract before any R2 object adapter. Do not modify the existing S3 contract in a way that fabricates version IDs.
+5. Extend PostgreSQL 16 recovery artifacts with repeated larger synthetic drills and explicit witness/acknowledgement records; keep production RPO/RTO as NOT MEASURED until separate trust domains exist.
+6. Establish the no-cost Staging path only after host, database, network, TLS and backup constraints are verified. No paid activation or billing commitment.
+
+### F. Change control and completion rules
+
+- This roadmap is the baseline for prioritization and product/architecture decisions. New work must cite the relevant PD/architecture decision and roadmap gate in its PR description.
+- Changes to product wedge, geographic launch order, live execution, custody, data entitlements, vendor lock-in or risk authority require a dated decision record and explicit owner approval.
+- A stage closes only with code/test evidence where applicable plus independent operational/legal/quantitative approval where required.
+- Report `PASS`, `FAIL`, `BLOCKED` or `NOT MEASURED`; do not replace missing evidence with a percentage.
+- Never treat a green CI, local SeaweedFS, synthetic recovery metric, design document or adapter interface as production certification.
+- No paid service/API activation without explicit approval. Keep paper-only and Live Trading disabled.
