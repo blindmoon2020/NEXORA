@@ -5,7 +5,7 @@
 
 ## Environment
 
-The dedicated GitHub Actions workflow starts an ephemeral MinIO server with four local data paths and runs an integration test using the optional `backup-s3` dependency. Credentials are synthetic, job-scoped values and are not production secrets.
+The dedicated GitHub Actions workflow starts an ephemeral SeaweedFS server with ephemeral local data directory and runs an integration test using the optional `backup-s3` dependency. Credentials are synthetic, job-scoped values and are not production secrets.
 
 The test creates an object-lock-enabled bucket, uploads synthetic encrypted-backup-shaped bytes with COMPLIANCE retention, reads provider metadata and the exact object version, downloads the bytes, verifies SHA-256 and size, and requires deletion of the retained object version to be rejected.
 
@@ -23,7 +23,7 @@ The test creates an object-lock-enabled bucket, uploads synthetic encrypted-back
 - The object store is ephemeral and runs on the same CI host; it is not off-site, independent, durable backup storage.
 - The test uses a synthetic root identity; it does not prove least-privilege IAM or tenant isolation.
 - It does not prove provider durability, cross-region replication, production KMS/HSM custody, independent restore witness, or production RPO/RTO.
-- MinIO behavior is not evidence that Cloudflare R2 implements the same Object Lock API. R2 requires its own control-plane bucket-lock integration and separate provider test.
+- SeaweedFS behavior is not evidence that Cloudflare R2 implements the same Object Lock API. R2 requires its own control-plane bucket-lock integration and separate provider test.
 
 ## Acceptance boundary
 
