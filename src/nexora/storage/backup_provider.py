@@ -56,6 +56,8 @@ class BackupArtifactManifest:
         _utc(self.created_at, "created_at")
         _sha256(self.plaintext_sha256, "plaintext_sha256")
         _sha256(self.encrypted_sha256, "encrypted_sha256")
+        if isinstance(self.plaintext_bytes, bool) or not isinstance(self.plaintext_bytes, int) or self.plaintext_bytes < 1:
+            raise ValueError("plaintext_bytes must be a positive integer")
         if isinstance(self.encrypted_bytes, bool) or not isinstance(self.encrypted_bytes, int) or self.encrypted_bytes < 1:
             raise ValueError("encrypted_bytes must be a positive integer")
         if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version < 1:
