@@ -205,6 +205,17 @@ def test_unsafe_object_keys_are_rejected(bad_key):
         )
 
 
+
+def test_transport_failure_is_wrapped_as_storage_error():
+    transport = FakeTransport(RuntimeError("synthetic transport failure"))
+    client = CloudflareR2ControlPlaneClient(
+        account_id=ACCOUNT, bucket=BUCKET, api_token=TOKEN, transport=transport
+    )
+
+    with pytest.raises(BackupStorageError):
+        client.get_bucket_lock_rules()
+
+
 def test_cloudflare_unsuccessful_response_fails_closed():
     transport = FakeTransport({"success": False, "result": None})
     client = CloudflareR2ControlPlaneClient(
