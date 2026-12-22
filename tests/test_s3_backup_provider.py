@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+
+from nexora.storage.s3_backup_provider import S3BackupConfig, S3BackupProvider
+from nexora.storage.backup_provider import BackupStorageError, validate_download_receipt
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, *, Bucket, Key, Body, Metadata, ContentLength,
+                   ObjectLockMode, ObjectLockRetainUntilDate):
+        version = "v-001"
+        self.objects[(Bucket, Key, version)] = {
+            "body": Body.read(), "metadata": Metadata, "length": ContentLength,
+            "mode": ObjectLockMode, "retain": ObjectLockRetainUntilDate,
+            "etag": '"fake-etag"',
+        }
+        return {"VersionId": version}
+
+    def head_object(self, *, Bucket, Key, VersionId):
+        item = self.objects[(Bucket, Key, VersionId)]
+        return {
+            "VersionId": VersionId, "ETag": item["etag"],
+            "ContentLength": item["length"], "Metadata": item["metadata"],
+            "ObjectLockMode": item["mode"],
+            "ObjectLockRetainUntilDate": item["retain"],
+        }
+
+    def get_object(self, *, Bucket, Key, VersionId):
+        return {"Body": BytesIO(self.objects[(Bucket, Key, VersionId)]["body"])}
+
+    def put_object_legal_hold(self, **kwargs):
+        return {}
+
+    def get_object_legal_hold(self, **kwargs):
+        return {"LegalHold": {"Status": "ON"}}
+
+
+def test_s3_provider_upload_download_and_receipt_verification(tmp_path: Path):
+    payload = b"encrypted synthetic database backup"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(payload)
+    client = FakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    import hashlib
+    digest = hashlib.sha256(payload).hexdigest()
+    retention = datetime.now(timezone.utc) + timedelta(days=30)
+
+    uploaded = provider.put_immutable(
+        tenant_id="tenant-a", backup_id="backup-001", source_path=source,
+        sha256=digest, retention_until=retention, legal_hold=True,
+    )
+    assert uploaded.tenant_id == "tenant-a"
+    assert uploaded.backup_id == "backup-001"
+    assert uploaded.immutable is True
+    assert uploaded.legal_hold is True
+
+    restored = tmp_path / "restored.nxenc"
+    downloaded = provider.download(
+        tenant_id="tenant-a", object_ref=uploaded.object_ref, destination_path=restored
+    )
+    validate_download_receipt(
+        tenant_id="tenant-a", object_ref=uploaded.object_ref,
+        expected_sha256=digest, expected_size_bytes=len(payload),
+        receipt=downloaded, destination_path=restored,
+    )
+    assert restored.read_bytes() == payload
+    assert restored.stat().st_mode & 0o777 == 0o600
+
+
+def test_s3_provider_rejects_cross_tenant_object_reference(tmp_path: Path):
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
+    with pytest.raises(BackupStorageError, match="outside the authorized tenant"):
+        provider.download(
+            tenant_id="tenant-b",
+            object_ref="nexora/backups/tenant-a/backup-001.nxenc#version=v-001",
+            destination_path=tmp_path / "cross-tenant.nxenc",
+        )
+
+
+def test_s3_provider_rejects_source_digest_mismatch(tmp_path: Path):
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(b"payload")
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
+    with pytest.raises(BackupStorageError, match="do not match"):
+        provider.put_immutable(
+            tenant_id="tenant-a", backup_id="backup-001", source_path=source,
+            sha256="0" * 64, retention_until=datetime.now(timezone.utc) + timedelta(days=1),
+        )
+
+
+def test_s3_provider_rejects_unsafe_tenant_and_backup_ids(tmp_path: Path):
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(b"payload")
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
+    with pytest.raises(ValueError, match="safe"):
+        provider.put_immutable(
+            tenant_id="../tenant-b", backup_id="backup-001", source_path=source,
+            sha256="0" * 64, retention_until=datetime.now(timezone.utc) + timedelta(days=1),
+        )
