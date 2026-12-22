@@ -170,10 +170,12 @@ class R2BucketLockPolicyVerifier:
     ) -> R2BucketLockEvidence:
         if not isinstance(object_key, str) or not object_key.startswith(self._required_prefix):
             raise BackupStorageError("R2 object key is outside the configured backup prefix")
+        key_parts = object_key.split("/")
         if object_key.startswith("/") or any(
-            segment in {"", ".", ".."} for segment in object_key.split("/")
+            segment in {"", ".", ".."} or not _SAFE_PREFIX_PART.fullmatch(segment)
+            for segment in key_parts
         ):
-            raise BackupStorageError("R2 object key is not a normalized relative key")
+            raise BackupStorageError("R2 object key is not a normalized safe relative key")
         if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or retention_seconds <= 0:
             raise ValueError("retention_seconds must be a positive integer")
         observed_at = now or datetime.now(timezone.utc)
@@ -188,6 +190,8 @@ class R2BucketLockPolicyVerifier:
             ):
                 raise ValueError("object_created_at must be timezone-aware")
             object_created_at = object_created_at.astimezone(timezone.utc)
+            if object_created_at > observed_at:
+                raise ValueError("object_created_at cannot be later than now")
 
         rules = self._client.get_bucket_lock_rules()
         matching: list[tuple[str, datetime | None, bool]] = []
@@ -206,8 +210,15 @@ class R2BucketLockPolicyVerifier:
                 raise BackupStorageError("R2 lock-policy contains an invalid enabled flag")
             if not isinstance(prefix, str) or prefix.startswith("/"):
                 raise BackupStorageError("R2 lock-policy contains an invalid prefix")
-            if prefix and any(segment in {".", ".."} for segment in prefix.split("/")):
-                raise BackupStorageError("R2 lock-policy contains an unsafe prefix")
+            if prefix:
+                prefix_parts = prefix.split("/")
+                if prefix_parts[-1] == "":
+                    prefix_parts = prefix_parts[:-1]
+                if any(
+                    segment in {"", ".", ".."} or not _SAFE_PREFIX_PART.fullmatch(segment)
+                    for segment in prefix_parts
+                ):
+                    raise BackupStorageError("R2 lock-policy contains an unsafe prefix")
             if not enabled or not object_key.startswith(prefix):
                 continue
 
