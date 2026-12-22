@@ -20,7 +20,7 @@ from nexora.storage.backup_provider import BackupStorageError
 
 
 _ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
-_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 _SAFE_PREFIX_PART = re.compile(r"^[A-Za-z0-9._=-]+$")
 
 
@@ -108,13 +108,21 @@ class CloudflareR2ControlPlaneClient:
         api_token: str,
         transport: Any | None = None,
         timeout: float = 5.0,
+        jurisdiction: str = "default",
     ) -> None:
         if not isinstance(account_id, str) or not _ACCOUNT_ID.fullmatch(account_id):
             raise ValueError("account_id must be a 32-character lowercase hex ID")
         if not isinstance(bucket, str) or not _BUCKET_NAME.fullmatch(bucket):
             raise ValueError("bucket must be a valid normalized R2 bucket name")
-        if not isinstance(api_token, str) or not api_token.strip():
-            raise ValueError("api_token must be a non-empty secret")
+        if (
+            not isinstance(api_token, str)
+            or not api_token
+            or not api_token.isascii()
+            or any(ord(char) < 33 or ord(char) > 126 for char in api_token)
+        ):
+            raise ValueError("api_token must be a non-empty printable ASCII secret")
+        if jurisdiction not in {"default", "eu", "us", "fedramp", "fedramp-high"}:
+            raise ValueError("jurisdiction is not a supported R2 jurisdiction")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 30:
             raise ValueError("timeout must be greater than zero and at most 30 seconds")
         self._account_id = account_id
@@ -122,6 +130,7 @@ class CloudflareR2ControlPlaneClient:
         self._api_token = api_token
         self._transport = transport or R2ControlPlaneTransport()
         self._timeout = float(timeout)
+        self._jurisdiction = jurisdiction
 
     @property
     def bucket(self) -> str:
@@ -242,8 +251,14 @@ class R2BucketLockPolicyVerifier:
                 raise BackupStorageError("R2 lock-policy contains a rule without an ID")
             if type(enabled) is not bool:
                 raise BackupStorageError("R2 lock-policy contains an invalid enabled flag")
-            if not isinstance(prefix, str) or prefix.startswith("/"):
-                raise BackupStorageError("R2 lock-policy contains an invalid prefix")
+            if (
+                not isinstance(prefix, str)
+                or prefix.startswith("/")
+                or (prefix and not prefix.endswith("/"))
+            ):
+                raise BackupStorageError(
+                    "R2 lock-policy prefix must be empty or end at a path boundary"
+                )
             if prefix:
                 prefix_parts = prefix.split("/")
                 if prefix_parts[-1] == "":
