@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+import os
 
 import pytest
 
@@ -74,7 +75,11 @@ def test_s3_provider_upload_download_and_receipt_verification(tmp_path: Path):
         receipt=downloaded, destination_path=restored,
     )
     assert restored.read_bytes() == payload
-    assert restored.stat().st_mode & 0o777 == 0o600
+    # POSIX permission bits are meaningful on Unix. On Windows, mkstemp files
+    # inherit the ACL of the destination directory and chmod does not provide
+    # equivalent per-user ACL enforcement.
+    if os.name != "nt":
+        assert restored.stat().st_mode & 0o777 == 0o600
 
 
 def test_s3_provider_rejects_cross_tenant_object_reference(tmp_path: Path):
@@ -107,7 +112,6 @@ def test_s3_provider_rejects_unsafe_tenant_and_backup_ids(tmp_path: Path):
             tenant_id="../tenant-b", backup_id="backup-001", source_path=source,
             sha256="0" * 64, retention_until=datetime.now(timezone.utc) + timedelta(days=1),
         )
-
 
 
 def test_s3_provider_uses_conditional_create_to_prevent_backup_overwrite(tmp_path: Path):
