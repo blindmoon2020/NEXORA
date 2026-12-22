@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .backup_provider import BackupObjectReceipt, BackupStorageError
 
@@ -31,6 +31,20 @@ def _utc(value: datetime, field: str) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc).replace(microsecond=0)
+
+
+def _validate_endpoint(endpoint: str, *, allow_insecure: bool = False) -> str:
+    """Require HTTPS for credential-bearing endpoints unless explicitly opted into local HTTP."""
+    if not isinstance(endpoint, str) or not endpoint.strip():
+        raise ValueError("S3 endpoint must be a non-empty URL")
+    parsed = urlsplit(endpoint)
+    if (parsed.scheme not in {"https", "http"} or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        raise ValueError("S3 endpoint must be an absolute HTTP(S) URL without userinfo, query or fragment")
+    if parsed.scheme != "https" and not allow_insecure:
+        raise ValueError("S3 endpoint must use HTTPS; HTTP is only allowed with explicit local-test opt-in")
+    return endpoint.rstrip("/")
 
 
 def _sha256_file(path: Path) -> tuple[str, int]:
@@ -72,12 +86,14 @@ class S3BackupProvider:
                 from botocore.config import Config
             except ImportError as exc:
                 raise RuntimeError("install nexora[backup-s3] to use S3BackupProvider") from exc
-            endpoint = os.getenv("NEXORA_S3_ENDPOINT")
+            raw_endpoint = os.getenv("NEXORA_S3_ENDPOINT")
+            allow_insecure = os.getenv("NEXORA_S3_ALLOW_INSECURE_ENDPOINT") == "1"
             region = os.getenv("NEXORA_S3_REGION", "us-east-1")
             access_key = os.getenv("NEXORA_S3_ACCESS_KEY_ID")
             secret_key = os.getenv("NEXORA_S3_SECRET_ACCESS_KEY")
-            if not all((endpoint, access_key, secret_key)):
+            if not all((raw_endpoint, access_key, secret_key)):
                 raise ValueError("NEXORA_S3_ENDPOINT and S3 credentials are required")
+            endpoint = _validate_endpoint(raw_endpoint, allow_insecure=allow_insecure)
             client = boto3.client(
                 "s3", endpoint_url=endpoint, region_name=region,
                 aws_access_key_id=access_key, aws_secret_access_key=secret_key,
