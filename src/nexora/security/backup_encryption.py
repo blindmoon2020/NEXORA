@@ -40,7 +40,14 @@ def _new_private_temp(destination: Path) -> tuple[int, Path]:
 
 
 def _fsync_directory(directory: Path) -> None:
-    """Persist directory-entry changes where the platform supports directory fsync."""
+    """Persist directory-entry changes on platforms that expose directory fsync.
+
+    Windows' standard-library file APIs cannot open directory handles for fsync.
+    File contents are still flushed before publication; on Windows, durability
+    of the directory entry is therefore subject to the filesystem/OS guarantees.
+    """
+    if os.name == "nt":
+        return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     directory_fd = os.open(directory, flags)
     try:
