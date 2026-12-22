@@ -282,3 +282,5 @@ PR #295 is merged. PostgreSQL 16 now exercises all four Paper topics against rea
 These documents distinguish repository engineering from independent operational acceptance, legal/data rights and commercial readiness. They do not claim a fabricated completion percentage or competitor superiority.
 
 - [Cloudflare R2 Control Plane Adapter design and safety contract](docs/architecture/r2-control-plane-adapter-design.md).
+
+- [PostgreSQL 16 independent restore drill and RPO/RTO evidence contract](docs/runbooks/postgres16-independent-restore-rpo-rto-drill.md).
