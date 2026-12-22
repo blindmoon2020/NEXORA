@@ -35,7 +35,8 @@ jobs:
           docker run --detach --name nexora-seaweedfs \
             --publish 8333:8333 \
             --env AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
-            --env AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \
+            --env AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \\
+            --env S3_BUCKET="$S3_BUCKET" \\
             chrislusf/seaweedfs:4.51 \
             mini -dir=/data
       - name: Wait for object store readiness
