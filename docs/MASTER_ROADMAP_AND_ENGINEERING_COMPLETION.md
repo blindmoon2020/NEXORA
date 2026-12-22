@@ -205,3 +205,33 @@ PR #289 merged at `f2c96f170d9c8318e05ded7c3bd1c2247abf9938`. The repository has
 ## Stage 6 audit closeout — 2026-12-15
 
 The Stage 6 repository inventory/focused file audit is closed as an engineering work package (375 targets reconciled; 366 REVIEWED_FOCUSED, 9 REVIEWED, 0 NOT_REVIEWED). Formal Stage 6 acceptance remains OPEN: independent Quant, authorized tradable OHLCV and Staging, production KMS/HSM and off-database immutable audit anchoring, witnessed restore/RPO/RTO, and independent Security/Risk/Database/Operations sign-offs are still required. See `docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md`. Stage 7 is active; it does not waive Stage 6 gates.
+
+
+## 2026-12-22 — Current verified status and next gates
+
+### Current verified engineering state
+
+- Product package metadata remains version 0.8.2; PR #321, #322 and #323 are engineering increments and do not by themselves declare a new product release.
+- PR #323 merged at 4f67efd0ea5686779896ff61e4717995f8493955. All six post-merge push workflows passed: NEXORA CI, Security Checks, OIDC/JWT, PostgreSQL Integration, PostgreSQL 16 Integration and Stage 7 Ephemeral Worker Staging Smoke.
+- Owner-provided local Windows SeaweedFS 4.51 JUnit XML reports 14 passed, 0 failures, 0 errors, 0 skipped, 5.560 seconds. This is local S3-compatible evidence only.
+- The PostgreSQL 16 CI job included a 10-minute worker-pool soak. It is not a multi-hour soak and did not publish throughput or P95/P99 performance measurements.
+- PR #324 is a documentation-only refresh of the independent backup/DR review. Its exact-head CI must be completely green before merge; no pending check is considered passed.
+
+### Backup/DR architecture decision
+
+- Keep Backup Core provider-neutral. S3-compatible storage, SeaweedFS/local, SFTP, WebDAV/HTTPS, NAS and future cloud adapters are optional implementations behind the same contract.
+- Cloudflare R2 is an optional adapter, not the architecture's single storage dependency.
+- R2 bucket lock is a Control Plane policy, not a blind assumption that generic S3 Object Lock headers prove R2 immutability. The R2 lock rules API replaces the complete rule set; any change must preserve all existing rules and must never shorten/remove protection. NEXORA's first adapter slice should be read-only policy verification and fail closed on missing, malformed, conflicting or insufficient rules. Policy mutation remains a separately authorized administrative operation, not an upload-worker side effect.
+- R2 pricing currently lists a 10 GB-month Standard storage allowance, 1 million Class A and 10 million Class B requests monthly, with overage charges. Cloudflare's R2 token documentation states R2 must be purchased before an R2 API token can be generated. Therefore free usage does not yet prove no-payment activation for this account; no bucket, token, subscription or billing action is authorized.
+
+### Remaining release gates (not closed)
+
+1. Stage 6: independent Quant, authorized market-data Staging, approved suitability policy, production identity/KMS, immutable audit anchor, persistent Staging and independent Security/Risk/Database/Operations approvals.
+2. Priority 8: remote immutable backup, production KMS/HSM, separate writer/restore/admin trust domains, independent restore target and witness, measured representative-volume RPO/RTO, incident/failover exercise.
+3. Stage 7/P6/P7: full accounting/ABOR, settlement, fees, financing, tax/corporate actions, immutable correction/reversal, persistent worker supervision and independent operational approval.
+4. Stage 8: production web/API/mobile, persona workflows, accessibility and expert-reviewed localization.
+5. Business/legal: customer design partners, service classification, licensing, data rights, DPA, KYC/KYB operating model, support and commercial validation.
+
+### Completion reporting rule
+
+No overall percentage is published until a weighted, auditable work breakdown and objective evidence exist. The project is in foundation-to-controlled-paper-pilot engineering, not production release. Stage 6 and Priority 8 remain OPEN. Paper-only; Live Trading disabled.
