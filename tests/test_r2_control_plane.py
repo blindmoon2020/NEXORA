@@ -8,6 +8,7 @@ from nexora.storage.backup_provider import BackupStorageError
 from nexora.storage.r2_control_plane import (
     CloudflareR2ControlPlaneClient,
     R2BucketLockPolicyVerifier,
+    R2ControlPlaneTransport,
 )
 
 
@@ -39,6 +40,59 @@ def build_verifier(rules, *, prefix="nexora/backups/"):
         transport=transport,
     )
     return R2BucketLockPolicyVerifier(client, required_prefix=prefix), transport
+
+
+
+def test_default_transport_uses_fixed_https_host_and_get_only(monkeypatch):
+    import json
+    import nexora.storage.r2_control_plane as module
+
+    calls = []
+
+    class FakeResponse:
+        status = 200
+
+        def read(self, size):
+            return json.dumps({"success": True, "result": {"rules": []}}).encode()
+
+    class FakeConnection:
+        def __init__(self, host, *, timeout, context):
+            calls.append(("connect", host, timeout, context.verify_mode))
+
+        def request(self, method, path, *, headers):
+            calls.append(("request", method, path, dict(headers)))
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            calls.append(("close",))
+
+    monkeypatch.setattr(module.http.client, "HTTPSConnection", FakeConnection)
+    result = R2ControlPlaneTransport().get_json(
+        f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/r2/buckets/{BUCKET}/lock",
+        headers={"Authorization": "Bearer synthetic"},
+        timeout=4.0,
+    )
+
+    assert result["success"] is True
+    assert calls[0][1] == "api.cloudflare.com"
+    assert calls[0][2] == 4.0
+    assert calls[1][1] == "GET"
+    assert calls[1][2] == f"/client/v4/accounts/{ACCOUNT}/r2/buckets/{BUCKET}/lock"
+    assert calls[-1] == ("close",)
+
+
+def test_default_transport_rejects_non_cloudflare_or_non_https_urls():
+    transport = R2ControlPlaneTransport()
+    for url in (
+        "http://api.cloudflare.com/client/v4/accounts/x",
+        "https://evil.example/client/v4/accounts/x",
+        "https://user:pass@api.cloudflare.com/client/v4/accounts/x",
+        "https://api.cloudflare.com/client/v4/accounts/x?token=secret",
+    ):
+        with pytest.raises(BackupStorageError):
+            transport.get_json(url, headers={}, timeout=1.0)
 
 
 def test_age_rule_covers_tenant_object_and_returns_policy_digest():
