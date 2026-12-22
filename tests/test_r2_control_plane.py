@@ -137,6 +137,41 @@ def test_64_character_bucket_name_is_accepted():
     )
 
 
+
+def test_tenant_bound_verifier_rejects_another_tenant_before_api_call():
+    verifier, transport = build_verifier(
+        [
+            {
+                "id": "all-backups",
+                "enabled": True,
+                "prefix": "",
+                "condition": {"type": "Indefinite"},
+            }
+        ],
+        prefix="nexora/backups/tenant-a/",
+    )
+
+    with pytest.raises(BackupStorageError):
+        verifier.verify_object_retention(
+            object_key="nexora/backups/tenant-b/backup-001.nxenc",
+            retention_seconds=60,
+            now=NOW,
+        )
+    assert transport.calls == []
+
+
+def test_control_plane_client_exposes_no_policy_mutation_methods():
+    client = CloudflareR2ControlPlaneClient(
+        account_id=ACCOUNT,
+        bucket=BUCKET,
+        api_token=TOKEN,
+        transport=FakeTransport({"success": True, "result": {"rules": []}}),
+    )
+
+    assert not hasattr(client, "put_bucket_lock_rules")
+    assert not hasattr(client, "delete_bucket_lock_rules")
+
+
 def test_age_rule_covers_tenant_object_and_returns_policy_digest():
     verifier, transport = build_verifier([
         {
