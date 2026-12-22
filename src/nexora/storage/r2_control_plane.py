@@ -22,6 +22,10 @@ from nexora.storage.backup_provider import BackupStorageError
 _ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 _SAFE_PREFIX_PART = re.compile(r"^[A-Za-z0-9._=-]+$")
+_LOCK_PATH = re.compile(
+    r"^/client/v4/accounts/[0-9a-f]{32}/r2/buckets/"
+    r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]/lock$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +59,7 @@ class R2ControlPlaneTransport:
                 or parsed.port is not None
                 or parsed.query
                 or parsed.fragment
-                or not parsed.path.startswith("/client/v4/accounts/")
+                or not _LOCK_PATH.fullmatch(parsed.path)
             ):
                 raise BackupStorageError(
                     "Cloudflare R2 control-plane URL is not an approved HTTPS endpoint"
