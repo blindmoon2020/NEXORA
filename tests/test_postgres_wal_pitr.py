@@ -30,7 +30,7 @@ def _write_recovery_metrics(drill: str, metrics: dict[str, object]) -> None:
     records.append({"drill": drill, "metrics": metrics})
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(
-        json.dumps(records, sort_keys=True, indent=2) + "\\n",
+        json.dumps(records, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
     temporary.replace(path)
