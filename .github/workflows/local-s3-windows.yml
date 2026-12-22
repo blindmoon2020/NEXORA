@@ -1,0 +1,103 @@
+name: NEXORA Local S3 Windows Integration
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "ops/local-s3/**"
+      - "tests/integration/test_s3_object_lock.py"
+      - "tests/integration/test_s3_encrypted_backup_roundtrip.py"
+      - "tests/test_s3_backup_provider.py"
+      - "src/nexora/storage/**"
+      - "pyproject.toml"
+      - ".github/workflows/local-s3-windows.yml"
+  push:
+    branches: ["ops/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-s3-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-s3-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Download and verify pinned SeaweedFS 4.51
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "seaweedfs-4.51.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "seaweedfs-4.51"
+          Invoke-WebRequest -Uri "https://github.com/seaweedfs/seaweedfs/releases/download/4.51/windows_amd64.zip" -OutFile $archive
+          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "08866a53e1bdd5378ee9880f8ee30d981d1bbb6ae22ee1897deb17ff87f8d2fb"
+          if ($actual -ne $expected) { throw "SeaweedFS archive SHA-256 mismatch: $actual" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $weed = Get-ChildItem -Path $extract -Filter "weed.exe" -Recurse | Select-Object -First 1
+          if (-not $weed) { throw "weed.exe was not found in the verified archive" }
+          "NEXORA_SEAWEEDFS_BIN=$($weed.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install NEXORA test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,backup-s3,security]"
+
+      - name: Start local SeaweedFS using the committed CMD launcher
+        shell: pwsh
+        run: |
+          $stdout = Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log"
+          $server = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "ops\local-s3\start-seaweedfs.cmd") -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $server.Id | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "seaweedfs.pid") -Encoding ascii
+          $ready = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8333/" -TimeoutSec 2
+              if ($response.StatusCode -gt 0) { $ready = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) {
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw "Local SeaweedFS did not become ready"
+          }
+
+      - name: Run the committed local S3 test command
+        shell: pwsh
+        run: |
+          cmd.exe /c ops\local-s3\run-s3-tests.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Capture local SeaweedFS diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path (Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log")) { Get-Content (Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log") }
+          if (Test-Path (Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log")) { Get-Content (Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log") }
+          if (Test-Path "ops/local-s3/artifacts/s3-integration.xml") { Get-Content "ops/local-s3/artifacts/s3-integration.xml" }
+
+      - name: Stop local SeaweedFS
+        if: always()
+        shell: pwsh
+        run: |
+          $pidFile = Join-Path $env:RUNNER_TEMP "seaweedfs.pid"
+          if (Test-Path $pidFile) {
+            $serverPid = [int](Get-Content $pidFile)
+            & taskkill.exe /PID $serverPid /T /F 2>$null
+          }
