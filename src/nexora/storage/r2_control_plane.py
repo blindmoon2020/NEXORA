@@ -153,6 +153,11 @@ class CloudflareR2ControlPlaneClient:
                 headers={
                     "Authorization": f"Bearer {self._api_token}",
                     "Accept": "application/json",
+                    **(
+                        {"cf-r2-jurisdiction": self._jurisdiction}
+                        if self._jurisdiction != "default"
+                        else {}
+                    ),
                 },
                 timeout=self._timeout,
             )
