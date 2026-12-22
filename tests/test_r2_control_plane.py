@@ -390,7 +390,7 @@ def test_matching_rule_with_malformed_age_fails_closed():
     {"account_id": "not-an-account", "bucket": BUCKET, "api_token": TOKEN},
     {"account_id": ACCOUNT, "bucket": "Bad_Bucket", "api_token": TOKEN},
     {"account_id": ACCOUNT, "bucket": "a" + ("b" * 63) + "c", "api_token": TOKEN},
-    {"account_id": ACCOUNT, "bucket": BUCKET, "api_token": "bad\\nheader"},
+    {"account_id": ACCOUNT, "bucket": BUCKET, "api_token": "bad\nheader"},
     {"account_id": ACCOUNT, "bucket": BUCKET, "api_token": " "},
 ])
 def test_invalid_client_configuration_is_rejected(kwargs):
