@@ -59,7 +59,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,backup-s3,security]"
       - name: Run real S3 API object-lock integration test
-        run: python -m pytest -q -ra -s tests/integration/test_s3_object_lock.py tests/integration/test_s3_encrypted_backup_roundtrip.py
+        run: python -m pytest -q -ra -s tests/integration/test_s3_object_lock.py tests/integration/test_s3_encrypted_backup_roundtrip.py tests/test_s3_backup_provider.py
       - name: Capture SeaweedFS diagnostics on failure
         if: failure()
         run: docker logs nexora-seaweedfs
