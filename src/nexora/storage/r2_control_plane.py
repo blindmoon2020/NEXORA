@@ -98,14 +98,21 @@ class CloudflareR2ControlPlaneClient:
             "https://api.cloudflare.com/client/v4/accounts/"
             f"{self._account_id}/r2/buckets/{self._bucket}/lock"
         )
-        response = self._transport.get_json(
-            url,
-            headers={
-                "Authorization": f"Bearer {self._api_token}",
-                "Accept": "application/json",
-            },
-            timeout=self._timeout,
-        )
+        try:
+            response = self._transport.get_json(
+                url,
+                headers={
+                    "Authorization": f"Bearer {self._api_token}",
+                    "Accept": "application/json",
+                },
+                timeout=self._timeout,
+            )
+        except BackupStorageError:
+            raise
+        except Exception as exc:
+            raise BackupStorageError(
+                "Cloudflare R2 control-plane transport failed"
+            ) from exc
         if not isinstance(response, Mapping) or response.get("success") is not True:
             raise BackupStorageError("Cloudflare R2 lock-policy read was not successful")
         result = response.get("result")
