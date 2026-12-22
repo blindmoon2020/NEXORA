@@ -12,8 +12,9 @@ import hashlib
 import json
 import re
 from typing import Any, Callable, Mapping
-from urllib.error import URLError
-from urllib.request import Request, urlopen
+import http.client
+import ssl
+from urllib.parse import urlsplit
 
 from nexora.storage.backup_provider import BackupStorageError
 
@@ -37,16 +38,50 @@ class R2BucketLockEvidence:
 
 
 class R2ControlPlaneTransport:
-    """Small injectable transport boundary for Cloudflare REST API reads."""
+    """HTTPS-only transport pinned to Cloudflare's public API hostname."""
+
+    _MAX_RESPONSE_BYTES = 1_048_576
 
     def get_json(
         self, url: str, *, headers: Mapping[str, str], timeout: float
     ) -> Mapping[str, Any]:
-        request = Request(url, headers=dict(headers), method="GET")
         try:
-            with urlopen(request, timeout=timeout) as response:
-                payload = response.read()
-        except (OSError, URLError, TimeoutError) as exc:
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname != "api.cloudflare.com"
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.port is not None
+                or parsed.query
+                or parsed.fragment
+                or not parsed.path.startswith("/client/v4/accounts/")
+            ):
+                raise BackupStorageError(
+                    "Cloudflare R2 control-plane URL is not an approved HTTPS endpoint"
+                )
+            connection = http.client.HTTPSConnection(
+                "api.cloudflare.com",
+                timeout=timeout,
+                context=ssl.create_default_context(),
+            )
+            try:
+                connection.request("GET", parsed.path, headers=dict(headers))
+                response = connection.getresponse()
+                if response.status < 200 or response.status >= 300:
+                    raise BackupStorageError(
+                        "Cloudflare R2 control-plane returned an unsuccessful HTTP status"
+                    )
+                payload = response.read(self._MAX_RESPONSE_BYTES + 1)
+                if len(payload) > self._MAX_RESPONSE_BYTES:
+                    raise BackupStorageError(
+                        "Cloudflare R2 control-plane response exceeded the size limit"
+                    )
+            finally:
+                connection.close()
+        except BackupStorageError:
+            raise
+        except (OSError, http.client.HTTPException, TimeoutError, ValueError) as exc:
             raise BackupStorageError(
                 "Cloudflare R2 control-plane request failed"
             ) from exc
@@ -61,7 +96,6 @@ class R2ControlPlaneTransport:
                 "Cloudflare R2 control-plane response must be an object"
             )
         return decoded
-
 
 class CloudflareR2ControlPlaneClient:
     """Read-only client for the R2 bucket-lock rules endpoint."""
