@@ -18,8 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SEAWEEDFS_ACCESS_KEY: nexora-ci-access
-      SEAWEEDFS_SECRET_KEY: nexora-ci-secret-not-for-production
+      AWS_ACCESS_KEY_ID: nexora-ci-access
+      S3_BUCKET: nexora-ci-bootstrap
+      AWS_SECRET_ACCESS_KEY: nexora-ci-secret-not-for-production
       NEXORA_S3_ENDPOINT: http://127.0.0.1:8333
       NEXORA_S3_REGION: us-east-1
       NEXORA_S3_ACCESS_KEY_ID: nexora-ci-access
@@ -29,18 +30,18 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Start disposable four-drive SeaweedFS erasure-coded server
+      - name: Start disposable single-node SeaweedFS S3 server
         run: |
           docker run --detach --name nexora-seaweedfs \
             --publish 8333:8333 \
-            --env SEAWEEDFS_ACCESS_KEY="$SEAWEEDFS_ACCESS_KEY" \
-            --env SEAWEEDFS_SECRET_KEY="$SEAWEEDFS_SECRET_KEY" \
+            --env AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
+            --env AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \
             chrislusf/seaweedfs:4.51 \
             mini -dir=/data
       - name: Wait for object store readiness
         run: |
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:9000/minio/health/ready; then
+            if status="$(curl --max-time 2 --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8333/ || true)" && [ -n "$status" ] && [ "$status" != "000" ]; then
               exit 0
             fi
             sleep 2
