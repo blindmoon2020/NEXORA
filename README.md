@@ -14,6 +14,8 @@ NEXORA is a research-first, risk-centric, multi-asset portfolio intelligence pla
 > **Stage 7 Paper execution:** PRs #291–#295 implemented the v1 four-topic Paper event contract, DB-local source validators, real PostgreSQL 16 success tests, cross-tenant forgery quarantine and event-specific crash/replay/idempotency tests. PR #298 tightened the persistent Worker tenant-context configuration: startup now fails closed unless a valid 32-byte-minimum key, key ID, subject matching the worker ID, and only the `outbox:worker` scope are configured. All seven exact-head PR #298 workflows passed; its post-merge main push workflows passed. The ephemeral TLS worker smoke and systemd unit syntax check pass, but **no persistent Linux systemd Staging host or persistent PostgreSQL Staging endpoint is provisioned**. The systemd unit must remain disabled until a disposable host, synthetic-only endpoint, approved host-specific credentials, monitoring/alerts, witnessed restore and independent approvals exist. Paper-only; live execution remains disabled.
 >
 > The latest base NEXORA CI suite reported **1,048 passed / 149 skipped**; skipped tests are not passed. Dedicated PostgreSQL Integration and PostgreSQL 16 workflows passed separately. No code-coverage percentage or 99% overall acceptance is claimed. See [Stage 6 closeout](docs/audits/STAGE6_IMPLEMENTATION_AUDIT_CLOSEOUT_2026-12-15.md), [Stage 6 focused disposition](docs/audits/STAGE6_105_FILE_FOCUSED_DISPOSITION_2026-12-15.md), [Stage 7 plan](docs/STAGE7_DECISION_PAPER_EXECUTION_ACCOUNTING_PLAN.md), [Stage 7 Paper event contract](docs/STAGE7_PAPER_EVENT_CONTRACT_V1.md), [Master Roadmap](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md), and [Stage 6 audit matrix](docs/audits/STAGE6_331_FILE_AUDIT_MATRIX.csv).
+> **Engineering update (2026-12-22):** PR #323 is merged at 4f67efd0ea5686779896ff61e4717995f8493955. All six post-merge main workflows passed. The owner-provided Windows SeaweedFS 4.51 local S3 suite passed 14/14 (0 failures, 0 errors, 0 skipped); this is local integration evidence, not a remote cloud restore. PR #324 refreshes the independent Backup/Restore evidence report and is awaiting its final PostgreSQL 16 Integration workflow before merge. Stage 6 and Priority 8 remain OPEN; live execution remains disabled. See [Project Status and Completion Report](docs/PROJECT_STATUS_AND_COMPLETION_REPORT_2026-12-22.md), [Competitive Benchmark](docs/COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md), and [Backup/Restore Review](docs/reports/backup-restore-disaster-recovery-independent-review-2026-12-22.md).
+
 ## Why NEXORA
 
 Investment teams often work across fragmented data providers, research tools, risk systems, spreadsheets and operational workflows. NEXORA is designed to make the chain from evidence to decision more coherent and reviewable:
@@ -51,7 +53,7 @@ Our differentiation hypotheses are:
 - end-to-end decision, execution and accounting auditability;
 - regional-first delivery with a ten-language architecture.
 
-These are product objectives to validate with customers and independent testing—not claims that NEXORA currently outperforms competitors. See [the competitive differentiation strategy](docs/COMPETITIVE_DIFFERENTIATION_STRATEGY_v0.5.9.md).
+These are product objectives to validate with customers and independent testing—not claims that NEXORA currently outperforms competitors. See [the competitive differentiation strategy](docs/COMPETITIVE_DIFFERENTIATION_STRATEGY_v0.5.9.md) and the [named-platform competitive benchmark (2026-12-22)](docs/COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md).
 
 ## Master roadmap and completion status
 
@@ -269,3 +271,12 @@ PR #292 is merged: PostgreSQL 16 successfully produced and delivered all four ve
 ### Stage 7 latest verification — 2026-12-16 (PR #295)
 
 PR #295 is merged. PostgreSQL 16 now exercises all four Paper topics against real synthetic source rows for two distinct tenants: forged Tenant A events that reference Tenant B source rows are rejected and quarantined under forced RLS. A real child-process crash after handler validation and durable inbox commit but before ACK is also tested for all four topics; lease reclaim and replay are verified to reuse the inbox receipt without repeating the handler effect. PR #295 exact-head CI passed all seven workflows. Post-merge `main` at `5bc596646590aa6e3acd0fab0c4c53532fec5a99` passed six push workflows; base suite remained 1,045 passed / 149 skipped. Persistent Linux/systemd Staging is still not provisioned: the Free track is local/ephemeral only. Stage 7 remains IN PROGRESS until a real disposable host, persistent synthetic-only DB endpoint, operational monitoring and independent sign-offs are evidenced. Stage 6's independent Quant, licensed-data, KMS/HSM, immutable audit-anchor and witnessed recovery gates remain open. Paper-only; live execution disabled.
+
+
+## Project status and competitor benchmark (2026-12-22)
+
+- [Complete project status, historical milestones, product stages, P1–P8, pilot gates and production-release gates](docs/PROJECT_STATUS_AND_COMPLETION_REPORT_2026-12-22.md).
+- [Institutional investment and wealth-platform competitive benchmark](docs/COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md).
+- [Master Roadmap and Engineering Completion Register](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
+
+These documents distinguish repository engineering from independent operational acceptance, legal/data rights and commercial readiness. They do not claim a fabricated completion percentage or competitor superiority.
