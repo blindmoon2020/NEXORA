@@ -10,7 +10,15 @@ This profile runs the existing S3 backup integration tests against a local Seawe
   ```cmd
   python -m pip install -e ".[dev,backup-s3,security]"
   ```
-- SeaweedFS **4.51** Windows binary (`weed.exe`), matching the disposable CI image used by the S3 integration workflow. Download it from the [official SeaweedFS releases](https://github.com/seaweedfs/seaweedfs/releases). Add its directory to `PATH`, or set `NEXORA_SEAWEEDFS_BIN` to the full executable path.
+- SeaweedFS **4.51** Windows x64 binary (`weed.exe`), matching the disposable CI image used by the S3 integration workflow. Download the [pinned official Windows release archive](https://github.com/seaweedfs/seaweedfs/releases/download/4.51/windows_amd64.zip), extract it, and verify its SHA-256 with Command Prompt:
+  ```cmd
+  certutil -hashfile windows_amd64.zip SHA256
+  ```
+  Expected SHA-256:
+  ```
+  08866a53e1bdd5378ee9880f8ee30d981d1bbb6ae22ee1897deb17ff87f8d2fb
+  ```
+  Add the directory containing `weed.exe` to `PATH`, or set `NEXORA_SEAWEEDFS_BIN` to its full executable path.
 
 ## Start the local object store
 
