@@ -182,3 +182,22 @@ def test_backup_manifest_rejects_unsupported_or_unencrypted_algorithm():
             encrypted_sha256=item.encrypted_sha256, encrypted_bytes=item.encrypted_bytes,
             schema_version=item.schema_version,
         )
+
+
+@pytest.mark.parametrize("plaintext_bytes", [0, -1, True, False, 1.5, "12", None])
+def test_backup_manifest_rejects_invalid_plaintext_size(plaintext_bytes):
+    item = manifest(b"synthetic encrypted backup")
+    with pytest.raises(ValueError, match="plaintext_bytes must be a positive integer"):
+        BackupArtifactManifest(
+            tenant_id=item.tenant_id,
+            backup_id=item.backup_id,
+            created_at=item.created_at,
+            artifact_format=item.artifact_format,
+            encryption_algorithm=item.encryption_algorithm,
+            key_id=item.key_id,
+            plaintext_sha256=item.plaintext_sha256,
+            plaintext_bytes=plaintext_bytes,
+            encrypted_sha256=item.encrypted_sha256,
+            encrypted_bytes=item.encrypted_bytes,
+            schema_version=item.schema_version,
+        )
