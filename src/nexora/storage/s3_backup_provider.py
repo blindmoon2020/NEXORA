@@ -42,8 +42,8 @@ def _validate_endpoint(endpoint: str, *, allow_insecure: bool = False) -> str:
             or parsed.username is not None or parsed.password is not None
             or parsed.query or parsed.fragment):
         raise ValueError("S3 endpoint must be an absolute HTTP(S) URL without userinfo, query or fragment")
-    if parsed.scheme != "https" and not allow_insecure:
-        raise ValueError("S3 endpoint must use HTTPS; HTTP is only allowed with explicit local-test opt-in")
+    if parsed.scheme != "https" and not (allow_insecure and parsed.hostname in {"localhost", "127.0.0.1", "::1"}):
+        raise ValueError("S3 endpoint must use HTTPS; HTTP is only allowed for loopback with explicit local-test opt-in")
     return endpoint.rstrip("/")
 
 
