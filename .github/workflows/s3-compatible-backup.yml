@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      MINIO_ROOT_USER: nexora-ci-access
-      MINIO_ROOT_PASSWORD: nexora-ci-secret-not-for-production
-      NEXORA_S3_ENDPOINT: http://127.0.0.1:9000
+      SEAWEEDFS_ACCESS_KEY: nexora-ci-access
+      SEAWEEDFS_SECRET_KEY: nexora-ci-secret-not-for-production
+      NEXORA_S3_ENDPOINT: http://127.0.0.1:8333
       NEXORA_S3_REGION: us-east-1
       NEXORA_S3_ACCESS_KEY_ID: nexora-ci-access
       NEXORA_S3_SECRET_ACCESS_KEY: nexora-ci-secret-not-for-production
@@ -29,14 +29,14 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Start disposable four-drive MinIO erasure-coded server
+      - name: Start disposable four-drive SeaweedFS erasure-coded server
         run: |
-          docker run --detach --name nexora-minio \
-            --publish 9000:9000 \
-            --env MINIO_ROOT_USER="$MINIO_ROOT_USER" \
-            --env MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
-            minio/minio:RELEASE.2025-04-22T22-12-26Z \
-            server /data{1...4}
+          docker run --detach --name nexora-seaweedfs \
+            --publish 8333:8333 \
+            --env SEAWEEDFS_ACCESS_KEY="$SEAWEEDFS_ACCESS_KEY" \
+            --env SEAWEEDFS_SECRET_KEY="$SEAWEEDFS_SECRET_KEY" \
+            chrislusf/seaweedfs:4.51 \
+            mini -dir=/data
       - name: Wait for object store readiness
         run: |
           for attempt in $(seq 1 60); do
@@ -45,7 +45,7 @@ jobs:
             fi
             sleep 2
           done
-          docker logs nexora-minio
+          docker logs nexora-seaweedfs
           exit 1
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -58,9 +58,9 @@ jobs:
           python -m pip install -e ".[dev,backup-s3]"
       - name: Run real S3 API object-lock integration test
         run: python -m pytest -q -ra -s tests/integration/test_s3_object_lock.py
-      - name: Capture MinIO diagnostics on failure
+      - name: Capture SeaweedFS diagnostics on failure
         if: failure()
-        run: docker logs nexora-minio
+        run: docker logs nexora-seaweedfs
       - name: Stop disposable object store
         if: always()
-        run: docker rm --force nexora-minio || true
+        run: docker rm --force nexora-seaweedfs || true
