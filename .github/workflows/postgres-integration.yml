@@ -33,6 +33,7 @@ jobs:
           --health-retries 10
     env:
       NEXORA_TEST_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/nexora_test
+      NEXORA_RECOVERY_METRICS_PATH: artifacts/postgres16-recovery-metrics.json
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -52,9 +53,40 @@ jobs:
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres,security]"
+      - name: Prepare structured recovery metrics artifact
+        run: mkdir -p artifacts
       - name: Apply migration, verify RLS, and run backup/restore drill
         run: python -m pytest -q -ra -s tests/test_postgres_integration.py tests/test_postgres_runtime_integration.py tests/test_postgres_api_rate_limit.py tests/test_phase11_runtime_role.py tests/test_postgres_migration_lifecycle.py tests/test_postgres_approval_races.py tests/test_postgres_backup_restore.py tests/test_postgres_storage.py
       - name: Run isolated PostgreSQL 16 WAL/PITR recovery drill
         env:
           NEXORA_ENABLE_WAL_PITR_DRILL: "1"
         run: python -m pytest -q -ra -s tests/test_postgres_wal_pitr.py
+
+      - name: Validate structured PostgreSQL 16 recovery metrics
+        if: always()
+        run: |
+          test -s artifacts/postgres16-recovery-metrics.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          records = json.loads(Path("artifacts/postgres16-recovery-metrics.json").read_text())
+          assert isinstance(records, list) and len(records) == 2, records
+          by_name = {record["drill"]: record["metrics"] for record in records}
+          logical = by_name["logical_custom_archive_restore"]
+          pitr = by_name["physical_base_backup_wal_pitr"]
+          assert "backup_window_proxy_seconds" in logical
+          assert "simulated_rpo_seconds" not in logical
+          assert "pitr_data_loss_window_seconds" in pitr
+          assert "recovery_start_to_query_seconds" in pitr
+          assert logical["restore_validation"] == "passed"
+          assert pitr["promoted"] is True
+          PY
+      - name: Upload PostgreSQL 16 recovery evidence artifact
+        if: always() && hashFiles('artifacts/postgres16-recovery-metrics.json') != ''
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: postgres16-recovery-metrics-${{ github.run_id }}
+          path: artifacts/postgres16-recovery-metrics.json
+          if-no-files-found: warn
+          retention-days: 14
