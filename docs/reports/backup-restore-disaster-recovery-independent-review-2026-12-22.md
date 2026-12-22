@@ -2,7 +2,7 @@
 
 **Review date:** 2026-12-22  
 **Repository:** `blindmoon2020/NEXORA`  
-**Review base:** `main` after Worker Resilience PR #318 squash merge  
+**Review base:** `main` after S3 harness PR #323 squash merge (`4f67efd0ea5686779896ff61e4717995f8493955`)  
 **Scope:** repository code, PostgreSQL 16 CI definitions, existing backup/PITR tests, and previously published CI evidence  
 **Disposition:** software-level recovery implementation exists; external/operational disaster-recovery acceptance remains OPEN.
 
@@ -78,11 +78,11 @@ An AI-generated review or self-review cannot substitute for named independent hu
 
 ## 8. Next executable gates
 
-1. Verify all six post-merge workflow runs on merge commit `d906cab6a7b8c17d1abcb02b847df56bf9831673`, including the PostgreSQL integration run that executes both logical restore and PITR.
-2. Download and inspect the exact-run metrics artifact; preserve run ID, commit SHA, artifact SHA-256 and raw metrics.
-3. Add a provider-backed integration test only after an approved free/available object-storage target and isolated credentials are supplied through GitHub Actions secrets or an equivalent secure mechanism. Never commit credentials.
-4. Conduct a restore drill into a separately administered Staging target and obtain an independent witness record.
-5. Establish approved RPO/RTO targets, run repeated representative-volume drills, and collect Security, Risk, Database and Operations sign-offs.
+1. The post-merge workflow set for PR #323 commit `4f67efd0ea5686779896ff61e4717995f8493955` is now verified: all six push workflows completed successfully (see Section 11).
+2. The PostgreSQL 16 Integration run has no downloadable workflow artifacts; preserve the run/job references and obtain structured metrics in a future dedicated evidence-artifact step rather than inventing or reconstructing them.
+3. The owner-provided Windows SeaweedFS report confirms 14/14 local S3 tests; retain its XML locally and do not treat it as a GitHub artifact or independent off-site restore (see Section 11).
+4. Implement a Cloudflare R2-specific retention control-plane adapter only after reviewing the current R2 API/permission contract; generic S3 Object Lock calls are not portable to R2. Keep remote writes disabled until owner-side account eligibility, no-payment conditions, and isolated secrets are confirmed.
+5. Conduct a restore drill into a separately administered Staging target, obtain an independent human witness, establish approved RPO/RTO targets, and collect Security, Risk, Database and Operations sign-offs.
 
 ## 9. Acceptance decision
 
@@ -127,3 +127,60 @@ This review intentionally does not claim full Priority 8 completion or productio
 | Recovery promotion | Passed |
 
 These are exact-run synthetic CI measurements from a disposable PostgreSQL 16.16 environment. The 0.205549-second value is not a production RPO, and the 0.696537-second recovery interval is not a production RTO. The PostgreSQL 16 Integration worker workflow on the same merge commit was still in progress at the time this evidence was captured; it is a separate workflow and does not change the successful PostgreSQL backup/PITR job result.
+
+
+## 11. PR #323 S3 harness and post-merge CI evidence (2026-12-22)
+
+### Merge and exact commit
+
+- PR [#323](https://github.com/blindmoon2020/NEXORA/pull/323) added the local-first Windows S3-compatible test harness and Windows filesystem compatibility fixes.
+- Squash merge commit: `4f67efd0ea5686779896ff61e4717995f8493955`.
+- GitHub reports the merge commit signature as verified.
+- The PR exact-head validation completed with all nine required workflows successful before merge (recorded in the PR review evidence).
+
+### Post-merge `main` workflow verification
+
+All six push workflows associated with the merge commit completed successfully:
+
+| Workflow | Run ID | Conclusion |
+|---|---:|---|
+| NEXORA Security Checks | 51116711425 | success |
+| PostgreSQL 16 Integration | 51116708191 | success |
+| NEXORA OIDC JWT Verification | 51116708300 | success |
+| Stage 7 Ephemeral Worker Staging Smoke | 51116708581 | success |
+| NEXORA PostgreSQL Integration | 51116708772 | success |
+| NEXORA CI | 51116708460 | success |
+
+The PostgreSQL 16 Integration job `postgres16` completed successfully. Its step list confirms the PostgreSQL 16 service container was initialized, dependencies installed, and `tests/test_postgres_outbox.py` executed under the workflow step named “Run PostgreSQL 16 outbox integration tests (10-minute worker pool soak)”. This is a 10-minute CI worker-pool soak, not a multi-hour soak and not a production performance/SLO measurement. No throughput, P95/P99 latency, or production error-rate conclusion is claimed.
+
+The PostgreSQL Integration workflow run 51116708772 exposed no downloadable workflow artifacts at review time. Therefore this report does not claim a new set of logical backup/PITR measurements for PR #323's merge commit. The earlier exact-run measurements in Section 10 remain attributed only to run 51034950435 on the earlier #318-era commit.
+
+### Owner-provided local Windows S3-compatible test
+
+The repository owner supplied the complete pytest JUnit XML from a local Windows run against SeaweedFS 4.51 at loopback endpoint `http://127.0.0.1:8333`. The report records:
+
+| Metric | Observed |
+|---|---:|
+| Test cases | 14 |
+| Passed | 14 |
+| Failed | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| Runtime | 5.560 s |
+| Runtime timestamp | 2026-12-22 20:23:22.109432 +03:30 |
+
+The test cases include live S3-compatible Object Lock/version retrieval, encrypted backup upload/download/decrypt round-trip using a test KMS implementation, provider receipt verification, cross-tenant reference rejection, digest mismatch rejection, unsafe identifier rejection, conditional-create overwrite prevention, endpoint URL validation, explicit loopback HTTP opt-in, HTTPS normalization, and source-mutation snapshot protection.
+
+**Evidence classification:** this is a real local integration run against the user's local SeaweedFS process, with XML supplied by the repository owner in the conversation. It is not a GitHub Actions artifact, not an independently witnessed restore, not an external cloud-provider test, and not proof of production KMS or IAM controls. The local XML should be preserved by the owner at `ops/local-s3/artifacts/s3-integration.xml`; local binaries and runtime data must not be committed.
+
+### Platform-specific limitations retained
+
+- Windows does not use the POSIX directory-handle `fsync` path in `backup_encryption.py`; file content is flushed, but directory-entry durability relies on Windows/filesystem guarantees.
+- The test's POSIX mode-bit assertion is intentionally skipped on Windows. Windows inherits ACLs from the destination directory; this local run does not independently prove restrictive Windows ACLs.
+- SeaweedFS validates the S3-compatible implementation path, not Cloudflare R2 or another production object-storage provider.
+
+### Updated acceptance decision
+
+PR #323's local-first S3 harness and all six post-merge `main` workflows are verified successful. The owner-provided local S3 suite passed 14/14. These results strengthen software and developer-environment confidence but do not close Priority 8.
+
+The following remain **OPEN / NOT PROVEN**: Cloudflare R2 or other remote provider account and policy verification; provider-side immutable retention in the actual target provider; separate writer/restore/admin identities; production KMS/HSM custody; external off-site copy; independent PostgreSQL 16 restore target and witness; repeated representative-volume RPO/RTO measurements; persistent approved Staging; and independent Security, Risk, Database/Operations approvals.
