@@ -153,3 +153,16 @@ Cloudflare's current R2 pricing page lists a free monthly Standard allowance of 
 The independent restore and RPO/RTO runbook is now recorded at [postgres16-independent-restore-rpo-rto-drill.md](runbooks/postgres16-independent-restore-rpo-rto-drill.md). It defines separate source/storage/KMS/restore/witness trust domains, logical and physical restore sequences, failure injection, independent commit acknowledgement, RPO/RTO definitions, evidence fields and acceptance criteria.
 
 This is a design contract, not evidence that a separate Staging target or independent witness exists. The CI measurements already recorded remain synthetic disposable-environment evidence; production RPO/RTO remain NOT MEASURED and no target values have been approved.
+
+
+## 13. Verified update — PRs #325–#327 (2026-12-22)
+
+- PR #325 merged at `29118998e11eaa2ad62e571d8ea92652199347ac`: read-only Cloudflare R2 bucket-lock policy verifier, tests and safety contract. It does not create buckets, mutate policies, upload objects or activate R2.
+- PR #327 merged at `604cf22a4245b59363a72cb6812b5eb8e2c082dd`: structured PostgreSQL 16 recovery metrics and CI artifact upload. The artifact records synthetic test measurements and explicitly distinguishes a backup-window proxy from RPO and local database recovery from end-to-end RTO.
+- PR #326 merged at `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`: README, competitive benchmark, project status, master roadmap and independent restore runbook.
+- Latest main commit at report update: `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`. Post-merge push workflows were queued/pending/in progress at the time of this report; they must be checked again before claiming main CI acceptance.
+- Owner-provided local Windows SeaweedFS 4.51 integration: 14/14 passed, zero failures/errors/skips. This is local S3-compatible evidence, not R2, remote immutable storage or independent restore.
+- R2 remains optional and disabled. A dedicated R2 object adapter and receipt-contract design are required because R2 does not provide the same S3 versioning/Object Lock semantics assumed by the existing provider. No paid activation or remote R2 operation occurred.
+- Stage 6, Priority 8 and production readiness remain OPEN. Production RPO/RTO are NOT MEASURED. Paper-only; Live Trading disabled.
+
+The authoritative remaining work sequence and binding product/architecture decisions are recorded in [Master Roadmap and Engineering Completion Register](MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md), section “2026-12-22 — Authoritative remaining roadmap and product/architecture decisions”.
