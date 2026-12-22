@@ -245,3 +245,6 @@ No overall percentage is published until a weighted, auditable work breakdown an
 - R2 free allowance does not prove account activation is cost-free; token generation docs state R2 must be purchased first. No purchase, payment method, subscription, bucket or token is authorized.
 - See [R2 adapter design](architecture/r2-control-plane-adapter-design.md), [project status report](PROJECT_STATUS_AND_COMPLETION_REPORT_2026-12-22.md), and [competitive benchmark](COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md).
 - Stage 6 and Priority 8 remain OPEN. Paper-only; Live Trading disabled.
+
+
+- Independent PostgreSQL 16 restore and RPO/RTO drill runbook: [runbook](runbooks/postgres16-independent-restore-rpo-rto-drill.md). It defines independent trust domains, failure matrix, witness-based RPO and end-to-end RTO evidence. It is design only; no independent Staging restore or production RPO/RTO has been executed.
