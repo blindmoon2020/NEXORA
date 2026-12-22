@@ -166,6 +166,7 @@ class R2BucketLockPolicyVerifier:
         object_key: str,
         retention_seconds: int,
         now: datetime | None = None,
+        object_created_at: datetime | None = None,
     ) -> R2BucketLockEvidence:
         if not isinstance(object_key, str) or not object_key.startswith(self._required_prefix):
             raise BackupStorageError("R2 object key is outside the configured backup prefix")
@@ -179,6 +180,14 @@ class R2BucketLockPolicyVerifier:
         if not isinstance(observed_at, datetime) or observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         observed_at = observed_at.astimezone(timezone.utc)
+        if object_created_at is not None:
+            if (
+                not isinstance(object_created_at, datetime)
+                or object_created_at.tzinfo is None
+                or object_created_at.utcoffset() is None
+            ):
+                raise ValueError("object_created_at must be timezone-aware")
+            object_created_at = object_created_at.astimezone(timezone.utc)
 
         rules = self._client.get_bucket_lock_rules()
         matching: list[tuple[str, datetime | None, bool]] = []
@@ -217,8 +226,13 @@ class R2BucketLockPolicyVerifier:
                         (rule_id, observed_at + timedelta(seconds=age), False)
                     )
             elif condition_type == "Date":
+                # A fixed Date rule cannot prove retention for a not-yet-created
+                # object. Require the provider's actual object creation time and
+                # re-run verification after upload.
+                if object_created_at is None:
+                    continue
                 retain_until = self._parse_date(condition.get("date"))
-                if retain_until >= observed_at + timedelta(seconds=retention_seconds):
+                if retain_until >= object_created_at + timedelta(seconds=retention_seconds):
                     matching.append((rule_id, retain_until, False))
             else:
                 raise BackupStorageError("matching R2 lock rule has an unsupported condition")
