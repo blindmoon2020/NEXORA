@@ -90,6 +90,7 @@ def test_default_transport_rejects_non_cloudflare_or_non_https_urls():
         "https://evil.example/client/v4/accounts/x",
         "https://user:pass@api.cloudflare.com/client/v4/accounts/x",
         "https://api.cloudflare.com/client/v4/accounts/x?token=secret",
+        f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/../../r2/buckets/{BUCKET}/lock",
     ):
         with pytest.raises(BackupStorageError):
             transport.get_json(url, headers={}, timeout=1.0)
