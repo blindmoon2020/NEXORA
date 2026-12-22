@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-22 (PR #324 merged; PR #325 R2 verifier under CI)  
+**Status date:** 2026-12-22 (PRs #324–#327 merged; authoritative remaining roadmap and product decisions proposed in PR #328)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -240,7 +240,7 @@ No overall percentage is published until a weighted, auditable work breakdown an
 ## 2026-12-22 — R2 Control Plane and competitive benchmark update
 
 - PR #324 merged at 1e3e6212132ef0519b6706d1ffac3c4d3ed9972f after all 8 exact-head workflows passed. It updates the Backup/Restore independent review with #323 post-merge CI and owner-provided local 14/14 SeaweedFS test evidence.
-- PR #325 proposes a read-only R2 bucket-lock policy verifier. Its scope is GET-only; policy mutation, bucket creation and object operations are excluded. Do not merge until all exact-head workflows pass.
+- PR #325 merged a read-only R2 bucket-lock policy verifier after 9/9 exact-head workflows passed. Its scope is GET-only; policy mutation, bucket creation and object operations are excluded. Do not merge until all exact-head workflows pass.
 - Cloudflare's S3 compatibility matrix currently marks S3 Object Lock headers and bucket versioning APIs unimplemented. The existing NEXORA S3 provider is not R2-compatible as-is because it requires provider version IDs and Object Lock receipt evidence. A dedicated R2 object adapter plus a generic receipt-contract change is required.
 - R2 free allowance does not prove account activation is cost-free; token generation docs state R2 must be purchased first. No purchase, payment method, subscription, bucket or token is authorized.
 - See [R2 adapter design](architecture/r2-control-plane-adapter-design.md), [project status report](PROJECT_STATUS_AND_COMPLETION_REPORT_2026-12-22.md), and [competitive benchmark](COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md).
