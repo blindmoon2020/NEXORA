@@ -126,3 +126,30 @@ def test_s3_provider_uses_conditional_create_to_prevent_backup_overwrite(tmp_pat
     with pytest.raises(BackupStorageError, match="upload or evidence verification failed"):
         provider.put_immutable(**kwargs)
     assert len(client.objects) == 1
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://object-store.example",
+    "https://user:password@object-store.example",
+    "https://object-store.example/path?token=secret",
+    "https://object-store.example/#fragment",
+])
+def test_s3_endpoint_rejects_insecure_or_ambiguous_urls(endpoint: str):
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    with pytest.raises(ValueError):
+        _validate_endpoint(endpoint)
+
+
+def test_s3_endpoint_requires_explicit_opt_in_for_local_http():
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    with pytest.raises(ValueError, match="HTTPS"):
+        _validate_endpoint("http://127.0.0.1:8333")
+    assert _validate_endpoint("http://127.0.0.1:8333", allow_insecure=True) == "http://127.0.0.1:8333"
+
+
+def test_s3_endpoint_accepts_https_and_normalizes_trailing_slash():
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    assert _validate_endpoint("https://objects.example/") == "https://objects.example"
