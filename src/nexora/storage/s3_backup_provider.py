@@ -138,6 +138,8 @@ class S3BackupProvider:
                     ObjectLockMode=self.config.object_lock_mode,
                     ObjectLockRetainUntilDate=retain,
                 )
+            # Conditional creation prevents a retry from silently replacing a backup key.
+            kwargs["IfNoneMatch"] = "*"
             with source.open("rb") as stream:
                 response = self._client.put_object(Body=stream, **kwargs)
             version = response.get("VersionId")
