@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
@@ -54,13 +55,7 @@ def _utc(value: datetime, field: str) -> None:
 
 
 def _sha256(value: str, field: str) -> None:
-    if not isinstance(value, str) or len(value) != 64:
-        raise ValueError(f"{field} must be a lowercase SHA-256 digest")
-    try:
-        int(value, 16)
-    except ValueError as exc:
-        raise ValueError(f"{field} must be a lowercase SHA-256 digest") from exc
-    if value.lower() != value:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
         raise ValueError(f"{field} must be a lowercase SHA-256 digest")
 
 
@@ -126,7 +121,7 @@ class BackupObjectReceiptV2:
             parsed = uuid.UUID(self.object_id)
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("object_id must be a UUID") from exc
-        if str(parsed) != self.object_id.lower():
+        if str(parsed) != self.object_id:
             raise ValueError("object_id must use canonical UUID notation")
         _sha256(self.content_sha256, "content_sha256")
         if isinstance(self.size_bytes, bool) or not isinstance(self.size_bytes, int) or self.size_bytes < 1:
@@ -137,7 +132,7 @@ class BackupObjectReceiptV2:
             _required(self.provider_version_id, "provider_version_id")
         if self.generation_token is not None:
             _required(self.generation_token, "generation_token")
-        if isinstance(self.contract_version, bool) or self.contract_version != 2:
+        if type(self.contract_version) is not int or self.contract_version != 2:
             raise ValueError("contract_version must be 2")
 
 
