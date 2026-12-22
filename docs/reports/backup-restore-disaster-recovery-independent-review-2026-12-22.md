@@ -86,8 +86,44 @@ An AI-generated review or self-review cannot substitute for named independent hu
 
 ## 9. Acceptance decision
 
-**Software-level logical backup/restore and WAL/PITR:** implementation and prior PostgreSQL 16 CI evidence exist; the post-merge run for the current merge commit was queued at the time of this review and must be verified before claiming current-head CI acceptance.
+**Software-level logical backup/restore and WAL/PITR:** implementation and current merge-commit PostgreSQL integration evidence passed. The exact run and measured values are recorded in Section 10.
 
 **Off-site encrypted backup, production key custody, independent restore witness, persistent Staging and production RPO/RTO:** not proven and remain open.
 
 This review intentionally does not claim full Priority 8 completion or production disaster-recovery readiness.
+
+
+## 10. Exact post-merge PostgreSQL 16 evidence (2026-12-22)
+
+- Worker Resilience PR #318 merge commit: `d906cab6a7b8c17d1abcb02b847df56bf9831673`.
+- Workflow: [NEXORA PostgreSQL Integration run 51034950435](https://github.com/blindmoon2020/NEXORA/actions/runs/51034950435).
+- Job: `postgres-integration`, completed successfully.
+- The job's step list confirms both the logical backup/restore step and the isolated PostgreSQL 16 WAL/PITR drill completed successfully.
+- Job log reports PostgreSQL `16.16`.
+
+### Logical backup/restore metrics from run 51034950435
+
+| Metric | Observed |
+|---|---:|
+| Archive bytes | 1,894 |
+| Backup duration | 0.123386 s |
+| Restore duration | 0.094246 s |
+| Synthetic backup-window proxy | 0.205549 s |
+| Restored rows | 1 |
+| Post-backup marker excluded | Yes |
+| SHA-256 | `e53410b41ac9b3be4ce0034bcf998ef4d5067b436d12208224c7f2fe4a1041b5` |
+
+### WAL/PITR metrics from run 51034950435
+
+| Metric | Observed |
+|---|---:|
+| Physical base backup bytes | 40,401,472 |
+| `pg_verifybackup` | Passed |
+| Archived WAL segments | 4 |
+| Source setup + base backup | 2.432997 s |
+| Recovery start to queryable | 0.696537 s |
+| Restored markers | A, B |
+| Marker C excluded | Yes |
+| Recovery promotion | Passed |
+
+These are exact-run synthetic CI measurements from a disposable PostgreSQL 16.16 environment. The 0.205549-second value is not a production RPO, and the 0.696537-second recovery interval is not a production RTO. The PostgreSQL 16 Integration worker workflow on the same merge commit was still in progress at the time this evidence was captured; it is a separate workflow and does not change the successful PostgreSQL backup/PITR job result.
