@@ -239,8 +239,10 @@ def from_legacy_s3_receipt(
         observed_at=timestamp,
         retention_until=receipt.retention_until,
         enforcement_mode="S3 Object Lock confirmed by v1 provider receipt" if receipt.immutable else None,
+        # The v1 boolean is false both when hold is off and when the provider
+        # could not establish hold state; never upgrade that ambiguity to proof.
         legal_hold=(
-            LegalHoldState.ENABLED if receipt.legal_hold else LegalHoldState.DISABLED
+            LegalHoldState.ENABLED if receipt.legal_hold else LegalHoldState.UNKNOWN
         ),
     )
     return BackupObjectReceiptV2(
