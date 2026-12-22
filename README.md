@@ -284,3 +284,9 @@ These documents distinguish repository engineering from independent operational 
 - [Cloudflare R2 Control Plane Adapter design and safety contract](docs/architecture/r2-control-plane-adapter-design.md).
 
 - [PostgreSQL 16 independent restore drill and RPO/RTO evidence contract](docs/runbooks/postgres16-independent-restore-rpo-rto-drill.md).
+
+
+## Product and architecture decisions
+
+- [NEXORA Product and Architecture Decision Register](docs/architecture/PRODUCT_AND_ARCHITECTURE_DECISIONS_2026-12-22.md)
+- The authoritative remaining-work sequence and acceptance gates are in the [Master Roadmap](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).

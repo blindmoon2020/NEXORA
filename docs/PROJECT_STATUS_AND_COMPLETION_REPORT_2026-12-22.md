@@ -3,7 +3,7 @@
 **Report date:** 2026-12-22  
 **Repository:** https://github.com/blindmoon2020/NEXORA  
 **Product:** NEXORA — Institutional Portfolio Intelligence  
-**Current package version:** 0.8.2 (PRs #321–#325 are engineering updates, not a declared release)  
+**Current package version:** 0.8.2 (PRs #321–#327 are engineering updates, not a declared release)  
 **Execution mode:** Paper only; Live Trading disabled  
 **Cost policy:** GitHub Free assumptions; zero-cost development; no paid provider activation without explicit approval.
 
@@ -41,7 +41,7 @@ Primary target hypothesis: small and medium-sized investment firms and funds in 
 | PR #322 | S3 endpoint TLS/default validation and source snapshot/TOCTOU hardening merged | Provider IAM and real cloud validation remain |
 | PR #323 | Local-first Windows SeaweedFS harness and Windows compatibility merged at 4f67efd0ea5686779896ff61e4717995f8493955 | Windows ACL and directory-entry durability require separate operational validation |
 | PR #324 | Independent Backup/Restore review refreshed and merged at 1e3e6212132ef0519b6706d1ffac3c4d3ed9972f after 8/8 exact-head workflows passed | Documentation evidence only; no external restore witness |
-| PR #325 | Read-only R2 bucket-lock policy verifier proposed; exact-head CI pending | Not yet merged; no real R2 account, bucket, token or remote call |
+| PR #325 | Read-only R2 bucket-lock policy verifier merged at `29118998e11eaa2ad62e571d8ea92652199347ac`; exact-head CI passed 9/9 | No real R2 account, bucket, token or remote call; no remote storage integration |
 | Local Windows S3 test | Owner-provided SeaweedFS 4.51 JUnit XML: 14/14 passed, 0 failures/errors/skips, 5.560 sec | Local S3-compatible test, not remote cloud or independent off-site restore |
 | Post-merge #323 CI | Six push workflows on merge commit 4f67efd... completed successfully | 10-minute worker-pool soak only; no multi-hour performance SLO |
 
@@ -141,7 +141,7 @@ The product is not nearly finished until M1–M5 have objective evidence. Commer
 
 ## 11. R2 adapter status and no-cost gate (2026-12-22)
 
-PR #325 proposes a read-only Cloudflare R2 bucket-lock policy verifier. It reads bucket lock rules, validates the configured NEXORA prefix and requested retention, supports Age/Date/Indefinite rules, rejects malformed/unknown/insufficient policy, and records a policy digest. It does not create buckets, change lock rules, upload or delete objects.
+PR #325 merged a read-only Cloudflare R2 bucket-lock policy verifier. It reads bucket lock rules, validates the configured NEXORA prefix and requested retention, supports Age/Date/Indefinite rules, rejects malformed/unknown/insufficient policy, and records a policy digest. It does not create buckets, change lock rules, upload or delete objects.
 
 A key compatibility finding: Cloudflare's published S3 compatibility matrix marks S3 Object Lock and S3 bucket versioning APIs as unimplemented. NEXORA's existing S3BackupProvider expects a provider version ID and S3 Object Lock evidence, so it must not be used against R2 unchanged. A dedicated R2 object adapter and an explicit generic receipt-contract change are required before any R2 backup write can be accepted.
 
@@ -153,3 +153,16 @@ Cloudflare's current R2 pricing page lists a free monthly Standard allowance of 
 The independent restore and RPO/RTO runbook is now recorded at [postgres16-independent-restore-rpo-rto-drill.md](runbooks/postgres16-independent-restore-rpo-rto-drill.md). It defines separate source/storage/KMS/restore/witness trust domains, logical and physical restore sequences, failure injection, independent commit acknowledgement, RPO/RTO definitions, evidence fields and acceptance criteria.
 
 This is a design contract, not evidence that a separate Staging target or independent witness exists. The CI measurements already recorded remain synthetic disposable-environment evidence; production RPO/RTO remain NOT MEASURED and no target values have been approved.
+
+
+## 13. Verified update — PRs #325–#327 (2026-12-22)
+
+- PR #325 merged at `29118998e11eaa2ad62e571d8ea92652199347ac`: read-only Cloudflare R2 bucket-lock policy verifier, tests and safety contract. It does not create buckets, mutate policies, upload objects or activate R2.
+- PR #327 merged at `604cf22a4245b59363a72cb6812b5eb8e2c082dd`: structured PostgreSQL 16 recovery metrics and CI artifact upload. The artifact records synthetic test measurements and explicitly distinguishes a backup-window proxy from RPO and local database recovery from end-to-end RTO.
+- PR #326 merged at `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`: README, competitive benchmark, project status, master roadmap and independent restore runbook.
+- Latest main commit at report update: `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`. Post-merge push workflows were queued/pending/in progress at the time of this report; they must be checked again before claiming main CI acceptance.
+- Owner-provided local Windows SeaweedFS 4.51 integration: 14/14 passed, zero failures/errors/skips. This is local S3-compatible evidence, not R2, remote immutable storage or independent restore.
+- R2 remains optional and disabled. A dedicated R2 object adapter and receipt-contract design are required because R2 does not provide the same S3 versioning/Object Lock semantics assumed by the existing provider. No paid activation or remote R2 operation occurred.
+- Stage 6, Priority 8 and production readiness remain OPEN. Production RPO/RTO are NOT MEASURED. Paper-only; Live Trading disabled.
+
+The authoritative remaining work sequence and binding product/architecture decisions are recorded in [Master Roadmap and Engineering Completion Register](MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md), section “2026-12-22 — Authoritative remaining roadmap and product/architecture decisions”.
