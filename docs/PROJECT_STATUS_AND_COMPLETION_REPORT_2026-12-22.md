@@ -146,3 +146,10 @@ PR #325 proposes a read-only Cloudflare R2 bucket-lock policy verifier. It reads
 A key compatibility finding: Cloudflare's published S3 compatibility matrix marks S3 Object Lock and S3 bucket versioning APIs as unimplemented. NEXORA's existing S3BackupProvider expects a provider version ID and S3 Object Lock evidence, so it must not be used against R2 unchanged. A dedicated R2 object adapter and an explicit generic receipt-contract change are required before any R2 backup write can be accepted.
 
 Cloudflare's current R2 pricing page lists a free monthly Standard allowance of 10 GB-month, 1 million Class A requests and 10 million Class B requests, but overage is billable and Infrequent Access has no free allowance. Cloudflare's token documentation says R2 must be purchased before an API token can be generated. Therefore free tier does not prove that account activation/token generation can occur without purchase or payment setup. No R2 activation or paid action is authorized.
+
+
+## 12. PostgreSQL 16 independent restore design
+
+The independent restore and RPO/RTO runbook is now recorded at [postgres16-independent-restore-rpo-rto-drill.md](runbooks/postgres16-independent-restore-rpo-rto-drill.md). It defines separate source/storage/KMS/restore/witness trust domains, logical and physical restore sequences, failure injection, independent commit acknowledgement, RPO/RTO definitions, evidence fields and acceptance criteria.
+
+This is a design contract, not evidence that a separate Staging target or independent witness exists. The CI measurements already recorded remain synthetic disposable-environment evidence; production RPO/RTO remain NOT MEASURED and no target values have been approved.
