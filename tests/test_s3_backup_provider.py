@@ -155,3 +155,33 @@ def test_s3_endpoint_accepts_https_and_normalizes_trailing_slash():
     from nexora.storage.s3_backup_provider import _validate_endpoint
 
     assert _validate_endpoint("https://objects.example/") == "https://objects.example"
+
+
+def test_s3_upload_uses_hashed_snapshot_when_source_mutates_before_upload(tmp_path: Path):
+    import hashlib
+
+    original = b"immutable snapshot payload"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(original)
+
+    class MutatingFakeS3(FakeS3):
+        def put_object(self, **kwargs):
+            # Simulate a concurrent writer after the provider has snapshotted
+            # and hashed the source, but before the SDK consumes the body.
+            source.write_bytes(b"attacker changed source after hash")
+            return super().put_object(**kwargs)
+
+    client = MutatingFakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    digest = hashlib.sha256(original).hexdigest()
+    receipt = provider.put_immutable(
+        tenant_id="tenant-a", backup_id="snapshot-race",
+        source_path=source, sha256=digest,
+        retention_until=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+
+    stored = client.objects[("nexora-test", "nexora/backups/tenant-a/snapshot-race.nxenc", "v-001")]
+    assert stored["body"] == original
+    assert stored["metadata"]["nexora-sha256"] == digest
+    assert receipt.sha256 == hashlib.sha256(stored["body"]).hexdigest()
+    assert source.read_bytes() != stored["body"]
