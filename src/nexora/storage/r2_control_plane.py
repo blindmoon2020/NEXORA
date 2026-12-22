@@ -9,11 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
 import json
 import re
-from typing import Any, Callable, Mapping
-import http.client
 import ssl
+from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from nexora.storage.backup_provider import BackupStorageError
@@ -121,7 +121,9 @@ class CloudflareR2ControlPlaneClient:
             or any(ord(char) < 33 or ord(char) > 126 for char in api_token)
         ):
             raise ValueError("api_token must be a non-empty printable ASCII secret")
-        if jurisdiction not in {"default", "eu", "us", "fedramp", "fedramp-high"}:
+        if not isinstance(jurisdiction, str) or jurisdiction not in {
+            "default", "eu", "us", "fedramp", "fedramp-high"
+        }:
             raise ValueError("jurisdiction is not a supported R2 jurisdiction")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 30:
             raise ValueError("timeout must be greater than zero and at most 30 seconds")
