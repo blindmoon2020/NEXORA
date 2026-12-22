@@ -9,6 +9,7 @@ on:
       - "tests/integration/test_s3_encrypted_backup_roundtrip.py"
       - "tests/test_s3_backup_provider.py"
       - "src/nexora/storage/**"
+      - "src/nexora/security/backup_encryption.py"
       - "pyproject.toml"
       - ".github/workflows/local-s3-windows.yml"
   push:
@@ -57,32 +58,39 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,backup-s3,security]"
 
-      - name: Start local SeaweedFS using the committed CMD launcher
+      - name: Run local SeaweedFS and S3 tests in one process scope
         shell: pwsh
         run: |
           $stdout = Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log"
-          $server = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "ops\local-s3\start-seaweedfs.cmd") -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          $server.Id | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "seaweedfs-wrapper.pid") -Encoding ascii
-          $ready = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            if (Test-NetConnection -ComputerName "127.0.0.1" -Port 8333 -InformationLevel Quiet -WarningAction SilentlyContinue) {
-              $ready = $true
-              break
+          $server = $null
+          try {
+            $server = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "ops\local-s3\start-seaweedfs.cmd") -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $server.Id | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "seaweedfs-wrapper.pid") -Encoding ascii
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              if (Test-NetConnection -ComputerName "127.0.0.1" -Port 8333 -InformationLevel Quiet -WarningAction SilentlyContinue) {
+                $ready = $true
+                break
+              }
+              Start-Sleep -Seconds 2
             }
-            Start-Sleep -Seconds 2
+            if (-not $ready) { throw "Local SeaweedFS TCP endpoint 127.0.0.1:8333 did not become ready" }
+            cmd.exe /c ops\local-s3\run-s3-tests.cmd
+            if ($LASTEXITCODE -ne 0) { throw "Local S3 pytest suite failed with exit code $LASTEXITCODE" }
           }
-          if (-not $ready) {
-            if (Test-Path $stdout) { Get-Content $stdout }
-            if (Test-Path $stderr) { Get-Content $stderr }
-            throw "Local SeaweedFS TCP endpoint 127.0.0.1:8333 did not become ready"
+          finally {
+            $weedPath = $env:NEXORA_SEAWEEDFS_BIN
+            if ($weedPath) {
+              $weedProcesses = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $weedPath }
+              foreach ($process in $weedProcesses) {
+                Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+              }
+            }
+            if ($server -and -not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            }
           }
-
-      - name: Run the committed local S3 test command
-        shell: pwsh
-        run: |
-          cmd.exe /c ops\local-s3\run-s3-tests.cmd
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Capture local SeaweedFS diagnostics on failure
         if: failure()
@@ -91,20 +99,3 @@ jobs:
           if (Test-Path (Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log")) { Get-Content (Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log") }
           if (Test-Path (Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log")) { Get-Content (Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log") }
           if (Test-Path "ops/local-s3/artifacts/s3-integration.xml") { Get-Content "ops/local-s3/artifacts/s3-integration.xml" }
-
-      - name: Stop local SeaweedFS
-        if: always()
-        shell: pwsh
-        run: |
-          $weedPath = $env:NEXORA_SEAWEEDFS_BIN
-          if ($weedPath) {
-            $weedProcesses = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $weedPath }
-            foreach ($process in $weedProcesses) {
-              Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
-            }
-          }
-          $wrapperFile = Join-Path $env:RUNNER_TEMP "seaweedfs-wrapper.pid"
-          if (Test-Path $wrapperFile) {
-            $wrapperPid = [int](Get-Content $wrapperFile)
-            Stop-Process -Id $wrapperPid -Force -ErrorAction SilentlyContinue
-          }
