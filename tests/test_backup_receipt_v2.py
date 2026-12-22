@@ -284,3 +284,18 @@ def test_generation_token_is_not_treated_as_a_provider_version():
     )
     assert item.provider_version_id is None
     assert item.generation_token == "opaque-etag-token"
+
+
+def test_legacy_false_legal_hold_is_not_promoted_to_disabled_evidence():
+    from nexora.storage.backup_provider import BackupObjectReceipt
+    from nexora.storage.backup_receipt_v2 import from_legacy_s3_receipt
+
+    legacy = BackupObjectReceipt(
+        tenant_id="tenant-a", backup_id="backup-001",
+        object_ref="nexora/backups/tenant-a/backup-001.nxenc#version=v1",
+        version_id="v1", etag="opaque-etag", sha256=digest(b"encrypted"),
+        size_bytes=len(b"encrypted"), retention_until=NOW + timedelta(days=30),
+        immutable=True, legal_hold=False,
+    )
+    converted = from_legacy_s3_receipt(legacy, observed_at=NOW)
+    assert converted.retention.legal_hold is LegalHoldState.UNKNOWN
