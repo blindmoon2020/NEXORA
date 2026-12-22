@@ -63,19 +63,19 @@ jobs:
           $stdout = Join-Path $env:RUNNER_TEMP "seaweedfs.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "seaweedfs.stderr.log"
           $server = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "ops\local-s3\start-seaweedfs.cmd") -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          $server.Id | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "seaweedfs.pid") -Encoding ascii
+          $server.Id | Out-File -FilePath (Join-Path $env:RUNNER_TEMP "seaweedfs-wrapper.pid") -Encoding ascii
           $ready = $false
           for ($i = 0; $i -lt 60; $i++) {
-            try {
-              $response = Invoke-WebRequest -Uri "http://127.0.0.1:8333/" -TimeoutSec 2
-              if ($response.StatusCode -gt 0) { $ready = $true; break }
-            } catch {}
+            if (Test-NetConnection -ComputerName "127.0.0.1" -Port 8333 -InformationLevel Quiet -WarningAction SilentlyContinue) {
+              $ready = $true
+              break
+            }
             Start-Sleep -Seconds 2
           }
           if (-not $ready) {
             if (Test-Path $stdout) { Get-Content $stdout }
             if (Test-Path $stderr) { Get-Content $stderr }
-            throw "Local SeaweedFS did not become ready"
+            throw "Local SeaweedFS TCP endpoint 127.0.0.1:8333 did not become ready"
           }
 
       - name: Run the committed local S3 test command
@@ -96,8 +96,15 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          $pidFile = Join-Path $env:RUNNER_TEMP "seaweedfs.pid"
-          if (Test-Path $pidFile) {
-            $serverPid = [int](Get-Content $pidFile)
-            & taskkill.exe /PID $serverPid /T /F 2>$null
+          $weedPath = $env:NEXORA_SEAWEEDFS_BIN
+          if ($weedPath) {
+            $weedProcesses = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $weedPath }
+            foreach ($process in $weedProcesses) {
+              Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+          }
+          $wrapperFile = Join-Path $env:RUNNER_TEMP "seaweedfs-wrapper.pid"
+          if (Test-Path $wrapperFile) {
+            $wrapperPid = [int](Get-Content $wrapperFile)
+            Stop-Process -Id $wrapperPid -Force -ErrorAction SilentlyContinue
           }
