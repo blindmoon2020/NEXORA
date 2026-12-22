@@ -242,7 +242,7 @@ def test_s3_compatibility_rejects_cross_tenant_v2_receipt(tmp_path: Path):
 
     provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
     facade = S3BackupReceiptCompatibilityAdapter(provider)
-    item = receipt(b"encrypted", provider_id="s3")
+    item = receipt(b"encrypted", provider_id="s3", provider_version_id="v1")
     with pytest.raises(BackupStorageError, match="tenant"):
         facade.download(
             tenant_id="tenant-b", receipt=item,
