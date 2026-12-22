@@ -16,6 +16,25 @@ DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
 
 
+def _write_recovery_metrics(drill: str, metrics: dict[str, object]) -> None:
+    """Append non-secret drill metrics to the CI artifact when configured."""
+    destination = os.getenv("NEXORA_RECOVERY_METRICS_PATH")
+    if not destination:
+        return
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if not isinstance(records, list):
+        raise AssertionError("recovery metrics artifact must contain a JSON list")
+    records.append({"drill": drill, "metrics": metrics})
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(records, sort_keys=True, indent=2) + "\\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
 def _tool_environment(dsn: str) -> tuple[str, dict[str, str]]:
     psycopg = pytest.importorskip("psycopg")
     params = psycopg.conninfo.conninfo_to_dict(dsn)
@@ -152,13 +171,15 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
             "backup_sha256": digest,
             "backup_duration_seconds": round(backup_seconds, 6),
             "restore_duration_seconds": round(restore_seconds, 6),
-            "simulated_rpo_seconds": round(rpo_seconds, 6),
+            "backup_window_proxy_seconds": round(rpo_seconds, 6),
+            "rpo_measurement_status": "not_measured_by_logical_backup_window_test",
             "restore_validation": "passed",
             "restored_rows": len(rows),
             "post_backup_commit_excluded": True,
             "scope": "ephemeral CI synthetic database; not a production SLA",
         }
         print("NEXORA_BACKUP_RESTORE_METRICS=" + json.dumps(metrics, sort_keys=True))
+        _write_recovery_metrics("logical_custom_archive_restore", metrics)
     finally:
         with psycopg.connect(DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)')
