@@ -147,6 +147,8 @@ def test_s3_endpoint_requires_explicit_opt_in_for_local_http():
     with pytest.raises(ValueError, match="HTTPS"):
         _validate_endpoint("http://127.0.0.1:8333")
     assert _validate_endpoint("http://127.0.0.1:8333", allow_insecure=True) == "http://127.0.0.1:8333"
+    with pytest.raises(ValueError, match="loopback"):
+        _validate_endpoint("http://object-store.example", allow_insecure=True)
 
 
 def test_s3_endpoint_accepts_https_and_normalizes_trailing_slash():
