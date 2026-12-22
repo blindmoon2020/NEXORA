@@ -19,7 +19,7 @@ The initial NEXORA adapter is deliberately read-only:
 - CloudflareR2ControlPlaneClient: calls only GET /accounts/{account_id}/r2/buckets/{bucket_name}/lock over HTTPS.
 - R2BucketLockPolicyVerifier: verifies that an enabled rule matches the exact normalized NEXORA object key and guarantees at least the requested retention duration.
 - Supports Age, Date and Indefinite conditions; rejects malformed, unknown or insufficient matching rules.
-- Enforces a configured NEXORA backup prefix and rejects unsafe keys.
+- Enforces a configured NEXORA backup prefix and rejects unsafe keys. Instantiate the verifier with a tenant-specific prefix (for example, nexora/backups/{tenant_id}/) to bind a request to one tenant; the global backup prefix is not a tenant authorization boundary.
 - Produces a deterministic SHA-256 digest of the complete policy response and a record of matching rule IDs for audit.
 - Fails closed on HTTP/transport failure, unsuccessful API response, missing rules, malformed conditions or insufficient retention.
 - No bucket creation, policy mutation, lifecycle mutation, object upload, object deletion or billing operation is implemented.
