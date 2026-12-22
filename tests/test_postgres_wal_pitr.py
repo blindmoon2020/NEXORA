@@ -172,10 +172,11 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             conn.commit()
             conn.execute("SELECT pg_switch_wal()")
             conn.commit()
+        marker_c_acknowledged_at = datetime.now(timezone.utc)
 
         archived_after = _wait_archived_count(source, archived_before)
-        source_failure_at = datetime.now(timezone.utc)
         _run(["docker", "kill", "--signal", "KILL", source], timeout=30)
+        source_failure_at = datetime.now(timezone.utc)
         source_duration = time.monotonic() - source_started
 
         # Negative control: the same PITR target must not become available when
@@ -303,6 +304,8 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "recovery_start_to_query_seconds": round(recovery_duration, 6),
             "incident_time_utc": source_failure_at.isoformat(),
             "latest_recovered_ack_utc": latest_recovered_ack_at.isoformat(),
+            "latest_lost_ack_utc": marker_c_acknowledged_at.isoformat(),
+            "lost_acknowledged_markers": ["C"],
             "pitr_data_loss_window_seconds": round(pitr_data_loss_window_seconds, 6),
             "rpo_measurement_scope": "synthetic CI point-in-time target; not production RPO",
             "recovery_started_at_utc": recovery_started_at_utc.isoformat(),
