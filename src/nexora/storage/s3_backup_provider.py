@@ -56,6 +56,26 @@ def _sha256_file(path: Path) -> tuple[str, int]:
             size += len(chunk)
     return digest.hexdigest(), size
 
+def _snapshot_file(source: Path) -> tuple[Path, str, int]:
+    """Copy source bytes into a private snapshot and hash exactly those bytes."""
+    fd, name = tempfile.mkstemp(prefix="nexora-s3-upload-", suffix=".snapshot")
+    snapshot = Path(name)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        os.chmod(snapshot, 0o600)
+        with source.open("rb") as incoming, os.fdopen(fd, "wb") as outgoing:
+            while chunk := incoming.read(1024 * 1024):
+                outgoing.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+            outgoing.flush()
+            os.fsync(outgoing.fileno())
+        return snapshot, digest.hexdigest(), size
+    except Exception:
+        snapshot.unlink(missing_ok=True)
+        raise
+
 
 @dataclass(frozen=True, slots=True)
 class S3BackupConfig:
@@ -136,8 +156,9 @@ class S3BackupProvider:
         retain = _utc(retention_until, "retention_until")
         if retain <= datetime.now(timezone.utc):
             raise ValueError("retention_until must be in the future")
-        actual_digest, actual_size = _sha256_file(source)
+        snapshot, actual_digest, actual_size = _snapshot_file(source)
         if actual_digest != sha256 or actual_size < 1:
+            snapshot.unlink(missing_ok=True)
             raise BackupStorageError("source bytes do not match supplied SHA-256 or are empty")
 
         key = self._key(tenant, backup)
@@ -156,7 +177,7 @@ class S3BackupProvider:
                 )
             # Conditional creation prevents a retry from silently replacing a backup key.
             kwargs["IfNoneMatch"] = "*"
-            with source.open("rb") as stream:
+            with snapshot.open("rb") as stream:
                 response = self._client.put_object(Body=stream, **kwargs)
             version = response.get("VersionId")
             if not isinstance(version, str) or not version or version == "null":
@@ -200,6 +221,8 @@ class S3BackupProvider:
             raise
         except Exception as exc:
             raise BackupStorageError("S3 immutable upload or evidence verification failed") from exc
+        finally:
+            snapshot.unlink(missing_ok=True)
 
     def download(
         self, *, tenant_id: str, object_ref: str, destination_path: Path,
