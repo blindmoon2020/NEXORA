@@ -101,3 +101,8 @@ These are intentionally provisional assumptions inferred from visible market pos
 - Institutional workflow → authenticated approvals, paper execution, ledger and reconciliation.
 - User accessibility → Persian/Arabic/English-first responsive interfaces and modular onboarding.
 - Trust and transparency → model disagreement, data lineage, uncertainty and immutable audit records.
+
+
+## 2026-12-22 named-platform benchmark
+
+The detailed current comparison of Aladdin, SimCorp One, Charles River IMS, Bloomberg PORT, FactSet, MSCI BarraOne, Addepar, Orion, Envestnet Tamarac, eFront and SS&C Advent is maintained in [the 2026-12-22 competitive benchmark](COMPETITIVE_BENCHMARK_INSTITUTIONAL_WEALTH_PLATFORMS_2026-12-22.md). It distinguishes vendor-described capabilities from unverified competitor weakness hypotheses and maps transferable strengths to NEXORA requirements and acceptance evidence.
