@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 from io import BytesIO
@@ -247,4 +248,31 @@ def test_s3_compatibility_rejects_cross_tenant_v2_receipt(tmp_path: Path):
         facade.download(
             tenant_id="tenant-b", receipt=item,
             destination_path=tmp_path / "cross-tenant.enc",
+        )
+
+
+
+def test_v2_contract_version_must_be_an_integer_two():
+    for value in (True, 2.0, "2", 3):
+        with pytest.raises(ValueError, match="contract_version"):
+            receipt(b"encrypted", contract_version=value)
+
+
+def test_s3_compatibility_rejects_locator_tampering_before_download(tmp_path: Path):
+    from nexora.storage.s3_backup_provider import S3BackupConfig, S3BackupProvider
+
+    data = b"encrypted s3 backup"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
+    facade = S3BackupReceiptCompatibilityAdapter(provider)
+    uploaded = facade.put_immutable(
+        tenant_id="tenant-a", backup_id="backup-001", source_path=source,
+        sha256=digest(data), retention_until=NOW + timedelta(days=30),
+    )
+    tampered = replace(uploaded, object_locator="nexora/backups/tenant-a/other-backup.nxenc")
+    with pytest.raises(BackupStorageError, match="identity does not match"):
+        facade.download(
+            tenant_id="tenant-a", receipt=tampered,
+            destination_path=tmp_path / "tampered.enc",
         )
