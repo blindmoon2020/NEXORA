@@ -202,6 +202,13 @@ def validate_download_receipt_v2(
         raise BackupStorageError("downloaded bytes failed SHA-256 or size verification")
 
 
+def _s3_object_id(tenant_id: str, backup_id: str, locator: str, version_id: str) -> str:
+    return str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"nexora:s3:{tenant_id}:{backup_id}:{locator}:{version_id}",
+    ))
+
+
 def from_legacy_s3_receipt(
     receipt: BackupObjectReceipt,
     *,
@@ -215,10 +222,9 @@ def from_legacy_s3_receipt(
     locator, encoded_version = receipt.object_ref.rsplit("#version=", 1)
     if unquote(encoded_version) != receipt.version_id:
         raise BackupStorageError("legacy S3 object reference and provider version disagree")
-    stable_id = object_id or str(uuid.uuid5(
-        uuid.NAMESPACE_URL,
-        f"nexora:s3:{receipt.tenant_id}:{receipt.backup_id}:{locator}:{receipt.version_id}",
-    ))
+    stable_id = object_id or _s3_object_id(
+        receipt.tenant_id, receipt.backup_id, locator, receipt.version_id
+    )
     timestamp = observed_at or datetime.now(timezone.utc)
     _utc(timestamp, "observed_at")
     evidence = BackupRetentionEvidence(
@@ -274,6 +280,12 @@ class S3BackupReceiptCompatibilityAdapter:
             raise BackupStorageError("receipt is not an explicitly versioned S3 object")
         if receipt.tenant_id != tenant_id:
             raise BackupStorageError("download receipt tenant or object identity mismatch")
+        expected_object_id = _s3_object_id(
+            receipt.tenant_id, receipt.backup_id,
+            receipt.object_locator, receipt.provider_version_id,
+        )
+        if receipt.object_id != expected_object_id:
+            raise BackupStorageError("v2 S3 object identity does not match its locator and provider version")
         object_ref = (
             f"{receipt.object_locator}#version={quote(receipt.provider_version_id, safe='')}"
         )
@@ -282,6 +294,16 @@ class S3BackupReceiptCompatibilityAdapter:
             object_ref=object_ref,
             destination_path=destination_path,
         )
-        return from_legacy_s3_receipt(
+        downloaded = from_legacy_s3_receipt(
             legacy, object_id=receipt.object_id, observed_at=receipt.retention.observed_at
         )
+        if (
+            downloaded.tenant_id != receipt.tenant_id
+            or downloaded.backup_id != receipt.backup_id
+            or downloaded.object_locator != receipt.object_locator
+            or downloaded.provider_version_id != receipt.provider_version_id
+            or downloaded.content_sha256 != receipt.content_sha256
+            or downloaded.size_bytes != receipt.size_bytes
+        ):
+            raise BackupStorageError("downloaded S3 object does not match the requested v2 receipt")
+        return downloaded
