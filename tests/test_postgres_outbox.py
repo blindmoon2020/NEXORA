@@ -3351,3 +3351,286 @@ def test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants():
                        WHERE tenant_id=%s AND consumer_name='worker-soak-consumer'""",
                     (tenant_id,),
                 ).fetchone()[0] == expected_count
+
+
+def test_supervised_worker_reconnects_after_real_postgres_backend_termination():
+    """A terminated PostgreSQL session is discarded; supervision reconnects and delivers once."""
+    from threading import Event
+    from nexora.runtime.paper_execution import PostgresOutboxWorker
+
+    tenant_id = tenant()
+    event_id = "worker-reconnect-" + uuid.uuid4().hex
+    started_at = now()
+    topic = "paper.reconnect.probe"
+
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic=topic, payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    factory_calls = 0
+
+    def reconnecting_factory():
+        nonlocal factory_calls
+        factory_calls += 1
+        connection = db()
+        if factory_calls == 1:
+            backend_pid = connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+            connection.commit()
+            with psycopg.connect(DSN, autocommit=True) as admin:
+                terminated = admin.execute(
+                    "SELECT pg_terminate_backend(%s)", (backend_pid,)
+                ).fetchone()[0]
+            assert terminated is True
+        return connection
+
+    def apply_once(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)
+               ON CONFLICT (tenant_id,event_id) DO UPDATE
+               SET applied_count=nexora.outbox_consumer_probe.applied_count+1""",
+            (tenant_id, payload["event_id"]),
+        )
+        return {"applied": True, "event_id": payload["event_id"]}
+
+    worker = PostgresOutboxWorker(
+        connect=reconnecting_factory,
+        worker_id="real-reconnect-worker",
+        consumer_name="real-reconnect-consumer",
+        handlers={topic: apply_once},
+        lease_seconds=30,
+        max_attempts=3,
+        retry_delay_seconds=1,
+    )
+    stop_event = Event()
+    retry_events = []
+    recovered_events = []
+    batch_results = []
+
+    def on_batch(result):
+        batch_results.append(result)
+        if result.delivered == 1:
+            stop_event.set()
+
+    worker.serve_supervised(
+        tenant_id=tenant_id,
+        stop_event=stop_event,
+        poll_interval_seconds=0.01,
+        base_backoff_seconds=0.01,
+        max_backoff_seconds=0.02,
+        max_consecutive_failures=3,
+        clock=lambda: started_at + timedelta(seconds=2),
+        on_retry=lambda count, delay, error: retry_events.append((count, error)),
+        on_recovered=recovered_events.append,
+        on_batch_result=on_batch,
+    )
+
+    assert factory_calls >= 2
+    assert len(retry_events) == 1
+    assert retry_events[0][0] == 1
+    assert recovered_events == [1]
+    assert len(batch_results) == 1
+    assert (batch_results[0].claimed, batch_results[0].delivered,
+            batch_results[0].retried, batch_results[0].dead_lettered) == (1, 1, 0, 0)
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("delivered",)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+                (tenant_id, "real-reconnect-consumer", event_id),
+            ).fetchone() == (1,)
+            assert connection.execute(
+                """SELECT applied_count FROM nexora.outbox_consumer_probe
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == (1,)
+
+
+def _crash_during_claim_before_commit(dsn, tenant_id, event_id, claimed_at, pipe):
+    """Claim the event, notify the parent, and block before PostgreSQL COMMIT."""
+    connection = psycopg.connect(dsn)
+    connection.execute("SET ROLE nexora_runtime")
+    connection.commit()
+    with connection.transaction():
+        leases = claim(
+            connection, tenant_id=tenant_id, worker_id="claim-crash-worker",
+            now=claimed_at, lease_seconds=30, limit=1,
+        )
+        if len(leases) != 1 or leases[0].event_id != event_id:
+            pipe.send("unexpected_claim_result")
+            os._exit(41)
+        pipe.send(("claim_update_uncommitted", leases[0].lease_token))
+        pipe.recv()
+    os._exit(42)
+
+
+def test_sigkill_during_claim_transaction_rolls_back_lease_and_claim_audit():
+    """A crash after claim UPDATE but before COMMIT leaves no lease or audit trace."""
+    tenant_id = tenant()
+    event_id = "claim-crash-" + uuid.uuid4().hex
+    started_at = now()
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic="paper.claim.crash", payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    context = multiprocessing.get_context("spawn")
+    parent_pipe, child_pipe = context.Pipe(duplex=True)
+    process = context.Process(
+        target=_crash_during_claim_before_commit,
+        args=(WORKER_DSN, tenant_id, event_id, started_at + timedelta(seconds=1), child_pipe),
+    )
+    process.start()
+    child_pipe.close()
+    message = parent_pipe.recv()
+    assert message[0] == "claim_update_uncommitted"
+    process.kill()
+    process.join(timeout=15)
+    parent_pipe.close()
+    assert process.exitcode == -9
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            row = connection.execute(
+                """SELECT state,worker_id,lease_token,attempts
+                   FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone()
+            assert row == ("pending", None, None, 0)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s AND action='claimed'""",
+                (tenant_id, event_id),
+            ).fetchone() == (0,)
+
+    with db() as connection:
+        with connection.transaction():
+            recovered = claim(
+                connection, tenant_id=tenant_id, worker_id="claim-recovery-worker",
+                now=started_at + timedelta(seconds=2), lease_seconds=30, limit=1,
+            )
+    assert len(recovered) == 1
+    assert recovered[0].event_id == event_id
+    assert recovered[0].attempts == 1
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state,attempts FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("leased", 1)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_audit
+                   WHERE tenant_id=%s AND event_id=%s AND action='claimed'""",
+                (tenant_id, event_id),
+            ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("competitor_count", [8, 16, 32])
+def test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition(competitor_count):
+    """Only one concurrent contender takes an expired lease; prior owner stays fenced."""
+    from threading import Barrier
+
+    tenant_id = tenant()
+    event_id = "lease-race-" + str(competitor_count) + "-" + uuid.uuid4().hex
+    started_at = now()
+    with db() as connection:
+        with connection.transaction():
+            enqueue(
+                connection, tenant_id=tenant_id, event_id=event_id,
+                topic="paper.lease.race", payload={"event_id": event_id},
+                occurred_at=started_at,
+            )
+
+    with db() as connection:
+        with connection.transaction():
+            stale = claim(
+                connection, tenant_id=tenant_id, worker_id="expired-lease-owner",
+                now=started_at + timedelta(seconds=1), lease_seconds=5, limit=1,
+            )[0]
+
+    takeover_time = started_at + timedelta(seconds=7)
+    barrier = Barrier(competitor_count)
+
+    def contender(index):
+        barrier.wait(timeout=30)
+        with db() as connection:
+            with connection.transaction():
+                leases = claim(
+                    connection, tenant_id=tenant_id,
+                    worker_id=f"lease-race-{competitor_count}-{index}",
+                    now=takeover_time, lease_seconds=30, limit=1,
+                )
+                return leases
+
+    with ThreadPoolExecutor(max_workers=competitor_count) as executor:
+        results = list(executor.map(contender, range(competitor_count)))
+
+    winners = [lease for leases in results for lease in leases]
+    assert len(winners) == 1
+    current = winners[0]
+    assert current.event_id == event_id
+    assert current.lease_token != stale.lease_token
+
+    def forbidden_stale_effect(connection, payload):
+        connection.execute(
+            """INSERT INTO nexora.outbox_consumer_probe
+               (tenant_id,event_id,applied_count) VALUES (%s,%s,1)""",
+            (tenant_id, payload["event_id"]),
+        )
+        return {"stale_effect": True}
+
+    with db() as connection:
+        with connection.transaction():
+            with pytest.raises(LeaseLost):
+                consume_once(
+                    connection, stale, consumer_name="lease-race-fencing",
+                    now=takeover_time + timedelta(seconds=1),
+                    handler=forbidden_stale_effect,
+                )
+    with db() as connection:
+        with connection.transaction():
+            applied, _ = consume_once(
+                connection, current, consumer_name="lease-race-fencing",
+                now=takeover_time + timedelta(seconds=2),
+                handler=lambda connection, payload: {"current_worker": True},
+            )
+            acknowledge(connection, current, now=takeover_time + timedelta(seconds=3))
+            assert applied is True
+
+    with db() as connection:
+        with connection.transaction():
+            set_tenant(connection, tenant_id)
+            assert connection.execute(
+                """SELECT state FROM nexora.transactional_outbox
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == ("delivered",)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_inbox
+                   WHERE tenant_id=%s AND consumer_name=%s AND event_id=%s""",
+                (tenant_id, "lease-race-fencing", event_id),
+            ).fetchone() == (1,)
+            assert connection.execute(
+                """SELECT count(*) FROM nexora.outbox_consumer_probe
+                   WHERE tenant_id=%s AND event_id=%s""",
+                (tenant_id, event_id),
+            ).fetchone() == (0,)
