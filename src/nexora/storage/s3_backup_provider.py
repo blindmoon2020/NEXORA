@@ -228,8 +228,10 @@ class S3BackupProvider:
                 )
                 hold_status = hold.get("LegalHold", {}).get("Status", "OFF")
             except Exception:
-                if self.config.require_object_lock:
-                    raise
+                # Object Lock support does not imply Legal Hold API support.
+                # Unknown hold state is never reported as enabled; callers that
+                # require Legal Hold must reject this receipt.
+                hold_status = "OFF"
             return BackupObjectReceipt(
                 tenant_id=tenant, backup_id=backup_id, object_ref=object_ref,
                 version_id=version, etag=str(head.get("ETag", "")).strip('"') or "missing-etag",
