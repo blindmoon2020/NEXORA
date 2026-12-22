@@ -5,8 +5,9 @@ import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import boto3
 import pytest
+
+boto3 = pytest.importorskip("boto3", reason="install the optional backup-s3 extra for S3 integration tests")
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -32,7 +33,7 @@ def test_s3_object_lock_retains_version_and_verifies_download():
     key = f"tenants/tenant-a/backups/{uuid4().hex}.nxenc"
     payload = os.urandom(256 * 1024 + 17)
     digest = hashlib.sha256(payload).hexdigest()
-    retain_until = datetime.now(timezone.utc) + timedelta(days=1)
+    retain_until = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
 
     client.create_bucket(Bucket=bucket, ObjectLockEnabledForBucket=True)
     try:
