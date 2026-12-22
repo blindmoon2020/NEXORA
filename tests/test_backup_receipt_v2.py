@@ -276,3 +276,11 @@ def test_s3_compatibility_rejects_locator_tampering_before_download(tmp_path: Pa
             tenant_id="tenant-a", receipt=tampered,
             destination_path=tmp_path / "tampered.enc",
         )
+
+
+def test_generation_token_is_not_treated_as_a_provider_version():
+    item = receipt(
+        b"encrypted", provider_version_id=None, generation_token="opaque-etag-token"
+    )
+    assert item.provider_version_id is None
+    assert item.generation_token == "opaque-etag-token"
