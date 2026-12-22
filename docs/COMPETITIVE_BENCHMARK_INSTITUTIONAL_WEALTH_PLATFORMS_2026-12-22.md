@@ -159,3 +159,29 @@ Do not publish unsupported numerical scores. Populate only from reproducible tes
 NEXORA must not claim it already covers every weakness of every platform. That is not technically or commercially credible. Instead, it will systematically identify, validate and prioritize customer pain, adopt proven strengths, and design controls around known failure modes.
 
 The intended distinction is a vendor-neutral, evidence-first, suitability-constrained, independently risk-governed investment decision and accounting platform with transparent uncertainty and reproducible audit. Any claim of superiority must be supported by measurable, independent evidence.
+
+
+## 8.1 User and implementation feedback — directional, not universal
+
+Official product pages show intended capabilities; user and implementation feedback helps expose adoption friction. The available review sample is uneven and self-selected, so these are product hypotheses, not statistically representative rankings.
+
+| Platform | Evidence observed | Potential friction to validate | NEXORA response |
+|---|---|---|---|
+| Bloomberg Terminal | G2 page showed 69 reviews and recurring praise for breadth/current data; reviewers also mention steep learning/navigation, shortcut memorization and price. | Information overload, steep learning curve and high cost for smaller users. | Persona-based UI, explainable defaults, task-first navigation, accessible onboarding, transparent modular TCO; avoid a command-heavy default UI. |
+| Orion Advisor Technology | G2 review page showed 104 reviews; reviewers praise workflow/integration/reporting and ease of use, while some report portal customization limits, difficult onboarding, navigation/learning and inconsistent data display/integrations. | Onboarding ownership, integration reliability, client portal flexibility and data consistency across modules. | Certified adapter contracts, integration health dashboard, customer-specific data mapping, onboarding runbooks and a consistent canonical client/portfolio view. |
+| Addepar | G2 search result showed only five reviews; reviewers praised consolidated wealth reporting and multi-account views, but some reported implementation delays and slow integration-team response. | Small sample; integration/implementation time and vendor responsiveness need customer validation. | Publish integration contracts, sandbox fixtures, test harnesses, clear migration tooling and measurable adapter onboarding SLAs. |
+| FactSet Portfolio Analytics | G2 review summaries praise consolidated investment information and attribution; some users mention learning curve, slow system/feed and difficulty locating functions. | Workflow discoverability and feed latency. | Calculation/data pipeline observability, freshness status, responsive UX and explainable navigation. |
+| SimCorp Dimension | A specialist implementation consultant describes configuration complexity, scope creep and implementation cost; another practitioner article describes operationally heavy performance calculation and recalculation workflows. These are practitioner opinions, not a representative survey. | Large configurable platform can require disciplined scope, data readiness and operating expertise. | NEXORA should ship bounded modules, opinionated reference workflows, schema migration discipline and observable recalculation jobs rather than unrestricted customization. |
+| Aladdin | BlackRock's own implementation material notes risks from data quality, system readiness, decommissioning plans, stakeholder commitment and resistance to change. | Enterprise transformation risk is real even when platform capability is strong. | Require data-readiness gates, phased migration, stakeholder map, rollback plan, parallel reconciliation and explicit go/no-go evidence. |
+
+### Review and practitioner references
+
+- Bloomberg Terminal G2 reviews (69 reviews; last updated Nov 27, 2026): https://www.g2.com/products/bloomberg-terminal/reviews
+- Orion Advisor Technology G2 reviews (104 reviews): https://www.g2.com/products/orion-advisor-technology/reviews
+- Addepar G2 reviews (5 reviews; small sample): https://www.g2.com/products/addepar/reviews
+- FactSet Portfolio Analytics G2 reviews: https://www.g2.com/products/factset-portfolio-analytics/reviews
+- SimCorp implementation practitioner commentary: https://www.tawnyowlconsult.com/post/maximize-simcorp-dimension-efficiency-with-tawny-owl-consulting
+- SimCorp performance operations practitioner commentary: https://www.dimensionalcommunity.com/insights-articles/lightning-fast-performance
+- BlackRock Aladdin implementation risk considerations: https://www.blackrock.com/aladdin/discover/resources/implementations
+
+**Interpretation guard:** do not label a vendor "weak" from a handful of reviews. For each target competitor, gather at least three customer/operator interviews and a structured RFP or hands-on workflow comparison before treating a friction point as a confirmed market weakness.
