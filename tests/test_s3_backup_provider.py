@@ -15,7 +15,9 @@ class FakeS3:
         self.objects = {}
 
     def put_object(self, *, Bucket, Key, Body, Metadata, ContentLength,
-                   ObjectLockMode, ObjectLockRetainUntilDate):
+                   ObjectLockMode, ObjectLockRetainUntilDate, IfNoneMatch):
+        if IfNoneMatch == "*" and any(b == Bucket and k == Key for b, k, _ in self.objects):
+            raise RuntimeError("PreconditionFailed")
         version = "v-001"
         self.objects[(Bucket, Key, version)] = {
             "body": Body.read(), "metadata": Metadata, "length": ContentLength,
@@ -105,3 +107,22 @@ def test_s3_provider_rejects_unsafe_tenant_and_backup_ids(tmp_path: Path):
             tenant_id="../tenant-b", backup_id="backup-001", source_path=source,
             sha256="0" * 64, retention_until=datetime.now(timezone.utc) + timedelta(days=1),
         )
+
+
+
+def test_s3_provider_uses_conditional_create_to_prevent_backup_overwrite(tmp_path: Path):
+    payload = b"encrypted synthetic database backup"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(payload)
+    client = FakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    import hashlib
+    kwargs = dict(
+        tenant_id="tenant-a", backup_id="backup-once", source_path=source,
+        sha256=hashlib.sha256(payload).hexdigest(),
+        retention_until=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    provider.put_immutable(**kwargs)
+    with pytest.raises(BackupStorageError, match="upload or evidence verification failed"):
+        provider.put_immutable(**kwargs)
+    assert len(client.objects) == 1
