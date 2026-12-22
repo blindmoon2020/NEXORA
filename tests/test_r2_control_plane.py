@@ -97,10 +97,28 @@ def test_date_rule_is_accepted_only_when_it_covers_requested_horizon():
     ])
 
     evidence = verifier.verify_object_retention(
-        object_key=KEY, retention_seconds=365 * 86400, now=NOW
+        object_key=KEY, retention_seconds=365 * 86400, now=NOW,
+        object_created_at=NOW
     )
 
     assert evidence.matched_rule_ids == ("fixed-date",)
+
+
+
+def test_date_rule_cannot_authorize_pre_upload_without_object_creation_time():
+    verifier, _ = build_verifier([
+        {
+            "id": "fixed-date",
+            "enabled": True,
+            "prefix": "nexora/backups/",
+            "condition": {"type": "Date", "date": "2027-12-22T12:00:00Z"},
+        }
+    ])
+
+    with pytest.raises(BackupStorageError):
+        verifier.verify_object_retention(
+            object_key=KEY, retention_seconds=30 * 86400, now=NOW
+        )
 
 
 def test_date_rule_that_expires_too_early_fails_closed():
