@@ -1,0 +1,245 @@
+"""S3-compatible immutable object storage adapter.
+
+The adapter is optional and imports boto3 only when a client is not injected.
+It fails closed when versioning/Object Lock evidence is missing. Bucket creation,
+versioning, Object Lock policy and IAM are provisioned out-of-band.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from .backup_provider import BackupObjectReceipt, BackupStorageError
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _safe_id(value: str, field: str) -> str:
+    if not isinstance(value, str) or not _SAFE_ID.fullmatch(value) or value in {".", ".."}:
+        raise ValueError(f"{field} must be a safe 1-128 character identifier")
+    return value
+
+
+def _utc(value: datetime, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return value.astimezone(timezone.utc).replace(microsecond=0)
+
+
+def _sha256_file(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+@dataclass(frozen=True, slots=True)
+class S3BackupConfig:
+    bucket: str
+    prefix: str = "nexora/backups"
+    require_object_lock: bool = True
+    object_lock_mode: str = "COMPLIANCE"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.bucket, str) or not self.bucket.strip() or "/" in self.bucket:
+            raise ValueError("bucket must be a non-empty bucket name")
+        if not isinstance(self.prefix, str) or not self.prefix or self.prefix.startswith("/") or ".." in self.prefix.split("/"):
+            raise ValueError("prefix must be a normalized relative object prefix")
+        if self.object_lock_mode not in {"GOVERNANCE", "COMPLIANCE"}:
+            raise ValueError("object_lock_mode must be GOVERNANCE or COMPLIANCE")
+        if type(self.require_object_lock) is not bool:
+            raise TypeError("require_object_lock must be a strict boolean")
+
+
+class S3BackupProvider:
+    """Tenant-prefix isolated S3 adapter; bucket policy and IAM remain external controls."""
+
+    def __init__(self, config: S3BackupConfig, *, client: Any | None = None) -> None:
+        self.config = config
+        if client is None:
+            try:
+                import boto3
+                from botocore.config import Config
+            except ImportError as exc:
+                raise RuntimeError("install nexora[backup-s3] to use S3BackupProvider") from exc
+            endpoint = os.getenv("NEXORA_S3_ENDPOINT")
+            region = os.getenv("NEXORA_S3_REGION", "us-east-1")
+            access_key = os.getenv("NEXORA_S3_ACCESS_KEY_ID")
+            secret_key = os.getenv("NEXORA_S3_SECRET_ACCESS_KEY")
+            if not all((endpoint, access_key, secret_key)):
+                raise ValueError("NEXORA_S3_ENDPOINT and S3 credentials are required")
+            client = boto3.client(
+                "s3", endpoint_url=endpoint, region_name=region,
+                aws_access_key_id=access_key, aws_secret_access_key=secret_key,
+                config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            )
+        self._client = client
+
+    def _key(self, tenant_id: str, backup_id: str) -> str:
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        return f"{self.config.prefix}/{tenant}/{backup}.nxenc"
+
+    def _object_ref(self, key: str, version_id: str) -> str:
+        return f"{quote(key, safe='/._-')}#version={quote(version_id, safe='')}"
+
+    def _parse_ref(self, tenant_id: str, object_ref: str) -> tuple[str, str]:
+        if not isinstance(object_ref, str) or "#version=" not in object_ref:
+            raise ValueError("object_ref must contain an explicit object version")
+        encoded_key, encoded_version = object_ref.rsplit("#version=", 1)
+        from urllib.parse import unquote
+        key, version = unquote(encoded_key), unquote(encoded_version)
+        expected_prefix = f"{self.config.prefix}/{_safe_id(tenant_id, 'tenant_id')}/"
+        if not key.startswith(expected_prefix) or not version or "/" in key[len(expected_prefix):]:
+            raise BackupStorageError("object reference is outside the authorized tenant prefix")
+        return key, version
+
+    def put_immutable(
+        self, *, tenant_id: str, backup_id: str, source_path: Path,
+        sha256: str, retention_until: datetime, legal_hold: bool = False,
+    ) -> BackupObjectReceipt:
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        source = Path(source_path)
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError("sha256 must be a lowercase SHA-256 digest")
+        if type(legal_hold) is not bool:
+            raise TypeError("legal_hold must be a strict boolean")
+        retain = _utc(retention_until, "retention_until")
+        if retain <= datetime.now(timezone.utc):
+            raise ValueError("retention_until must be in the future")
+        actual_digest, actual_size = _sha256_file(source)
+        if actual_digest != sha256 or actual_size < 1:
+            raise BackupStorageError("source bytes do not match supplied SHA-256 or are empty")
+
+        key = self._key(tenant, backup)
+        try:
+            kwargs: dict[str, Any] = {
+                "Bucket": self.config.bucket, "Key": key, "Metadata": {
+                    "nexora-tenant-id": tenant, "nexora-backup-id": backup,
+                    "nexora-sha256": actual_digest,
+                },
+                "ContentLength": actual_size,
+            }
+            if self.config.require_object_lock:
+                kwargs.update(
+                    ObjectLockMode=self.config.object_lock_mode,
+                    ObjectLockRetainUntilDate=retain,
+                )
+            with source.open("rb") as stream:
+                response = self._client.put_object(Body=stream, **kwargs)
+            version = response.get("VersionId")
+            if not isinstance(version, str) or not version or version == "null":
+                raise BackupStorageError("provider did not return a versioned object identifier")
+            if legal_hold:
+                self._client.put_object_legal_hold(
+                    Bucket=self.config.bucket, Key=key, VersionId=version,
+                    LegalHold={"Status": "ON"},
+                )
+            head = self._client.head_object(Bucket=self.config.bucket, Key=key, VersionId=version)
+            metadata = head.get("Metadata", {})
+            if metadata.get("nexora-tenant-id") != tenant or metadata.get("nexora-backup-id") != backup:
+                raise BackupStorageError("provider metadata identity mismatch")
+            if metadata.get("nexora-sha256") != actual_digest or int(head.get("ContentLength", -1)) != actual_size:
+                raise BackupStorageError("provider metadata digest or size mismatch")
+            mode = head.get("ObjectLockMode")
+            provider_retain = head.get("ObjectLockRetainUntilDate")
+            if self.config.require_object_lock and (mode != self.config.object_lock_mode or provider_retain is None):
+                raise BackupStorageError("provider did not confirm configured immutable retention")
+            if provider_retain is None:
+                provider_retain = retain
+            provider_retain = _utc(provider_retain, "provider retention")
+            hold_status = "OFF"
+            if legal_hold:
+                hold = self._client.get_object_legal_hold(
+                    Bucket=self.config.bucket, Key=key, VersionId=version
+                )
+                hold_status = hold.get("LegalHold", {}).get("Status", "OFF")
+                if hold_status != "ON":
+                    raise BackupStorageError("provider did not confirm requested legal hold")
+            return BackupObjectReceipt(
+                tenant_id=tenant, backup_id=backup,
+                object_ref=self._object_ref(key, version), version_id=version,
+                etag=str(head.get("ETag", "")).strip('"') or "missing-etag",
+                sha256=actual_digest, size_bytes=actual_size,
+                retention_until=provider_retain,
+                immutable=(mode in {"GOVERNANCE", "COMPLIANCE"}) if self.config.require_object_lock else False,
+                legal_hold=(hold_status == "ON"),
+            )
+        except BackupStorageError:
+            raise
+        except Exception as exc:
+            raise BackupStorageError("S3 immutable upload or evidence verification failed") from exc
+
+    def download(
+        self, *, tenant_id: str, object_ref: str, destination_path: Path,
+    ) -> BackupObjectReceipt:
+        tenant = _safe_id(tenant_id, "tenant_id")
+        key, version = self._parse_ref(tenant, object_ref)
+        destination = Path(destination_path)
+        if destination.exists():
+            raise FileExistsError(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".part", dir=destination.parent)
+        temporary = Path(temporary_name)
+        os.chmod(temporary, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                response = self._client.get_object(
+                    Bucket=self.config.bucket, Key=key, VersionId=version
+                )
+                body = response["Body"]
+                while chunk := body.read(1024 * 1024):
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            head = self._client.head_object(Bucket=self.config.bucket, Key=key, VersionId=version)
+            metadata = head.get("Metadata", {})
+            backup_id = metadata.get("nexora-backup-id")
+            if metadata.get("nexora-tenant-id") != tenant or not backup_id:
+                raise BackupStorageError("downloaded object is not authorized for this tenant")
+            digest, size = _sha256_file(temporary)
+            if digest != metadata.get("nexora-sha256") or size != int(head.get("ContentLength", -1)):
+                raise BackupStorageError("downloaded S3 object failed SHA-256 or size verification")
+            os.link(temporary, destination)
+            temporary.unlink()
+            retain = head.get("ObjectLockRetainUntilDate")
+            immutable = head.get("ObjectLockMode") in {"GOVERNANCE", "COMPLIANCE"}
+            if self.config.require_object_lock and (not immutable or retain is None):
+                raise BackupStorageError("downloaded object lacks required immutable retention evidence")
+            hold_status = "OFF"
+            try:
+                hold = self._client.get_object_legal_hold(
+                    Bucket=self.config.bucket, Key=key, VersionId=version
+                )
+                hold_status = hold.get("LegalHold", {}).get("Status", "OFF")
+            except Exception:
+                if self.config.require_object_lock:
+                    raise
+            return BackupObjectReceipt(
+                tenant_id=tenant, backup_id=backup_id, object_ref=object_ref,
+                version_id=version, etag=str(head.get("ETag", "")).strip('"') or "missing-etag",
+                sha256=digest, size_bytes=size,
+                retention_until=_utc(retain, "provider retention") if retain else datetime.now(timezone.utc),
+                immutable=immutable, legal_hold=(hold_status == "ON"),
+            )
+        except BackupStorageError:
+            temporary.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            temporary.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+            raise BackupStorageError("S3 download or evidence verification failed") from exc
