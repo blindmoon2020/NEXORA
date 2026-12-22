@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 import subprocess
@@ -14,6 +15,25 @@ pytestmark = pytest.mark.skipif(
     os.getenv("NEXORA_ENABLE_WAL_PITR_DRILL") != "1",
     reason="dedicated PostgreSQL 16 WAL/PITR drill is enabled only in its CI job",
 )
+
+
+def _write_recovery_metrics(drill: str, metrics: dict[str, object]) -> None:
+    """Append non-secret drill metrics to the CI artifact when configured."""
+    destination = os.getenv("NEXORA_RECOVERY_METRICS_PATH")
+    if not destination:
+        return
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if not isinstance(records, list):
+        raise AssertionError("recovery metrics artifact must contain a JSON list")
+    records.append({"drill": drill, "metrics": metrics})
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(records, sort_keys=True, indent=2) + "\\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
 
 
 def _run(args: list[str], *, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess:
@@ -116,6 +136,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
                 "INSERT INTO pitr_probe VALUES (%s, clock_timestamp())", ("A",)
             )
             conn.commit()
+        marker_a_acknowledged_at = datetime.now(timezone.utc)
 
         _run([
             "docker", "exec", "-e", f"PGPASSWORD={password}", source, "pg_basebackup",
@@ -139,6 +160,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
                 "INSERT INTO pitr_probe VALUES (%s, clock_timestamp())", ("B",)
             )
             conn.commit()
+        marker_b_acknowledged_at = datetime.now(timezone.utc)
         with psycopg.connect(
             host="127.0.0.1", port=source_port, dbname="postgres",
             user="postgres", password=password, connect_timeout=5,
@@ -152,7 +174,8 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             conn.commit()
 
         archived_after = _wait_archived_count(source, archived_before)
-        _run(["docker", "stop", source], timeout=60)
+        source_failure_at = datetime.now(timezone.utc)
+        _run(["docker", "kill", "--signal", "KILL", source], timeout=30)
         source_duration = time.monotonic() - source_started
 
         # Negative control: the same PITR target must not become available when
@@ -219,6 +242,8 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
 
         data_dir = base_dir
         recovery_time = target_time.strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        recovery_started_at_utc = datetime.now(timezone.utc)
+        recovery_started = time.monotonic()
         _run([
             "docker", "run", "--rm",
             "-v", f"{data_dir}:/mnt",
@@ -232,7 +257,6 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
               "-v", f"{archive_dir}:/wal-archive:ro",
               "postgres:16"], timeout=90)
 
-        recovery_started = time.monotonic()
         _wait_ready(recovery, timeout=90)
         deadline = time.monotonic() + 90
         markers: list[str] = []
@@ -246,20 +270,27 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
                 ) as conn:
                     in_recovery = conn.execute("SELECT pg_is_in_recovery()").fetchone()[0]
                     if not in_recovery:
-                        markers = [row[0] for row in conn.execute(
+                        marker_rows = conn.execute(
                             "SELECT marker FROM pitr_probe ORDER BY marker"
-                        ).fetchall()]
+                        ).fetchall()
+                        markers = [row[0] for row in marker_rows]
                         recovered_version = conn.execute("SHOW server_version").fetchone()[0]
                         break
             except psycopg.OperationalError:
                 pass
             time.sleep(0.5)
-        recovery_duration = time.monotonic() - recovery_started
         assert in_recovery is False, "recovery did not reach promotion before timeout"
 
         assert markers == ["A", "B"], f"expected recovery through B and before C, got {markers}"
         assert in_recovery is False, "recovery did not promote the restored instance"
         assert recovered_version.startswith("16."), recovered_version
+        database_ready_at_utc = datetime.now(timezone.utc)
+        recovery_duration = time.monotonic() - recovery_started
+        latest_recovered_ack_at = marker_b_acknowledged_at if "B" in markers else marker_a_acknowledged_at
+        pitr_data_loss_window_seconds = (
+            source_failure_at - latest_recovered_ack_at
+        ).total_seconds()
+        assert pitr_data_loss_window_seconds >= 0
 
         metrics = {
             "server_version": recovered_version,
@@ -270,6 +301,13 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "base_backup_manifest_verified": True,
             "source_setup_and_base_backup_seconds": round(source_duration, 6),
             "recovery_start_to_query_seconds": round(recovery_duration, 6),
+            "incident_time_utc": source_failure_at.isoformat(),
+            "latest_recovered_ack_utc": latest_recovered_ack_at.isoformat(),
+            "pitr_data_loss_window_seconds": round(pitr_data_loss_window_seconds, 6),
+            "rpo_measurement_scope": "synthetic CI point-in-time target; not production RPO",
+            "recovery_started_at_utc": recovery_started_at_utc.isoformat(),
+            "database_ready_at_utc": database_ready_at_utc.isoformat(),
+            "rto_measurement_scope": "local base backup recovery setup to queryable PostgreSQL; excludes remote fetch and production KMS",
             "target_time_utc": target_time.isoformat(),
             "restored_markers": markers,
             "marker_c_excluded": True,
@@ -277,6 +315,7 @@ def test_postgres16_wal_point_in_time_recovery(tmp_path: Path) -> None:
             "scope": "ephemeral CI synthetic PostgreSQL 16; not a production RPO/RTO SLA",
         }
         print("NEXORA_WAL_PITR_METRICS=" + json.dumps(metrics, sort_keys=True))
+        _write_recovery_metrics("physical_base_backup_wal_pitr", metrics)
     finally:
         _run(["docker", "rm", "-f", recovery], timeout=30, check=False)
         _run(["docker", "rm", "-f", source], timeout=30, check=False)
