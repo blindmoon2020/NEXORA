@@ -95,6 +95,47 @@ def test_default_transport_rejects_non_cloudflare_or_non_https_urls():
             transport.get_json(url, headers={}, timeout=1.0)
 
 
+
+def test_eu_jurisdiction_is_sent_as_an_explicit_header():
+    transport = FakeTransport({"success": True, "result": {"rules": []}})
+    CloudflareR2ControlPlaneClient(
+        account_id=ACCOUNT,
+        bucket=BUCKET,
+        api_token=TOKEN,
+        transport=transport,
+        jurisdiction="eu",
+    ).get_bucket_lock_rules()
+
+    assert transport.calls[0][1]["cf-r2-jurisdiction"] == "eu"
+
+
+def test_rule_prefix_must_end_at_path_boundary():
+    verifier, _ = build_verifier([
+        {
+            "id": "partial-tenant-prefix",
+            "enabled": True,
+            "prefix": "nexora/backups/tenant-a",
+            "condition": {"type": "Indefinite"},
+        }
+    ])
+
+    with pytest.raises(BackupStorageError):
+        verifier.verify_object_retention(
+            object_key=KEY, retention_seconds=60, now=NOW
+        )
+
+
+def test_64_character_bucket_name_is_accepted():
+    name = "a" + ("b" * 62) + "c"
+    assert len(name) == 64
+    CloudflareR2ControlPlaneClient(
+        account_id=ACCOUNT,
+        bucket=name,
+        api_token=TOKEN,
+        transport=FakeTransport({"success": True, "result": {"rules": []}}),
+    )
+
+
 def test_age_rule_covers_tenant_object_and_returns_policy_digest():
     verifier, transport = build_verifier([
         {
@@ -347,6 +388,8 @@ def test_matching_rule_with_malformed_age_fails_closed():
 @pytest.mark.parametrize("kwargs", [
     {"account_id": "not-an-account", "bucket": BUCKET, "api_token": TOKEN},
     {"account_id": ACCOUNT, "bucket": "Bad_Bucket", "api_token": TOKEN},
+    {"account_id": ACCOUNT, "bucket": "a" + ("b" * 63) + "c", "api_token": TOKEN},
+    {"account_id": ACCOUNT, "bucket": BUCKET, "api_token": "bad\\nheader"},
     {"account_id": ACCOUNT, "bucket": BUCKET, "api_token": " "},
 ])
 def test_invalid_client_configuration_is_rejected(kwargs):
