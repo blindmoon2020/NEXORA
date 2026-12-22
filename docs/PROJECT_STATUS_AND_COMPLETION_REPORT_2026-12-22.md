@@ -3,7 +3,7 @@
 **Report date:** 2026-12-22  
 **Repository:** https://github.com/blindmoon2020/NEXORA  
 **Product:** NEXORA — Institutional Portfolio Intelligence  
-**Current package version:** 0.8.2 (PRs #321–#325 are engineering updates, not a declared release)  
+**Current package version:** 0.8.2 (PRs #321–#327 are engineering updates, not a declared release)  
 **Execution mode:** Paper only; Live Trading disabled  
 **Cost policy:** GitHub Free assumptions; zero-cost development; no paid provider activation without explicit approval.
 
@@ -41,7 +41,7 @@ Primary target hypothesis: small and medium-sized investment firms and funds in 
 | PR #322 | S3 endpoint TLS/default validation and source snapshot/TOCTOU hardening merged | Provider IAM and real cloud validation remain |
 | PR #323 | Local-first Windows SeaweedFS harness and Windows compatibility merged at 4f67efd0ea5686779896ff61e4717995f8493955 | Windows ACL and directory-entry durability require separate operational validation |
 | PR #324 | Independent Backup/Restore review refreshed and merged at 1e3e6212132ef0519b6706d1ffac3c4d3ed9972f after 8/8 exact-head workflows passed | Documentation evidence only; no external restore witness |
-| PR #325 | Read-only R2 bucket-lock policy verifier proposed; exact-head CI pending | Not yet merged; no real R2 account, bucket, token or remote call |
+| PR #325 | Read-only R2 bucket-lock policy verifier merged at `29118998e11eaa2ad62e571d8ea92652199347ac`; exact-head CI passed 9/9 | No real R2 account, bucket, token or remote call; no remote storage integration |
 | Local Windows S3 test | Owner-provided SeaweedFS 4.51 JUnit XML: 14/14 passed, 0 failures/errors/skips, 5.560 sec | Local S3-compatible test, not remote cloud or independent off-site restore |
 | Post-merge #323 CI | Six push workflows on merge commit 4f67efd... completed successfully | 10-minute worker-pool soak only; no multi-hour performance SLO |
 
@@ -141,7 +141,7 @@ The product is not nearly finished until M1–M5 have objective evidence. Commer
 
 ## 11. R2 adapter status and no-cost gate (2026-12-22)
 
-PR #325 proposes a read-only Cloudflare R2 bucket-lock policy verifier. It reads bucket lock rules, validates the configured NEXORA prefix and requested retention, supports Age/Date/Indefinite rules, rejects malformed/unknown/insufficient policy, and records a policy digest. It does not create buckets, change lock rules, upload or delete objects.
+PR #325 merged a read-only Cloudflare R2 bucket-lock policy verifier. It reads bucket lock rules, validates the configured NEXORA prefix and requested retention, supports Age/Date/Indefinite rules, rejects malformed/unknown/insufficient policy, and records a policy digest. It does not create buckets, change lock rules, upload or delete objects.
 
 A key compatibility finding: Cloudflare's published S3 compatibility matrix marks S3 Object Lock and S3 bucket versioning APIs as unimplemented. NEXORA's existing S3BackupProvider expects a provider version ID and S3 Object Lock evidence, so it must not be used against R2 unchanged. A dedicated R2 object adapter and an explicit generic receipt-contract change are required before any R2 backup write can be accepted.
 
