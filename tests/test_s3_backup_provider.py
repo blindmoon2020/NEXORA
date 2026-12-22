@@ -126,3 +126,62 @@ def test_s3_provider_uses_conditional_create_to_prevent_backup_overwrite(tmp_pat
     with pytest.raises(BackupStorageError, match="upload or evidence verification failed"):
         provider.put_immutable(**kwargs)
     assert len(client.objects) == 1
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://object-store.example",
+    "https://user:password@object-store.example",
+    "https://object-store.example/path?token=secret",
+    "https://object-store.example/#fragment",
+])
+def test_s3_endpoint_rejects_insecure_or_ambiguous_urls(endpoint: str):
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    with pytest.raises(ValueError):
+        _validate_endpoint(endpoint)
+
+
+def test_s3_endpoint_requires_explicit_opt_in_for_local_http():
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    with pytest.raises(ValueError, match="HTTPS"):
+        _validate_endpoint("http://127.0.0.1:8333")
+    assert _validate_endpoint("http://127.0.0.1:8333", allow_insecure=True) == "http://127.0.0.1:8333"
+    with pytest.raises(ValueError, match="loopback"):
+        _validate_endpoint("http://object-store.example", allow_insecure=True)
+
+
+def test_s3_endpoint_accepts_https_and_normalizes_trailing_slash():
+    from nexora.storage.s3_backup_provider import _validate_endpoint
+
+    assert _validate_endpoint("https://objects.example/") == "https://objects.example"
+
+
+def test_s3_upload_uses_hashed_snapshot_when_source_mutates_before_upload(tmp_path: Path):
+    import hashlib
+
+    original = b"immutable snapshot payload"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(original)
+
+    class MutatingFakeS3(FakeS3):
+        def put_object(self, **kwargs):
+            # Simulate a concurrent writer after the provider has snapshotted
+            # and hashed the source, but before the SDK consumes the body.
+            source.write_bytes(b"attacker changed source after hash")
+            return super().put_object(**kwargs)
+
+    client = MutatingFakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    digest = hashlib.sha256(original).hexdigest()
+    receipt = provider.put_immutable(
+        tenant_id="tenant-a", backup_id="snapshot-race",
+        source_path=source, sha256=digest,
+        retention_until=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+
+    stored = client.objects[("nexora-test", "nexora/backups/tenant-a/snapshot-race.nxenc", "v-001")]
+    assert stored["body"] == original
+    assert stored["metadata"]["nexora-sha256"] == digest
+    assert receipt.sha256 == hashlib.sha256(stored["body"]).hexdigest()
+    assert source.read_bytes() != stored["body"]
