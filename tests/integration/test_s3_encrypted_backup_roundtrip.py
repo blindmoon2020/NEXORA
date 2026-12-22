@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,28 +15,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from nexora.security.backup_encryption import decrypt_backup_file, encrypt_backup_file
 from nexora.security.storage_contracts import DataKey
 from nexora.storage.s3_backup_provider import S3BackupConfig, S3BackupProvider
-
-
-class EphemeralTestKMS:
-    """Ephemeral test-only KMS; key material exists only for this test process."""
-
-    def __init__(self):
-        self.master = AESGCM.generate_key(bit_length=256)
-
-    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
-        key = AESGCM.generate_key(bit_length=256)
-        nonce = os.urandom(12)
-        key_id = f"test-kms:{tenant_id}"
-        aad = f"{tenant_id}:{purpose}:{key_id}".encode()
-        wrapped = nonce + AESGCM(self.master).encrypt(nonce, key, aad)
-        return DataKey(key_id, key, wrapped, "AES-256-GCM")
-
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
-        if key_id != f"test-kms:{tenant_id}":
-            raise PermissionError("tenant/key mismatch")
-        # The backup format authenticates tenant and backup ID as AAD. The
-        # wrapped-key test fixture uses a fixed purpose label for this round trip.
-        raise NotImplementedError("use the dedicated fixture below")
 
 
 class RoundTripKMS:
@@ -94,8 +73,7 @@ def test_encrypted_backup_upload_download_and_decrypt_against_live_s3(tmp_path: 
     receipt = provider.put_immutable(
         tenant_id="tenant-a", backup_id="s3-roundtrip-001", source_path=encrypted,
         sha256=metrics["encrypted_sha256"],
-        retention_until=__import__("datetime").datetime.now(__import__("datetime").timezone.utc)
-        + __import__("datetime").timedelta(days=1),
+        retention_until=datetime.now(timezone.utc) + timedelta(days=1),
     )
     fetched = provider.download(
         tenant_id="tenant-a", object_ref=receipt.object_ref, destination_path=downloaded
