@@ -7,7 +7,7 @@ from io import BytesIO
 
 import pytest
 
-from nexora.storage.backup_provider import BackupArtifactManifest, BackupObjectReceipt, BackupStorageError
+from nexora.storage.backup_provider import BackupArtifactManifest, BackupStorageError
 from nexora.storage.backup_receipt_v2 import (
     BackupObjectReceiptV2,
     BackupRetentionEvidence,
@@ -169,7 +169,7 @@ def test_v2_download_rejects_tampered_bytes_even_if_receipt_matches(tmp_path: Pa
     item = receipt(data)
     target = tmp_path / "restore.enc"
     target.write_bytes(data + b"tampered")
-    with pytest.raises(BackupStorageError, match="actual bytes"):
+    with pytest.raises(BackupStorageError, match="downloaded bytes"):
         validate_download_receipt_v2(
             tenant_id=item.tenant_id, object_id=item.object_id,
             expected_sha256=digest(data), expected_size_bytes=len(data),
