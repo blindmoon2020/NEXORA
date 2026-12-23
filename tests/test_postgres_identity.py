@@ -207,7 +207,8 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
     with psycopg.connect(identity_database, autocommit=True) as connection:
         row = connection.execute(
-            """SELECT token_id_sha256,target_subject,revoked_by,reason
+            """SELECT token_id_sha256,target_subject,revoked_by,reason,
+                      context_nonce,context_key_id
                FROM nexora_private.tenant_revoked_tokens
                WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
             (issuer, digest, tenant_id),
@@ -215,6 +216,8 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
         assert row is not None
         assert row[0] == digest
         assert row[1] == "identity-user"
+        assert row[4] is not None
+        assert row[5] == key_id
         assert token_id not in repr(row)
         assert connection.execute(
             """SELECT has_table_privilege('nexora_api_runtime',
