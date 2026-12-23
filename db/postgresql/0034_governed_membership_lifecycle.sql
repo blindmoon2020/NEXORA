@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.membership_invitations (
     CHECK (approved_by IS NULL OR approved_by <> created_by),
     CHECK (consumed_at IS NULL OR status = 'consumed'),
     UNIQUE (tenant_id, token_sha256),
-    UNIQUE (tenant_id, idempotency_key_sha256),
+    UNIQUE (tenant_id, created_by, idempotency_key_sha256),
     UNIQUE (tenant_id, invitation_id, target_subject),
     FOREIGN KEY (role_code, policy_version)
         REFERENCES nexora_private.tenant_role_policies(role_code, policy_version)
@@ -316,12 +316,13 @@ BEGIN
     END IF;
     -- Serialize concurrent retries that carry the same tenant-scoped key.
     PERFORM pg_advisory_xact_lock(
-        hashtextextended(v_tenant::text || ':' || p_idempotency_key_sha256, 0)
+        hashtextextended(v_tenant::text || ':' || v_actor || ':' || p_idempotency_key_sha256, 0)
     );
     SELECT invitation.invitation_id, invitation.request_sha256
       INTO v_invitation, v_existing_request
       FROM nexora_private.membership_invitations AS invitation
      WHERE invitation.tenant_id=v_tenant
+       AND invitation.created_by=v_actor
        AND invitation.idempotency_key_sha256=p_idempotency_key_sha256
      FOR UPDATE;
     IF FOUND THEN
