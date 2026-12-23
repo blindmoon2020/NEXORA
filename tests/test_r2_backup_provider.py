@@ -125,6 +125,43 @@ def test_r2_prefix_policy_is_not_accepted_as_object_level_worm(tmp_path: Path):
         )
 
 
+
+def test_r2_control_plane_observation_remains_prefix_scoped(tmp_path: Path):
+    from types import SimpleNamespace
+
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+
+    class PrefixVerifier:
+        def verify_object_retention(self, *, object_key, retention_seconds, now, object_created_at):
+            assert object_key == "nexora/backups/tenant-a/backup-001.nxenc"
+            assert retention_seconds == 86400
+            assert object_created_at == NOW
+            return SimpleNamespace(
+                observed_at=now,
+                conservative_retention_until=NOW + timedelta(days=30),
+                policy_sha256=digest(b"policy"),
+                matched_rule_ids=("tenant-a-retention",),
+            )
+
+    item = CloudflareR2BackupProvider(
+        R2BackupConfig(
+            account_id=ACCOUNT, bucket=BUCKET, endpoint_url=ENDPOINT,
+            allow_local_http=True,
+        ),
+        client=FakeR2(),
+        lock_verifier=PrefixVerifier(),
+    ).put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=86400, now=NOW,
+    )
+    assert item.retention.kind is RetentionEvidenceKind.PREFIX_POLICY_OBSERVED
+    assert item.retention.scope.value == "PREFIX"
+    assert item.retention.retention_until == NOW + timedelta(days=30)
+    assert item.retention.legal_hold is LegalHoldState.UNSUPPORTED
+
 def test_r2_duplicate_upload_is_create_only(tmp_path: Path):
     data = b"encrypted backup fixture"
     source = tmp_path / "source.enc"
