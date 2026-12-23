@@ -17,7 +17,7 @@ The prior revocation ledger was globally keyed by issuer and token digest. Its w
 5. The database requires an active tenant_admin membership with the persisted identity:session:revoke scope and a previously registered target session in the same tenant.
 6. Session registration and revocation serialize on the same registry row. A revocation attempt for a session registered only in another tenant is rejected.
 7. Existing global revocation rows remain global deny entries for backward safety. No tenant API can create a global revocation. A future compromised-credential/global-security workflow requires a separate privileged authority, dual control, audit design and explicit approval; it is not exposed by this change.
-8. Revocation evidence is append-only. Runtime roles receive function execution only, not direct table access.
+8. Revocation evidence is append-only and stores the signed transaction context nonce and key ID as its correlation/evidence reference. Runtime roles receive function execution only, not direct table access.
 
 ## Authentication order
 
