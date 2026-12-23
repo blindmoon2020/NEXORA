@@ -619,19 +619,16 @@ def test_invitation_idempotency_replay_never_redelivers_raw_token():
     assert result["body"]["invitation_token"] is None
 
 
-@pytest.mark.parametrize("path,body", [
-    ("/v1/identity/invitations", {
-        "target_subject": "user-2", "role_code": "viewer",
-        "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
-    }),
-    ("/v1/identity/invitations/accept", {"invitation_token": "x" * 43}),
-    ("/v1/identity/members/suspend", {"target_subject": "user-2", "expected_version": 1}),
+@pytest.mark.parametrize("path", [
+    "/v1/identity/invitations",
+    "/v1/identity/invitations/accept",
+    "/v1/identity/members/suspend",
 ])
-def test_identity_lifecycle_mutations_reject_non_post_methods(path, body):
+def test_identity_lifecycle_mutations_reject_non_post_methods(path):
     store = FakeMembershipLifecycleStore()
     result = request(
         api(membership_lifecycle_store=store), path, method="GET",
-        token="valid-token", tenant="tenant-a", body=body,
+        token="valid-token", tenant="tenant-a",
     )
     assert result["status"] == "405 Method Not Allowed"
     assert store.calls == []
