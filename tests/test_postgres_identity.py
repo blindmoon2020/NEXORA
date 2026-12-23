@@ -15,6 +15,8 @@ from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+from nexora.security.postgres_identity import PostgresTokenRevocationStore
+
 import pytest
 
 
