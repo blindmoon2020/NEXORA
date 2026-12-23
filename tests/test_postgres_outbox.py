@@ -3856,3 +3856,30 @@ def test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition(
                    WHERE tenant_id=%s AND event_id=%s""",
                 (tenant_id, event_id),
             ).fetchone() == (0,)
+
+
+def test_worker_recovery_metrics_artifact_contains_all_capacity_runs():
+    artifact_value = os.getenv("NEXORA_WORKER_METRICS_PATH")
+    if not artifact_value:
+        pytest.skip("NEXORA_WORKER_METRICS_PATH is not configured")
+    artifact_path = Path(artifact_value)
+    assert artifact_path.is_file()
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert artifact.get("schema_version") == 1
+    runs = artifact.get("runs", [])
+    soak_runs = [item for item in runs if item.get("test_name") == "worker_pool_tenant_context_soak"]
+    capacity_runs = [item for item in runs if item.get("test_name") == "worker_pool_capacity_matrix"]
+    assert len(soak_runs) == 1
+    assert {item.get("worker_count") for item in capacity_runs} == {8, 16, 32}
+    for item in [*soak_runs, *capacity_runs]:
+        assert item["elapsed_seconds"] > 0
+        assert item["error_rate"] == 0
+        assert item["operation_errors"] == 0
+        assert item["latency_ms"]
+    for item in capacity_runs:
+        assert item["events_completed"] == item["events_expected"]
+        assert item["duplicate_financial_effects"] == 0
+        assert item["throughput_events_per_second"] > 0
+        assert item["latency_ms"]["end_to_end_event"]["p95_ms"] is not None
+        assert item["latency_ms"]["end_to_end_event"]["p99_ms"] is not None
+
