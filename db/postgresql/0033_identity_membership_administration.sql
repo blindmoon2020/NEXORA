@@ -248,7 +248,8 @@ BEGIN
     END IF;
     SELECT role_code,status,scopes INTO v_actor_role,v_actor_status,v_actor_scopes
       FROM nexora.tenant_memberships
-     WHERE tenant_id=v_tenant AND subject_id=v_actor;
+     WHERE tenant_id=v_tenant AND subject_id=v_actor
+     FOR SHARE;
     IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
        OR v_actor_status IS DISTINCT FROM 'active'
        OR NOT ('identity:membership:request' = ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
@@ -483,7 +484,8 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
-     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
+     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active'
+     FOR SHARE;
     IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
        OR NOT ('identity:membership:approve'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
         RAISE EXCEPTION 'active tenant administrator with current approval scope is required'
@@ -541,7 +543,8 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
-     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
+     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active'
+     FOR SHARE;
     IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
        OR NOT ('identity:membership:approve'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
         RAISE EXCEPTION 'active tenant administrator with current approval scope is required'
@@ -608,14 +611,14 @@ BEGIN
         OR v_request.expected_role IN ('tenant_admin','risk_officer')
         OR 'identity:membership:approve_privileged' = ANY(v_request.requested_scopes)
         OR 'identity:membership:approve_privileged' = ANY(v_request.expected_scopes);
-    IF NOT EXISTS (
-        SELECT 1 FROM nexora.tenant_memberships AS initiator
-         WHERE initiator.tenant_id=v_tenant
-           AND initiator.subject_id=v_request.initiator_subject
-           AND initiator.status='active'
-           AND initiator.role_code='tenant_admin'
-           AND 'identity:membership:request'=ANY(COALESCE(initiator.scopes,ARRAY[]::text[]))
-    ) THEN
+    PERFORM 1 FROM nexora.tenant_memberships AS initiator
+     WHERE initiator.tenant_id=v_tenant
+       AND initiator.subject_id=v_request.initiator_subject
+       AND initiator.status='active'
+       AND initiator.role_code='tenant_admin'
+       AND 'identity:membership:request'=ANY(COALESCE(initiator.scopes,ARRAY[]::text[]))
+     FOR SHARE;
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'membership request initiator is no longer authorized'
             USING ERRCODE='42501';
     END IF;
@@ -696,7 +699,8 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
-     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
+     WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active'
+     FOR SHARE;
     IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
        OR NOT ('identity:membership:suspend'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[])))
        OR v_actor=p_target_subject THEN
