@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, Callable
+import time
 from uuid import UUID
 
 from nexora.security.approval import (
@@ -168,6 +169,7 @@ class PostgresIdentityAdminStore:
         tenant_context_key_id: str,
         approval_verifier: ApprovalSignatureVerifier,
         database_role: str = "nexora_api_runtime",
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if not callable(getattr(pool, "connection", None)):
             raise TypeError("pool must provide connection()")
@@ -184,6 +186,15 @@ class PostgresIdentityAdminStore:
         self._key_id = tenant_context_key_id
         self._verifier = approval_verifier
         self._role = database_role
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
+        self._clock = clock or time.time
+
+    def _now_ts(self) -> int:
+        value = self._clock()
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise RuntimeError("trusted identity administration clock returned an invalid timestamp")
+        return int(value)
 
     def request_change(
         self,
@@ -198,10 +209,10 @@ class PostgresIdentityAdminStore:
         requested_scopes: tuple[str, ...] | list[str] | frozenset[str],
         reason_code: str,
         idempotency_key: str,
-        now_ts: int,
         ttl_seconds: int = 3600,
         evidence_ref_sha256: str | None = None,
     ) -> MembershipChangeRequest:
+        now_ts = self._now_ts()
         tenant_id, actor = _principal(
             principal, required_scope="identity:membership:request", now_ts=now_ts
         )
@@ -261,7 +272,6 @@ class PostgresIdentityAdminStore:
             "evidence_ref_sha256": evidence_ref_sha256,
             "initiator_subject": actor,
             "idempotency_key": idempotency_key,
-            "expires_at": expires_at.isoformat(timespec="microseconds"),
         })
 
         with self._pool.connection() as connection:
@@ -283,24 +293,35 @@ class PostgresIdentityAdminStore:
                         idempotency_key, decision_sha256, expires_at,
                     ),
                 ).fetchone()
-        if row is None or row[0] is None:
-            raise RuntimeError("identity membership request function returned no request id")
+                if row is None or row[0] is None:
+                    raise RuntimeError("identity membership request function returned no request id")
+                request_row = connection.execute(
+                    "SELECT * FROM nexora_private.get_identity_membership_change_request(%s)",
+                    (row[0],),
+                ).fetchone()
+                if request_row is None:
+                    raise RuntimeError("identity membership request could not be read back")
+        (
+            request_id, db_target, db_action, db_expected_role, db_expected_scopes,
+            db_expected_status, db_requested_role, db_requested_scopes, db_reason_code,
+            db_evidence_ref, db_initiator, db_decision_hash, db_expires_at, db_status,
+        ) = request_row
         return MembershipChangeRequest(
-            request_id=str(row[0]),
+            request_id=str(request_id),
             tenant_id=tenant_id,
-            target_subject=target_subject,
-            action=action,
-            expected_role=expected_role,
-            expected_scopes=expected,
-            expected_status=expected_status,
-            requested_role=requested_role,
-            requested_scopes=requested,
-            reason_code=reason_code,
-            evidence_ref_sha256=evidence_ref_sha256,
-            initiator_subject=actor,
-            decision_sha256=decision_sha256,
-            expires_at=expires_at,
-            status="pending",
+            target_subject=str(db_target),
+            action=str(db_action),
+            expected_role=str(db_expected_role),
+            expected_scopes=tuple(db_expected_scopes or ()),
+            expected_status=str(db_expected_status),
+            requested_role=db_requested_role,
+            requested_scopes=tuple(db_requested_scopes or ()),
+            reason_code=str(db_reason_code),
+            evidence_ref_sha256=(str(db_evidence_ref).strip() if db_evidence_ref else None),
+            initiator_subject=str(db_initiator),
+            decision_sha256=str(db_decision_hash).strip(),
+            expires_at=_utc_datetime(db_expires_at, "request expires_at"),
+            status=str(db_status),
         )
 
     def approve_change(
@@ -309,8 +330,8 @@ class PostgresIdentityAdminStore:
         principal: AuthenticatedPrincipal,
         request_id: str,
         evidence: ApprovalEvidence,
-        now_ts: int,
     ) -> bool:
+        now_ts = self._now_ts()
         tenant_id, approver = _principal(
             principal, required_scope="identity:membership:approve", now_ts=now_ts
         )
@@ -418,9 +439,9 @@ class PostgresIdentityAdminStore:
         principal: AuthenticatedPrincipal,
         target_subject: str,
         reason_code: str,
-        now_ts: int,
         evidence_ref_sha256: str | None = None,
     ) -> bool:
+        now_ts = self._now_ts()
         tenant_id, actor = _principal(
             principal, required_scope="identity:membership:suspend", now_ts=now_ts
         )
