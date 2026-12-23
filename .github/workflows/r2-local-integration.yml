@@ -38,7 +38,11 @@ jobs:
             > "$RUNNER_TEMP/nexora-r2-wrangler.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/nexora-r2-wrangler.pid"
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:8787/ >/dev/null; then
+            if ! kill -0 "$(cat "$RUNNER_TEMP/nexora-r2-wrangler.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/nexora-r2-wrangler.log"
+              exit 1
+            fi
+            if curl --max-time 2 --fail --silent http://127.0.0.1:8787/ >/dev/null; then
               exit 0
             fi
             sleep 2
