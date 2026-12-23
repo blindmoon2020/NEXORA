@@ -114,7 +114,7 @@ def _seed(dsn: str, *, target_subject: str = "target-user"):
     return tenant_id, key_id, signing_key
 
 
-def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=None):
+def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=None, mfa_age=10):
     now_ts = int(time.time()) if now_ts is None else now_ts
     return AuthenticatedPrincipal(
         subject=subject,
@@ -123,7 +123,7 @@ def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=None):
         scopes=frozenset(scopes),
         authenticated_at=now_ts,
         session_expires_at=now_ts + 600,
-        mfa_authenticated_at=now_ts - 10,
+        mfa_authenticated_at=now_ts - mfa_age,
     )
 
 
@@ -397,3 +397,69 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
             )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute("TRUNCATE nexora_private.membership_lifecycle_audit")
+
+
+def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lifecycle_database):
+    from nexora.security.identity import AuthenticationError
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    stale = _principal(tenant_id, "admin-1", now_ts=now, mfa_age=301)
+    with pytest.raises(AuthenticationError):
+        store.create_invitation(
+            stale, target_subject="new-user", role_code="viewer",
+            expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+            reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+        )
+
+    with pytest.raises(AuthenticationError):
+        store.accept_invitation(
+            "attacker-controlled-token", tenant_id=str(tenant_id),
+            invitation_token="x" * 43, now_ts=now,
+        )
+
+
+def test_offboarding_is_terminal_and_records_tenant_scoped_revocation(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    token_store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(lifecycle_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    token_id = "offboard-session-" + uuid4().hex
+    expires_at = int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())
+    assert token_store.register_session_and_check(
+        issuer="https://issuer.example", token_id=token_id,
+        subject="target-user", tenant_id=str(tenant_id), expires_at=expires_at,
+    ) is False
+
+    store = _store(lifecycle_database, key_id, signing_key)
+    new_version = store.offboard_member(
+        _principal(tenant_id, "admin-1"),
+        target_subject="target-user", expected_version=1,
+        correlation_id=uuid4(), now_ts=int(time.time()),
+    )
+    assert new_version == 2
+
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,version,disabled_at IS NOT NULL
+               FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("disabled", 2, True)
+        assert connection.execute(
+            """SELECT reason_code FROM nexora_private.tenant_revoked_tokens
+               WHERE tenant_id=%s AND target_subject='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("offboarding",)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """UPDATE nexora.tenant_memberships SET role_code='tenant_admin'
+                   WHERE tenant_id=%s AND subject_id='target-user'""",
+                (tenant_id,),
+            )
+
