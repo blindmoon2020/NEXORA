@@ -215,7 +215,7 @@ class R2BucketLockPolicyVerifier:
         return self._client.bucket
 
     @staticmethod
-    def _parse_date(value: Any):
+    def _parse_date(value: Any) -> datetime:
         if not isinstance(value, str) or not value:
             raise BackupStorageError("R2 lock rule has an invalid Date condition")
         try:
