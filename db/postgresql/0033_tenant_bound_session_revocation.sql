@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS nexora_private.tenant_revoked_tokens (
     PRIMARY KEY (issuer, token_id_sha256, tenant_id),
     CHECK (expires_at > revoked_at)
 );
+CREATE INDEX IF NOT EXISTS idx_tenant_revoked_tokens_correlation
+    ON nexora_private.tenant_revoked_tokens(tenant_id, correlation_id);
 ALTER TABLE nexora_private.tenant_revoked_tokens OWNER TO nexora_security_owner;
 REVOKE ALL ON nexora_private.tenant_revoked_tokens
     FROM PUBLIC, nexora_runtime, nexora_operations_runtime, nexora_api_runtime;
