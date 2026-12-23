@@ -175,7 +175,7 @@ BEGIN
         RAISE EXCEPTION 'signed tenant context evidence is unavailable'
             USING ERRCODE='42501';
     END IF;
-    v_hash := encode(digest(convert_to(p_evidence::text, 'UTF8'), 'sha256'), 'hex');
+    v_hash := encode(public.digest(convert_to(p_evidence::text, 'UTF8'), 'sha256'), 'hex');
     INSERT INTO nexora_private.membership_lifecycle_audit(
         tenant_id, actor_subject, target_subject, event_type, reason_code,
         correlation_id, membership_version, evidence, evidence_sha256,
