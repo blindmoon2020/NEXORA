@@ -174,7 +174,7 @@ def test_postgres_membership_store_resolves_active_disabled_and_cross_tenant_mem
 
 def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least_privilege(identity_database):
     import psycopg
-    from nexora.security.postgres_identity import PostgresTokenRevocationStore
+    from nexora.security.postgres_identity import PostgresTokenRevocationStore, TokenRevocationReason
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     provider = _ConnectionProvider(identity_database)
