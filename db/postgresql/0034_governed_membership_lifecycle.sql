@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS nexora_private.tenant_role_policies (
     PRIMARY KEY (role_code, policy_version),
     CHECK (cardinality(scopes) <= 128),
     CHECK (array_position(scopes, NULL) IS NULL),
+    CHECK (
+        NOT (scopes && ARRAY[
+            'portfolio:write','paper:submit','risk:approve',
+            'identity:invitation:create','identity:membership:approve',
+            'identity:membership:suspend','identity:membership:offboard',
+            'identity:session:revoke'
+        ]::text[]) OR privileged
+    ),
     CHECK (scopes <@ ARRAY[
         'market:read','portfolio:read','portfolio:write','research:read',
         'risk:read','risk:approve','paper:submit',
@@ -59,7 +67,7 @@ INSERT INTO nexora_private.tenant_role_policies
 VALUES
     ('viewer', 1, ARRAY['market:read','portfolio:read'], false),
     ('analyst', 1, ARRAY['market:read','portfolio:read','research:read','risk:read'], false),
-    ('portfolio_manager', 1, ARRAY['market:read','portfolio:read','portfolio:write','research:read','risk:read','paper:submit'], false),
+    ('portfolio_manager', 1, ARRAY['market:read','portfolio:read','portfolio:write','research:read','risk:read','paper:submit'], true),
     ('risk_officer', 1, ARRAY['market:read','portfolio:read','risk:read','risk:approve'], true),
     ('tenant_admin', 1, ARRAY[
         'market:read','portfolio:read','identity:membership:read',
@@ -118,7 +126,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.membership_lifecycle_audit (
     target_subject text NOT NULL,
     event_type text NOT NULL CHECK (event_type IN (
         'invitation_created','invitation_approved','invitation_consumed',
-        'invitation_revoked','membership_suspended','membership_offboarded'
+        'invitation_revoked','invitation_expired','membership_suspended','membership_offboarded'
     )),
     reason_code text NOT NULL,
     correlation_id uuid NOT NULL,
@@ -289,6 +297,7 @@ DECLARE
     v_privileged boolean;
     v_invitation uuid;
     v_existing_request char(64);
+    v_expired record;
 BEGIN
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:invitation:create')
@@ -348,10 +357,22 @@ BEGIN
         RAISE EXCEPTION 'membership already exists; disabled memberships require a new governed decision'
             USING ERRCODE='23505';
     END IF;
-    UPDATE nexora_private.membership_invitations
-       SET status='expired'
-     WHERE tenant_id=v_tenant AND target_subject=p_target_subject
-       AND status='pending' AND expires_at <= clock_timestamp();
+    FOR v_expired IN
+        UPDATE nexora_private.membership_invitations
+           SET status='expired'
+         WHERE tenant_id=v_tenant AND target_subject=p_target_subject
+           AND status='pending' AND expires_at <= clock_timestamp()
+        RETURNING invitation_id,target_subject,reason_code,correlation_id,expires_at
+    LOOP
+        PERFORM nexora_private.write_membership_lifecycle_audit(
+            v_tenant,v_actor,v_expired.target_subject,'invitation_expired',
+            v_expired.reason_code,v_expired.correlation_id,NULL,
+            jsonb_build_object(
+                'invitation_id',v_expired.invitation_id,
+                'expires_at',v_expired.expires_at
+            )
+        );
+    END LOOP;
     IF EXISTS (
         SELECT 1 FROM nexora_private.membership_invitations
          WHERE tenant_id=v_tenant AND target_subject=p_target_subject
