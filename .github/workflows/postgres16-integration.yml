@@ -71,7 +71,7 @@ jobs:
           actual = hashlib.sha256(raw).hexdigest()
           assert actual == expected, "recovery metrics SHA-256 mismatch"
           data = json.loads(raw)
-          assert data["schema_version"] == 1
+          assert data["schema_version"] == 2
           assert data["measurement"]["pytest_exit_status"] == 0
           assert data["throughput"]["successful_events"] > 0
           assert data["throughput"]["events_per_second"] > 0
@@ -81,6 +81,8 @@ jobs:
           assert all(data["connection_pool"]["wait_ms"][key] is not None for key in ("p50", "p95", "p99"))
           assert set(data["measurement"]["worker_counts_observed"]) >= {8, 16, 32}
           assert data["errors"]["test_failures"] == 0
+          assert data["errors"]["unexpected_operational_errors"] == 0
+          assert data["errors"]["expected_negative_path_outcomes"] > 0
           assert data["test_summary"]["failed"] == 0
           print(f"Recovery metrics SHA-256 verified: {actual}")
           print(json.dumps(data, indent=2, sort_keys=True))
