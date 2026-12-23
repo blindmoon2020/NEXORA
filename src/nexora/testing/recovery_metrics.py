@@ -15,7 +15,8 @@ import pytest
 
 _LOCK = threading.Lock()
 _CURRENT_TEST = threading.local()
-_STATE: dict[str, Any] = {}\n_ACTIVE_BENCHMARKS = 0
+_STATE: dict[str, Any] = {}
+_ACTIVE_BENCHMARKS = 0
 
 
 def _reset() -> None:
