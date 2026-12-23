@@ -328,3 +328,12 @@ No overall percentage is published until a weighted, auditable work breakdown an
 - Report `PASS`, `FAIL`, `BLOCKED` or `NOT MEASURED`; do not replace missing evidence with a percentage.
 - Never treat a green CI, local SeaweedFS, synthetic recovery metric, design document or adapter interface as production certification.
 - No paid service/API activation without explicit approval. Keep paper-only and Live Trading disabled.
+
+
+### G. Verified engineering status update — 2026-12-23
+
+- PR #331 merged to main at `492f32be76866a7792abcd9d53a420d27fa0a409`. Post-merge PostgreSQL 16 Integration, NEXORA CI, Security Checks, PostgreSQL Integration, OIDC/JWT and Stage 7 Worker Smoke all completed successfully on that exact main commit. A duplicate NEXORA CI run was cancelled by concurrency; the successful exact-commit run is retained as the acceptance evidence.
+- PR #333 introduces the R2 Data Plane adapter and Wrangler Local R2 test harness. It remains unmerged until all required checks pass on the final PR head. Prefix-policy observations remain PREFIX-scoped and do not satisfy the OBJECT_ENFORCED backup acceptance gate.
+- No Cloudflare account, remote bucket, API token, remote API call, billing activation or paid service has been used.
+- After #333: Recovery/Fault Injection must emit reproducible Throughput, P95/P99 latency, error-rate and pool-wait metrics with artifact digest; Suitability requires versioned policy, consent, evidence provenance/expiry and Human Review; Data Gateway/Quant uses licensed public data with ECB reference FX strictly excluded from execution pricing; Paper Execution-to-Accounting requires atomic transaction, idempotency, inbox/outbox, reconciliation and recoverable audit.
+- Production RPO/RTO, remote immutable backup, off-host audit anchoring and live execution remain NOT MEASURED / BLOCKED until independent evidence and approvals exist.
