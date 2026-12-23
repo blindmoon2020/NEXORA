@@ -222,9 +222,10 @@ ADR-0034 is a design proposal, not implementation or production authorization. N
 ### Implemented in this branch
 
 - Migration 0034 adds versioned server-owned role policies for newly provisioned memberships. Existing memberships are not silently expanded or rewritten.
-- Invitation tokens are generated using cryptographic randomness; only SHA-256 digests are persisted. Invitations are tenant-bound, target-subject-bound, expiring and single-use.
+- Invitation tokens are generated using cryptographic randomness; only SHA-256 digests are persisted. Invitations are tenant-bound, target-subject-bound, expiring and single-use. Creation requires a tenant/initiator-scoped idempotency key and canonical request digest; concurrent retries return the prior invitation ID without disclosing the raw token again.
 - Privileged roles (`risk_officer`, `tenant_admin`) require a second, distinct active tenant administrator with a fresh-MFA step-up. The initiator cannot approve their own invitation.
 - Invitation acceptance verifies the OIDC token cryptographically before membership exists, binds the verified subject to the invitation target and registers the verified session in the same transaction. A revoked token causes the transaction to roll back.
+- Administrative operations re-verify the bearer token and register/check the actor session inside the same transaction as the lifecycle write. This serializes the action against concurrent token revocation.
 - Suspension/offboarding uses an expected membership version and row lock, updates membership state, writes immutable audit evidence and revokes registered sessions in the same transaction.
 - Session registration now takes a shared membership-row lock. Suspension/offboarding takes an exclusive row lock. This serializes the race so a session cannot remain live after a committed suspension.
 - Lifecycle audit stores event evidence, SHA-256 evidence hash, request correlation UUID and signed tenant-context nonce/key ID. Runtime has function-only access to private lifecycle tables.
