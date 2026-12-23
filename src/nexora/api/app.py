@@ -456,8 +456,12 @@ class NexoraAPI:
                 if any(not isinstance(body[key], str) for key in body):
                     raise ValueError("invitation fields must be strings")
                 correlation = UUID(str(environ["nexora.correlation_id"]))
+                idempotency_key = environ.get("HTTP_IDEMPOTENCY_KEY")
+                if not isinstance(idempotency_key, str) or len(idempotency_key) < 16 or len(idempotency_key) > 128:
+                    raise ValueError("a bounded Idempotency-Key header is required")
                 created = store.create_invitation(
                     principal, bearer_token=bearer_token,
+                    idempotency_key=idempotency_key,
                     target_subject=body["target_subject"],
                     role_code=body["role_code"],
                     expires_at=_aware_datetime(body["expires_at"], "expires_at"),
@@ -465,9 +469,10 @@ class NexoraAPI:
                     correlation_id=correlation,
                     now_ts=self.clock(),
                 )
-                return _response(start_response, "201 Created", {
+                return _response(start_response, "200 OK" if created.replayed else "201 Created", {
                     "invitation_id": str(created.invitation_id),
                     "invitation_token": created.invitation_token,
+                    "replayed": created.replayed,
                     "tenant_id": created.tenant_id,
                     "target_subject": created.target_subject,
                     "role_code": created.role_code,
