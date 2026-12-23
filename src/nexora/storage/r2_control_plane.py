@@ -292,9 +292,12 @@ class R2BucketLockPolicyVerifier:
                 age = condition.get("maxAgeSeconds")
                 if isinstance(age, bool) or not isinstance(age, int) or age <= 0:
                     raise BackupStorageError("matching R2 Age lock rule is invalid")
-                if age >= retention_seconds:
+                # R2 Age is measured from object creation, not policy-read time.
+                # Without the provider's actual LastModified timestamp, an absolute
+                # retention-until value cannot be established.
+                if age >= retention_seconds and object_created_at is not None:
                     matching.append(
-                        (rule_id, observed_at + timedelta(seconds=age), False)
+                        (rule_id, object_created_at + timedelta(seconds=age), False)
                     )
             elif condition_type == "Date":
                 # A fixed Date rule cannot prove retention for a not-yet-created
