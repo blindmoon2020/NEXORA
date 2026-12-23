@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.tenant_revoked_tokens (
     expires_at timestamptz NOT NULL,
     revoked_by text NOT NULL CHECK (length(trim(revoked_by)) BETWEEN 1 AND 255),
     reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
-    context_nonce uuid NOT NULL UNIQUE,
+    context_nonce uuid NOT NULL,
     context_key_id text NOT NULL CHECK (context_key_id ~ '^[A-Za-z0-9._-]{1,64}
     CHECK (expires_at > revoked_at)
 );
