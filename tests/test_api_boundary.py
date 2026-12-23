@@ -32,7 +32,7 @@ class Memberships:
             return None
         return TenantMembership(
             subject, tenant_id, frozenset({"analyst"}),
-            frozenset({"portfolio:read"}), True,
+            frozenset({"portfolio:read", "market:read"}), True,
         )
 
 
@@ -99,7 +99,7 @@ def test_session_uses_server_side_tenant_membership_and_scopes():
     result = request(api(), "/v1/session", token="valid-token", tenant="tenant-a")
     assert result["status"] == "200 OK"
     assert result["body"]["roles"] == ["analyst"]
-    assert result["body"]["scopes"] == ["portfolio:read"]
+    assert result["body"]["scopes"] == ["market:read", "portfolio:read"]
 
 
 def test_session_rejects_missing_token_and_cross_tenant_access():
