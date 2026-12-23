@@ -5158,6 +5158,7 @@ def test_investor_consent_ledger_is_tenant_isolated_and_append_only(postgres):
     assert visible == [("investor-a", "granted")]
 
     psycopg = pytest.importorskip("psycopg")
+    connection.execute("SAVEPOINT consent_cross_tenant")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute(
             """INSERT INTO nexora.investor_consent_events
@@ -5168,16 +5169,23 @@ def test_investor_consent_ledger_is_tenant_isolated_and_append_only(postgres):
                        'suitability-v1',%s,%s,'en-GB','web','forged',%s,'forged')""",
             (tenant_b, "d" * 64, "e" * 64, now + timedelta(days=30)),
         )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_cross_tenant")
+
+    connection.execute("SAVEPOINT consent_update")
     with pytest.raises(psycopg.errors.RaiseException, match="consent events are immutable"):
         connection.execute(
             "UPDATE nexora.investor_consent_events SET decision='withdrawn' WHERE consent_event_id=%s",
             (event_a,),
         )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_update")
+
+    connection.execute("SAVEPOINT consent_delete")
     with pytest.raises(psycopg.errors.RaiseException, match="consent events are immutable"):
         connection.execute(
             "DELETE FROM nexora.investor_consent_events WHERE consent_event_id=%s",
             (event_a,),
         )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_delete")
     connection.execute("ROLLBACK")
 
 
