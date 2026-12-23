@@ -418,6 +418,13 @@ def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lif
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
+    expired_principal = _principal(tenant_id, "admin-1", now_ts=now - 601)
+    with pytest.raises(AuthenticationError):
+        store.create_invitation(
+            expired_principal, target_subject="new-user", role_code="viewer",
+            expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+            reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+        )
 
     with pytest.raises(AuthenticationError):
         store.accept_invitation(
