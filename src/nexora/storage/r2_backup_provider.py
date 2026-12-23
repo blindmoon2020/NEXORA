@@ -147,6 +147,11 @@ class R2BackupProvider:
                     or actual.get("nexora-sha256") != sha256 or actual.get("nexora-object-id") != object_id
                     or int(head.get("ContentLength", -1)) != size):
                 raise BackupStorageError("R2 object metadata or size verification failed")
+            post_policy = self._policy_verifier.verify_object_retention(
+                object_key=key, retention_seconds=seconds, now=datetime.now(timezone.utc),
+            )
+            if post_policy.bucket != self.config.bucket or post_policy.policy_sha256 != policy.policy_sha256:
+                raise BackupStorageError("R2 bucket-lock policy changed during the upload")
             etag = response.get("ETag") or head.get("ETag")
             if isinstance(etag, str):
                 etag = etag.strip('"') or None
