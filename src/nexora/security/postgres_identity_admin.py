@@ -347,7 +347,12 @@ class PostgresIdentityAdminStore:
         with self._pool.connection() as connection:
             with connection.transaction():
                 connection.execute(f"SET LOCAL ROLE {self._role}")
-                scopes = tuple(sorted(principal.scopes))
+                scopes = tuple(
+                    scope for scope in (
+                        "identity:membership:approve",
+                        "identity:membership:approve_privileged",
+                    ) if scope in principal.scopes
+                )
                 establish_tenant_context(
                     connection,
                     tenant_id=tenant_id,
