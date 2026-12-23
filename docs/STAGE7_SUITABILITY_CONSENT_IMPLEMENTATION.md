@@ -6,15 +6,20 @@
 
 ## Controls
 - Append-only PostgreSQL event ledger; current state is derived from the latest event for tenant, subject and purpose.
-- Consent binds an exact policy version and SHA-256 digest. A policy change invalidates prior consent for the new version until the subject consents again.
+- Consent binds an exact policy version and SHA-256 digest. A mandatory trusted `SuitabilityPolicyRegistry` must resolve the exact version and digest and report governance approval before consent can be recorded or checked. A policy change invalidates prior consent for the new version until the subject consents again.
 - Consent is recorded only by the authenticated subject within the authenticated tenant; no operator may silently consent on a client's behalf.
 - Grant and withdrawal evidence are hashed; raw consent text and personal documents are not stored.
 - Consent event and immutable audit event are written in one tenant transaction.
-- Row-Level Security is enabled and forced; updates/deletes are rejected by a database trigger.
+- Row-Level Security is enabled and forced; updates/deletes are rejected by a database trigger. The API runtime receives SELECT/INSERT and identity-sequence USAGE only; no UPDATE/DELETE grants.
 - Withdrawal requires a prior grant and is represented by a new event, never mutation of history.
 - Missing, expired, withdrawn, wrong-version or wrong-digest consent fails closed.
 
+## Governance boundary
+
+No production suitability policy is currently marked approved. The registry is deliberately an injected trusted dependency; test fakes do not constitute governance approval. Until a separately reviewed policy registry and approved policy are deployed, the consent store cannot accept or validate a client consent for suitability decisions.
+
 ## Validation boundaries
 - Unit tests cover subject/tenant binding, required scopes, evidence and policy hashes, expiry, withdrawal, and fail-closed policy-version checks.
+- Real PostgreSQL 16 tests cover RLS cross-tenant denial, append-only enforcement, withdrawal as a new event, migration checksum/clean-install and runtime ACL boundaries.
 - PostgreSQL 16 integration must verify RLS isolation, append-only enforcement, transaction atomicity and concurrent grant/withdraw ordering before acceptance.
 - This module does not define psychological scoring, risk thresholds, jurisdictional legal bases, or client suitability approval. Those require separately approved governance and qualified review.
