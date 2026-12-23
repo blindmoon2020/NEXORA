@@ -15,7 +15,7 @@ NEXORA has a provider-neutral backup receipt v2 contract. R2 exposes an S3-compa
 3. Use path-style S3 addressing, SigV4, and region `auto`.
 4. Upload a private snapshot whose SHA-256 and size are calculated from the exact bytes sent.
 5. Use `If-None-Match: *` for create-only writes. A duplicate key is an error; no overwrite fallback or delete compensation is attempted.
-6. Verify tenant, backup, object identity, SHA-256, size and the provider generation token on read. The ETag is opaque generation evidence, never a provider version ID or content digest.
+6. Verify tenant, backup, object identity, SHA-256, size and the provider generation token on read. The ETag is used only as an S3 conditional validator. Because an ETag can repeat for identical content, the receipt generation token binds the exact ETag to a unique NEXORA object UUID. Neither value is represented as a provider version ID or content digest.
 7. Do not invent `provider_version_id`. Keep it null for R2 unless a real provider version identifier is independently returned.
 8. Treat observed Bucket Lock rules as `PREFIX_POLICY_OBSERVED` with `PREFIX` scope. Never convert prefix-policy observation into `OBJECT_ENFORCED`, Legal Hold, or proof that a particular object cannot be overwritten/deleted.
 9. When policy evidence is absent, invalid, stale or insufficient, return explicit `UNKNOWN` evidence. The v2 immutable-backup validator must reject it.
