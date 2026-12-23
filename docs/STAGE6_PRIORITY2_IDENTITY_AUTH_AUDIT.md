@@ -153,7 +153,7 @@ This section supersedes the earlier statement that authentication checks revocat
 - The database requires an active tenant_admin membership with the persisted identity:session:revoke scope.
 - A session registered only in tenant B cannot be revoked from tenant A. Same-token tenant memberships are represented independently.
 - Legacy global revocation rows remain global deny entries for backward safety. The runtime role loses direct execution on the legacy issuer-wide lookup; no tenant API can create a global revocation.
-- Tenant revocation evidence is append-only; runtime roles have function-only access to the private registry and revocation tables.
+- Tenant revocation evidence is append-only and stores the signed transaction context nonce/key ID as its correlation/evidence reference; runtime roles have function-only access to the private registry and revocation tables.
 
 ### Evidence in progress
 
