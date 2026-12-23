@@ -56,6 +56,7 @@ BEGIN
     v_tenant := nexora_private.current_tenant_id()::uuid;
     v_subject := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_subject IS NULL
+       OR NOT nexora_private.current_has_scope('identity:session:register')
        OR p_subject IS DISTINCT FROM v_subject
        OR NOT EXISTS (
            SELECT 1 FROM nexora.tenant_memberships AS membership
