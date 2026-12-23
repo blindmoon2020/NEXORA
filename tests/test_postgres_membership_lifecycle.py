@@ -163,6 +163,7 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1", now_ts=now),
         bearer_token="admin-1-token",
+        idempotency_key="admin1-invite-privileged-0001",
         target_subject="new-user", role_code="tenant_admin",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="business_need", correlation_id=uuid4(), now_ts=now,
@@ -235,6 +236,7 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
         bearer_token="admin-1-token",
+        idempotency_key="admin1-invite-analyst-0001",
         target_subject="new-user", role_code="analyst",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -249,6 +251,7 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
         store.create_invitation(
             _principal(tenant_id, "admin-1"),
             bearer_token="admin-1-token",
+            idempotency_key="admin1-invite-analyst-0002",
             target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -391,6 +394,7 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
         bearer_token="admin-1-token",
+        idempotency_key="admin1-invite-audit-0001",
         target_subject="new-user", role_code="viewer",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="user_request", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -432,7 +436,8 @@ def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lif
     stale = _principal(tenant_id, "admin-1", now_ts=now, mfa_age=301)
     with pytest.raises(AuthenticationError):
         store.create_invitation(
-            stale, bearer_token="admin-1-token", target_subject="new-user", role_code="viewer",
+            stale, bearer_token="admin-1-token", idempotency_key="admin1-invite-stale-0001",
+            target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
@@ -446,7 +451,8 @@ def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lif
     )
     with pytest.raises(AuthenticationError):
         store.create_invitation(
-            expired_principal, bearer_token="admin-1-token", target_subject="new-user", role_code="viewer",
+            expired_principal, bearer_token="admin-1-token", idempotency_key="admin1-invite-expired-0001",
+            target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
@@ -529,6 +535,7 @@ def test_revoked_admin_session_cannot_commit_membership_changes(lifecycle_databa
         store.create_invitation(
             _principal(tenant_id, "admin-1", now_ts=now),
             bearer_token="admin-1-token",
+            idempotency_key="admin1-invite-revoked-0001",
             target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
