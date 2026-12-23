@@ -20,9 +20,6 @@ class FakeVerifier:
 class FakeMemberships:
     def __init__(self, membership):
         self.membership = membership
-
-    def __init__(self, membership):
-        self.membership = membership
         self.calls = 0
 
     def get_membership(self, *, subject, tenant_id):
@@ -149,7 +146,7 @@ def test_authentication_fails_closed_when_revocation_store_is_missing_or_unavail
         audience="nexora-api",
         revocations=Unavailable(),
     )
-    with pytest.raises(AuthenticationError, match="revocation check is unavailable"):
+    with pytest.raises(AuthenticationError, match="session registration or revocation check is unavailable"):
         unavailable.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
 
 
