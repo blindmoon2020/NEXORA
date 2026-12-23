@@ -12,8 +12,6 @@ on:
       - "ops/local-r2/**"
       - ".github/workflows/local-r2-integration.yml"
       - "pyproject.toml"
-  push:
-    branches: ["feature/r2-provider-adapter-local-contract-2026-12-23"]
   workflow_dispatch:
 
 permissions:
