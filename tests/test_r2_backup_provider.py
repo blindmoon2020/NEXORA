@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from nexora.storage.backup_provider import BackupStorageError
+from nexora.storage.backup_receipt_v2 import (
+    LegalHoldState,
+    RetentionEvidenceKind,
+    validate_upload_receipt_v2,
+)
+from nexora.storage.r2_backup_provider import (
+    CloudflareR2BackupProvider,
+    R2BackupConfig,
+)
+
+ACCOUNT = "0123456789abcdef0123456789abcdef"
+BUCKET = "nexora-test"
+ENDPOINT = "http://127.0.0.1:8787/cdn-cgi/local/r2/s3"
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class FakeR2:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, *, Bucket, Key, Body, ContentLength, Metadata, IfNoneMatch):
+        assert IfNoneMatch == "*"
+        identity = (Bucket, Key)
+        if identity in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        data = Body.read()
+        assert len(data) == ContentLength
+        self.objects[identity] = {
+            "body": data,
+            "metadata": dict(Metadata),
+            "length": ContentLength,
+            "etag": '"r2-generation-1"',
+            "created": NOW,
+        }
+        return {"ETag": '"r2-generation-1"'}
+
+    def head_object(self, *, Bucket, Key):
+        item = self.objects[(Bucket, Key)]
+        return {
+            "Metadata": dict(item["metadata"]),
+            "ContentLength": item["length"],
+            "ETag": item["etag"],
+            "LastModified": item["created"],
+        }
+
+    def get_object(self, *, Bucket, Key, IfMatch):
+        item = self.objects[(Bucket, Key)]
+        if IfMatch != item["etag"].strip('"'):
+            raise RuntimeError("PreconditionFailed")
+        return {"Body": BytesIO(item["body"])}
+
+
+def provider(client=None, **kwargs):
+    config = R2BackupConfig(
+        account_id=ACCOUNT,
+        bucket=BUCKET,
+        endpoint_url=ENDPOINT,
+        allow_local_http=True,
+        **kwargs,
+    )
+    return CloudflareR2BackupProvider(config, client=client or FakeR2())
+
+
+def test_r2_create_only_upload_and_download_roundtrip(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    client = FakeR2()
+    adapter = provider(client)
+
+    uploaded = adapter.put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=30 * 86400, now=NOW,
+    )
+    assert uploaded.provider_id == "cloudflare-r2"
+    assert uploaded.provider_version_id is None
+    assert uploaded.generation_token == "r2-generation-1"
+    assert uploaded.retention.kind is RetentionEvidenceKind.UNKNOWN
+    assert uploaded.retention.legal_hold is LegalHoldState.UNSUPPORTED
+
+    destination = tmp_path / "restored.enc"
+    downloaded = adapter.download(
+        tenant_id="tenant-a", receipt=uploaded, destination_path=destination
+    )
+    assert downloaded.object_id == uploaded.object_id
+    assert destination.read_bytes() == data
+
+
+def test_r2_prefix_policy_is_not_accepted_as_object_level_worm(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    item = provider().put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=30 * 86400, now=NOW,
+    )
+    from nexora.storage.backup_provider import BackupArtifactManifest
+
+    manifest = BackupArtifactManifest(
+        tenant_id="tenant-a", backup_id="backup-001", created_at=NOW,
+        artifact_format="pg_dump-custom", encryption_algorithm="AES-256-GCM",
+        key_id="test-key", plaintext_sha256=digest(b"plain"), plaintext_bytes=5,
+        encrypted_sha256=digest(data), encrypted_bytes=len(data), schema_version=1,
+    )
+    with pytest.raises(BackupStorageError, match="object-level"):
+        validate_upload_receipt_v2(
+            manifest, item, now=NOW,
+            requested_retention_until=NOW + timedelta(days=30),
+        )
+
+
+def test_r2_duplicate_upload_is_create_only(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    adapter = provider()
+    kwargs = dict(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    adapter.put_backup(**kwargs)
+    with pytest.raises(BackupStorageError, match="upload"):
+        adapter.put_backup(**kwargs)
+
+
+def test_r2_rejects_cross_tenant_and_tampered_receipt_before_download(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    adapter = provider()
+    item = adapter.put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    with pytest.raises(BackupStorageError, match="tenant"):
+        adapter.download(
+            tenant_id="tenant-b", receipt=item,
+            destination_path=tmp_path / "cross-tenant.enc",
+        )
+    from dataclasses import replace
+    tampered = replace(item, object_locator="nexora/backups/tenant-a/other.nxenc")
+    with pytest.raises(BackupStorageError, match="locator"):
+        adapter.download(
+            tenant_id="tenant-a", receipt=tampered,
+            destination_path=tmp_path / "tampered.enc",
+        )
+
+
+def test_r2_rejects_source_digest_mismatch_before_remote_write(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    client = FakeR2()
+    with pytest.raises(BackupStorageError, match="snapshot"):
+        provider(client).put_backup(
+            tenant_id="tenant-a", backup_id="backup-001",
+            source_path=source, sha256="0" * 64,
+            retention_seconds=3600, now=NOW,
+        )
+    assert client.objects == {}
+
+
+@pytest.mark.parametrize("endpoint,allow_local", [
+    ("http://127.0.0.1:8787/cdn-cgi/local/r2/s3", False),
+    ("http://evil.example/cdn-cgi/local/r2/s3", True),
+    ("https://evil.example", False),
+    ("https://user:pass@0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com", False),
+])
+def test_r2_rejects_unapproved_endpoint(endpoint, allow_local):
+    with pytest.raises(ValueError):
+        R2BackupConfig(
+            account_id=ACCOUNT, bucket=BUCKET,
+            endpoint_url=endpoint, allow_local_http=allow_local,
+        )
+
+
+def test_r2_production_endpoint_requires_account_host():
+    config = R2BackupConfig(
+        account_id=ACCOUNT, bucket=BUCKET,
+        endpoint_url=f"https://{ACCOUNT}.r2.cloudflarestorage.com",
+    )
+    assert config.validated_endpoint() == f"https://{ACCOUNT}.r2.cloudflarestorage.com"
+
+
+def test_r2_download_rejects_changed_generation_token(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    client = FakeR2()
+    adapter = provider(client)
+    item = adapter.put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    client.objects[(BUCKET, item.object_locator)]["etag"] = '"different-generation"'
+    with pytest.raises(BackupStorageError):
+        adapter.download(
+            tenant_id="tenant-a", receipt=item,
+            destination_path=tmp_path / "changed.enc",
+        )
