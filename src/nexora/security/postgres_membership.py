@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 import hashlib
 import re
 import secrets
@@ -38,7 +39,8 @@ _TOKEN = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
 @dataclass(frozen=True, slots=True)
 class CreatedMembershipInvitation:
     invitation_id: UUID
-    invitation_token: str
+    invitation_token: str | None
+    replayed: bool
     tenant_id: str
     target_subject: str
     role_code: str
@@ -231,6 +233,7 @@ class PostgresMembershipLifecycleStore:
         principal: AuthenticatedPrincipal,
         *,
         bearer_token: str,
+        idempotency_key: str,
         target_subject: str,
         role_code: str,
         expires_at: datetime,
@@ -257,6 +260,20 @@ class PostgresMembershipLifecycleStore:
         if int(expiry.timestamp()) <= now_ts:
             raise ValueError("invitation expiry must be in the future")
         correlation = _uuid("correlation_id", correlation_id)
+        key = _normalized_text("idempotency_key", idempotency_key, maximum=128)
+        if len(key) < 16:
+            raise ValueError("idempotency_key must contain at least 16 characters")
+        idempotency_digest = _token_digest(key)
+        request_document = json.dumps(
+            {
+                "target_subject": target,
+                "role_code": role_code,
+                "expires_at": expiry.isoformat(),
+                "reason_code": reason_code,
+            },
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
+        request_digest = _token_digest(request_document)
         raw_token = secrets.token_urlsafe(32)
         digest = _token_digest(raw_token)
 
@@ -280,15 +297,21 @@ class PostgresMembershipLifecycleStore:
                     token_id=token_id, expiry=token_expiry,
                 )
                 row = connection.execute(
-                    """SELECT nexora_private.create_membership_invitation(
-                           %s,%s,%s,%s,%s,%s)""",
-                    (target, role_code, digest, expiry, reason_code, correlation),
+                    """SELECT invitation_id,replayed
+                       FROM nexora_private.create_membership_invitation(
+                           %s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (
+                        target, role_code, digest, idempotency_digest,
+                        request_digest, expiry, reason_code, correlation,
+                    ),
                 ).fetchone()
-        if row is None:
-            raise RuntimeError("membership invitation creation returned no result")
+        if row is None or type(row[1]) is not bool:
+            raise RuntimeError("membership invitation creation returned an invalid result")
+        replayed = row[1]
         return CreatedMembershipInvitation(
             invitation_id=_uuid("invitation_id", row[0]),
-            invitation_token=raw_token,
+            invitation_token=None if replayed else raw_token,
+            replayed=replayed,
             tenant_id=str(tenant_id),
             target_subject=target,
             role_code=role_code,
