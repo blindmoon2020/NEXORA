@@ -123,7 +123,7 @@ REVOKE EXECUTE ON FUNCTION nexora_private.is_token_revoked(text,text)
 -- Remove the old four-argument path: it had no typed reason or correlation binding.
 DROP FUNCTION IF EXISTS nexora_private.revoke_token(text,text,timestamptz,text);
 
-CREATE FUNCTION nexora_private.revoke_token(
+CREATE OR REPLACE FUNCTION nexora_private.revoke_token(
     p_issuer text,
     p_token_id_sha256 text,
     p_expires_at timestamptz,
