@@ -138,8 +138,10 @@ def test_postgres_membership_store_resolves_active_disabled_and_cross_tenant_mem
     assert active.roles == frozenset({"analyst"})
     assert active.scopes == frozenset({"portfolio:read", "risk:read"})
 
-    # A signed key for tenant A cannot be reused to read tenant B.
-    assert store_a.get_membership(subject="same-subject", tenant_id=str(tenant_b)) is None
+    # A tenant-A signing key cannot establish a context for tenant B.
+    import psycopg
+    with pytest.raises(psycopg.errors.InvalidAuthorizationSpecification):
+        store_a.get_membership(subject="same-subject", tenant_id=str(tenant_b))
 
     store_b = PostgresTenantMembershipStore(
         pool=_ConnectionProvider(identity_database),
