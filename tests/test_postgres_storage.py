@@ -193,7 +193,7 @@ def test_postgres_dsn_factory_requires_full_tls_verification_by_default():
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(self, *, issuer: str, token_id: str, subject: str, tenant_id: str, expires_at: int) -> bool:
         return False
 
 
