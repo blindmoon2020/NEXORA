@@ -203,34 +203,40 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
     with psycopg.connect(identity_database, autocommit=True) as connection:
         row = connection.execute(
-            """SELECT token_id_sha256,revoked_by,reason
-               FROM nexora_private.revoked_tokens WHERE issuer=%s AND token_id_sha256=%s""",
-            (issuer, digest),
+            """SELECT token_id_sha256,target_subject,revoked_by,reason
+               FROM nexora_private.tenant_revoked_tokens
+               WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+            (issuer, digest, tenant_id),
         ).fetchone()
         assert row is not None
         assert row[0] == digest
+        assert row[1] == "identity-user"
         assert token_id not in repr(row)
         assert connection.execute(
             """SELECT has_table_privilege('nexora_api_runtime',
-                       'nexora_private.revoked_tokens','SELECT'),
+                       'nexora_private.tenant_revoked_tokens','SELECT'),
                       has_table_privilege('nexora_api_runtime',
-                       'nexora_private.revoked_tokens','INSERT'),
+                       'nexora_private.tenant_revoked_tokens','INSERT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.verified_token_sessions','SELECT'),
                       has_function_privilege('nexora_api_runtime',
-                       'nexora_private.is_token_revoked(text,text)','EXECUTE'),
+                       'nexora_private.register_verified_token_session(text,text,text,timestamptz)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.revoke_token(text,text,timestamptz,text)','EXECUTE')"""
-        ).fetchone() == (False, False, True, True)
+        ).fetchone() == (False, False, False, True, True)
 
-        # Revocation evidence is immutable even when attempted by the database owner.
+        # Tenant-scoped revocation evidence is immutable.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
-                "UPDATE nexora_private.revoked_tokens SET reason='tampered' WHERE issuer=%s AND token_id_sha256=%s",
-                (issuer, digest),
+                """UPDATE nexora_private.tenant_revoked_tokens SET reason='tampered'
+                   WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+                (issuer, digest, tenant_id),
             )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
-                "DELETE FROM nexora_private.revoked_tokens WHERE issuer=%s AND token_id_sha256=%s",
-                (issuer, digest),
+                """DELETE FROM nexora_private.tenant_revoked_tokens
+                   WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+                (issuer, digest, tenant_id),
             )
 
 
