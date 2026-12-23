@@ -8,7 +8,7 @@
 - Append-only PostgreSQL event ledger; current state is derived from the latest event for tenant, subject and purpose.
 - Consent binds an exact policy version and SHA-256 digest. A mandatory trusted `SuitabilityPolicyRegistry` must resolve the exact version and digest and report governance approval before consent can be recorded or checked. A policy change invalidates prior consent for the new version until the subject consents again.
 - Consent is recorded only by the authenticated subject within the authenticated tenant; no operator may silently consent on a client's behalf.
-- Grant and withdrawal evidence are hashed; raw consent text and personal documents are not stored.
+- The server derives an evidence SHA-256 from the immutable consent event fields and database-recorded timestamp; callers cannot supply or substitute the digest. Raw consent text and personal documents are not stored.
 - Consent event and immutable audit event are written in one tenant transaction.
 - Row-Level Security is enabled and forced, binding both tenant and subject to the signed transaction context; updates/deletes are rejected by a database trigger. The API runtime receives SELECT/INSERT and identity-sequence USAGE only; no UPDATE/DELETE grants.
 - Withdrawal requires a prior grant, binds to that exact granted policy version/digest, and remains available even if the policy is later retired or unapproved; it is represented by a new event, never mutation of history.
