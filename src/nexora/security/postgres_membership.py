@@ -369,6 +369,7 @@ class PostgresMembershipLifecycleStore:
     ) -> int:
         return self._change_state(
             principal,
+            bearer_token=bearer_token,
             target_subject=target_subject,
             expected_version=expected_version,
             correlation_id=correlation_id,
