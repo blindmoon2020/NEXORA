@@ -219,11 +219,14 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                        'nexora_private.tenant_revoked_tokens','INSERT'),
                       has_table_privilege('nexora_api_runtime',
                        'nexora_private.verified_token_sessions','SELECT'),
+                      has_schema_privilege('nexora_security_owner','nexora','USAGE'),
+                      has_table_privilege('nexora_security_owner',
+                       'nexora.tenant_memberships','SELECT'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.register_verified_token_session(text,text,text,timestamptz)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.revoke_token(text,text,timestamptz,text)','EXECUTE')"""
-        ).fetchone() == (False, False, False, True, True)
+        ).fetchone() == (False, False, False, True, True, True, True)
 
         # Tenant-scoped revocation evidence is immutable.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
