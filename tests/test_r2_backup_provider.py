@@ -177,6 +177,25 @@ def test_r2_duplicate_upload_is_create_only(tmp_path: Path):
         adapter.put_backup(**kwargs)
 
 
+
+def test_r2_recreated_key_receives_a_new_nexora_object_identity(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    client = FakeR2()
+    adapter = provider(client)
+    kwargs = dict(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    first = adapter.put_backup(**kwargs)
+    del client.objects[(BUCKET, first.object_locator)]
+    second = adapter.put_backup(**kwargs)
+    assert first.object_locator == second.object_locator
+    assert first.object_id != second.object_id
+
+
 def test_r2_rejects_cross_tenant_and_tampered_receipt_before_download(tmp_path: Path):
     data = b"encrypted backup fixture"
     source = tmp_path / "source.enc"
