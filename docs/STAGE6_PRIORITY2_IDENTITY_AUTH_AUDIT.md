@@ -213,11 +213,11 @@ ADR-0034 is a design proposal, not implementation or production authorization. N
 
 ---
 
-## 2026-12-23 — Governed membership lifecycle implementation (PR preparation)
+## 2026-12-23 — Governed membership lifecycle implementation (PR #343)
 
 **Branch:** `feature/p2-governed-membership-lifecycle-2026-12-23`  
 **Base:** `46799d9f006e72b908de648490e2f8156686ec23`  
-**Status:** implementation committed to branch; exact-head CI and independent review NOT YET PASSED.
+**Status:** PR #343 open; implementation committed to branch; exact-head CI and independent review NOT YET PASSED.
 
 ### Implemented in this branch
 
