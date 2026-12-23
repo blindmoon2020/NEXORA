@@ -250,6 +250,8 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                    WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
                 (issuer, digest, tenant_id),
             )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute("TRUNCATE nexora_private.tenant_revoked_tokens")
 
 
 def test_non_admin_with_misassigned_revoke_scope_cannot_revoke(identity_database):
