@@ -3092,7 +3092,8 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
                     attempts += 1
                 checkout_started = time.perf_counter_ns()
                 with pool.connection(timeout=10) as connection:
-                    checkout_wait_ns.append(time.perf_counter_ns() - checkout_started)
+                    with lock:
+                        checkout_wait_ns.append(time.perf_counter_ns() - checkout_started)
                     operation_started = time.perf_counter_ns()
                     with connection.transaction():
                         assert current_tenant_id(connection) is None
@@ -3100,7 +3101,8 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
                         assert current_tenant_id(connection) == tenant_id
                         assert connection.execute("SELECT 1").fetchone() == (1,)
                         local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
-                    context_transaction_ns.append(time.perf_counter_ns() - operation_started)
+                    with lock:
+                        context_transaction_ns.append(time.perf_counter_ns() - operation_started)
                 local_iterations += 1
         except Exception as exc:
             with lock:
@@ -3110,6 +3112,7 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
                 iterations += local_iterations
                 observed_pids.update(local_pids)
 
+    stats = {}
     soak_started_ns = time.perf_counter_ns()
     try:
         pool.open(wait=True, timeout=25)
@@ -3143,9 +3146,11 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
         key: value for key, value in stats.items()
         if isinstance(value, (int, float)) and not isinstance(value, bool)
     }
+    with db() as version_connection:
+        postgres_version = version_connection.execute("SHOW server_version").fetchone()[0]
     _append_worker_recovery_metrics({
         "test_name": "worker_pool_tenant_context_soak",
-        "postgres_version": db().execute("SHOW server_version").fetchone()[0],
+        "postgres_version": postgres_version,
         "worker_count": 16,
         "pool_max_size": 16,
         "tenant_count": len(tenant_ids),
@@ -3280,6 +3285,8 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
                     break
         return handled
 
+    batches = []
+    pool_stats = {}
     processing_started_ns = time.perf_counter_ns()
     try:
         pool.open(wait=True, timeout=30)
