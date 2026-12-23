@@ -112,3 +112,9 @@ GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation(
 -- provisioned service identity may SET ROLE only to its own runtime role.
 -- Add narrowly scoped grants for each DB-local handler after reviewing its
 -- target tables and confirming forced RLS policies are in place.
+
+-- Investor consent is append-only. The API may read and append tenant-scoped
+-- consent events but cannot update/delete history or bypass forced RLS.
+GRANT SELECT,INSERT ON nexora.investor_consent_events TO nexora_api_runtime;
+GRANT USAGE ON SEQUENCE nexora.investor_consent_events_event_seq_seq
+    TO nexora_api_runtime;
