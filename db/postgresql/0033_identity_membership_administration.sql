@@ -430,7 +430,9 @@ BEGIN
     RETURN QUERY
     SELECT r.request_id,r.target_subject,r.action,r.expected_role,r.expected_scopes,
            r.expected_status,r.requested_role,r.requested_scopes,r.reason_code,
-           r.evidence_ref_sha256,r.initiator_subject,r.decision_sha256,r.expires_at,r.status
+           r.evidence_ref_sha256,r.initiator_subject,r.decision_sha256,r.expires_at,
+           CASE WHEN r.status='pending' AND r.expires_at <= clock_timestamp()
+                THEN 'expired' ELSE r.status END
       FROM nexora_private.identity_membership_change_requests AS r
      WHERE r.tenant_id=v_tenant AND r.request_id=p_request_id
        AND (nexora_private.current_has_scope('identity:membership:approve')
