@@ -95,6 +95,8 @@ REVOKE ALL ON nexora_private.identity_membership_change_requests,
               nexora_private.identity_membership_audit
     FROM PUBLIC, nexora_runtime, nexora_operations_runtime, nexora_api_runtime;
 GRANT USAGE ON SCHEMA nexora TO nexora_security_owner;
+GRANT USAGE ON SCHEMA nexora_private TO nexora_security_owner;
+GRANT USAGE ON SCHEMA nexora_private TO nexora_api_runtime;
 GRANT SELECT, UPDATE ON nexora.tenant_memberships TO nexora_security_owner;
 
 DO $identity_admin_rls$
@@ -256,9 +258,11 @@ BEGIN
         RAISE EXCEPTION 'tenant membership changes cannot grant global session revocation'
             USING ERRCODE='42501';
     END IF;
-    IF 'identity:membership:approve_privileged' = ANY(v_requested_scopes)
-       AND p_requested_role IS DISTINCT FROM 'tenant_admin' THEN
-        RAISE EXCEPTION 'privileged approval scope may only be assigned to tenant administrators'
+    IF EXISTS (
+        SELECT 1 FROM unnest(v_requested_scopes) AS s
+         WHERE s LIKE 'identity:membership:%'
+    ) AND p_requested_role IS DISTINCT FROM 'tenant_admin' THEN
+        RAISE EXCEPTION 'membership administration scopes may only be assigned to tenant administrators'
             USING ERRCODE='42501';
     END IF;
 
@@ -541,7 +545,9 @@ BEGIN
     END IF;
 
     v_privileged := v_request.requested_role IN ('tenant_admin','risk_officer')
-        OR 'identity:membership:approve_privileged' = ANY(v_request.requested_scopes);
+        OR v_request.expected_role IN ('tenant_admin','risk_officer')
+        OR 'identity:membership:approve_privileged' = ANY(v_request.requested_scopes)
+        OR 'identity:membership:approve_privileged' = ANY(v_request.expected_scopes);
     IF v_privileged AND NOT nexora_private.current_has_scope('identity:membership:approve_privileged') THEN
         RAISE EXCEPTION 'privileged membership approval scope is required'
             USING ERRCODE='42501';
