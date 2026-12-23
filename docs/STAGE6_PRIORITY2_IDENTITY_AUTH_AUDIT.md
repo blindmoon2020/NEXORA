@@ -79,3 +79,53 @@ No 99% score is assigned. A green OIDC unit workflow is not equivalent to produc
 
 ---
 **Last updated:** 2026-12-13.
+
+
+---
+
+## 2026-12-23 — Implementation reassessment (supersedes stale findings where noted)
+
+**Current engineering status:** PARTIALLY REMEDIATED; NOT ACCEPTED for production identity onboarding.
+
+The original 2026-12-13 audit correctly described the implementation at that historical commit, but several findings are now stale against current main:
+
+### Remediation verified in source
+
+- `src/nexora/security/postgres_identity.py` now provides `PostgresTenantMembershipStore` backed by the `nexora_api_runtime` role and a signed, tenant-bound PostgreSQL context.
+- The same module provides `PostgresTokenRevocationStore`. Raw JWT `jti` values are SHA-256 digested before storage; lookups are issuer-scoped and fail closed on database errors or malformed results.
+- Migration `0026_identity_membership_and_token_revocation.sql` adds the membership scopes and private revocation ledger. Direct table privileges are revoked from runtime roles; narrow `SECURITY DEFINER` functions are exposed.
+- Revocation rows reject UPDATE, DELETE and TRUNCATE. The revocation function requires the signed `identity:session:revoke` scope and derives the actor from the authenticated database context.
+- `AuthenticationBoundary.authenticate()` now requires a configured revocation store and checks revocation before resolving tenant membership. `build_postgres_authentication_boundary()` composes the OIDC verifier, PostgreSQL membership store and revocation store.
+- `require_step_up()` exists for action-specific scope and recent-MFA enforcement. It must be wired into any future sensitive write/administration route; the current API exposes read-only session, portfolio and market-data routes.
+
+### New real PostgreSQL integration evidence
+
+PR #336 adds `tests/test_postgres_identity.py` and includes it in `.github/workflows/postgres-integration.yml`. The isolated PostgreSQL 16 suite creates and drops a uniquely named disposable database and exercises:
+
+1. Active and disabled tenant memberships through `nexora_api_runtime`.
+2. Cross-tenant signing-key/context rejection.
+3. Digest-only token identifier storage and revocation lookup.
+4. Function-only runtime privileges (no direct SELECT/INSERT on the private revocation table).
+5. Required signed revocation scope and append-only evidence.
+6. Idempotent duplicate revocation and concurrent single-winner behavior.
+
+The `NEXORA PostgreSQL Integration` workflow for PR #336 head `2ccb115ef95b139dbaef37e98b57a3902a9107ef` completed successfully (run `51337423648`). Other PR checks are tracked separately and must pass on the final exact head before merge.
+
+### Remaining security and governance findings
+
+- **P2-R-001 — Revocation target/tenant binding requires an explicit policy decision.** The current private revocation key is `(issuer, token_id_sha256)` and the ledger does not persist the target subject or the revoking tenant. The database checks that the actor has `identity:session:revoke`, but the function does not prove that the target token belongs to a member of that actor's tenant. Before exposing an administration endpoint, decide whether revocation is intentionally global across all memberships or must be tenant/subject-bound; then bind the API, database function, audit evidence and tests to that decision. Do not silently assume tenant isolation.
+- **P2-R-002 — Membership lifecycle administration is not an end-to-end product workflow.** A PostgreSQL read adapter exists, but invitation/provisioning, role/scope changes, suspension, offboarding, recovery and appeal workflows are not exposed through a governed administration service/API. Direct database writes are not an acceptable production operating process.
+- **P2-R-003 — Production IdP/JWKS trust and lifecycle remain unverified.** No live sandbox or production IdP, protected issuer/audience/JWKS configuration, key-rotation alerting or external account lifecycle has been independently tested.
+- **P2-R-004 — MFA step-up is a primitive, not complete route enforcement.** The helper exists, but no sensitive membership-administration route is exposed. Future privileged routes must fail closed without recent MFA and explicit action scope.
+- **P2-R-005 — Compliance workflows are not implemented or legally approved.** Consent capture/versioning, purpose limitation, retention/deletion, KYC/KYB/UBO, sanctions/PEP screening, manual review, appeal and jurisdiction-specific service classification remain blockers. No legal or regulatory approval is inferred from engineering tests.
+- **P2-R-006 — Production operational evidence is absent.** No live identity provider, real customer identity, production secret manager, key rotation exercise, incident/offboarding drill or independent Security approval has been evidenced.
+
+### Required next steps
+
+1. Decide and document the tenant/subject semantics for global versus tenant-scoped token revocation before adding administration routes.
+2. Implement a governed membership-administration service with least-privilege DB functions, immutable actor/tenant/target audit evidence, idempotency, dual control for privileged role grants and immediate session invalidation on suspension.
+3. Add end-to-end tests for membership provisioning, role/scope changes, suspension/offboarding, revocation propagation, concurrent administration, DB outage and tenant-crossing attempts.
+4. Define versioned consent and retention/deletion controls with jurisdiction-specific legal review; do not invent KYC/AML requirements or claim compliance.
+5. Complete live sandbox IdP/JWKS contract tests and independent Security review before production onboarding.
+
+**Acceptance remains OPEN.** Green CI demonstrates only the tested code paths in an ephemeral PostgreSQL 16 environment. It does not certify a production identity provider, compliance program, customer onboarding or legal authorization.
