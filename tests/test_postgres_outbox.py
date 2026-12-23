@@ -3159,8 +3159,9 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
         "completed_context_operations": iterations,
         "attempted_context_operations": attempts,
         "throughput_context_operations_per_second": round(iterations / elapsed_seconds, 3),
-        "operation_errors": len(failures),
+        "worker_task_errors": len(failures),
         "error_rate": round(len(failures) / max(attempts, 1), 8),
+        "error_rate_basis": "failed worker threads divided by attempted context operations",
         "latency_ms": {
             "pool_checkout_wait": distribution(checkout_wait_ns),
             "tenant_context_transaction": distribution(context_transaction_ns),
@@ -3386,8 +3387,9 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
         "events_completed": len(completed),
         "throughput_events_per_second": round(len(completed) / elapsed_seconds, 3),
         "operation_attempts": operation_attempts,
-        "operation_errors": len(worker_errors),
+        "worker_task_errors": len(worker_errors),
         "error_rate": round(len(worker_errors) / max(operation_attempts, 1), 8),
+        "error_rate_basis": "failed worker tasks divided by checkout, claim, consume and ACK attempts",
         "duplicate_financial_effects": duplicate_effects,
         "latency_ms": {
             "end_to_end_event": distribution(samples["event_latency_ns"]),
@@ -3874,7 +3876,7 @@ def test_worker_recovery_metrics_artifact_contains_all_capacity_runs():
     for item in [*soak_runs, *capacity_runs]:
         assert item["elapsed_seconds"] > 0
         assert item["error_rate"] == 0
-        assert item["operation_errors"] == 0
+        assert item["worker_task_errors"] == 0
         assert item["latency_ms"]
     for item in capacity_runs:
         assert item["events_completed"] == item["events_expected"]
