@@ -59,7 +59,7 @@ class FakeR2:
 
     def get_object(self, *, Bucket, Key, IfMatch):
         item = self.objects[(Bucket, Key)]
-        if IfMatch != item["etag"].strip('"'):
+        if IfMatch != item["etag"]:
             raise RuntimeError("PreconditionFailed")
         return {"Body": BytesIO(item["body"])}
 
@@ -89,7 +89,7 @@ def test_r2_create_only_upload_and_download_roundtrip(tmp_path: Path):
     )
     assert uploaded.provider_id == "cloudflare-r2"
     assert uploaded.provider_version_id is None
-    assert uploaded.generation_token == "r2-generation-1"
+    assert uploaded.generation_token == '"r2-generation-1"'
     assert uploaded.retention.kind is RetentionEvidenceKind.UNKNOWN
     assert uploaded.retention.legal_hold is LegalHoldState.UNSUPPORTED
 
