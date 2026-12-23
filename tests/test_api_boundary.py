@@ -541,3 +541,25 @@ def test_membership_write_routes_reject_cookie_auth_and_missing_store():
         },
     )
     assert unavailable["status"] == "404 Not Found"
+
+
+def test_membership_routes_reject_query_strings_and_oversized_bodies():
+    store = FakeMembershipLifecycleStore()
+    payload = {
+        "target_subject": "user-2", "role_code": "viewer",
+        "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+    }
+    query = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a", query="role=tenant_admin",
+        body=payload,
+    )
+    assert query["status"] == "400 Bad Request"
+
+    oversized = request(
+        api(membership_lifecycle_store=store, maximum_request_bytes=32),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a", body=payload,
+    )
+    assert oversized["status"] == "413 Payload Too Large"
