@@ -95,7 +95,7 @@ class PostgresTenantMembershipStore:
         if row is None:
             return None
         role_code, raw_scopes, status = row
-        if role_code not in _ALLOWED_ROLES or status not in {"active", "disabled"}:
+        if role_code not in _ALLOWED_ROLES or status not in {"active", "suspended", "disabled"}:
             raise ValueError("stored tenant membership is malformed")
         if not isinstance(raw_scopes, (list, tuple)):
             raise ValueError("stored tenant membership scopes are malformed")
