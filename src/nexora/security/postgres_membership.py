@@ -339,6 +339,7 @@ class PostgresMembershipLifecycleStore:
         self,
         principal: AuthenticatedPrincipal,
         *,
+        bearer_token: str,
         target_subject: str,
         expected_version: int,
         correlation_id: UUID,
@@ -346,6 +347,7 @@ class PostgresMembershipLifecycleStore:
     ) -> int:
         return self._change_state(
             principal,
+            bearer_token=bearer_token,
             target_subject=target_subject,
             expected_version=expected_version,
             correlation_id=correlation_id,
@@ -357,6 +359,7 @@ class PostgresMembershipLifecycleStore:
         self,
         principal: AuthenticatedPrincipal,
         *,
+        bearer_token: str,
         target_subject: str,
         expected_version: int,
         correlation_id: UUID,
@@ -375,6 +378,7 @@ class PostgresMembershipLifecycleStore:
         self,
         principal: AuthenticatedPrincipal,
         *,
+        bearer_token: str,
         target_subject: str,
         expected_version: int,
         correlation_id: UUID,
@@ -386,6 +390,9 @@ class PostgresMembershipLifecycleStore:
             if terminal else "identity:membership:suspend"
         )
         tenant_id, actor = self._require_admin(principal, scope=scope, now_ts=now_ts)
+        claims, token_id, token_expiry = self._verify_admin_token(
+            principal, bearer_token, actor=actor, now_ts=now_ts
+        )
         target = _normalized_text("target_subject", target_subject, maximum=255)
         if not _SUBJECT.fullmatch(target) or target == actor:
             raise ValueError("target_subject must be another valid tenant subject")
@@ -400,9 +407,13 @@ class PostgresMembershipLifecycleStore:
                     connection,
                     tenant_id=str(tenant_id),
                     subject_id=actor,
-                    scopes=(scope, "identity:membership:manage:mfa"),
+                    scopes=("identity:session:register", scope, "identity:membership:manage:mfa"),
                     signing_key=self._signing_key,
                     key_id=self._key_id,
+                )
+                self._register_actor_session(
+                    connection, claims=claims, subject=actor,
+                    token_id=token_id, expiry=token_expiry,
                 )
                 row = connection.execute(
                     """SELECT nexora_private.change_membership_state(
