@@ -11,7 +11,7 @@
 - Grant and withdrawal evidence are hashed; raw consent text and personal documents are not stored.
 - Consent event and immutable audit event are written in one tenant transaction.
 - Row-Level Security is enabled and forced; updates/deletes are rejected by a database trigger. The API runtime receives SELECT/INSERT and identity-sequence USAGE only; no UPDATE/DELETE grants.
-- Withdrawal requires a prior grant and is represented by a new event, never mutation of history.
+- Withdrawal requires a prior grant, binds to that exact granted policy version/digest, and remains available even if the policy is later retired or unapproved; it is represented by a new event, never mutation of history.
 - Missing, expired, withdrawn, wrong-version or wrong-digest consent fails closed.
 
 ## Governance boundary
