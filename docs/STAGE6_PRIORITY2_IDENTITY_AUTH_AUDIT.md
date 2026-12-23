@@ -150,14 +150,14 @@ This section supersedes the earlier statement that authentication checks revocat
 - Authentication order is now: cryptographic JWT verification → active tenant membership → signed tenant session registration and revocation check.
 - Migration 0033 adds a private verified-session registry keyed by issuer, SHA-256 token identifier and tenant. It binds the verified subject and expiry without storing raw JWTs or raw jti values.
 - Tenant revocation derives actor/tenant from the signed transaction context and derives target subject/expiry from the registered session. The caller cannot nominate another subject or tenant.
-- The database requires an active tenant_admin membership with the persisted identity:session:revoke scope.
-- A session registered only in tenant B cannot be revoked from tenant A. Same-token tenant memberships are represented independently.
-- Legacy global revocation rows remain global deny entries for backward safety. The runtime role loses direct execution on the legacy issuer-wide lookup; no tenant API can create a global revocation.
-- Tenant revocation evidence is append-only and stores the signed transaction context nonce/key ID as its correlation/evidence reference; runtime roles have function-only access to the private registry and revocation tables.
+- The database requires an active tenant_admin membership with the persisted identity:session:revoke scope and a transient signed identity:session:revoke:mfa marker. The latter must be set only after the trusted API validates recent MFA.
+- A session registered only in tenant B cannot be revoked from tenant A. The same issuer/token identifier can be registered independently in multiple tenant memberships.
+- Legacy global revocation rows remain global deny entries for backward safety. The runtime role loses direct execution on the legacy issuer-wide lookup; the old four-argument revocation function is removed and no tenant API can create a global revocation.
+- Tenant revocation evidence is append-only and stores a bounded reason code, request correlation UUID, signed transaction context nonce and key ID; runtime roles have function-only access to the private registry and revocation tables.
 
 ### Evidence in progress
 
-- PR #341 adds PostgreSQL 16 integration tests for migration 0033, same-tenant idempotent registration/revocation, cross-tenant denial, non-admin denial despite a misassigned scope, expired/nonmember session registration rejection, append-only evidence and ACLs.
+- PR #341 adds PostgreSQL 16 integration tests for migration 0033, same-tenant idempotent registration/revocation, cross-tenant denial, same-token multi-tenant isolation, non-admin denial despite a misassigned scope, missing-MFA rejection, expired/nonmember session registration rejection, reason/correlation evidence, append-only evidence and ACLs.
 - Authentication unit tests verify membership is resolved before session registration and fail-closed behavior on revocation-store errors.
 - The exact PR-head workflows and PostgreSQL 16 disposable-database tests must pass before this remediation is accepted or merged.
 
