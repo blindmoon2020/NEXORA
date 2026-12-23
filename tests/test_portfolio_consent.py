@@ -11,6 +11,7 @@ from nexora.portfolio.consent import (
     ConsentDecision,
     ConsentPurpose,
     PostgresConsentStore,
+    SuitabilityPolicyReference,
 )
 from nexora.security.approval import ApprovalDenied
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -36,6 +37,18 @@ class FakeCursor:
         return self.row
 
 
+class FakePolicyRegistry:
+    def __init__(self, version="suitability-2026-12-23-v1", digest="a" * 64, approved=True):
+        self.version = version
+        self.digest = digest
+        self.approved = approved
+
+    def resolve(self, *, purpose, version):
+        if version != self.version:
+            return None
+        return SuitabilityPolicyReference(purpose, self.version, self.digest, self.approved)
+
+
 class FakeDatabase(PostgresTenantDatabase):
     def __init__(self, latest=None, principal=None):
         self.cursor = FakeCursor(latest)
@@ -46,8 +59,11 @@ class FakeDatabase(PostgresTenantDatabase):
         yield self.cursor, self.principal
 
 
-def make_store(latest=None, principal=None):
-    return PostgresConsentStore(FakeDatabase(latest, principal))
+def make_store(latest=None, principal=None, registry=None):
+    return PostgresConsentStore(
+        FakeDatabase(latest, principal),
+        policy_registry=registry or FakePolicyRegistry(),
+    )
 
 
 def kwargs(**overrides):
@@ -133,25 +149,35 @@ def test_consent_check_fails_closed_for_missing_or_old_policy_version():
     assert store.has_active_consent(
         bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
         purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
-        policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
+        policy_version="suitability-2026-12-23-v1", policy_sha256="a" * 64, now_ts=1000,
     ) is False
 
 
 def test_consent_check_accepts_only_current_unexpired_policy_grant():
     expiry = datetime.fromtimestamp(1500, tz=timezone.utc)
-    granted = make_store(latest=("granted", "suitability-v1", "a" * 64, expiry))
+    current_version = "suitability-v1"
+    registry = FakePolicyRegistry(version=current_version)
+    granted = make_store(
+        latest=("granted", current_version, "a" * 64, expiry), registry=registry
+    )
     args = dict(
         bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
         purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
         policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
     )
     assert granted.has_active_consent(**args) is True
-    assert granted.has_active_consent(**{**args, "policy_version": "suitability-v2"}) is False
-    assert granted.has_active_consent(**{**args, "policy_sha256": "c" * 64}) is False
+    with pytest.raises(ApprovalDenied):
+        granted.has_active_consent(**{**args, "policy_version": "suitability-v2"})
+    with pytest.raises(ApprovalDenied):
+        granted.has_active_consent(**{**args, "policy_sha256": "c" * 64})
 
-    expired = make_store(latest=("granted", "suitability-v1", "a" * 64, expiry))
+    expired = make_store(
+        latest=("granted", current_version, "a" * 64, expiry), registry=registry
+    )
     assert expired.has_active_consent(**{**args, "now_ts": 1500}) is False
-    withdrawn = make_store(latest=("withdrawn", "suitability-v1", "a" * 64, expiry))
+    withdrawn = make_store(
+        latest=("withdrawn", current_version, "a" * 64, expiry), registry=registry
+    )
     assert withdrawn.has_active_consent(**args) is False
 
 
@@ -167,4 +193,11 @@ def test_consent_check_requires_read_scope():
 
 def test_consent_store_rejects_non_database_dependency():
     with pytest.raises(TypeError):
-        PostgresConsentStore(object())
+        PostgresConsentStore(object(), policy_registry=FakePolicyRegistry())
+
+
+def test_consent_rejects_unregistered_or_unapproved_policy():
+    with pytest.raises(ApprovalDenied):
+        make_store(registry=FakePolicyRegistry(approved=False)).record(**kwargs())
+    with pytest.raises(ApprovalDenied):
+        make_store(registry=FakePolicyRegistry(version="another-policy")).record(**kwargs())
