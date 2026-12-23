@@ -119,6 +119,83 @@ class PostgresMembershipLifecycleStore:
         self._clock_skew = clock_skew_seconds
         self._maximum_mfa_age = maximum_mfa_age_seconds
 
+    def _verify_oidc_token(
+        self, bearer_token: str, *, now_ts: int
+    ) -> tuple[VerifiedTokenClaims, str, str, datetime]:
+        if not isinstance(bearer_token, str) or not bearer_token.strip() or len(bearer_token) > 16384:
+            raise AuthenticationError("bearer token is missing or exceeds the accepted size")
+        try:
+            claims = self._verifier.verify(
+                bearer_token, issuer=self._issuer,
+                audience=self._audience, now_ts=now_ts,
+            )
+        except Exception as exc:
+            raise AuthenticationError("OIDC token verification failed") from exc
+        if not isinstance(claims, VerifiedTokenClaims):
+            raise AuthenticationError("OIDC verifier returned invalid claims")
+        subject = _normalized_text("token subject", claims.subject, maximum=255)
+        token_id = _normalized_text("token id", claims.token_id, maximum=256)
+        if (
+            claims.issuer != self._issuer
+            or not isinstance(claims.audiences, tuple)
+            or not claims.audiences
+            or any(not isinstance(item, str) for item in claims.audiences)
+            or self._audience not in claims.audiences
+        ):
+            raise AuthenticationError("OIDC issuer or audience mismatch")
+        times = (claims.issued_at, claims.not_before, claims.expires_at)
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in times):
+            raise AuthenticationError("OIDC time claims are invalid")
+        if (
+            claims.issued_at > now_ts + self._clock_skew
+            or claims.not_before > now_ts + self._clock_skew
+            or claims.expires_at <= now_ts - self._clock_skew
+            or claims.expires_at <= claims.issued_at
+            or now_ts - claims.issued_at > self._maximum_token_age + self._clock_skew
+        ):
+            raise AuthenticationError("OIDC token is expired, premature or too old")
+        mfa_time = claims.mfa_authenticated_at
+        if mfa_time is not None and (
+            isinstance(mfa_time, bool) or not isinstance(mfa_time, int)
+            or mfa_time < 0 or mfa_time > now_ts + self._clock_skew
+        ):
+            raise AuthenticationError("OIDC MFA timestamp is invalid")
+        try:
+            expiry = datetime.fromtimestamp(claims.expires_at, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise AuthenticationError("OIDC token expiry is outside the supported range") from exc
+        return claims, subject, token_id, expiry
+
+    @staticmethod
+    def _register_actor_session(
+        connection: Any, *, claims: VerifiedTokenClaims,
+        subject: str, token_id: str, expiry: datetime,
+    ) -> None:
+        row = connection.execute(
+            """SELECT nexora_private.register_verified_token_session(
+                   %s,%s,%s,%s)""",
+            (claims.issuer, _token_digest(token_id), subject, expiry),
+        ).fetchone()
+        if row is None or type(row[0]) is not bool:
+            raise RuntimeError("verified session registration returned an invalid result")
+        if row[0]:
+            raise AuthenticationError("administrative OIDC session is revoked")
+
+    def _verify_admin_token(
+        self, principal: AuthenticatedPrincipal, bearer_token: str,
+        *, actor: str, now_ts: int,
+    ) -> tuple[VerifiedTokenClaims, str, datetime]:
+        claims, subject, token_id, expiry = self._verify_oidc_token(
+            bearer_token, now_ts=now_ts
+        )
+        if (
+            subject != actor
+            or claims.expires_at != principal.session_expires_at
+            or claims.mfa_authenticated_at != principal.mfa_authenticated_at
+        ):
+            raise AuthenticationError("authenticated principal does not match the verified bearer token")
+        return claims, token_id, expiry
+
     def _require_admin(
         self, principal: AuthenticatedPrincipal, *, scope: str, now_ts: int
     ) -> tuple[UUID, str]:
