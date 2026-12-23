@@ -426,6 +426,20 @@ def test_postgres_identity_membership_change_requires_independent_signed_approva
     assert store.approve_change(
         principal=approver, request_id=request.request_id, evidence=evidence
     ) is False
+    applied_retry = store.request_change(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="membership-change-001",
+    )
+    assert applied_retry.request_id == request.request_id
+    assert applied_retry.status == "applied"
 
     membership = PostgresTenantMembershipStore(
         pool=_ConnectionProvider(identity_database),
