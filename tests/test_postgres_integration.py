@@ -5153,7 +5153,7 @@ def test_investor_consent_ledger_is_tenant_isolated_and_append_only(postgres):
          tenant_b, event_b, "a" * 64, "c" * 64, now + timedelta(days=30)),
     )
 
-    _tenant_transaction(connection, tenant_a)
+    _tenant_transaction(connection, tenant_a, subject_id="investor-a")
     visible = connection.execute(
         """SELECT subject_id,decision FROM nexora.investor_consent_events
            ORDER BY event_seq"""
@@ -5173,6 +5173,19 @@ def test_investor_consent_ledger_is_tenant_isolated_and_append_only(postgres):
             (tenant_b, "d" * 64, "e" * 64, now + timedelta(days=30)),
         )
     connection.execute("ROLLBACK TO SAVEPOINT consent_cross_tenant")
+
+    connection.execute("SAVEPOINT consent_cross_subject")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """INSERT INTO nexora.investor_consent_events
+               (tenant_id,subject_id,purpose_code,decision,policy_version,
+                policy_sha256,evidence_sha256,locale,capture_method,
+                recorded_by,expires_at,correlation_id)
+               VALUES (%s,'forged-subject','suitability_assessment','granted',
+                       'suitability-v1',%s,%s,'en-GB','web','investor-a',%s,'forged-subject')""",
+            (tenant_a, "d" * 64, "e" * 64, now + timedelta(days=30)),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_cross_subject")
 
     connection.execute("SAVEPOINT consent_update")
     with pytest.raises(psycopg.errors.RaiseException, match="consent events are immutable"):
@@ -5201,7 +5214,7 @@ def test_investor_consent_withdrawal_is_a_new_event(postgres):
            VALUES (%s,%s,%s,'DE')""",
         (tenant_id, f"consent-withdraw-{tenant_id}", "Consent Withdrawal Tenant"),
     )
-    _tenant_transaction(connection, tenant_id)
+    _tenant_transaction(connection, tenant_id, subject_id="investor-1")
     now = datetime.now(timezone.utc)
     connection.execute(
         """INSERT INTO nexora.investor_consent_events
