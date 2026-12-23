@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import multiprocessing
 import os
 import json
+import math
 import subprocess
 import time
 from pathlib import Path
@@ -3088,7 +3089,8 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
 
 @pytest.mark.parametrize("pool_size", [8, 16, 32])
 def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_size):
-    """Exercise 8/16/32 real PostgreSQL pool backends under concurrent tenant work."""
+    """Exercise 8/16/32 real PostgreSQL workers and emit latency/throughput evidence."""
+    from threading import Lock
     from psycopg_pool import ConnectionPool
 
     tenant_ids = [tenant() for _ in range(4)]
@@ -3096,10 +3098,12 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
         f"capacity-{pool_size}-{uuid4().hex}" for _ in range(pool_size * 2)
     ] for tenant_id in tenant_ids}
     started = now()
+    enqueued_at_ns = {}
     with db() as connection:
         for tenant_id, identifiers in event_ids.items():
             with connection.transaction():
                 for event_id in identifiers:
+                    enqueued_at_ns[(tenant_id, event_id)] = time.perf_counter_ns()
                     enqueue(
                         connection, tenant_id=tenant_id, event_id=event_id,
                         topic="paper.capacity.probe",
@@ -3115,24 +3119,51 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
         conninfo=WORKER_DSN, min_size=1, max_size=pool_size,
         timeout=30, configure=configure, open=False,
     )
+    metric_lock = Lock()
+    samples = {
+        "pool_wait_ns": [],
+        "claim_ns": [],
+        "consume_ack_ns": [],
+        "event_latency_ns": [],
+    }
+    attempts = {"pool_checkout": 0, "claim": 0, "consume": 0, "ack": 0}
+    worker_errors = []
+
+    def increment(name):
+        with metric_lock:
+            attempts[name] += 1
+
+    def record(name, value):
+        with metric_lock:
+            samples[name].append(value)
+
     def run_worker(index):
         handled = []
+        checkout_started = time.perf_counter_ns()
+        increment("pool_checkout")
         with pool.connection(timeout=30) as connection:
+            record("pool_wait_ns", time.perf_counter_ns() - checkout_started)
             connection.execute("SELECT pg_backend_pid()").fetchone()
             connection.commit()
             for _ in range(pool_size * 2 + 4):
                 found = False
                 for tenant_id in tenant_ids:
-                    with connection.transaction():
-                        leases = claim(
-                            connection, tenant_id=tenant_id,
-                            worker_id=f"capacity-{pool_size}-worker-{index}",
-                            now=now(), lease_seconds=90, limit=1,
-                        )
+                    claim_started = time.perf_counter_ns()
+                    increment("claim")
+                    try:
+                        with connection.transaction():
+                            leases = claim(
+                                connection, tenant_id=tenant_id,
+                                worker_id=f"capacity-{pool_size}-worker-{index}",
+                                now=now(), lease_seconds=90, limit=1,
+                            )
+                    finally:
+                        record("claim_ns", time.perf_counter_ns() - claim_started)
                     if not leases:
                         continue
                     found = True
                     lease = leases[0]
+
                     def apply_probe(conn, payload):
                         conn.execute(
                             """INSERT INTO nexora.outbox_consumer_probe
@@ -3141,25 +3172,44 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
                             (tenant_id, payload["event_id"]),
                         )
                         return {"applied": True}
-                    with connection.transaction():
-                        applied, result = consume_once(
-                            connection, lease,
-                            consumer_name=f"capacity-{pool_size}-consumer",
-                            now=now(), handler=apply_probe,
-                        )
-                        assert applied is True
-                        assert result == {"applied": True}
-                        acknowledge(connection, lease, now=now())
+
+                    consume_started = time.perf_counter_ns()
+                    try:
+                        with connection.transaction():
+                            increment("consume")
+                            applied, result = consume_once(
+                                connection, lease,
+                                consumer_name=f"capacity-{pool_size}-consumer",
+                                now=now(), handler=apply_probe,
+                            )
+                            assert applied is True
+                            assert result == {"applied": True}
+                            increment("ack")
+                            acknowledge(connection, lease, now=now())
+                    finally:
+                        record("consume_ack_ns", time.perf_counter_ns() - consume_started)
+                    event_started = enqueued_at_ns[(tenant_id, lease.event_id)]
+                    record("event_latency_ns", time.perf_counter_ns() - event_started)
                     handled.append((tenant_id, lease.event_id))
                 if not found:
                     break
         return handled
 
+    processing_started_ns = time.perf_counter_ns()
     try:
         pool.open(wait=True, timeout=30)
         with ThreadPoolExecutor(max_workers=pool_size) as executor:
-            batches = list(executor.map(run_worker, range(pool_size)))
+            futures = [executor.submit(run_worker, index) for index in range(pool_size)]
+            batches = []
+            for future in futures:
+                try:
+                    batches.append(future.result())
+                except Exception as exc:
+                    worker_errors.append(f"{type(exc).__name__}: {exc}")
+                    batches.append([])
     finally:
+        processing_finished_ns = time.perf_counter_ns()
+        pool_stats = pool.get_stats()
         pool.close()
 
     completed = [item for batch in batches for item in batch]
@@ -3168,35 +3218,126 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
         for tenant_id, identifiers in event_ids.items()
         for event_id in identifiers
     }
-    assert len(completed) == len(expected)
-    assert len(set(completed)) == len(expected)
-    assert set(completed) == expected
-
+    duplicate_effects = 0
+    observed_counts = {}
     for tenant_id, identifiers in event_ids.items():
         with db() as connection:
             with connection.transaction():
                 set_tenant(connection, tenant_id)
-                assert connection.execute(
+                outbox_count = connection.execute(
                     """SELECT count(*) FROM nexora.transactional_outbox
                        WHERE tenant_id=%s AND state='delivered'""",
                     (tenant_id,),
-                ).fetchone()[0] == len(identifiers)
-                assert connection.execute(
-                    """SELECT count(*) FROM nexora.outbox_consumer_probe
-                       WHERE tenant_id=%s AND applied_count=1""",
+                ).fetchone()[0]
+                probe_count, tenant_duplicates = connection.execute(
+                    """SELECT count(*),
+                              COALESCE(sum(GREATEST(applied_count - 1, 0)), 0)
+                       FROM nexora.outbox_consumer_probe WHERE tenant_id=%s""",
                     (tenant_id,),
-                ).fetchone()[0] == len(identifiers)
-                assert connection.execute(
+                ).fetchone()
+                claimed_count = connection.execute(
                     """SELECT count(*) FROM nexora.outbox_audit
                        WHERE tenant_id=%s AND action='claimed'""",
                     (tenant_id,),
-                ).fetchone()[0] == len(identifiers)
-                assert connection.execute(
+                ).fetchone()[0]
+                delivered_count = connection.execute(
                     """SELECT count(*) FROM nexora.outbox_audit
                        WHERE tenant_id=%s AND action='delivered'""",
                     (tenant_id,),
-                ).fetchone()[0] == len(identifiers)
+                ).fetchone()[0]
+                observed_counts[str(tenant_id)] = {
+                    "outbox_delivered": outbox_count,
+                    "consumer_probe_rows": probe_count,
+                    "claimed_audit_rows": claimed_count,
+                    "delivered_audit_rows": delivered_count,
+                }
+                duplicate_effects += tenant_duplicates
 
+    elapsed_seconds = max(
+        (processing_finished_ns - processing_started_ns) / 1_000_000_000, 1e-9
+    )
+    operation_attempts = sum(attempts.values())
+
+    def percentile_ms(values, percentile):
+        if not values:
+            return None
+        ordered = sorted(values)
+        index = min(len(ordered) - 1, max(0, math.ceil(percentile * len(ordered)) - 1))
+        return round(ordered[index] / 1_000_000, 3)
+
+    def distribution(values):
+        return {
+            "sample_count": len(values),
+            "p50_ms": percentile_ms(values, 0.50),
+            "p95_ms": percentile_ms(values, 0.95),
+            "p99_ms": percentile_ms(values, 0.99),
+        }
+
+    with db() as connection:
+        postgres_version = connection.execute("SHOW server_version").fetchone()[0]
+
+    numeric_pool_stats = {
+        key: value for key, value in pool_stats.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+    record = {
+        "schema_version": 1,
+        "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+        "commit_sha": os.getenv("GITHUB_SHA"),
+        "workflow_run_id": os.getenv("GITHUB_RUN_ID"),
+        "postgres_version": postgres_version,
+        "worker_count": pool_size,
+        "pool_max_size": pool_size,
+        "tenant_count": len(tenant_ids),
+        "elapsed_seconds": round(elapsed_seconds, 6),
+        "events_expected": len(expected),
+        "events_completed": len(completed),
+        "throughput_events_per_second": round(len(completed) / elapsed_seconds, 3),
+        "operation_attempts": operation_attempts,
+        "operation_errors": len(worker_errors),
+        "error_rate": round(len(worker_errors) / max(operation_attempts, 1), 8),
+        "duplicate_financial_effects": duplicate_effects,
+        "latency_ms": {
+            "end_to_end_event": distribution(samples["event_latency_ns"]),
+            "pool_checkout_wait": distribution(samples["pool_wait_ns"]),
+            "claim": distribution(samples["claim_ns"]),
+            "consume_plus_ack": distribution(samples["consume_ack_ns"]),
+        },
+        "operation_attempt_counts": attempts,
+        "pool_stats": numeric_pool_stats,
+        "tenant_invariants": observed_counts,
+        "worker_errors": worker_errors[:10],
+    }
+
+    artifact_path = Path(os.getenv(
+        "NEXORA_WORKER_METRICS_PATH", "artifacts/worker-soak-metrics.json"
+    ))
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    artifact = {"schema_version": 1, "runs": []}
+    if artifact_path.exists():
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    artifact["runs"].append(record)
+    temporary_path = artifact_path.with_suffix(artifact_path.suffix + ".tmp")
+    temporary_path.write_text(
+        json.dumps(artifact, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
+    temporary_path.replace(artifact_path)
+
+    assert not worker_errors, f"worker errors: {worker_errors[:5]}"
+    assert len(completed) == len(expected)
+    assert len(set(completed)) == len(expected)
+    assert set(completed) == expected
+    assert duplicate_effects == 0
+    assert len(samples["event_latency_ns"]) == len(expected)
+    assert record["throughput_events_per_second"] > 0
+    assert record["error_rate"] == 0
+    assert numeric_pool_stats.get("connections_errors", 0) == 0
+    for tenant_id, identifiers in event_ids.items():
+        counts = observed_counts[str(tenant_id)]
+        assert counts["outbox_delivered"] == len(identifiers)
+        assert counts["consumer_probe_rows"] == len(identifiers)
+        assert counts["claimed_audit_rows"] == len(identifiers)
+        assert counts["delivered_audit_rows"] == len(identifiers)
 
 def test_connection_pool_exhaustion_times_out_and_recovers_without_leaking_checkout():
     """A full real pool fails bounded acquisition, then recovers after a checkout returns."""
