@@ -21,7 +21,12 @@ class FakeMemberships:
     def __init__(self, membership):
         self.membership = membership
 
+    def __init__(self, membership):
+        self.membership = membership
+        self.calls = 0
+
     def get_membership(self, *, subject, tenant_id):
+        self.calls += 1
         return self.membership
 
 
@@ -79,30 +84,40 @@ def test_authentication_rejects_missing_token():
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
         return False
 
 
 
-def test_authentication_rejects_revoked_token_before_membership_lookup():
+def test_authentication_checks_revocation_only_after_active_tenant_membership():
     class Revoked:
-        def is_revoked(self, *, issuer, token_id):
+        def register_session_and_check(
+            self, *, issuer, token_id, subject, tenant_id, expires_at
+        ):
             assert issuer == "https://issuer.example"
             assert token_id == "jti-1"
+            assert subject == "user-1"
+            assert tenant_id == "tenant-a"
+            assert expires_at == 1800
             return True
 
+    memberships = FakeMemberships(TenantMembership(
+        "user-1", "tenant-a", frozenset({"analyst"}),
+        frozenset({"portfolio:read"}), True,
+    ))
     auth = AuthenticationBoundary(
         verifier=FakeVerifier(claims()),
-        memberships=FakeMemberships(TenantMembership(
-            "user-1", "tenant-a", frozenset({"analyst"}),
-            frozenset({"portfolio:read"}), True,
-        )),
+        memberships=memberships,
         issuer="https://issuer.example",
         audience="nexora-api",
         revocations=Revoked(),
     )
     with pytest.raises(AuthenticationError, match="revoked"):
         auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
+    assert memberships.calls == 1
 
 
 def test_authentication_fails_closed_when_revocation_store_is_missing_or_unavailable():
@@ -119,7 +134,9 @@ def test_authentication_fails_closed_when_revocation_store_is_missing_or_unavail
         auth.authenticate("opaque-token", requested_tenant_id="tenant-a", now_ts=1000)
 
     class Unavailable:
-        def is_revoked(self, *, issuer, token_id):
+        def register_session_and_check(
+            self, *, issuer, token_id, subject, tenant_id, expires_at
+        ):
             raise OSError("database unavailable")
 
     unavailable = AuthenticationBoundary(
@@ -138,7 +155,9 @@ def test_authentication_fails_closed_when_revocation_store_is_missing_or_unavail
 
 def test_authentication_requires_strict_boolean_revocation_result():
     class InvalidResult:
-        def is_revoked(self, *, issuer, token_id):
+        def register_session_and_check(
+            self, *, issuer, token_id, subject, tenant_id, expires_at
+        ):
             return 0
 
     auth = AuthenticationBoundary(
