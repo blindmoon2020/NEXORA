@@ -483,7 +483,7 @@ BEGIN
     END IF;
     SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
-    IF v_actor_role <> 'tenant_admin' THEN
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin' THEN
         RAISE EXCEPTION 'active tenant administrator is required'
             USING ERRCODE='42501';
     END IF;
