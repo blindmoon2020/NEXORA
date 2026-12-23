@@ -20,6 +20,7 @@ from nexora.storage.backup_receipt_v2 import (
 from nexora.storage.r2_control_plane import R2BucketLockPolicyVerifier
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 
 def _safe_id(value: str, field: str) -> str:
     if not isinstance(value, str) or not _SAFE_ID.fullmatch(value) or value in {".", ".."}:
@@ -56,8 +57,8 @@ class R2BackupConfig:
         object.__setattr__(self, "endpoint_url", _endpoint(
             self.endpoint_url, allow_insecure_loopback=self.allow_insecure_loopback
         ))
-        if not isinstance(self.bucket, str) or not _SAFE_ID.fullmatch(self.bucket):
-            raise ValueError("bucket must be a normalized safe identifier")
+        if not isinstance(self.bucket, str) or not _BUCKET_NAME.fullmatch(self.bucket):
+            raise ValueError("bucket must be a valid normalized R2 bucket name")
         if (not isinstance(self.prefix, str) or not self.prefix or self.prefix.startswith("/")
                 or any(part in {"", ".", ".."} or not re.fullmatch(r"[A-Za-z0-9._=-]+", part)
                        for part in self.prefix.split("/"))):
@@ -120,6 +121,8 @@ class R2BackupProvider:
         policy = self._policy_verifier.verify_object_retention(
             object_key=key, retention_seconds=seconds, now=observed,
         )
+        if policy.bucket != self.config.bucket:
+            raise BackupStorageError("R2 lock policy was observed for a different bucket")
         fd, name = tempfile.mkstemp(prefix="nexora-r2-", suffix=".snapshot")
         snapshot = Path(name)
         digest, size = hashlib.sha256(), 0
@@ -192,8 +195,12 @@ class R2BackupProvider:
             if digest.hexdigest() != receipt.content_sha256 or size != receipt.size_bytes:
                 raise BackupStorageError("downloaded R2 bytes failed SHA-256 or size verification")
             metadata = response.get("Metadata")
-            if metadata and metadata.get("nexora-object-id") != receipt.object_id:
-                raise BackupStorageError("downloaded R2 object identity mismatch")
+            if (not isinstance(metadata, dict)
+                    or metadata.get("nexora-tenant-id") != receipt.tenant_id
+                    or metadata.get("nexora-backup-id") != receipt.backup_id
+                    or metadata.get("nexora-sha256") != receipt.content_sha256
+                    or metadata.get("nexora-object-id") != receipt.object_id):
+                raise BackupStorageError("downloaded R2 object identity or metadata mismatch")
             os.replace(temporary, destination)
             return receipt
         except BackupStorageError:
