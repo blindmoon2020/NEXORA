@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4.115.0/config-schema.json",
+  "name": "nexora-local-r2-contract",
+  "main": "index.js",
+  "compatibility_date": "2026-07-29",
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "nexora-test",
+      "local_dev": {
+        "experimental_s3_credentials": {
+          "accessKeyId": "nexora-local-test-access",
+          "secretAccessKey": "nexora-local-test-secret"
+        }
+      }
+    }
+  ]
+}

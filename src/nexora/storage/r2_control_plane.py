@@ -139,6 +139,10 @@ class CloudflareR2ControlPlaneClient:
         self._jurisdiction = jurisdiction
 
     @property
+    def account_id(self) -> str:
+        return self._account_id
+
+    @property
     def bucket(self) -> str:
         return self._bucket
 
@@ -201,6 +205,14 @@ class R2BucketLockPolicyVerifier:
             raise ValueError("required_prefix contains an unsafe path segment")
         self._client = client
         self._required_prefix = required_prefix
+
+    @property
+    def account_id(self) -> str:
+        return self._client.account_id
+
+    @property
+    def bucket(self) -> str:
+        return self._client.bucket
 
     @staticmethod
     def _parse_date(value: Any) -> datetime:
@@ -292,10 +304,13 @@ class R2BucketLockPolicyVerifier:
                 age = condition.get("maxAgeSeconds")
                 if isinstance(age, bool) or not isinstance(age, int) or age <= 0:
                     raise BackupStorageError("matching R2 Age lock rule is invalid")
-                if age >= retention_seconds:
-                    matching.append(
-                        (rule_id, observed_at + timedelta(seconds=age), False)
-                    )
+                # R2 Age is measured from object creation, not policy-read time.
+                # Without the provider's actual LastModified timestamp, an absolute
+                # retention-until value cannot be established.
+                if object_created_at is not None:
+                    retain_until = object_created_at + timedelta(seconds=age)
+                    if retain_until >= observed_at + timedelta(seconds=retention_seconds):
+                        matching.append((rule_id, retain_until, False))
             elif condition_type == "Date":
                 # A fixed Date rule cannot prove retention for a not-yet-created
                 # object. Require the provider's actual object creation time and
@@ -303,7 +318,7 @@ class R2BucketLockPolicyVerifier:
                 if object_created_at is None:
                     continue
                 retain_until = self._parse_date(condition.get("date"))
-                if retain_until >= object_created_at + timedelta(seconds=retention_seconds):
+                if retain_until >= observed_at + timedelta(seconds=retention_seconds):
                     matching.append((rule_id, retain_until, False))
             else:
                 raise BackupStorageError("matching R2 lock rule has an unsupported condition")
