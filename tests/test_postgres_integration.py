@@ -289,7 +289,7 @@ def test_postgres_entitlement_resolver_uses_authenticated_rls_context(postgres):
                 return None
             return TenantMembership(
                 subject, tenant_id, frozenset({"analyst"}),
-                frozenset({"market_data:read"}), True,
+                frozenset({"market:read", "market_data:read"}), True,
             )
 
     class RoleConnection:
