@@ -179,6 +179,8 @@ class R2BackupProvider:
         if receipt.provider_version_id is not None:
             raise BackupStorageError("R2 receipt must not invent a provider version identifier")
         self._validate_key(tenant_id, receipt.object_locator)
+        if receipt.object_locator != self._key(tenant_id, receipt.backup_id):
+            raise BackupStorageError("R2 object locator does not match the receipt backup identity")
         destination = Path(destination_path)
         if destination.exists():
             raise FileExistsError(destination)
