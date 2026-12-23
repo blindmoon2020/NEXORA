@@ -195,12 +195,15 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
                  has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','INSERT'),
                  has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','UPDATE'),
                  has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','DELETE'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','INSERT'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','UPDATE'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','DELETE'),
                  has_sequence_privilege(
                      'nexora_api_runtime',
                      'nexora.investor_consent_events_event_seq_seq',
                      'USAGE'
                  )"""
-        ).fetchone() == (True, True, False, False, True)
+        ).fetchone() == (True, True, False, False, True, False, False, True)
 
         second = apply_migrations(target, migration_dir)
         assert second.applied_versions == ()
