@@ -182,6 +182,13 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
         policy_version=current_version, policy_sha256="a" * 64, now_ts=1000,
     )
     assert granted.has_active_consent(**args) is True
+    updated_policy = make_store(
+        latest=("granted", current_version, "a" * 64, expiry),
+        registry=FakePolicyRegistry(version="suitability-v2", digest="c" * 64),
+    )
+    assert updated_policy.has_active_consent(
+        **{**args, "policy_version": "suitability-v2", "policy_sha256": "c" * 64}
+    ) is False
     with pytest.raises(ApprovalDenied):
         granted.has_active_consent(**{**args, "policy_version": "suitability-v2"})
     with pytest.raises(ApprovalDenied):
