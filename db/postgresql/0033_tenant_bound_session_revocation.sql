@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS nexora_private.tenant_revoked_tokens (
     revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
     revoked_by text NOT NULL CHECK (length(trim(revoked_by)) BETWEEN 1 AND 255),
-    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+    reason_code text NOT NULL CHECK (reason_code IN ('user_request','security_incident','offboarding','compliance')),
+    correlation_id uuid NOT NULL,
     context_nonce uuid NOT NULL,
     context_key_id text NOT NULL CHECK (context_key_id ~ '^[A-Za-z0-9._-]{1,64}    CHECK (expires_at > revoked_at)
 );
@@ -117,11 +118,13 @@ GRANT EXECUTE ON FUNCTION nexora_private.register_verified_token_session(text,te
 REVOKE EXECUTE ON FUNCTION nexora_private.is_token_revoked(text,text)
     FROM nexora_api_runtime;
 
-CREATE OR REPLACE FUNCTION nexora_private.revoke_token(
+DROP FUNCTION IF EXISTS nexora_private.revoke_token(text,text,timestamptz,text);
+CREATE FUNCTION nexora_private.revoke_token(
     p_issuer text,
     p_token_id_sha256 text,
     p_expires_at timestamptz,
-    p_reason text
+    p_reason_code text,
+    p_correlation_id uuid
 )
 RETURNS boolean
 LANGUAGE plpgsql
@@ -141,6 +144,7 @@ BEGIN
     v_tenant := nexora_private.current_tenant_id()::uuid;
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:session:revoke')
+       OR NOT nexora_private.current_has_scope('identity:session:revoke:mfa')
        OR NOT EXISTS (
            SELECT 1 FROM nexora.tenant_memberships AS actor_membership
             WHERE actor_membership.tenant_id = v_tenant
@@ -155,7 +159,9 @@ BEGIN
     IF p_issuer IS NULL OR length(trim(p_issuer)) NOT BETWEEN 1 AND 512
        OR p_token_id_sha256 IS NULL OR p_token_id_sha256 !~ '^[0-9a-f]{64}$'
        OR p_expires_at IS NULL OR p_expires_at <= clock_timestamp()
-       OR p_reason IS NULL OR length(trim(p_reason)) NOT BETWEEN 1 AND 500 THEN
+       OR p_reason_code IS NULL
+       OR p_reason_code NOT IN ('user_request','security_incident','offboarding','compliance')
+       OR p_correlation_id IS NULL THEN
         RAISE EXCEPTION 'invalid token revocation record'
             USING ERRCODE='22023';
     END IF;
@@ -185,19 +191,19 @@ BEGIN
 
     INSERT INTO nexora_private.tenant_revoked_tokens(
         issuer, token_id_sha256, tenant_id, target_subject,
-        expires_at, revoked_by, reason, context_nonce, context_key_id
+        expires_at, revoked_by, reason_code, correlation_id, context_nonce, context_key_id
     ) VALUES (
         p_issuer, p_token_id_sha256, v_tenant, v_target_subject,
-        v_session_expires_at, v_actor, p_reason, v_context_nonce, v_context_key_id
+        v_session_expires_at, v_actor, p_reason_code, p_correlation_id, v_context_nonce, v_context_key_id
     ) ON CONFLICT (issuer, token_id_sha256, tenant_id) DO NOTHING;
     RETURN FOUND;
 END
 $function$;
-ALTER FUNCTION nexora_private.revoke_token(text,text,timestamptz,text)
+ALTER FUNCTION nexora_private.revoke_token(text,text,timestamptz,text,uuid)
     OWNER TO nexora_security_owner;
-REVOKE ALL ON FUNCTION nexora_private.revoke_token(text,text,timestamptz,text)
+REVOKE ALL ON FUNCTION nexora_private.revoke_token(text,text,timestamptz,text,uuid)
     FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION nexora_private.revoke_token(text,text,timestamptz,text)
+GRANT EXECUTE ON FUNCTION nexora_private.revoke_token(text,text,timestamptz,text,uuid)
     TO nexora_api_runtime;
 
 CREATE OR REPLACE FUNCTION nexora_private.reject_tenant_revocation_mutation()
