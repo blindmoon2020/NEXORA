@@ -377,8 +377,9 @@ BEGIN
     v_tenant := nexora_private.current_tenant_id();
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
-       OR NOT nexora_private.current_has_scope('identity:membership:approve') THEN
-        RAISE EXCEPTION 'signed identity:membership:approve context is required'
+       OR NOT (nexora_private.current_has_scope('identity:membership:approve')
+               OR nexora_private.current_has_scope('identity:membership:request')) THEN
+        RAISE EXCEPTION 'signed identity membership request or approval context is required'
             USING ERRCODE='42501';
     END IF;
     SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
@@ -392,7 +393,9 @@ BEGIN
            r.expected_status,r.requested_role,r.requested_scopes,r.reason_code,
            r.evidence_ref_sha256,r.initiator_subject,r.decision_sha256,r.expires_at,r.status
       FROM nexora_private.identity_membership_change_requests AS r
-     WHERE r.tenant_id=v_tenant AND r.request_id=p_request_id;
+     WHERE r.tenant_id=v_tenant AND r.request_id=p_request_id
+       AND (nexora_private.current_has_scope('identity:membership:approve')
+            OR r.initiator_subject=v_actor);
 END
 $function$;
 ALTER FUNCTION nexora_private.get_identity_membership_change_request(uuid)
