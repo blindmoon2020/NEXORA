@@ -1,6 +1,6 @@
 name = "nexora-local-r2-test"
 main = "worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-07-29"
 workers_dev = false
 
 [[r2_buckets]]
