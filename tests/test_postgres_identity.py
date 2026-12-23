@@ -357,6 +357,7 @@ def test_tenant_admin_cannot_revoke_a_session_registered_in_another_tenant(ident
 
 
 def test_postgres_revocation_requires_recent_mfa_step_up(identity_database):
+    import psycopg
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     issuer = "https://issuer.example"
     token_id = "mfa-step-up-" + uuid4().hex
@@ -370,14 +371,12 @@ def test_postgres_revocation_requires_recent_mfa_step_up(identity_database):
         issuer=issuer, token_id=token_id, subject="identity-user",
         tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
     ) is False
-    with pytest.raises(Exception) as denied:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
         _revoke(
             identity_database, tenant_id=tenant_id, key_id=key_id,
             signing_key=signing_key, issuer=issuer, token_id=token_id,
             expires_at=expires_at, mfa_step_up=False,
         )
-    import psycopg
-    assert isinstance(denied.value, psycopg.errors.InsufficientPrivilege)
     assert _revoke(
         identity_database, tenant_id=tenant_id, key_id=key_id,
         signing_key=signing_key, issuer=issuer, token_id=token_id,
