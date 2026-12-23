@@ -18,7 +18,7 @@ The existing `nexora.human_approvals` / `PostgresApprovalStore` is paper-order-s
 ### 1. Revocation boundary
 
 1. **Tenant suspension is tenant-scoped.** Disabling a membership must cause the next authentication/authorization check for that tenant to fail because membership is re-resolved from PostgreSQL. It must not implicitly revoke a JWT that may also be used for other tenant memberships.
-2. **Global token revocation is reserved for credential compromise / global security response.** A tenant administrator cannot revoke an arbitrary issuer/JWT-ID pair. The existing revocation primitive remains internal and no administration route may expose it until a separate system-level security authority and target-session registry are implemented and independently reviewed.
+2. **Global token revocation is reserved for credential compromise / global security response.** This membership workflow never grants the global `identity:session:revoke` scope, and no tenant administration route may expose the existing revocation primitive. However, the legacy database function still accepts a signed tenant context carrying that scope; any pre-existing/manual assignment is therefore a known security blocker. Before production, inventory and remove legacy tenant grants of `identity:session:revoke`, then implement a separate system-level security authority and target-session registry and independently review it.
 3. **No silent policy inference.** Any future tenant-specific session revocation must resolve a server-side session registry mapping token digest to subject and tenant memberships. Client-supplied JWT IDs, subjects or tenant identifiers are not sufficient evidence.
 
 ### 2. Membership lifecycle
@@ -27,7 +27,7 @@ The existing `nexora.human_approvals` / `PostgresApprovalStore` is paper-order-s
 2. Membership status changes are tenant-bound and audited. Suspension is a narrowly scoped emergency action requiring `identity:membership:suspend` and recent MFA; it disables only the target tenant membership.
 3. Provisioning, reactivation, role changes and scope changes require a pending change request and a second independent approver. The initiator, approver and target subject must be distinct.
 4. Grants of `tenant_admin` or `risk_officer` require the stronger `identity:membership:approve_privileged` scope and recent MFA by the independent approver.
-5. The exact decision digest binds tenant, target subject, action, current membership version, requested role/scopes/status, reason, request ID, idempotency key and expiry. A changed request requires a new approval.
+5. The exact decision digest binds tenant, target subject, action, current membership state, requested role/scopes/status, reason code, evidence reference, initiator and idempotency key. Request expiry is stored and enforced separately; an idempotent retry returns the original persisted expiry. A changed decision requires a new approval.
 6. All write operations use narrow PostgreSQL functions with signed tenant-context and scope checks. Runtime roles receive no direct INSERT/UPDATE/DELETE/TRUNCATE access to identity administration or audit tables.
 7. Approval nonce consumption and membership mutation occur in the same PostgreSQL transaction. A rollback must not consume the approval nonce or leave partial membership/audit state.
 
