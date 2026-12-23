@@ -26,6 +26,7 @@ from .backup_receipt_v2 import (
     LegalHoldState,
     RetentionEvidenceKind,
     RetentionEvidenceScope,
+    new_object_id,
 )
 from .r2_control_plane import R2BucketLockPolicyVerifier
 
@@ -186,9 +187,7 @@ class CloudflareR2BackupProvider:
             raise BackupStorageError("source snapshot does not match supplied SHA-256 or is empty")
 
         key = self._key(tenant, backup)
-        object_id = str(uuid.uuid5(
-            uuid.NAMESPACE_URL, f"nexora:{self.provider_id}:{tenant}:{backup}:{key}"
-        ))
+        object_id = new_object_id()
         try:
             with snapshot.open("rb") as stream:
                 response = self._client.put_object(
@@ -275,12 +274,6 @@ class CloudflareR2BackupProvider:
         expected_key = self._key(tenant, receipt.backup_id)
         if receipt.object_locator != expected_key or receipt.provider_version_id is not None:
             raise BackupStorageError("R2 receipt locator or provider-version semantics are invalid")
-        expected_id = str(uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"nexora:{self.provider_id}:{tenant}:{receipt.backup_id}:{expected_key}",
-        ))
-        if receipt.object_id != expected_id:
-            raise BackupStorageError("R2 stable object identity mismatch")
         if not receipt.generation_token:
             raise BackupStorageError("R2 receipt lacks an object generation token")
         destination = Path(destination_path)
