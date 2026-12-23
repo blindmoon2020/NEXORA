@@ -168,3 +168,44 @@ This section supersedes the earlier statement that authentication checks revocat
 - Global emergency revocation remains a separate unimplemented security-authority workflow requiring dual control.
 - Live IdP/JWKS lifecycle, key rotation, production secret custody, operational offboarding drills, independent Security review and jurisdiction-specific legal/compliance approval remain BLOCKED / NOT MEASURED.
 - No production identity onboarding or regulatory compliance claim is inferred from this code or CI.
+
+
+---
+
+## 2026-12-23 — PR #341 merged; lifecycle administration remains open
+
+### Verified implementation state
+
+- PR #341 merged to `main` as `a1a645c80b4f53fd00657466be730d4f9d02a05e`.
+- Exact PR head `942d117bad16f4a1bbb727ac6c3c3cf88ef34b25` passed 12/12 checks, including PostgreSQL 16, PostgreSQL Integration, Security, OIDC/JWT, CI, S3 Object Lock, Local R2, Chromium E2E and Worker Smoke.
+- Migration 0033 implements tenant-bound verified-session registration and tenant-scoped revocation. Same-tenant authorization, cross-tenant denial, same-token multi-tenant isolation, missing-MFA rejection, nonmember/expired registration rejection, append-only evidence and least-privilege ACLs are covered by PostgreSQL 16 integration tests.
+- Revocation evidence contains a bounded reason code, correlation UUID and signed transaction context nonce/key ID. Raw JWT and raw `jti` are not stored.
+- Tenant administrators cannot create global revocations. Legacy global deny rows remain in place; a separate global emergency security-authority process is not implemented.
+
+### Post-merge verification
+
+The merge commit triggered independent main-branch workflows. At the time of this audit update, PostgreSQL Integration, PostgreSQL 16 and Security were still running; CI, OIDC/JWT, Local R2 and Worker Smoke had completed successfully. These in-progress workflows must be rechecked against the exact merge commit before the post-merge gate is marked PASS.
+
+### Important route-level gap
+
+- `src/nexora/security/oidc.py` recognizes `amr` containing `mfa` and validates `auth_time`; `require_step_up` enforces a configured freshness window.
+- Migration 0033 requires the signed `identity:session:revoke:mfa` marker. The database boundary rejects a missing marker.
+- The current `src/nexora/api/app.py` dispatches only GET routes and has no membership-administration or session-revocation endpoint. No production service route currently performs the complete trusted recent-MFA -> signed marker -> revocation transaction path.
+- Therefore MFA enforcement is tested at the database contract boundary, but route-level MFA wiring is NOT IMPLEMENTED. Do not claim operational session revocation is exposed.
+
+### Remaining P2 blockers
+
+1. Invitation/provisioning and membership lifecycle state transitions.
+2. Server-owned role/scope policy and privileged grants with distinct initiator/approver, recent MFA and one-time approval consumption.
+3. Suspension/offboarding with atomic tenant-scoped session invalidation and race tests.
+4. Recovery and appeal with human review; no automatic reinstatement.
+5. Trusted API routes for membership administration and session revocation.
+6. Session/invitation retention and deletion policy, pending accountable legal/compliance approval.
+7. Global emergency revocation authority and dual-control design, separate from tenant administrators.
+8. Live IdP/JWKS lifecycle, key rotation, production secret custody, operational drills, independent Security review and jurisdiction-specific legal/compliance approval.
+
+### Proposed architecture
+
+ADR-0034 defines a versioned lifecycle state machine, hashed single-use invitations, server-owned role-to-scope policy, dual control for privileged grants, atomic suspension/offboarding and session invalidation, append-only audit evidence, and explicit retention/legal boundaries.
+
+ADR-0034 is a design proposal, not implementation or production authorization. No email delivery, external IdP provisioning, KYC/KYB/AML service, global revocation, paid provider or legal compliance claim is implied.
