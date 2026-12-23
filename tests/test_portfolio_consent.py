@@ -28,12 +28,16 @@ class FakeCursor:
     def __init__(self, row=None):
         self.row = row
         self.calls = []
+        self.last_query = ""
 
     def execute(self, query, params=()):
         self.calls.append((query, params))
+        self.last_query = query
         return self
 
     def fetchone(self):
+        if "clock_timestamp()" in self.last_query:
+            return (datetime.fromtimestamp(1500, tz=timezone.utc),)
         return self.row
 
 
@@ -75,7 +79,6 @@ def kwargs(**overrides):
         decision=ConsentDecision.GRANTED,
         policy_version="suitability-2026-12-23-v1",
         policy_sha256="a" * 64,
-        evidence_sha256="b" * 64,
         locale="en-GB",
         capture_method="web",
         expires_at_ts=2000,
@@ -97,6 +100,7 @@ def test_grant_records_append_only_event_and_audit_in_same_transaction():
     assert "audit_events" in inserts[1][0]
     assert inserts[0][1][0] == "tenant-a"
     assert inserts[0][1][2] == "investor-1"
+    assert len(inserts[0][1][7]) == 64
 
 
 def test_withdrawal_requires_prior_grant():
@@ -140,8 +144,6 @@ def test_consent_requires_scope_and_strong_hashes():
         make_store(principal=principal).record(**kwargs())
     with pytest.raises(ValueError):
         make_store().record(**kwargs(policy_sha256="not-a-hash"))
-    with pytest.raises(ValueError):
-        make_store().record(**kwargs(evidence_sha256="f" * 63))
 
 
 @pytest.mark.parametrize("changes", [
