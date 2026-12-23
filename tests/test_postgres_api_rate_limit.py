@@ -335,5 +335,8 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
         return False
