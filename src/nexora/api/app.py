@@ -110,6 +110,46 @@ def _aware_datetime(value: str, name: str) -> datetime:
     return parsed
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _read_json_object(environ: dict[str, object], *, maximum_bytes: int = 16384) -> dict[str, object]:
+    content_type = environ.get("CONTENT_TYPE", "")
+    if not isinstance(content_type, str) or content_type.split(";", 1)[0].strip().lower() != "application/json":
+        raise ValueError("application/json content type is required")
+    raw_length = environ.get("CONTENT_LENGTH", "")
+    if not isinstance(raw_length, str) or not raw_length.isascii() or not raw_length.isdigit():
+        raise ValueError("a valid content length is required")
+    length = int(raw_length)
+    if length < 1 or length > maximum_bytes:
+        raise ValueError("request body length is invalid")
+    stream = environ.get("wsgi.input")
+    if stream is None or not callable(getattr(stream, "read", None)):
+        raise ValueError("request body stream is unavailable")
+    raw = stream.read(length)
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != length:
+        raise ValueError("request body is incomplete")
+    if stream.read(1):
+        raise ValueError("request body exceeds content length")
+    try:
+        value = json.loads(
+            bytes(raw).decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("non-finite JSON number")),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("request body is not valid UTF-8 JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("request body must be a JSON object")
+    return value
+
+
 class NexoraAPI:
     """WSGI app with fail-closed auth and an optional licensed market-data route."""
 
@@ -120,6 +160,7 @@ class NexoraAPI:
         clock: Callable[[], int],
         market_observation_store: object | None = None,
         portfolio_store: object | None = None,
+        membership_lifecycle_store: object | None = None,
         rate_limiter: TenantRateLimiter | None = None,
         require_shared_rate_limit_store: bool = False,
         rate_limit_requests: int = 120,
@@ -138,6 +179,13 @@ class NexoraAPI:
             raise TypeError("market_observation_store must provide list_page()")
         if portfolio_store is not None and not callable(getattr(portfolio_store, "list_page", None)):
             raise TypeError("portfolio_store must provide list_page()")
+        if membership_lifecycle_store is not None:
+            required = (
+                "create_invitation", "approve_invitation", "accept_invitation",
+                "suspend_member", "offboard_member",
+            )
+            if any(not callable(getattr(membership_lifecycle_store, name, None)) for name in required):
+                raise TypeError("membership_lifecycle_store does not implement the governed lifecycle contract")
         self.authentication = authentication
         self.clock = clock
         self.market_observation_store = market_observation_store
@@ -157,6 +205,7 @@ class NexoraAPI:
         if require_shared_rate_limit_store and not rate_limiter.is_shared:
             raise ValueError("multi-worker API requires a shared atomic rate-limit store")
         self.portfolio_store = portfolio_store
+        self.membership_lifecycle_store = membership_lifecycle_store
         self.rate_limiter = rate_limiter
         self.maximum_request_bytes = maximum_request_bytes
 
