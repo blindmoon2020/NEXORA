@@ -5,6 +5,7 @@ from pathlib import Path
 import boto3
 from botocore.config import Config
 import pytest
+from nexora.storage.backup_provider import BackupStorageError
 from nexora.storage.r2_backup_provider import R2BackupConfig, R2BackupProvider
 from nexora.storage.r2_control_plane import R2BucketLockPolicyVerifier
 
@@ -41,7 +42,7 @@ def test_local_r2_s3_data_plane_roundtrip_and_create_only(tmp_path: Path):
     provider.download(tenant_id="local-tenant", receipt=receipt, destination_path=restored)
     assert restored.read_bytes() == payload
     assert receipt.provider_version_id is None
-    with pytest.raises(Exception):
+    with pytest.raises(BackupStorageError, match="upload"):
         provider.put_immutable(tenant_id="local-tenant", backup_id=receipt.backup_id,
             source_path=source, sha256=digest,
             retention_until=now + timedelta(days=30), now=now)
