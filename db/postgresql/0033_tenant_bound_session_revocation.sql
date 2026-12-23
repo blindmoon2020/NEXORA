@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.tenant_revoked_tokens (
     reason_code text NOT NULL CHECK (reason_code IN ('user_request','security_incident','offboarding','compliance')),
     correlation_id uuid NOT NULL,
     context_nonce uuid NOT NULL,
-    context_key_id text NOT NULL CHECK (context_key_id ~ '^[A-Za-z0-9._-]{1,64}    CHECK (expires_at > revoked_at)
+    context_key_id text NOT NULL CHECK (context_key_id ~ '^[A-Za-z0-9._-]{1,64}$'),
 );
 ALTER TABLE nexora_private.tenant_revoked_tokens OWNER TO nexora_security_owner;
 REVOKE ALL ON nexora_private.tenant_revoked_tokens
