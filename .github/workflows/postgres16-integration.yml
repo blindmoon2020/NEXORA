@@ -2,7 +2,7 @@ name: PostgreSQL 16 Integration
 
 on:
   push:
-    branches: ["main", "phase5/**", "phase7/**", "feature/recovery-fault-injection-metrics-2026-12-23"]
+    branches: ["main", "phase5/**", "phase7/**"]
   pull_request:
     branches: ["main"]
 
