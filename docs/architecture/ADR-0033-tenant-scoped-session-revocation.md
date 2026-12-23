@@ -14,7 +14,7 @@ The prior revocation ledger was globally keyed by issuer and token digest. Its w
 2. Authentication verifies the token cryptographically, resolves an active membership for the requested tenant, then registers the verified session in a server-controlled PostgreSQL registry.
 3. The registry key is issuer + SHA-256 token identifier + tenant. It binds the digest to the verified subject and expiry. Raw JWTs and raw token identifiers are not stored.
 4. Revocation derives tenant and actor from the transaction-bound signed database context. The target subject and expiry are derived from the registry; callers cannot supply or override them.
-5. The database requires an active actor membership with the persisted identity:session:revoke scope and a previously registered target session in the same tenant.
+5. The database requires an active tenant_admin membership with the persisted identity:session:revoke scope and a previously registered target session in the same tenant.
 6. Session registration and revocation serialize on the same registry row. A revocation attempt for a session registered only in another tenant is rejected.
 7. Existing global revocation rows remain global deny entries for backward safety. No tenant API can create a global revocation. A future compromised-credential/global-security workflow requires a separate privileged authority, dual control, audit design and explicit approval; it is not exposed by this change.
 8. Revocation evidence is append-only. Runtime roles receive function execution only, not direct table access.
