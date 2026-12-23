@@ -243,8 +243,12 @@ class PostgresIdentityAdminStore:
             raise TypeError("expected_scopes must be a sequence of scope strings")
         if not isinstance(requested_scopes, (tuple, list, frozenset)):
             raise TypeError("requested_scopes must be a sequence of scope strings")
-        expected = tuple(sorted(set(expected_scopes)))
-        requested = tuple(sorted(set(requested_scopes)))
+        expected_raw = tuple(expected_scopes)
+        requested_raw = tuple(requested_scopes)
+        if len(set(expected_raw)) != len(expected_raw) or len(set(requested_raw)) != len(requested_raw):
+            raise ValueError("membership scope sets must not contain duplicates")
+        expected = tuple(sorted(expected_raw))
+        requested = tuple(sorted(requested_raw))
         for scope in expected + requested:
             if not isinstance(scope, str) or not _SCOPE.fullmatch(scope):
                 raise ValueError("membership scopes contain an invalid value")
