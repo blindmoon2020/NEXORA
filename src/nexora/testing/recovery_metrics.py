@@ -19,6 +19,41 @@ _STATE: dict[str, Any] = {}
 _ACTIVE_BENCHMARKS = 0
 _ACTIVE_TEST_NODEID = ""
 
+# Expected exceptions are whitelisted by both concrete exception type and the
+# exact test case that asserts the negative path. Unknown exceptions remain
+# operational errors even when they happen in a test whose name sounds like
+# recovery or fault injection.
+_EXPECTED_NEGATIVE_PATHS: dict[str, frozenset[str]] = {
+    "LeaseLost": frozenset({
+        "test_expired_worker_lease_is_reclaimed_after_restart_and_old_worker_cannot_ack",
+        "test_stale_worker_is_fenced_from_renew_ack_reject_and_consume",
+        "test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition",
+    }),
+    "PoolTimeout": frozenset({
+        "test_connection_pool_exhaustion_times_out_and_recovers_cleanly",
+        "test_connection_pool_exhaustion_times_out_and_recovers_without_leaking_checkout",
+    }),
+    "OutboxConflict": frozenset({
+        "test_enqueue_is_atomic_and_idempotent_with_conflict_detection",
+    }),
+    "RuntimeError": frozenset({
+        "test_supervised_outbox_worker_rolls_back_handler_failure_and_releases_for_retry",
+        "test_worker_exponential_backoff_and_dead_letter_on_real_postgres",
+    }),
+    "PermissionError": frozenset({
+        "test_outbox_worker_state_changes_require_worker_scope_and_subject_binding",
+    }),
+    "PermanentEventError": frozenset({
+        "test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgres",
+        "test_all_four_paper_topics_reject_forged_cross_tenant_source_references",
+    }),
+}
+
+
+def _is_expected_negative_path(exception_type: str, test_nodeid: str) -> bool:
+    case_name = test_nodeid.rsplit("::", 1)[-1].split("[", 1)[0]
+    return case_name in _EXPECTED_NEGATIVE_PATHS.get(exception_type, frozenset())
+
 
 def _reset() -> None:
     global _STATE
@@ -26,7 +61,7 @@ def _reset() -> None:
         "started_monotonic_ns": time.monotonic_ns(),
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "operation_calls": 0, "operational_errors": 0,
-        "expected_fault_outcomes": 0, "test_failures": 0,
+        "expected_negative_path_outcomes": 0, "test_failures": 0,
         "successful_acknowledgements": 0, "benchmark_successful_events": 0,
         "retry_count": 0, "lease_takeovers": 0, "replay_count": 0,
         "enqueue_duplicate_suppression": 0, "inbox_duplicate_suppression": 0,
@@ -78,15 +113,8 @@ def _record_operation(started_ns: int, error: BaseException | None = None) -> No
                     "test": test_key,
                     "thread": threading.current_thread().name,
                 })
-            expected_names = {"LeaseLost", "PoolTimeout"}
-            expected_tokens = (
-                "fault", "crash", "lease", "pool", "reconnect",
-                "retry", "replay", "duplicate", "forgery",
-            )
-            if type(error).__name__ in expected_names or any(
-                token in _test_name().lower() for token in expected_tokens
-            ):
-                _STATE["expected_fault_outcomes"] += 1
+            if _is_expected_negative_path(error_name, test_name):
+                _STATE["expected_negative_path_outcomes"] += 1
             else:
                 _STATE["operational_errors"] += 1
 
@@ -244,11 +272,11 @@ def _summary() -> dict[str, Any]:
     event_latencies = _STATE["event_latency_ms"]
     pool_waits = _STATE["pool_wait_ms"]
     unexpected_ops = _STATE["operational_errors"]
-    expected_faults = _STATE["expected_fault_outcomes"]
+    expected_negative_paths = _STATE["expected_negative_path_outcomes"]
     test_failures = _STATE["test_failures"]
     total_ops = _STATE["operation_calls"]
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "measurement": {
             "started_at_utc": _STATE["started_at_utc"],
             "duration_seconds": round(duration, 6),
@@ -288,7 +316,7 @@ def _summary() -> dict[str, Any]:
             "unexpected_operational_errors": unexpected_ops,
             "operational_error_rate": round(unexpected_ops / total_ops, 8)
             if total_ops else None,
-            "expected_fault_injection_outcomes": expected_faults,
+            "expected_negative_path_outcomes": expected_negative_paths,
             "test_failures": test_failures,
             "test_failure_rate": round(
                 test_failures / max(1, len(_STATE["test_outcomes"])), 8
@@ -338,7 +366,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
     )
     unexpected_ops = data["errors"]["unexpected_operational_errors"]
     total_ops = data["errors"]["operation_count"]
-    expected_faults = data["errors"]["expected_fault_injection_outcomes"]
+    expected_negative_paths = data["errors"]["expected_negative_path_outcomes"]
     test_failures = data["errors"]["test_failures"]
     event = data["latency_ms"]["event_claim_to_ack"]
     pool = data["connection_pool"]["wait_ms"]
