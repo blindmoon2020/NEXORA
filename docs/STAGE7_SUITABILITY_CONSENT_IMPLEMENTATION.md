@@ -10,7 +10,7 @@
 - Consent is recorded only by the authenticated subject within the authenticated tenant; no operator may silently consent on a client's behalf.
 - Grant and withdrawal evidence are hashed; raw consent text and personal documents are not stored.
 - Consent event and immutable audit event are written in one tenant transaction.
-- Row-Level Security is enabled and forced; updates/deletes are rejected by a database trigger. The API runtime receives SELECT/INSERT and identity-sequence USAGE only; no UPDATE/DELETE grants.
+- Row-Level Security is enabled and forced, binding both tenant and subject to the signed transaction context; updates/deletes are rejected by a database trigger. The API runtime receives SELECT/INSERT and identity-sequence USAGE only; no UPDATE/DELETE grants.
 - Withdrawal requires a prior grant, binds to that exact granted policy version/digest, and remains available even if the policy is later retired or unapproved; it is represented by a new event, never mutation of history.
 - Missing, expired, withdrawn, wrong-version or wrong-digest consent fails closed.
 
@@ -20,6 +20,6 @@ No production suitability policy is currently marked approved. The registry is d
 
 ## Validation boundaries
 - Unit tests cover subject/tenant binding, required scopes, evidence and policy hashes, expiry, withdrawal, and fail-closed policy-version checks.
-- Real PostgreSQL 16 tests cover the service-level grant/check/withdraw flow, same-transaction audit evidence, RLS cross-tenant denial, append-only enforcement, migration checksum/clean-install and runtime ACL boundaries.
+- Real PostgreSQL 16 tests cover the service-level grant/check/withdraw flow, same-transaction audit evidence, RLS cross-tenant and cross-subject denial, append-only enforcement, migration checksum/clean-install and runtime ACL boundaries.
 - PostgreSQL 16 integration must verify RLS isolation, append-only enforcement, transaction atomicity and concurrent grant/withdraw ordering before acceptance.
 - This module does not define psychological scoring, risk thresholds, jurisdictional legal bases, or client suitability approval. Those require separately approved governance and qualified review.
