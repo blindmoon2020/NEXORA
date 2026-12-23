@@ -575,3 +575,11 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
                  AND event_type IN ('investor_consent.granted','investor_consent.withdrawn')""",
             (RUNTIME_TENANT_ID, correlation_id),
         ).fetchone() == (2,)
+        evidence = connection.execute(
+            """SELECT count(*),count(DISTINCT evidence_sha256)
+               FROM nexora.investor_consent_events
+               WHERE tenant_id=%s AND correlation_id=%s
+                 AND evidence_sha256 ~ '^[0-9a-f]{64}""",
+            (RUNTIME_TENANT_ID, correlation_id),
+        ).fetchone()
+        assert evidence == (2, 2)
