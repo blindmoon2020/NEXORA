@@ -565,6 +565,13 @@ class NexoraAPI:
         environ["nexora.correlation_id"] = request_correlation
 
         extra_headers: dict[str, str] = {}
+        request_path = environ.get("PATH_INFO", "")
+        request_method = environ.get("REQUEST_METHOD", "")
+        is_lifecycle_write = (
+            request_method == "POST"
+            and isinstance(request_path, str)
+            and request_path.startswith("/v1/identity/")
+        )
 
         def secured_start_response(status: str, headers: list[tuple[str, str]]):
             filtered = [
@@ -616,7 +623,7 @@ class NexoraAPI:
                 secured_start_response, "411 Length Required",
                 {"error": "content_length_required"},
             )
-        if content_length not in (None, 0):
+        if content_length not in (None, 0) and not is_lifecycle_write:
             return _response(
                 secured_start_response, "400 Bad Request",
                 {"error": "request_body_not_supported"},
@@ -634,12 +641,22 @@ class NexoraAPI:
                     {"error": "invalid_request_stream"},
                 )
 
-        path = environ.get("PATH_INFO", "")
-        method = environ.get("REQUEST_METHOD", "")
-        if path.startswith("/v1/") and method == "GET":
+        path = request_path
+        method = request_method
+        if isinstance(path, str) and path.startswith("/v1/") and method in {"GET", "POST"}:
             authorization = environ.get("HTTP_AUTHORIZATION", "")
             requested_tenant = environ.get("HTTP_X_TENANT_ID", "")
-            if (
+            is_invitation_acceptance = (
+                method == "POST" and path == "/v1/identity/invitations/accept"
+            )
+            rate_tenant = None
+            if is_invitation_acceptance:
+                if isinstance(requested_tenant, str) and requested_tenant.strip():
+                    try:
+                        rate_tenant = str(UUID(requested_tenant))
+                    except ValueError:
+                        rate_tenant = None
+            elif (
                 isinstance(authorization, str)
                 and authorization.startswith("Bearer ")
                 and isinstance(requested_tenant, str)
@@ -654,9 +671,12 @@ class NexoraAPI:
                 except (AuthenticationError, ValueError, TypeError):
                     # The route returns the established non-disclosing 401 response.
                     return self._dispatch(environ, secured_start_response)
+                rate_tenant = principal.tenant_id
+
+            if rate_tenant is not None:
                 try:
                     decision = self.rate_limiter.check(
-                        principal.tenant_id, now=float(self.clock())
+                        rate_tenant, now=float(self.clock())
                     )
                 except RateLimitBackendUnavailable:
                     return _response(
