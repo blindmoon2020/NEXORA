@@ -136,6 +136,9 @@ def test_r2_control_plane_observation_remains_prefix_scoped(tmp_path: Path):
     source.write_bytes(data)
 
     class PrefixVerifier:
+        account_id = ACCOUNT
+        bucket = BUCKET
+
         def verify_object_retention(self, *, object_key, retention_seconds, now, object_created_at):
             assert object_key == "nexora/backups/tenant-a/backup-001.nxenc"
             assert retention_seconds == 86400
@@ -163,6 +166,21 @@ def test_r2_control_plane_observation_remains_prefix_scoped(tmp_path: Path):
     assert item.retention.scope.value == "PREFIX"
     assert item.retention.retention_until == NOW + timedelta(days=30)
     assert item.retention.legal_hold is LegalHoldState.UNSUPPORTED
+
+
+def test_r2_lock_verifier_must_match_data_plane_account_and_bucket():
+    from types import SimpleNamespace
+
+    config = R2BackupConfig(
+        account_id=ACCOUNT, bucket=BUCKET, endpoint_url=ENDPOINT,
+        allow_local_http=True,
+    )
+    wrong_bucket_verifier = SimpleNamespace(account_id=ACCOUNT, bucket="other-bucket")
+    with pytest.raises(ValueError, match="account and bucket"):
+        CloudflareR2BackupProvider(
+            config, client=FakeR2(), lock_verifier=wrong_bucket_verifier
+        )
+
 
 def test_r2_duplicate_upload_is_create_only(tmp_path: Path):
     data = b"encrypted backup fixture"
