@@ -115,9 +115,10 @@ class PostgresConsentStore:
             raise ValueError("purpose must be a ConsentPurpose")
         if not isinstance(decision, ConsentDecision):
             raise ValueError("decision must be a ConsentDecision")
-        self._require_approved_policy(
-            purpose=purpose, version=policy_version, digest=policy_sha256
-        )
+        if decision is ConsentDecision.GRANTED:
+            self._require_approved_policy(
+                purpose=purpose, version=policy_version, digest=policy_sha256
+            )
         if capture_method not in {"web", "mobile", "signed_document", "assisted"}:
             raise ValueError("unsupported consent capture_method")
         for name, value in (("now_ts", now_ts), ("expires_at_ts", expires_at_ts)):
@@ -139,15 +140,17 @@ class PostgresConsentStore:
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,)
             )
             latest = connection.execute(
-                """SELECT decision FROM nexora.investor_consent_events
+                """SELECT decision, policy_version, policy_sha256
+                   FROM nexora.investor_consent_events
                    WHERE tenant_id=%s AND subject_id=%s AND purpose_code=%s
                    ORDER BY event_seq DESC LIMIT 1""",
                 (principal.tenant_id, subject_id, purpose.value),
             ).fetchone()
-            if decision is ConsentDecision.WITHDRAWN and (
-                latest is None or latest[0] != ConsentDecision.GRANTED.value
-            ):
-                raise ApprovalDenied("there is no active grant to withdraw")
+            if decision is ConsentDecision.WITHDRAWN:
+                if latest is None or latest[0] != ConsentDecision.GRANTED.value:
+                    raise ApprovalDenied("there is no grant to withdraw")
+                if latest[1] != policy_version or latest[2].strip() != policy_sha256:
+                    raise ApprovalDenied("withdrawal must bind the exact policy version and digest previously granted")
 
             event_id = uuid4()
             expires_at = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc)
