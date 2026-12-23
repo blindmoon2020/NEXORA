@@ -126,10 +126,10 @@ def postgres():
     connection.close()
 
 
-def _tenant_transaction(connection, tenant_id):
+def _tenant_transaction(connection, tenant_id, *, subject_id="postgres-integration-test"):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    _bind_test_tenant(connection, tenant_id)
+    _bind_test_tenant(connection, tenant_id, subject_id=subject_id)
 
 
 
