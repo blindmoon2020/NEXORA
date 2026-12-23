@@ -72,7 +72,7 @@ def _uuid(name: str, value: object) -> UUID:
 
 
 def _token_digest(value: str) -> str:
-    return hashlib.sha256(value.encode("ascii")).hexdigest()
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 class PostgresMembershipLifecycleStore:
@@ -126,8 +126,6 @@ class PostgresMembershipLifecycleStore:
             raise TypeError("an authenticated principal is required")
         tenant_id = _uuid("principal.tenant_id", principal.tenant_id)
         actor = _normalized_text("principal.subject", principal.subject, maximum=255)
-        if not principal.active if hasattr(principal, "active") else False:
-            raise AuthenticationError("active membership is required")
         if "tenant_admin" not in principal.roles:
             raise AuthenticationError("tenant administrator role is required")
         require_step_up(
