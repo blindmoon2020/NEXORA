@@ -271,7 +271,7 @@ BEGIN
        OR p_idempotency_key IS NULL OR length(trim(p_idempotency_key)) NOT BETWEEN 1 AND 128
        OR p_decision_sha256 IS NULL OR p_decision_sha256 !~ '^[0-9a-f]{64}$'
        OR p_expires_at IS NULL OR p_expires_at <= clock_timestamp()
-       OR p_expires_at > clock_timestamp() + interval '24 hours' THEN
+       OR p_expires_at > clock_timestamp() + interval '24 hours 1 minute' THEN
         RAISE EXCEPTION 'invalid identity change request metadata'
             USING ERRCODE='22023';
     END IF;
