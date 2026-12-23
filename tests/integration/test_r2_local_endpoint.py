@@ -2,8 +2,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib, os, uuid
 from pathlib import Path
-import boto3
-from botocore.config import Config
 import pytest
 from nexora.storage.backup_provider import BackupStorageError
 from nexora.storage.r2_backup_provider import R2BackupConfig, R2BackupProvider
@@ -21,6 +19,8 @@ class _LocalPolicyClient:
                  "condition": {"type": "Age", "maxAgeSeconds": 365 * 86400}}]
 
 def test_local_r2_s3_data_plane_roundtrip_and_create_only(tmp_path: Path):
+    import boto3
+    from botocore.config import Config
     endpoint = os.environ["NEXORA_R2_LOCAL_ENDPOINT"]
     client = boto3.client("s3", endpoint_url=endpoint, region_name="auto",
         aws_access_key_id=os.environ["NEXORA_R2_ACCESS_KEY_ID"],
