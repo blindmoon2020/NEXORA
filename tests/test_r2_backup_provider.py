@@ -241,6 +241,27 @@ def test_r2_rejects_cross_tenant_and_tampered_receipt_before_download(tmp_path: 
         )
 
 
+
+def test_r2_rejects_non_datetime_now_instead_of_silently_using_current_time(tmp_path: Path):
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        provider().put_backup(
+            tenant_id="tenant-a", backup_id="backup-001",
+            source_path=source, sha256=digest(data),
+            retention_seconds=3600, now=0,
+        )
+
+
+def test_r2_download_requires_a_v2_receipt_instance(tmp_path: Path):
+    with pytest.raises(TypeError, match="BackupObjectReceiptV2"):
+        provider().download(
+            tenant_id="tenant-a", receipt=object(),
+            destination_path=tmp_path / "invalid-receipt.enc",
+        )
+
+
 def test_r2_rejects_source_digest_mismatch_before_remote_write(tmp_path: Path):
     data = b"encrypted backup fixture"
     source = tmp_path / "source.enc"
