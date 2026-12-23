@@ -289,9 +289,6 @@ BEGIN
            SELECT 1 FROM nexora.tenant_memberships m
             WHERE m.tenant_id=v_tenant AND m.subject_id=v_actor
               AND m.status='active' AND m.role_code='tenant_admin'
-              AND (CASE WHEN p_terminal THEN 'identity:membership:offboard'
-                        ELSE 'identity:membership:suspend' END) = ANY(m.scopes)
-              AND 'identity:membership:approve' = ANY(m.scopes)
               AND 'identity:invitation:create' = ANY(m.scopes)
        ) THEN
         RAISE EXCEPTION 'MFA-authenticated active tenant administrator is required'
@@ -364,6 +361,7 @@ BEGIN
            SELECT 1 FROM nexora.tenant_memberships m
             WHERE m.tenant_id=v_tenant AND m.subject_id=v_actor
               AND m.status='active' AND m.role_code='tenant_admin'
+              AND 'identity:membership:approve' = ANY(m.scopes)
        ) THEN
         RAISE EXCEPTION 'MFA-authenticated tenant administrator approval is required'
             USING ERRCODE='42501';
@@ -500,6 +498,8 @@ BEGIN
            SELECT 1 FROM nexora.tenant_memberships m
             WHERE m.tenant_id=v_tenant AND m.subject_id=v_actor
               AND m.status='active' AND m.role_code='tenant_admin'
+              AND (CASE WHEN p_terminal THEN 'identity:membership:offboard'
+                        ELSE 'identity:membership:suspend' END) = ANY(m.scopes)
        ) THEN
         RAISE EXCEPTION 'MFA-authenticated tenant administrator is required'
             USING ERRCODE='42501';
