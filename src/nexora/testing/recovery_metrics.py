@@ -17,6 +17,7 @@ _LOCK = threading.RLock()
 _CURRENT_TEST = threading.local()
 _STATE: dict[str, Any] = {}
 _ACTIVE_BENCHMARKS = 0
+_ACTIVE_TEST_NODEID = ""
 
 
 def _reset() -> None:
@@ -33,11 +34,12 @@ def _reset() -> None:
         "pool_wait_timeouts": 0, "claim_started_ns": {},
         "benchmark_test_durations_seconds": [], "worker_counts": set(),
         "test_outcomes": {},
+        "error_class_counts": {}, "error_test_counts": {}, "error_samples": [],
     }
 
 
 def _test_name() -> str:
-    return getattr(_CURRENT_TEST, "nodeid", "") or ""
+    return _ACTIVE_TEST_NODEID or getattr(_CURRENT_TEST, "nodeid", "") or ""
 
 
 def _is_benchmark(name: str | None = None) -> bool:
@@ -65,6 +67,17 @@ def _record_operation(started_ns: int, error: BaseException | None = None) -> No
         _STATE["operation_calls"] += 1
         _STATE["operation_latency_ms"].append(elapsed)
         if error is not None:
+            error_name = type(error).__name__
+            test_name = _test_name()
+            _STATE["error_class_counts"][error_name] = _STATE["error_class_counts"].get(error_name, 0) + 1
+            test_key = test_name.rsplit("::", 1)[-1] if test_name else "<worker-context-unavailable>"
+            _STATE["error_test_counts"][test_key] = _STATE["error_test_counts"].get(test_key, 0) + 1
+            if len(_STATE["error_samples"]) < 50:
+                _STATE["error_samples"].append({
+                    "exception_type": error_name,
+                    "test": test_key,
+                    "thread": threading.current_thread().name,
+                })
             expected_names = {"LeaseLost", "PoolTimeout"}
             expected_tokens = (
                 "fault", "crash", "lease", "pool", "reconnect",
@@ -170,8 +183,9 @@ def pytest_configure(config: Any) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_call(item: Any):
-    global _ACTIVE_BENCHMARKS
+    global _ACTIVE_BENCHMARKS, _ACTIVE_TEST_NODEID
     _CURRENT_TEST.nodeid = item.nodeid
+    _ACTIVE_TEST_NODEID = item.nodeid
     is_benchmark = _is_benchmark(item.nodeid)
     if is_benchmark:
         with _LOCK:
@@ -193,6 +207,7 @@ def pytest_runtest_call(item: Any):
             if "test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants" in item.nodeid:
                 _STATE["worker_counts"].add(8)
         _CURRENT_TEST.nodeid = ""
+        _ACTIVE_TEST_NODEID = ""
         if is_benchmark:
             with _LOCK:
                 _ACTIVE_BENCHMARKS -= 1
@@ -265,6 +280,11 @@ def _summary() -> dict[str, Any]:
         },
         "errors": {
             "operation_count": total_ops,
+            "diagnostics": {
+                "by_exception_type": dict(sorted(_STATE["error_class_counts"].items())),
+                "by_test": dict(sorted(_STATE["error_test_counts"].items())),
+                "samples": list(_STATE["error_samples"]),
+            },
             "unexpected_operational_errors": unexpected_ops,
             "operational_error_rate": round(unexpected_ops / total_ops, 8)
             if total_ops else None,
