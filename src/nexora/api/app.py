@@ -391,6 +391,126 @@ class NexoraAPI:
             "has_more": page.has_more,
         })
 
+    def _identity_lifecycle(self, environ: dict[str, object], start_response: StartResponse):
+        store = self.membership_lifecycle_store
+        if store is None:
+            return _response(start_response, "404 Not Found", {"error": "not_found"})
+        path = environ.get("PATH_INFO", "")
+        authorization = environ.get("HTTP_AUTHORIZATION", "")
+        tenant_id = environ.get("HTTP_X_TENANT_ID", "")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            return _response(start_response, "400 Bad Request", {"error": "tenant_required"})
+        if environ.get("HTTP_COOKIE"):
+            return _response(start_response, "400 Bad Request", {"error": "cookie_auth_not_supported"})
+        if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+        bearer_token = authorization[7:].strip()
+        if not bearer_token:
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+
+        is_acceptance = path == "/v1/identity/invitations/accept"
+        principal = None
+        if not is_acceptance:
+            try:
+                principal = self.authentication.authenticate(
+                    bearer_token, requested_tenant_id=tenant_id, now_ts=self.clock()
+                )
+            except (AuthenticationError, ValueError, TypeError):
+                return _response(start_response, "401 Unauthorized", {"error": "authentication_failed"})
+
+        try:
+            if path == "/v1/identity/invitations/accept":
+                body = _read_json_object(environ)
+                if set(body) != {"invitation_token"} or not isinstance(body["invitation_token"], str):
+                    raise ValueError("invalid invitation acceptance payload")
+                accepted = store.accept_invitation(
+                    bearer_token, tenant_id=tenant_id,
+                    invitation_token=body["invitation_token"], now_ts=self.clock(),
+                )
+                return _response(start_response, "200 OK", {
+                    "accepted": True, "tenant_id": accepted.tenant_id,
+                    "subject": accepted.subject, "role_code": accepted.role_code,
+                })
+
+            if path == "/v1/identity/invitations":
+                body = _read_json_object(environ)
+                if set(body) != {"target_subject", "role_code", "expires_at", "reason_code"}:
+                    raise ValueError("invalid invitation payload")
+                if any(not isinstance(body[key], str) for key in body):
+                    raise ValueError("invitation fields must be strings")
+                correlation = UUID(str(environ["nexora.correlation_id"]))
+                created = store.create_invitation(
+                    principal,
+                    target_subject=body["target_subject"],
+                    role_code=body["role_code"],
+                    expires_at=_aware_datetime(body["expires_at"], "expires_at"),
+                    reason_code=body["reason_code"],
+                    correlation_id=correlation,
+                    now_ts=self.clock(),
+                )
+                return _response(start_response, "201 Created", {
+                    "invitation_id": str(created.invitation_id),
+                    "invitation_token": created.invitation_token,
+                    "tenant_id": created.tenant_id,
+                    "target_subject": created.target_subject,
+                    "role_code": created.role_code,
+                    "expires_at": created.expires_at.isoformat(),
+                })
+
+            parts = path.split("/")
+            if (
+                len(parts) == 6 and parts[:4] == ["", "v1", "identity", "invitations"]
+                and parts[5] == "approve"
+            ):
+                if environ.get("CONTENT_LENGTH", "0") not in ("", "0"):
+                    raise ValueError("approval endpoint does not accept a request body")
+                approved = store.approve_invitation(
+                    principal, invitation_id=UUID(parts[4]), now_ts=self.clock()
+                )
+                return _response(start_response, "200 OK", {"approved": approved})
+
+            if path in ("/v1/identity/members/suspend", "/v1/identity/members/offboard"):
+                body = _read_json_object(environ)
+                if set(body) != {"target_subject", "expected_version"}:
+                    raise ValueError("invalid membership transition payload")
+                target = body["target_subject"]
+                version = body["expected_version"]
+                if not isinstance(target, str) or isinstance(version, bool) or not isinstance(version, int):
+                    raise ValueError("invalid membership transition fields")
+                correlation = UUID(str(environ["nexora.correlation_id"]))
+                if path.endswith("/suspend"):
+                    new_version = store.suspend_member(
+                        principal, target_subject=target, expected_version=version,
+                        correlation_id=correlation, now_ts=self.clock(),
+                    )
+                    state = "suspended"
+                else:
+                    new_version = store.offboard_member(
+                        principal, target_subject=target, expected_version=version,
+                        correlation_id=correlation, now_ts=self.clock(),
+                    )
+                    state = "disabled"
+                return _response(start_response, "200 OK", {
+                    "subject": target, "status": state, "version": new_version,
+                })
+
+            return _response(start_response, "404 Not Found", {"error": "not_found"})
+        except AuthenticationError:
+            status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
+            return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+        except PermissionError:
+            return _response(start_response, "403 Forbidden", {"error": "access_denied"})
+        except (ValueError, TypeError, OverflowError):
+            return _response(start_response, "400 Bad Request", {"error": "invalid_request"})
+        except Exception as exc:
+            sqlstate = getattr(exc, "sqlstate", None)
+            if sqlstate in {"23505", "40001"}:
+                return _response(start_response, "409 Conflict", {"error": "membership_state_conflict"})
+            if sqlstate == "42501":
+                status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
+                return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+            return _response(start_response, "503 Service Unavailable", {"error": "identity_service_unavailable"})
+
     def _dispatch(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
@@ -398,6 +518,10 @@ class NexoraAPI:
             return _response(start_response, "200 OK", {
                 "status": "ok", "service": "nexora-api", "live_execution": False,
             })
+        if isinstance(path, str) and path.startswith("/v1/identity/"):
+            if method != "POST":
+                return _response(start_response, "405 Method Not Allowed", {"error": "method_not_allowed"})
+            return self._identity_lifecycle(environ, start_response)
         if method != "GET":
             return _response(start_response, "405 Method Not Allowed", {"error": "method_not_allowed"})
         if path == "/v1/market-data/observations":
