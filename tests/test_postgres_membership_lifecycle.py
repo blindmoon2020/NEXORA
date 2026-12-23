@@ -6,14 +6,14 @@ single-use invitations, atomic session invalidation and registration races.
 """
 from __future__ import annotations
 
+import hashlib
+import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-import hashlib
-import os
 from pathlib import Path
 from threading import Barrier
-import time
 from uuid import uuid4
 
 import pytest
