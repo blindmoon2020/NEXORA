@@ -135,8 +135,6 @@ def _read_json_object(environ: dict[str, object], *, maximum_bytes: int = 16384)
     raw = stream.read(length)
     if not isinstance(raw, (bytes, bytearray)) or len(raw) != length:
         raise ValueError("request body is incomplete")
-    if stream.read(1):
-        raise ValueError("request body exceeds content length")
     try:
         value = json.loads(
             bytes(raw).decode("utf-8"),
