@@ -314,6 +314,10 @@ BEGIN
         RAISE EXCEPTION 'invalid membership invitation'
             USING ERRCODE='22023';
     END IF;
+    -- Serialize concurrent retries that carry the same tenant-scoped key.
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(v_tenant::text || ':' || p_idempotency_key_sha256, 0)
+    );
     SELECT invitation.invitation_id, invitation.request_sha256
       INTO v_invitation, v_existing_request
       FROM nexora_private.membership_invitations AS invitation
