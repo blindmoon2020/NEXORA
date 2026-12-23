@@ -18,7 +18,7 @@ This ordered sequence is the active engineering plan. Each item requires exact-h
 | 5 | Paper Execution → Reconciliation → Accounting | Atomic PostgreSQL domain transaction, approval binding, idempotency, transactional Outbox/Inbox, crash/replay, reconciliation and recoverable audit; Paper-only, Live disabled | Pending Data/Quant acceptance |
 | 6 | Product-wide closeout | Update roadmap/status/architecture evidence, run full regression and security review, record unresolved operational/legal/independent gates; no unsupported production-readiness percentage | After workstreams 1–5 |
 
-**PR #331:** merged to `main` at `492f32be76866a7792abcd9d53a420d27fa0a409`. Post-merge NEXORA CI, Security, PostgreSQL Integration, OIDC/JWT and ephemeral Worker Smoke passed. PostgreSQL 16 Integration was still running at the last status check; its 10-minute worker-pool soak must complete successfully before its gate is marked closed.
+**PR #331:** merged to `main` at `492f32be76866a7792abcd9d53a420d27fa0a409`. All six post-merge workflows on that exact commit passed: NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration (including the 10-minute worker-pool soak), OIDC/JWT and ephemeral Worker Smoke. This closes the PR #331 code/CI gate only; it does not establish production backup retention, witnessed restore or measured production RPO/RTO.
 
 **Cost and authorization boundary:** Local R2 uses Wrangler/Miniflare and arbitrary local-only S3 credentials. No Cloudflare account, production token, remote bucket, paid activation, or remote API call is authorized by this roadmap.
 
