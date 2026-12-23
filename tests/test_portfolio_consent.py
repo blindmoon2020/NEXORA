@@ -163,7 +163,7 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
     args = dict(
         bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
         purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
-        policy_version="suitability-2026-12-23-v1", policy_sha256="a" * 64, now_ts=1000,
+        policy_version=current_version, policy_sha256="a" * 64, now_ts=1000,
     )
     assert granted.has_active_consent(**args) is True
     with pytest.raises(ApprovalDenied):
@@ -184,7 +184,9 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
 def test_consent_check_requires_read_scope():
     principal = Principal(scopes=frozenset())
     with pytest.raises(PermissionError):
-        make_store(principal=principal).has_active_consent(
+        make_store(
+            principal=principal, registry=FakePolicyRegistry(version="suitability-v1")
+        ).has_active_consent(
             bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
             purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
             policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
