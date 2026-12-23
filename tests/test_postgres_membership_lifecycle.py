@@ -211,7 +211,7 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.accept_invitation(
             "verified-oidc-token", tenant_id=str(tenant_id),
-            invitation_token=invitation.invitation_token, now_ts=1000,
+            invitation_token=invitation.invitation_token, now_ts=int(time.time()),
         )
 
 
@@ -223,8 +223,8 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
         target_subject="new-user", role_code="analyst",
-        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
-        reason_code="business_need", correlation_id=uuid4(), now_ts=1000,
+        expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
     )
     with psycopg.connect(lifecycle_database, autocommit=True) as connection:
         assert connection.execute(
@@ -236,12 +236,12 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
     with pytest.raises(psycopg.errors.InvalidAuthorizationSpecification):
         store.accept_invitation(
             "verified-oidc-token", tenant_id=str(other_tenant),
-            invitation_token=invitation.invitation_token, now_ts=1000,
+            invitation_token=invitation.invitation_token, now_ts=int(time.time()),
         )
 
     accepted = store.accept_invitation(
         "verified-oidc-token", tenant_id=str(tenant_id),
-        invitation_token=invitation.invitation_token, now_ts=1000,
+        invitation_token=invitation.invitation_token, now_ts=int(time.time()),
     )
     assert accepted.role_code == "analyst"
     assert accepted.subject == "new-user"
@@ -267,7 +267,7 @@ def test_suspension_atomically_revokes_registered_sessions_and_rejects_stale_ver
     new_version = store.suspend_member(
         _principal(tenant_id, "admin-1"),
         target_subject="target-user", expected_version=1,
-        correlation_id=uuid4(), now_ts=1000,
+        correlation_id=uuid4(), now_ts=int(time.time()),
     )
     assert new_version == 2
 
@@ -297,7 +297,7 @@ def test_suspension_atomically_revokes_registered_sessions_and_rejects_stale_ver
         store.suspend_member(
             _principal(tenant_id, "admin-1"),
             target_subject="target-user", expected_version=1,
-            correlation_id=uuid4(), now_ts=1000,
+            correlation_id=uuid4(), now_ts=int(time.time()),
         )
 
 
@@ -330,7 +330,7 @@ def test_suspend_and_session_registration_race_cannot_leave_live_session(lifecyc
         return store.suspend_member(
             _principal(tenant_id, "admin-1"),
             target_subject="target-user", expected_version=1,
-            correlation_id=uuid4(), now_ts=1000,
+            correlation_id=uuid4(), now_ts=int(time.time()),
         )
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -366,8 +366,8 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
         target_subject="new-user", role_code="viewer",
-        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
-        reason_code="user_request", correlation_id=uuid4(), now_ts=1000,
+        expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
+        reason_code="user_request", correlation_id=uuid4(), now_ts=int(time.time()),
     )
     with psycopg.connect(lifecycle_database, autocommit=True) as connection:
         privileges = connection.execute(
