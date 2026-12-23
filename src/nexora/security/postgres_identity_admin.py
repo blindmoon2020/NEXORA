@@ -188,7 +188,7 @@ class PostgresIdentityAdminStore:
         self._role = database_role
         if clock is not None and not callable(clock):
             raise TypeError("clock must be callable")
-        self._clock = clock or time.time
+        self._clock = time.time if clock is None else clock
 
     def _now_ts(self) -> int:
         value = self._clock()
