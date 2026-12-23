@@ -126,6 +126,17 @@ class PostgresMembershipLifecycleStore:
             raise TypeError("an authenticated principal is required")
         tenant_id = _uuid("principal.tenant_id", principal.tenant_id)
         actor = _normalized_text("principal.subject", principal.subject, maximum=255)
+        if (
+            not isinstance(principal.roles, frozenset)
+            or not isinstance(principal.scopes, frozenset)
+            or isinstance(principal.authenticated_at, bool)
+            or not isinstance(principal.authenticated_at, int)
+            or isinstance(principal.session_expires_at, bool)
+            or not isinstance(principal.session_expires_at, int)
+            or principal.authenticated_at > now_ts
+            or principal.session_expires_at <= now_ts
+        ):
+            raise AuthenticationError("principal session is invalid or expired")
         if "tenant_admin" not in principal.roles:
             raise AuthenticationError("tenant administrator role is required")
         require_step_up(
