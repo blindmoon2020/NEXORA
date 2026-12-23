@@ -139,6 +139,10 @@ class CloudflareR2ControlPlaneClient:
         self._jurisdiction = jurisdiction
 
     @property
+    def account_id(self) -> str:
+        return self._account_id
+
+    @property
     def bucket(self) -> str:
         return self._bucket
 
@@ -202,8 +206,16 @@ class R2BucketLockPolicyVerifier:
         self._client = client
         self._required_prefix = required_prefix
 
+    @property
+    def account_id(self) -> str:
+        return self._client.account_id
+
+    @property
+    def bucket(self) -> str:
+        return self._client.bucket
+
     @staticmethod
-    def _parse_date(value: Any) -> datetime:
+    def _parse_date(value: Any):
         if not isinstance(value, str) or not value:
             raise BackupStorageError("R2 lock rule has an invalid Date condition")
         try:
