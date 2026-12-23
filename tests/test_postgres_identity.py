@@ -1280,3 +1280,28 @@ def test_postgres_identity_admin_requires_initiator_to_remain_authorized_until_a
                WHERE tenant_id=%s AND request_id=%s""",
             (tenant_id, request.request_id),
         ).fetchone()[0] == "pending"
+
+
+def test_postgres_identity_admin_does_not_trust_legacy_tenant_guc(identity_database):
+    import psycopg
+    from uuid import uuid4
+
+    tenant_id, _, _ = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request", "identity:membership:approve"),
+    )
+    with psycopg.connect(identity_database) as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            connection.execute(
+                "SELECT set_config('nexora.tenant_id', %s, true)",
+                (str(tenant_id),),
+            )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    "SELECT * FROM nexora_private.get_identity_membership_change_request(%s)",
+                    (uuid4(),),
+                ).fetchall()
