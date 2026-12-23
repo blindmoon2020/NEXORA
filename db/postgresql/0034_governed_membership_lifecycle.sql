@@ -358,11 +358,17 @@ BEGIN
             USING ERRCODE='23505';
     END IF;
     FOR v_expired IN
-        UPDATE nexora_private.membership_invitations
+        UPDATE nexora_private.membership_invitations AS expired_invitation
            SET status='expired'
-         WHERE tenant_id=v_tenant AND target_subject=p_target_subject
-           AND status='pending' AND expires_at <= clock_timestamp()
-        RETURNING invitation_id,target_subject,reason_code,correlation_id,expires_at
+         WHERE expired_invitation.tenant_id=v_tenant
+           AND expired_invitation.target_subject=p_target_subject
+           AND expired_invitation.status='pending'
+           AND expired_invitation.expires_at <= clock_timestamp()
+        RETURNING expired_invitation.invitation_id,
+                  expired_invitation.target_subject,
+                  expired_invitation.reason_code,
+                  expired_invitation.correlation_id,
+                  expired_invitation.expires_at
     LOOP
         PERFORM nexora_private.write_membership_lifecycle_audit(
             v_tenant,v_actor,v_expired.target_subject,'invitation_expired',
