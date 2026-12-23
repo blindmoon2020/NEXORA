@@ -289,9 +289,10 @@ class CloudflareR2BackupProvider:
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".part", dir=destination.parent)
         temporary = Path(name)
-        os.chmod(temporary, 0o600)
+        linked = False
         try:
             with os.fdopen(fd, "wb") as stream:
+                os.chmod(temporary, 0o600)
                 response = self._client.get_object(
                     Bucket=self.config.bucket, Key=expected_key, IfMatch=receipt.generation_token,
                 )
@@ -313,13 +314,16 @@ class CloudflareR2BackupProvider:
                     or (head.get("ETag") or "").strip() != receipt.generation_token):
                 raise BackupStorageError("downloaded R2 object identity or generation changed")
             os.link(temporary, destination)
+            linked = True
             temporary.unlink()
             return receipt
         except BackupStorageError:
             temporary.unlink(missing_ok=True)
-            destination.unlink(missing_ok=True)
+            if linked:
+                destination.unlink(missing_ok=True)
             raise
         except Exception as exc:
             temporary.unlink(missing_ok=True)
-            destination.unlink(missing_ok=True)
+            if linked:
+                destination.unlink(missing_ok=True)
             raise BackupStorageError("R2 download or identity verification failed") from exc
