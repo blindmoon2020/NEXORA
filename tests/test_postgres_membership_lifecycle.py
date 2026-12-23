@@ -181,11 +181,13 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.approve_invitation(
             _principal(tenant_id, "admin-1", now_ts=now),
+            bearer_token="admin-1-token",
             invitation_id=invitation.invitation_id, now_ts=now,
         )
 
     assert store.approve_invitation(
         _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token",
         invitation_id=invitation.invitation_id, now_ts=now,
     ) is True
 
@@ -231,6 +233,7 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
     store = _store(lifecycle_database, key_id, signing_key)
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
+        bearer_token="admin-1-token",
         target_subject="new-user", role_code="analyst",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -244,6 +247,7 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
     with pytest.raises(psycopg.errors.UniqueViolation):
         store.create_invitation(
             _principal(tenant_id, "admin-1"),
+            bearer_token="admin-1-token",
             target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -283,6 +287,7 @@ def test_suspension_atomically_revokes_registered_sessions_and_rejects_stale_ver
     store = _store(lifecycle_database, key_id, signing_key)
     new_version = store.suspend_member(
         _principal(tenant_id, "admin-1"),
+        bearer_token="admin-1-token",
         target_subject="target-user", expected_version=1,
         correlation_id=uuid4(), now_ts=int(time.time()),
     )
@@ -313,6 +318,7 @@ def test_suspension_atomically_revokes_registered_sessions_and_rejects_stale_ver
     with pytest.raises(psycopg.errors.SerializationFailure):
         store.suspend_member(
             _principal(tenant_id, "admin-1"),
+            bearer_token="admin-1-token",
             target_subject="target-user", expected_version=1,
             correlation_id=uuid4(), now_ts=int(time.time()),
         )
@@ -346,6 +352,7 @@ def test_suspend_and_session_registration_race_cannot_leave_live_session(lifecyc
         barrier.wait(timeout=10)
         return store.suspend_member(
             _principal(tenant_id, "admin-1"),
+            bearer_token="admin-1-token",
             target_subject="target-user", expected_version=1,
             correlation_id=uuid4(), now_ts=int(time.time()),
         )
@@ -382,6 +389,7 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
     store = _store(lifecycle_database, key_id, signing_key)
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1"),
+        bearer_token="admin-1-token",
         target_subject="new-user", role_code="viewer",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="user_request", correlation_id=uuid4(), now_ts=int(time.time()),
@@ -423,14 +431,14 @@ def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lif
     stale = _principal(tenant_id, "admin-1", now_ts=now, mfa_age=301)
     with pytest.raises(AuthenticationError):
         store.create_invitation(
-            stale, target_subject="new-user", role_code="viewer",
+            stale, bearer_token="admin-1-token", target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
     expired_principal = _principal(tenant_id, "admin-1", now_ts=now - 601)
     with pytest.raises(AuthenticationError):
         store.create_invitation(
-            expired_principal, target_subject="new-user", role_code="viewer",
+            expired_principal, bearer_token="admin-1-token", target_subject="new-user", role_code="viewer",
             expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
@@ -461,6 +469,7 @@ def test_offboarding_is_terminal_and_records_tenant_scoped_revocation(lifecycle_
     store = _store(lifecycle_database, key_id, signing_key)
     new_version = store.offboard_member(
         _principal(tenant_id, "admin-1"),
+        bearer_token="admin-1-token",
         target_subject="target-user", expected_version=1,
         correlation_id=uuid4(), now_ts=int(time.time()),
     )
