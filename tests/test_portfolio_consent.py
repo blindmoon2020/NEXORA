@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from uuid import UUID
 
 import pytest
@@ -37,7 +36,7 @@ class FakeCursor:
 
     def fetchone(self):
         if "clock_timestamp()" in self.last_query:
-            return (datetime.fromtimestamp(1500, tz=timezone.utc),)
+            return (1500,)
         return self.row
 
 
@@ -170,11 +169,10 @@ def test_consent_check_fails_closed_for_missing_or_old_policy_version():
 
 
 def test_consent_check_accepts_only_current_unexpired_policy_grant():
-    expiry = datetime.fromtimestamp(1500, tz=timezone.utc)
     current_version = "suitability-v1"
     registry = FakePolicyRegistry(version=current_version)
     granted = make_store(
-        latest=("granted", current_version, "a" * 64, expiry), registry=registry
+        latest=("granted", current_version, "a" * 64, True), registry=registry
     )
     args = dict(
         bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
@@ -183,7 +181,7 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
     )
     assert granted.has_active_consent(**args) is True
     updated_policy = make_store(
-        latest=("granted", current_version, "a" * 64, expiry),
+        latest=("granted", current_version, "a" * 64, True),
         registry=FakePolicyRegistry(version="suitability-v2", digest="c" * 64),
     )
     assert updated_policy.has_active_consent(
@@ -195,11 +193,11 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
         granted.has_active_consent(**{**args, "policy_sha256": "c" * 64})
 
     expired = make_store(
-        latest=("granted", current_version, "a" * 64, expiry), registry=registry
+        latest=("granted", current_version, "a" * 64, False), registry=registry
     )
     assert expired.has_active_consent(**{**args, "now_ts": 1500}) is False
     withdrawn = make_store(
-        latest=("withdrawn", current_version, "a" * 64, expiry), registry=registry
+        latest=("withdrawn", current_version, "a" * 64, True), registry=registry
     )
     assert withdrawn.has_active_consent(**args) is False
 
