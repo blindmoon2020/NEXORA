@@ -1,0 +1,210 @@
+"""Tenant-scoped, policy-versioned investor consent ledger.
+
+Raw consent text and personal documents are never stored here. Only hashes and
+minimal evidence metadata are persisted; consent is not a suitability approval.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+import hashlib
+import json
+from uuid import UUID
+
+from nexora.security.approval import ApprovalDenied
+from nexora.storage.postgres import PostgresTenantDatabase
+
+
+class ConsentPurpose(str, Enum):
+    SUITABILITY_ASSESSMENT = "suitability_assessment"
+    BEHAVIORAL_PROFILING = "behavioral_profiling"
+
+
+class ConsentDecision(str, Enum):
+    GRANTED = "granted"
+    WITHDRAWN = "withdrawn"
+
+
+@dataclass(frozen=True, slots=True)
+class ConsentState:
+    tenant_id: str
+    subject_id: str
+    purpose: ConsentPurpose
+    decision: ConsentDecision
+    policy_version: str
+    policy_sha256: str
+    evidence_sha256: str
+    recorded_at: object
+    expires_at: object
+    consent_event_id: UUID
+
+
+def _required_text(name: str, value: str, *, maximum: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
+        raise ValueError(f"{name} must contain 1 to {maximum} characters")
+    return value.strip()
+
+
+def _sha256(name: str, value: str) -> str:
+    if not isinstance(value, str) or len(value) != 64 or any(
+        char not in "0123456789abcdef" for char in value
+    ):
+        raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+    return value
+
+
+def _canonical_audit_hash(payload: dict) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+class PostgresConsentStore:
+    """Persist explicit consent in the authenticated tenant's PostgreSQL transaction."""
+
+    def __init__(self, database: PostgresTenantDatabase):
+        if not isinstance(database, PostgresTenantDatabase):
+            raise TypeError("PostgresTenantDatabase is required")
+        self._database = database
+
+    def record(
+        self,
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        subject_id: str,
+        purpose: ConsentPurpose,
+        decision: ConsentDecision,
+        policy_version: str,
+        policy_sha256: str,
+        evidence_sha256: str,
+        locale: str,
+        capture_method: str,
+        expires_at_ts: int,
+        correlation_id: str,
+        now_ts: int,
+    ) -> UUID:
+        tenant_id = _required_text("tenant_id", tenant_id, maximum=200)
+        subject_id = _required_text("subject_id", subject_id, maximum=200)
+        policy_version = _required_text("policy_version", policy_version, maximum=80)
+        locale = _required_text("locale", locale, maximum=35)
+        capture_method = _required_text("capture_method", capture_method, maximum=32)
+        correlation_id = _required_text("correlation_id", correlation_id, maximum=200)
+        policy_sha256 = _sha256("policy_sha256", policy_sha256)
+        evidence_sha256 = _sha256("evidence_sha256", evidence_sha256)
+        if not isinstance(purpose, ConsentPurpose):
+            raise ValueError("purpose must be a ConsentPurpose")
+        if not isinstance(decision, ConsentDecision):
+            raise ValueError("decision must be a ConsentDecision")
+        if capture_method not in {"web", "mobile", "signed_document", "assisted"}:
+            raise ValueError("unsupported consent capture_method")
+        for name, value in (("now_ts", now_ts), ("expires_at_ts", expires_at_ts)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if expires_at_ts <= now_ts:
+            raise ValueError("consent expiry must be in the future")
+
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        ) as (connection, principal):
+            if principal.tenant_id != tenant_id or principal.subject != subject_id:
+                raise ApprovalDenied("consent must be recorded by the authenticated subject in the same tenant")
+            if "investor_consent:record" not in principal.scopes:
+                raise PermissionError("investor_consent:record scope is required")
+
+            lock_key = f"{tenant_id}:{subject_id}:{purpose.value}"
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,)
+            )
+            latest = connection.execute(
+                """SELECT decision FROM nexora.investor_consent_events
+                   WHERE tenant_id=%s AND subject_id=%s AND purpose_code=%s
+                   ORDER BY event_seq DESC LIMIT 1""",
+                (principal.tenant_id, subject_id, purpose.value),
+            ).fetchone()
+            if decision is ConsentDecision.WITHDRAWN and (
+                latest is None or latest[0] != ConsentDecision.GRANTED.value
+            ):
+                raise ApprovalDenied("there is no active grant to withdraw")
+
+            event_id = UUID(int=__import__("uuid").uuid4().int)
+            expires_at = __import__("datetime").datetime.fromtimestamp(
+                expires_at_ts, tz=__import__("datetime").timezone.utc
+            )
+            connection.execute(
+                """INSERT INTO nexora.investor_consent_events
+                   (tenant_id, consent_event_id, subject_id, purpose_code, decision,
+                    policy_version, policy_sha256, evidence_sha256, locale,
+                    capture_method, recorded_by, expires_at, correlation_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    principal.tenant_id, event_id, subject_id, purpose.value, decision.value,
+                    policy_version, policy_sha256, evidence_sha256, locale,
+                    capture_method, principal.subject, expires_at, correlation_id,
+                ),
+            )
+            audit_payload = {
+                "consent_event_id": str(event_id),
+                "subject_id": subject_id,
+                "purpose": purpose.value,
+                "decision": decision.value,
+                "policy_version": policy_version,
+                "policy_sha256": policy_sha256,
+                "evidence_sha256": evidence_sha256,
+                "expires_at": expires_at_ts,
+            }
+            connection.execute(
+                """INSERT INTO nexora.audit_events
+                   (tenant_id, actor_subject, correlation_id, event_type, payload_hash, payload)
+                   VALUES (%s,%s,%s,%s,%s,%s::jsonb)""",
+                (
+                    principal.tenant_id, principal.subject, correlation_id,
+                    f"investor_consent.{decision.value}",
+                    _canonical_audit_hash(audit_payload),
+                    json.dumps(audit_payload, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+        return event_id
+
+    def has_active_consent(
+        self,
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        subject_id: str,
+        purpose: ConsentPurpose,
+        policy_version: str,
+        policy_sha256: str,
+        now_ts: int,
+    ) -> bool:
+        tenant_id = _required_text("tenant_id", tenant_id, maximum=200)
+        subject_id = _required_text("subject_id", subject_id, maximum=200)
+        policy_version = _required_text("policy_version", policy_version, maximum=80)
+        policy_sha256 = _sha256("policy_sha256", policy_sha256)
+        if not isinstance(purpose, ConsentPurpose):
+            raise ValueError("purpose must be a ConsentPurpose")
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative integer")
+
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token, requested_tenant_id=tenant_id, now_ts=now_ts
+        ) as (connection, principal):
+            if principal.tenant_id != tenant_id or principal.subject != subject_id:
+                raise ApprovalDenied("consent may only be checked for the authenticated subject")
+            if "investor_consent:read" not in principal.scopes:
+                raise PermissionError("investor_consent:read scope is required")
+            row = connection.execute(
+                """SELECT decision, policy_version, policy_sha256, expires_at
+                   FROM nexora.investor_consent_events
+                   WHERE tenant_id=%s AND subject_id=%s AND purpose_code=%s
+                   ORDER BY event_seq DESC LIMIT 1""",
+                (principal.tenant_id, subject_id, purpose.value),
+            ).fetchone()
+            if row is None:
+                return False
+            decision, stored_version, stored_hash, expires_at = row
+            return (
+                decision == ConsentDecision.GRANTED.value
+                and stored_version == policy_version
+                and stored_hash == policy_sha256
+                and expires_at.timestamp() > now_ts
+            )
