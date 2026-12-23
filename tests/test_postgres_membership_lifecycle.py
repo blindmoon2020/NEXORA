@@ -232,6 +232,14 @@ def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance
             (invitation.invitation_id,),
         ).fetchone() == (False,)
 
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        store.create_invitation(
+            _principal(tenant_id, "admin-1"),
+            target_subject="new-user", role_code="viewer",
+            expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
+            reason_code="business_need", correlation_id=uuid4(), now_ts=int(time.time()),
+        )
+
     other_tenant, _, _ = _seed(lifecycle_database, target_subject="other-target")
     with pytest.raises(psycopg.errors.InvalidAuthorizationSpecification):
         store.accept_invitation(
