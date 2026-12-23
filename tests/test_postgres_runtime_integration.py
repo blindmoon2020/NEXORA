@@ -51,7 +51,7 @@ class _Memberships:
             subject=subject,
             tenant_id=tenant_id,
             roles=frozenset({"analyst"}),
-            scopes=frozenset({"portfolio:read"}),
+            scopes=frozenset({"portfolio:read", "investor_consent:record", "investor_consent:read"}),
             active=True,
         )
 
@@ -490,3 +490,86 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
 class NeverRevoked:
     def is_revoked(self, *, issuer: str, token_id: str) -> bool:
         return False
+
+
+def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
+    real_postgres_tenant_database,
+):
+    from datetime import datetime, timezone
+
+    from nexora.portfolio.consent import (
+        ConsentDecision,
+        ConsentPurpose,
+        PostgresConsentStore,
+        SuitabilityPolicyReference,
+    )
+
+    class PolicyRegistry:
+        def resolve(self, *, purpose, version):
+            if version != "runtime-suitability-v1":
+                return None
+            return SuitabilityPolicyReference(
+                purpose=purpose, version=version, sha256="a" * 64, approved=True
+            )
+
+    database = real_postgres_tenant_database
+    store = PostgresConsentStore(database, policy_registry=PolicyRegistry())
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    common = dict(
+        bearer_token="runtime-test-token",
+        tenant_id=RUNTIME_TENANT_ID,
+        subject_id="runtime-test-user",
+        purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
+        policy_version="runtime-suitability-v1",
+        policy_sha256="a" * 64,
+        locale="en-GB",
+        capture_method="web",
+        expires_at_ts=now_ts + 3600,
+        correlation_id="runtime-consent-test",
+        now_ts=now_ts,
+    )
+
+    grant_id = store.record(
+        **common, decision=ConsentDecision.GRANTED, evidence_sha256="b" * 64
+    )
+    assert grant_id is not None
+    assert store.has_active_consent(
+        bearer_token="runtime-test-token",
+        tenant_id=RUNTIME_TENANT_ID,
+        subject_id="runtime-test-user",
+        purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
+        policy_version="runtime-suitability-v1",
+        policy_sha256="a" * 64,
+        now_ts=now_ts,
+    ) is True
+
+    withdrawal_id = store.record(
+        **common, decision=ConsentDecision.WITHDRAWN, evidence_sha256="c" * 64
+    )
+    assert withdrawal_id != grant_id
+    assert store.has_active_consent(
+        bearer_token="runtime-test-token",
+        tenant_id=RUNTIME_TENANT_ID,
+        subject_id="runtime-test-user",
+        purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
+        policy_version="runtime-suitability-v1",
+        policy_sha256="a" * 64,
+        now_ts=now_ts,
+    ) is False
+
+    with database.tenant_transaction(
+        bearer_token="runtime-test-token",
+        requested_tenant_id=RUNTIME_TENANT_ID,
+        now_ts=now_ts,
+    ) as (connection, _):
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.investor_consent_events
+               WHERE tenant_id=%s AND subject_id=%s""",
+            (RUNTIME_TENANT_ID, "runtime-test-user"),
+        ).fetchone() == (2,)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.audit_events
+               WHERE tenant_id=%s AND correlation_id=%s
+                 AND event_type IN ('investor_consent.granted','investor_consent.withdrawn')""",
+            (RUNTIME_TENANT_ID, "runtime-consent-test"),
+        ).fetchone() == (2,)
