@@ -61,6 +61,16 @@ def _endpoint(value: str, *, account_id: str, allow_local_http: bool) -> str:
     raise ValueError("R2 endpoint must be the account HTTPS endpoint or explicitly enabled Local R2 loopback endpoint")
 
 
+
+def _etag(value: Any) -> str:
+    if (not isinstance(value, str) or not value or len(value) > 512
+            or not value.isascii()
+            or any(ord(char) < 33 or ord(char) > 126 for char in value)
+            or ";object-id:" in value):
+        raise BackupStorageError("R2 returned an invalid ETag conditional validator")
+    return value
+
+
 def _hash_file(path: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
@@ -211,15 +221,10 @@ class CloudflareR2BackupProvider:
                     or int(head.get("ContentLength", -1)) != actual_size):
                 raise BackupStorageError("R2 object metadata identity, digest or size mismatch")
             put_etag = response.get("ETag") if isinstance(response, Mapping) else None
-            head_etag = head.get("ETag")
-            if put_etag is not None and head_etag is not None and put_etag != head_etag:
-                raise BackupStorageError("R2 PUT and HEAD generation tokens disagree")
-            etag = head_etag or put_etag
-            if not isinstance(etag, str) or not etag.strip():
-                raise BackupStorageError("R2 did not return an object generation token")
-            etag = etag.strip()
-            if not etag:
-                raise BackupStorageError("R2 returned an empty ETag conditional validator")
+            head_etag = _etag(head.get("ETag"))
+            if put_etag is not None and _etag(put_etag) != head_etag:
+                raise BackupStorageError("R2 PUT and HEAD ETag validators disagree")
+            etag = head_etag
             # ETags may repeat for identical content. Bind the validator to this
             # unique NEXORA object identity so the receipt token is generation-specific.
             generation = f"r2-etag:{etag};object-id:{object_id}"
@@ -281,8 +286,9 @@ class CloudflareR2BackupProvider:
         if not isinstance(receipt.generation_token, str) or not receipt.generation_token.startswith(token_prefix) or token_separator not in receipt.generation_token:
             raise BackupStorageError("R2 receipt lacks a valid bound generation token")
         etag, token_object_id = receipt.generation_token[len(token_prefix):].split(token_separator, 1)
-        if not etag or token_object_id != receipt.object_id:
+        if token_object_id != receipt.object_id:
             raise BackupStorageError("R2 generation token is not bound to the receipt object identity")
+        _etag(etag)
         destination = Path(destination_path)
         if destination.exists():
             raise FileExistsError(destination)
@@ -306,7 +312,7 @@ class CloudflareR2BackupProvider:
                 raise BackupStorageError("downloaded R2 bytes failed SHA-256 or size verification")
             head = self._client.head_object(Bucket=self.config.bucket, Key=expected_key)
             metadata = head.get("Metadata", {})
-            head_etag = (head.get("ETag") or "").strip()
+            head_etag = _etag(head.get("ETag"))
             head_generation = f"r2-etag:{head_etag};object-id:{receipt.object_id}"
             if (metadata.get("nexora-tenant-id") != tenant
                     or metadata.get("nexora-backup-id") != receipt.backup_id
