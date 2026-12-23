@@ -104,7 +104,7 @@ class PostgresConsentStore:
         now_ts: int,
     ) -> UUID:
         tenant_id = _required_text("tenant_id", tenant_id, maximum=200)
-        subject_id = _required_text("subject_id", subject_id, maximum=200)
+        subject_id = _required_text("subject_id", subject_id, maximum=255)
         policy_version = _required_text("policy_version", policy_version, maximum=80)
         locale = _required_text("locale", locale, maximum=35)
         capture_method = _required_text("capture_method", capture_method, maximum=32)
