@@ -160,12 +160,13 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
     tenant_id, key_id, signing_key = _seed(lifecycle_database)
     store = _store(lifecycle_database, key_id, signing_key)
     now = int(time.time())
+    invitation_expiry = datetime.fromtimestamp(now + 600, tz=timezone.utc)
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1", now_ts=now),
         bearer_token="admin-1-token",
         idempotency_key="admin1-invite-privileged-0001",
         target_subject="new-user", role_code="tenant_admin",
-        expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
+        expires_at=invitation_expiry,
         reason_code="business_need", correlation_id=uuid4(), now_ts=now,
     )
     digest = hashlib.sha256(invitation.invitation_token.encode("ascii")).hexdigest()
