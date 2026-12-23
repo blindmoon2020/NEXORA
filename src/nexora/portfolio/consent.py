@@ -5,8 +5,10 @@ minimal evidence metadata are persisted; consent is not a suitability approval.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from datetime import datetime, timezone
+from typing import Protocol
 import hashlib
 import json
 from uuid import UUID, uuid4
@@ -23,6 +25,19 @@ class ConsentPurpose(str, Enum):
 class ConsentDecision(str, Enum):
     GRANTED = "granted"
     WITHDRAWN = "withdrawn"
+
+
+@dataclass(frozen=True, slots=True)
+class SuitabilityPolicyReference:
+    purpose: ConsentPurpose
+    version: str
+    sha256: str
+    approved: bool
+
+
+class SuitabilityPolicyRegistry(Protocol):
+    def resolve(self, *, purpose: ConsentPurpose, version: str) -> SuitabilityPolicyReference | None:
+        """Resolve a governance-approved, immutable policy reference."""
 
 
 def _required_text(name: str, value: str, *, maximum: int) -> str:
@@ -47,10 +62,29 @@ def _canonical_audit_hash(payload: dict) -> str:
 class PostgresConsentStore:
     """Persist explicit consent in the authenticated tenant's PostgreSQL transaction."""
 
-    def __init__(self, database: PostgresTenantDatabase):
+    def __init__(
+        self,
+        database: PostgresTenantDatabase,
+        *,
+        policy_registry: SuitabilityPolicyRegistry,
+    ):
         if not isinstance(database, PostgresTenantDatabase):
             raise TypeError("PostgresTenantDatabase is required")
+        if not callable(getattr(policy_registry, "resolve", None)):
+            raise TypeError("a trusted SuitabilityPolicyRegistry is required")
         self._database = database
+        self._policy_registry = policy_registry
+
+    def _require_approved_policy(
+        self, *, purpose: ConsentPurpose, version: str, digest: str
+    ) -> None:
+        policy = self._policy_registry.resolve(purpose=purpose, version=version)
+        if not isinstance(policy, SuitabilityPolicyReference):
+            raise ApprovalDenied("suitability policy is not registered")
+        if policy.purpose is not purpose or policy.version != version or policy.sha256 != digest:
+            raise ApprovalDenied("consent does not match the registered policy version and digest")
+        if policy.approved is not True:
+            raise ApprovalDenied("suitability policy has not received governance approval")
 
     def record(
         self,
@@ -81,6 +115,9 @@ class PostgresConsentStore:
             raise ValueError("purpose must be a ConsentPurpose")
         if not isinstance(decision, ConsentDecision):
             raise ValueError("decision must be a ConsentDecision")
+        self._require_approved_policy(
+            purpose=purpose, version=policy_version, digest=policy_sha256
+        )
         if capture_method not in {"web", "mobile", "signed_document", "assisted"}:
             raise ValueError("unsupported consent capture_method")
         for name, value in (("now_ts", now_ts), ("expires_at_ts", expires_at_ts)):
@@ -166,6 +203,9 @@ class PostgresConsentStore:
         policy_sha256 = _sha256("policy_sha256", policy_sha256)
         if not isinstance(purpose, ConsentPurpose):
             raise ValueError("purpose must be a ConsentPurpose")
+        self._require_approved_policy(
+            purpose=purpose, version=policy_version, digest=policy_sha256
+        )
         if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
             raise ValueError("now_ts must be a non-negative integer")
 
