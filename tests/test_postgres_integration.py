@@ -5207,7 +5207,7 @@ def test_investor_consent_withdrawal_is_a_new_event(postgres):
             recorded_by,expires_at,correlation_id)
            VALUES (%s,'investor-1','suitability_assessment','granted',
                    'suitability-v1',%s,%s,'en-GB','web','investor-1',%s,'grant')""",
-        ("a" * 64, "b" * 64, now + timedelta(days=30)),
+        (tenant_id, "a" * 64, "b" * 64, now + timedelta(days=30)),
     )
     connection.execute(
         """INSERT INTO nexora.investor_consent_events
