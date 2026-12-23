@@ -75,7 +75,10 @@ CREATE TABLE IF NOT EXISTS nexora_private.membership_invitations (
     target_subject text NOT NULL CHECK (length(trim(target_subject)) BETWEEN 1 AND 255),
     role_code text NOT NULL,
     policy_version integer NOT NULL,
-    token_sha256 char(64) NOT NULL CHECK (token_sha256 ~ '^[0-9a-f]{64} CHECK (length(trim(created_by)) BETWEEN 1 AND 255),
+    token_sha256 char(64) NOT NULL CHECK (token_sha256 ~ '^[0-9a-f]{64}$'),
+    idempotency_key_sha256 char(64) NOT NULL CHECK (idempotency_key_sha256 ~ '^[0-9a-f]{64}$'),
+    request_sha256 char(64) NOT NULL CHECK (request_sha256 ~ '^[0-9a-f]{64}$'),
+    created_by text NOT NULL CHECK (length(trim(created_by)) BETWEEN 1 AND 255),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
     status text NOT NULL DEFAULT 'pending'
@@ -300,7 +303,13 @@ BEGIN
             USING ERRCODE='42501';
     END IF;
     IF p_target_subject IS NULL OR p_target_subject <> trim(p_target_subject)
-       OR p_target_subject !~ '^[^[:space:][:cntrl:]]{1,255} OR p_reason_code NOT IN ('business_need','user_request','security_incident','compliance')
+       OR length(p_target_subject) NOT BETWEEN 1 AND 255
+       OR p_target_subject !~ '^[^[:space:][:cntrl:]]{1,255}$'
+       OR p_token_sha256 IS NULL OR p_token_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_idempotency_key_sha256 IS NULL OR p_idempotency_key_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_request_sha256 IS NULL OR p_request_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_expires_at IS NULL OR p_expires_at <= clock_timestamp()
+       OR p_reason_code IS NULL OR p_reason_code NOT IN ('business_need','user_request','security_incident','compliance')
        OR p_correlation_id IS NULL THEN
         RAISE EXCEPTION 'invalid membership invitation'
             USING ERRCODE='22023';
