@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import io
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
