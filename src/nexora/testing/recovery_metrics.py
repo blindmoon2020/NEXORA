@@ -15,7 +15,7 @@ import pytest
 
 _LOCK = threading.Lock()
 _CURRENT_TEST = threading.local()
-_STATE: dict[str, Any] = {}
+_STATE: dict[str, Any] = {}\n_ACTIVE_BENCHMARKS = 0
 
 
 def _reset() -> None:
@@ -118,7 +118,7 @@ def _wrap_outbox_function(module: Any, name: str) -> None:
                     claimed = _STATE["claim_started_ns"].pop(key, None)
                     if claimed is not None:
                         started_ns, claim_test = claimed
-                        if _is_benchmark(test_name) and _is_benchmark(claim_test):
+                        if _is_benchmark(test_name) and claim_test == "active-benchmark":
                             _STATE["event_latency_ms"].append(
                                 (time.monotonic_ns() - started_ns) / 1_000_000
                             )
