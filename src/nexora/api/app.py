@@ -7,6 +7,7 @@ disabled; all responses are non-cacheable.
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 from typing import Callable, Iterable
 from urllib.parse import parse_qs
@@ -649,13 +650,20 @@ class NexoraAPI:
             is_invitation_acceptance = (
                 method == "POST" and path == "/v1/identity/invitations/accept"
             )
-            rate_tenant = None
+            rate_tenants = []
             if is_invitation_acceptance:
+                remote_addr = environ.get("REMOTE_ADDR", "unknown")
+                if not isinstance(remote_addr, str) or not remote_addr:
+                    remote_addr = "unknown"
+                ip_bucket = "invite-ip-" + hashlib.sha256(
+                    remote_addr.encode("utf-8", errors="replace")
+                ).hexdigest()
+                rate_tenants.append(ip_bucket)
                 if isinstance(requested_tenant, str) and requested_tenant.strip():
                     try:
-                        rate_tenant = str(UUID(requested_tenant))
+                        rate_tenants.append(str(UUID(requested_tenant)))
                     except ValueError:
-                        rate_tenant = None
+                        pass
             elif (
                 isinstance(authorization, str)
                 and authorization.startswith("Bearer ")
@@ -671,9 +679,9 @@ class NexoraAPI:
                 except (AuthenticationError, ValueError, TypeError):
                     # The route returns the established non-disclosing 401 response.
                     return self._dispatch(environ, secured_start_response)
-                rate_tenant = principal.tenant_id
+                rate_tenants.append(principal.tenant_id)
 
-            if rate_tenant is not None:
+            for rate_tenant in rate_tenants:
                 try:
                     decision = self.rate_limiter.check(
                         rate_tenant, now=float(self.clock())
