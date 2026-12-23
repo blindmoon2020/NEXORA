@@ -149,7 +149,9 @@ def test_consent_requires_scope_and_strong_hashes():
     {"expires_at_ts": True},
     {"now_ts": False},
     {"locale": ""},
+    {"locale": "en_GB"},
     {"capture_method": "unknown"},
+    {"expires_at_ts": 10**100},
 ])
 def test_consent_rejects_invalid_expiry_and_capture_metadata(changes):
     with pytest.raises(ValueError):
