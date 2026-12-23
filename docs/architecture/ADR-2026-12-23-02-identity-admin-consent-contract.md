@@ -52,7 +52,7 @@ The existing `nexora.human_approvals` / `PostgresApprovalStore` is paper-order-s
 - Every request, approval, rejection, suspension and consent event is tenant-bound, correlated and append-only.
 - Audit payloads contain the minimum required identifiers and hashes; never store raw JWTs, signing secrets or unnecessary PII.
 - Cross-tenant reads/writes, missing/stale context, invalid signatures, missing scopes, stale MFA, expired approval, replayed nonce, database outage and ambiguous state fail closed.
-- Audit immutability is enforced by database privileges and triggers; application-level append-only claims alone are insufficient.
+- Audit immutability is enforced by database privileges and triggers; application-level append-only claims alone are insufficient. This is not protection against a privileged DBA/superuser. Off-host audit anchoring, separate administration and an independent witness remain production gates.
 
 ## Required PostgreSQL 16 acceptance tests
 
