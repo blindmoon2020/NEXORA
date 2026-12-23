@@ -87,8 +87,8 @@ def _snapshot(path: Path) -> tuple[Path, str, int]:
     digest = hashlib.sha256()
     size = 0
     try:
-        os.chmod(target, 0o600)
         with os.fdopen(fd, "wb") as output:
+            os.chmod(target, 0o600)
             with path.open("rb") as source:
                 while chunk := source.read(1024 * 1024):
                     output.write(chunk)
@@ -142,6 +142,8 @@ class CloudflareR2BackupProvider:
         client: Any | None = None,
         lock_verifier: R2BucketLockPolicyVerifier | None = None,
     ) -> None:
+        if not isinstance(config, R2BackupConfig):
+            raise TypeError("R2BackupConfig is required")
         self.config = config
         if lock_verifier is not None:
             if (getattr(lock_verifier, "account_id", None) != config.account_id
@@ -187,7 +189,7 @@ class CloudflareR2BackupProvider:
             raise ValueError("sha256 must be a lowercase SHA-256 digest")
         if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or retention_seconds <= 0:
             raise ValueError("retention_seconds must be a positive integer")
-        observed = now or datetime.now(timezone.utc)
+        observed = datetime.now(timezone.utc) if now is None else now
         if not isinstance(observed, datetime) or observed.tzinfo is None or observed.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         observed = observed.astimezone(timezone.utc)
@@ -280,6 +282,8 @@ class CloudflareR2BackupProvider:
         destination_path: Path,
     ) -> BackupObjectReceiptV2:
         tenant = _safe_id(tenant_id, "tenant_id")
+        if not isinstance(receipt, BackupObjectReceiptV2):
+            raise TypeError("BackupObjectReceiptV2 is required")
         if receipt.provider_id != self.provider_id or receipt.tenant_id != tenant:
             raise BackupStorageError("R2 receipt provider or tenant identity mismatch")
         expected_key = self._key(tenant, receipt.backup_id)
