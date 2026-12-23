@@ -20,6 +20,6 @@ No production suitability policy is currently marked approved. The registry is d
 
 ## Validation boundaries
 - Unit tests cover subject/tenant binding, required scopes, evidence and policy hashes, expiry, withdrawal, and fail-closed policy-version checks.
-- Real PostgreSQL 16 tests cover RLS cross-tenant denial, append-only enforcement, withdrawal as a new event, migration checksum/clean-install and runtime ACL boundaries.
+- Real PostgreSQL 16 tests cover the service-level grant/check/withdraw flow, same-transaction audit evidence, RLS cross-tenant denial, append-only enforcement, migration checksum/clean-install and runtime ACL boundaries.
 - PostgreSQL 16 integration must verify RLS isolation, append-only enforcement, transaction atomicity and concurrent grant/withdraw ordering before acceptance.
 - This module does not define psychological scoring, risk thresholds, jurisdictional legal bases, or client suitability approval. Those require separately approved governance and qualified review.
