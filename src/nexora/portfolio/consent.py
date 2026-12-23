@@ -97,7 +97,6 @@ class PostgresConsentStore:
         decision: ConsentDecision,
         policy_version: str,
         policy_sha256: str,
-        evidence_sha256: str,
         locale: str,
         capture_method: str,
         expires_at_ts: int,
@@ -113,7 +112,6 @@ class PostgresConsentStore:
         if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", locale):
             raise ValueError("locale must be a valid BCP-47-style language tag")
         policy_sha256 = _sha256("policy_sha256", policy_sha256)
-        evidence_sha256 = _sha256("evidence_sha256", evidence_sha256)
         if not isinstance(purpose, ConsentPurpose):
             raise ValueError("purpose must be a ConsentPurpose")
         if not isinstance(decision, ConsentDecision):
@@ -160,16 +158,34 @@ class PostgresConsentStore:
                 expires_at = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc)
             except (OverflowError, OSError, ValueError) as exc:
                 raise ValueError("expires_at_ts is outside the supported timestamp range") from exc
+            recorded_at = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+            evidence_payload = {
+                "schema": "nexora.investor_consent_event.v1",
+                "tenant_id": principal.tenant_id,
+                "consent_event_id": str(event_id),
+                "subject_id": subject_id,
+                "purpose": purpose.value,
+                "decision": decision.value,
+                "policy_version": policy_version,
+                "policy_sha256": policy_sha256,
+                "locale": locale,
+                "capture_method": capture_method,
+                "recorded_by": principal.subject,
+                "recorded_at": recorded_at.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "correlation_id": correlation_id,
+            }
+            evidence_sha256 = _canonical_audit_hash(evidence_payload)
             connection.execute(
                 """INSERT INTO nexora.investor_consent_events
                    (tenant_id, consent_event_id, subject_id, purpose_code, decision,
                     policy_version, policy_sha256, evidence_sha256, locale,
-                    capture_method, recorded_by, expires_at, correlation_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    capture_method, recorded_by, recorded_at, expires_at, correlation_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     principal.tenant_id, event_id, subject_id, purpose.value, decision.value,
                     policy_version, policy_sha256, evidence_sha256, locale,
-                    capture_method, principal.subject, expires_at, correlation_id,
+                    capture_method, principal.subject, recorded_at, expires_at, correlation_id,
                 ),
             )
             audit_payload = {
