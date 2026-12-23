@@ -190,8 +190,10 @@ class PostgresMembershipLifecycleStore:
         )
         if (
             subject != actor
-            or claims.expires_at != principal.session_expires_at
-            or claims.mfa_authenticated_at != principal.mfa_authenticated_at
+            or abs(claims.expires_at - principal.session_expires_at) > 5
+            or claims.mfa_authenticated_at is None
+            or principal.mfa_authenticated_at is None
+            or abs(claims.mfa_authenticated_at - principal.mfa_authenticated_at) > 5
         ):
             raise AuthenticationError("authenticated principal does not match the verified bearer token")
         return claims, token_id, expiry
