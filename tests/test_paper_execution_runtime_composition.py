@@ -18,7 +18,7 @@ class _Memberships:
 
 
 class _Revocations:
-    def is_revoked(self, *, issuer, token_id):
+    def register_session_and_check(self, *, issuer, token_id, subject, tenant_id, expires_at):
         raise AssertionError("runtime construction must not query revocations")
 
 
