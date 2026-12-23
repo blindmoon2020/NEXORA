@@ -49,4 +49,22 @@ jobs:
       - name: Run PostgreSQL 16 outbox integration tests (10-minute worker pool soak)
         env:
           NEXORA_SOAK_SECONDS: "600"
+          NEXORA_WORKER_METRICS_PATH: artifacts/worker-recovery-metrics.json
         run: python -m pytest -q -ra tests/test_postgres_outbox.py
+      - name: Validate and checksum worker recovery metrics
+        if: always()
+        run: |
+          test -s artifacts/worker-recovery-metrics.json
+          python -m json.tool artifacts/worker-recovery-metrics.json >/dev/null
+          sha256sum artifacts/worker-recovery-metrics.json > artifacts/worker-recovery-metrics.sha256
+          cat artifacts/worker-recovery-metrics.sha256
+      - name: Upload worker recovery metrics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nexora-worker-recovery-metrics-${{ github.run_id }}
+          path: |
+            artifacts/worker-recovery-metrics.json
+            artifacts/worker-recovery-metrics.sha256
+          if-no-files-found: error
+          retention-days: 14
