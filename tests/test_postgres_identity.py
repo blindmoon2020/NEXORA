@@ -499,7 +499,8 @@ def test_postgres_identity_membership_change_idempotency_and_conflict(identity_d
     first = store.request_change(**kwargs)
     second = store.request_change(**kwargs)
     assert first.request_id == second.request_id
-    with pytest.raises(Exception):
+    import psycopg
+    with pytest.raises(psycopg.errors.UniqueViolation):
         store.request_change(**{**kwargs, "requested_role": "risk_officer"})
 
 
