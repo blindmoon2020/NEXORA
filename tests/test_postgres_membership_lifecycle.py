@@ -456,6 +456,7 @@ def test_offboarding_is_terminal_and_records_tenant_scoped_revocation(lifecycle_
                WHERE tenant_id=%s AND target_subject='target-user'""",
             (tenant_id,),
         ).fetchone() == ("offboarding",)
+        connection.execute("SET ROLE nexora_api_runtime")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
                 """UPDATE nexora.tenant_memberships SET role_code='tenant_admin'
