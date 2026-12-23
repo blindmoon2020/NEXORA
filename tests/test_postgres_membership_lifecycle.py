@@ -1,0 +1,388 @@
+"""PostgreSQL 16 integration tests for governed tenant membership lifecycle.
+
+These tests use disposable databases, signed tenant contexts and the actual
+nexora_api_runtime role. They verify tenant isolation, independent approval,
+single-use invitations, atomic session invalidation and registration races.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import os
+from pathlib import Path
+from threading import Barrier
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+
+from nexora.security.identity import AuthenticatedPrincipal, VerifiedTokenClaims
+from nexora.security.postgres_identity import PostgresTokenRevocationStore
+from nexora.security.postgres_membership import PostgresMembershipLifecycleStore
+
+
+ADMIN_SCOPES = (
+    "identity:session:revoke",
+    "identity:invitation:create",
+    "identity:membership:approve",
+    "identity:membership:suspend",
+    "identity:membership:offboard",
+)
+
+
+@pytest.fixture(scope="module")
+def lifecycle_database():
+    dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
+    psycopg = pytest.importorskip("psycopg")
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+    from nexora.storage.migrations import apply_migrations
+
+    database_name = f"nexora_membership_{uuid4().hex[:16]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    target = None
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
+        result = apply_migrations(target, Path("db/postgresql"))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 35))
+        yield make_conninfo(dsn, dbname=database_name)
+    finally:
+        if target is not None:
+            target.close()
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
+
+
+class _ConnectionProvider:
+    def __init__(self, dsn: str):
+        self._dsn = dsn
+
+    @contextmanager
+    def connection(self):
+        import psycopg
+        with psycopg.connect(self._dsn) as connection:
+            yield connection
+
+
+class _Verifier:
+    def __init__(self, claims: VerifiedTokenClaims):
+        self.claims = claims
+
+    def verify(self, token: str, *, issuer: str, audience: str, now_ts: int):
+        if token != "verified-oidc-token" or issuer != self.claims.issuer or audience not in self.claims.audiences:
+            raise ValueError("invalid test token")
+        return self.claims
+
+
+def _seed(dsn: str, *, target_subject: str = "target-user"):
+    import psycopg
+
+    tenant_id = uuid4()
+    key_id = f"p2-membership-{tenant_id.hex[:12]}"
+    signing_key = hashlib.sha256(b"NEXORA P2 membership test key:" + tenant_id.bytes).digest()
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora.tenants
+               (tenant_id,tenant_key,display_name,territory_code)
+               VALUES (%s,%s,'P2 lifecycle integration tenant','DE')""",
+            (tenant_id, f"p2-membership-{tenant_id}"),
+        )
+        connection.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (key_id, tenant_id, signing_key),
+        )
+        connection.execute(
+            """INSERT INTO nexora.tenant_memberships
+               (tenant_id,subject_id,role_code,status,scopes)
+               VALUES (%s,'admin-1','tenant_admin','active',%s),
+                      (%s,'admin-2','tenant_admin','active',%s),
+                      (%s,%s,'analyst','active',ARRAY['portfolio:read'])""",
+            (tenant_id, list(ADMIN_SCOPES), tenant_id, list(ADMIN_SCOPES),
+             tenant_id, target_subject),
+        )
+    return tenant_id, key_id, signing_key
+
+
+def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=1000):
+    return AuthenticatedPrincipal(
+        subject=subject,
+        tenant_id=str(tenant_id),
+        roles=frozenset({"tenant_admin"}),
+        scopes=frozenset(scopes),
+        authenticated_at=now_ts,
+        session_expires_at=now_ts + 600,
+        mfa_authenticated_at=now_ts - 10,
+    )
+
+
+def _store(dsn, key_id, signing_key):
+    claims = VerifiedTokenClaims(
+        subject="new-user", issuer="https://issuer.example",
+        audiences=("nexora-api",), issued_at=900, not_before=900,
+        expires_at=1800, token_id="invite-acceptance-jti",
+        mfa_authenticated_at=None,
+    )
+    return PostgresMembershipLifecycleStore(
+        pool=_ConnectionProvider(dsn),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        token_verifier=_Verifier(claims),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+    )
+
+
+def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_use(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = 1000
+    invitation = store.create_invitation(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        target_subject="new-user", role_code="tenant_admin",
+        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+    )
+    digest = hashlib.sha256(invitation.invitation_token.encode("ascii")).hexdigest()
+
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        stored = connection.execute(
+            """SELECT token_sha256,approval_required,approved_at
+               FROM nexora_private.membership_invitations
+               WHERE tenant_id=%s AND invitation_id=%s""",
+            (tenant_id, invitation.invitation_id),
+        ).fetchone()
+        assert stored == (digest, True, None)
+        assert invitation.invitation_token not in repr(stored)
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_invitation(
+            _principal(tenant_id, "admin-1", now_ts=now),
+            invitation_id=invitation.invitation_id, now_ts=now,
+        )
+
+    assert store.approve_invitation(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        invitation_id=invitation.invitation_id, now_ts=now,
+    ) is True
+
+    accepted = store.accept_invitation(
+        "verified-oidc-token", tenant_id=str(tenant_id),
+        invitation_token=invitation.invitation_token, now_ts=1000,
+    )
+    assert accepted.subject == "new-user"
+    assert accepted.role_code == "tenant_admin"
+
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        membership = connection.execute(
+            """SELECT role_code,status,scopes,version
+               FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='new-user'""",
+            (tenant_id,),
+        ).fetchone()
+        assert membership == (
+            "tenant_admin", "active",
+            ["market:read", "portfolio:read", "identity:membership:read",
+             "identity:invitation:create", "identity:membership:approve",
+             "identity:membership:suspend", "identity:membership:offboard",
+             "identity:session:revoke"],
+            1,
+        )
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s""",
+            (tenant_id,),
+        ).fetchone() == (3,)
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.accept_invitation(
+            "verified-oidc-token", tenant_id=str(tenant_id),
+            invitation_token=invitation.invitation_token, now_ts=1000,
+        )
+
+
+def test_non_privileged_invitation_is_policy_derived_and_cross_tenant_acceptance_fails(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    invitation = store.create_invitation(
+        _principal(tenant_id, "admin-1"),
+        target_subject="new-user", role_code="analyst",
+        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=1000,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT approval_required FROM nexora_private.membership_invitations WHERE invitation_id=%s",
+            (invitation.invitation_id,),
+        ).fetchone() == (False,)
+
+    other_tenant, _, _ = _seed(lifecycle_database, target_subject="other-target")
+    with pytest.raises(psycopg.errors.InvalidAuthorizationSpecification):
+        store.accept_invitation(
+            "verified-oidc-token", tenant_id=str(other_tenant),
+            invitation_token=invitation.invitation_token, now_ts=1000,
+        )
+
+    accepted = store.accept_invitation(
+        "verified-oidc-token", tenant_id=str(tenant_id),
+        invitation_token=invitation.invitation_token, now_ts=1000,
+    )
+    assert accepted.role_code == "analyst"
+    assert accepted.subject == "new-user"
+
+
+def test_suspension_atomically_revokes_registered_sessions_and_rejects_stale_version(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    token_store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(lifecycle_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    token_id = "suspend-session-" + uuid4().hex
+    expires_at = int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())
+    assert token_store.register_session_and_check(
+        issuer="https://issuer.example", token_id=token_id,
+        subject="target-user", tenant_id=str(tenant_id), expires_at=expires_at,
+    ) is False
+
+    store = _store(lifecycle_database, key_id, signing_key)
+    new_version = store.suspend_member(
+        _principal(tenant_id, "admin-1"),
+        target_subject="target-user", expected_version=1,
+        correlation_id=uuid4(), now_ts=1000,
+    )
+    assert new_version == 2
+
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("suspended", 2)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.tenant_revoked_tokens
+               WHERE tenant_id=%s AND target_subject='target-user'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND event_type='membership_suspended'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        token_store.register_session_and_check(
+            issuer="https://issuer.example", token_id=token_id,
+            subject="target-user", tenant_id=str(tenant_id), expires_at=expires_at,
+        )
+    with pytest.raises(psycopg.errors.SerializationFailure):
+        store.suspend_member(
+            _principal(tenant_id, "admin-1"),
+            target_subject="target-user", expected_version=1,
+            correlation_id=uuid4(), now_ts=1000,
+        )
+
+
+def test_suspend_and_session_registration_race_cannot_leave_live_session(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    token_store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(lifecycle_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    store = _store(lifecycle_database, key_id, signing_key)
+    token_id = "race-session-" + uuid4().hex
+    expires_at = int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())
+    barrier = Barrier(2)
+
+    def register():
+        barrier.wait(timeout=10)
+        try:
+            return token_store.register_session_and_check(
+                issuer="https://issuer.example", token_id=token_id,
+                subject="target-user", tenant_id=str(tenant_id), expires_at=expires_at,
+            )
+        except psycopg.errors.InsufficientPrivilege:
+            return "rejected"
+
+    def suspend():
+        barrier.wait(timeout=10)
+        return store.suspend_member(
+            _principal(tenant_id, "admin-1"),
+            target_subject="target-user", expected_version=1,
+            correlation_id=uuid4(), now_ts=1000,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        registered, version = list(executor.map(lambda fn: fn(), (register, suspend)))
+    assert version == 2
+    assert registered in (False, "rejected")
+
+    digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        session_count = connection.execute(
+            """SELECT count(*) FROM nexora_private.verified_token_sessions
+               WHERE tenant_id=%s AND token_id_sha256=%s""",
+            (tenant_id, digest),
+        ).fetchone()[0]
+        revoked_count = connection.execute(
+            """SELECT count(*) FROM nexora_private.tenant_revoked_tokens
+               WHERE tenant_id=%s AND token_id_sha256=%s""",
+            (tenant_id, digest),
+        ).fetchone()[0]
+        assert (session_count, revoked_count) in ((0, 0), (1, 1))
+        assert connection.execute(
+            """SELECT status,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("suspended", 2)
+
+
+def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    invitation = store.create_invitation(
+        _principal(tenant_id, "admin-1"),
+        target_subject="new-user", role_code="viewer",
+        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
+        reason_code="user_request", correlation_id=uuid4(), now_ts=1000,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        privileges = connection.execute(
+            """SELECT has_table_privilege('nexora_api_runtime',
+                       'nexora_private.membership_invitations','SELECT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.membership_invitations','INSERT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.membership_lifecycle_audit','SELECT'),
+                      has_function_privilege('nexora_api_runtime',
+                       'nexora_private.create_membership_invitation(text,text,text,timestamptz,text,uuid)','EXECUTE')"""
+        ).fetchone()
+        assert privileges == (False, False, False, True)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """UPDATE nexora_private.membership_lifecycle_audit
+                   SET reason_code='tampered' WHERE tenant_id=%s""",
+                (tenant_id,),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute("TRUNCATE nexora_private.membership_lifecycle_audit")
