@@ -74,13 +74,14 @@ class _ConnectionProvider:
 
 
 class _Verifier:
-    def __init__(self, claims: VerifiedTokenClaims):
-        self.claims = claims
+    def __init__(self, claims_by_token: dict[str, VerifiedTokenClaims]):
+        self.claims_by_token = claims_by_token
 
     def verify(self, token: str, *, issuer: str, audience: str, now_ts: int):
-        if token != "verified-oidc-token" or issuer != self.claims.issuer or audience not in self.claims.audiences:
+        claims = self.claims_by_token.get(token)
+        if claims is None or issuer != claims.issuer or audience not in claims.audiences:
             raise ValueError("invalid test token")
-        return self.claims
+        return claims
 
 
 def _seed(dsn: str, *, target_subject: str = "target-user"):
@@ -129,17 +130,25 @@ def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=None, mfa
 
 def _store(dsn, key_id, signing_key):
     current_time = int(time.time())
-    claims = VerifiedTokenClaims(
-        subject="new-user", issuer="https://issuer.example",
-        audiences=("nexora-api",), issued_at=current_time - 20, not_before=current_time - 20,
-        expires_at=current_time + 1800, token_id="invite-acceptance-jti",
-        mfa_authenticated_at=None,
-    )
+
+    def claims(subject: str, token_id: str) -> VerifiedTokenClaims:
+        return VerifiedTokenClaims(
+            subject=subject, issuer="https://issuer.example",
+            audiences=("nexora-api",), issued_at=current_time - 20,
+            not_before=current_time - 20, expires_at=current_time + 1800,
+            token_id=token_id, mfa_authenticated_at=current_time - 10,
+        )
+
+    verifier = _Verifier({
+        "verified-oidc-token": claims("new-user", "invite-acceptance-" + uuid4().hex),
+        "admin-1-token": claims("admin-1", "admin-1-session-" + uuid4().hex),
+        "admin-2-token": claims("admin-2", "admin-2-session-" + uuid4().hex),
+    })
     return PostgresMembershipLifecycleStore(
         pool=_ConnectionProvider(dsn),
         tenant_context_signing_key=signing_key,
         tenant_context_key_id=key_id,
-        token_verifier=_Verifier(claims),
+        token_verifier=verifier,
         issuer="https://issuer.example",
         audience="nexora-api",
     )
