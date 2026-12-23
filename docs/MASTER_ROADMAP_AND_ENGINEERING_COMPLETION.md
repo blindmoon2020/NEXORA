@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-23 (PR #332 R2 adapter, PR #335 Recovery metrics, and PR #336 identity lifecycle tests merged; PR #338 Suitability consent ledger in validation)  
+**Status date:** 2026-12-23 (PR #332 R2 adapter, PR #335 Recovery metrics, and PR #336 identity lifecycle tests merged; PR #340 Suitability consent ledger in validation)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -13,7 +13,7 @@ This ordered sequence is the active engineering plan. Each item requires exact-h
 |---:|---|---|---|
 | 1 | R2 Data Plane + Control Plane Contract | Separate provider-neutral v2 adapter; Local R2 S3 create-only/upload/download tests; read-only Control Plane contract tests; exact tenant/object/digest/generation checks; prefix-policy evidence must never be represented as object-level WORM or Legal Hold; no remote account/token/bucket/billing | PR #332 merged at `69d79f8`; Local R2 and all 10 required PR workflows passed. Production R2 lock, IAM and restore remain unverified and disabled |
 | 2 | Recovery / Fault Injection | PostgreSQL 16 crash/replay, claim/consume/ACK/commit faults, Lease Fencing, pool saturation/recovery, duplicate financial-effect prevention; measured throughput, P95/P99, error rate and pool wait in digest-verifiable artifact; synthetic and production RPO/RTO kept distinct | PR #335 merged at `7dfe012`; 78/78 focused tests, 1,104 measured events, 34.019748 events/sec, P95/P99 and Pool Wait artifact verified; synthetic CI only, not production RPO/RTO |
-| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | PR #338 implements subject-bound consent ledger, server-derived evidence digest, PostgreSQL-clock expiry and immutable audit; exact-head CI pending. No production policy is approved; no client suitability decision is authorized |
+| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | PR #340 implements subject-bound consent ledger, server-derived evidence digest, PostgreSQL-clock expiry and immutable audit; exact-head CI pending. No production policy is approved; no client suitability decision is authorized |
 | 4 | Data Gateway + Quant | Public sources with verified reuse terms, provenance, timestamps, entitlement and quality gates; ECB historical FX restricted to reference/research, not execution pricing; quantitative regression and independent review | Pending Suitability acceptance |
 | 5 | Paper Execution → Reconciliation → Accounting | Atomic PostgreSQL domain transaction, approval binding, idempotency, transactional Outbox/Inbox, crash/replay, reconciliation and recoverable audit; Paper-only, Live disabled | Pending Data/Quant acceptance |
 | 6 | Product-wide closeout | Update roadmap/status/architecture evidence, run full regression and security review, record unresolved operational/legal/independent gates; no unsupported production-readiness percentage | After workstreams 1–5 |
@@ -383,7 +383,7 @@ This checkpoint supplements the ordered roadmap above. It does not close any pro
 
 1. Complete Issue #337: decide and implement revocation target/tenant binding and governed membership lifecycle; rerun PostgreSQL 16 and security tests. Do not expose administration routes before this gate passes.
 2. Complete Stage 2 identity/compliance engineering: consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
-3. Complete P3 suitability: finish PR #338 consent CI/review, then implement evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+3. Complete P3 suitability: finish PR #340 consent CI/review, then implement evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
 4. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
 5. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
 6. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
