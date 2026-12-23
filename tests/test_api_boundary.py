@@ -27,6 +27,9 @@ class Verifier:
 
 
 class Memberships:
+    def __init__(self, scopes=frozenset({"portfolio:read", "market:read"})):
+        self.scopes = scopes
+
     def get_membership(self, *, subject, tenant_id):
         if subject != "user-1" or tenant_id != "tenant-a":
             return None
@@ -36,9 +39,9 @@ class Memberships:
         )
 
 
-def api(market_store=None, portfolio_store=None, *, membership_lifecycle_store=None, rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
+def api(market_store=None, portfolio_store=None, *, membership_lifecycle_store=None, membership_scopes=frozenset({"market:read", "portfolio:read"}), rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
     boundary = AuthenticationBoundary(
-        verifier=Verifier(), memberships=Memberships(),
+        verifier=Verifier(), memberships=Memberships(membership_scopes),
         issuer="https://issuer.example", audience="nexora-api",
         revocations=NeverRevoked(),
     )
@@ -563,3 +566,18 @@ def test_membership_routes_reject_query_strings_and_oversized_bodies():
         token="valid-token", tenant="tenant-a", body=payload,
     )
     assert oversized["status"] == "413 Payload Too Large"
+
+
+def test_market_data_and_portfolio_reads_require_server_derived_scopes():
+    no_market_scope = request(
+        api(FakeMarketStore(), membership_scopes=frozenset({"portfolio:read"})),
+        "/v1/market-data/observations", token="valid-token",
+        tenant="tenant-a", query=market_query(),
+    )
+    assert no_market_scope["status"] == "403 Forbidden"
+
+    no_portfolio_scope = request(
+        api(portfolio_store=FakePortfolioStore(), membership_scopes=frozenset({"market:read"})),
+        "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert no_portfolio_scope["status"] == "403 Forbidden"
