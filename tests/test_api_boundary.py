@@ -417,7 +417,7 @@ class FakeMembershipLifecycleStore:
     def create_invitation(self, principal, **kwargs):
         self.calls.append(("create", principal, kwargs))
         return SimpleNamespace(
-            invitation_id=uuid4(), invitation_token="a" * 43,
+            invitation_id=uuid4(), invitation_token="a" * 43, replayed=False,
             tenant_id=kwargs.get("tenant_id", "tenant-a"),
             target_subject=kwargs["target_subject"], role_code=kwargs["role_code"],
             expires_at=kwargs["expires_at"],
@@ -448,6 +448,7 @@ def test_membership_invitation_route_returns_single_use_token_and_correlation():
         api(membership_lifecycle_store=store),
         "/v1/identity/invitations", method="POST",
         token="valid-token", tenant="tenant-a",
+        headers={"HTTP_IDEMPOTENCY_KEY": "idempotency-key-0001"},
         body={
             "target_subject": "user-2", "role_code": "analyst",
             "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
@@ -457,7 +458,9 @@ def test_membership_invitation_route_returns_single_use_token_and_correlation():
     assert result["body"]["target_subject"] == "user-2"
     assert result["body"]["role_code"] == "analyst"
     assert result["body"]["invitation_token"] == "a" * 43
+    assert result["body"]["replayed"] is False
     assert store.calls[0][0] == "create"
+    assert store.calls[0][2]["idempotency_key"] == "idempotency-key-0001"
     assert store.calls[0][2]["correlation_id"]
 
 
@@ -581,3 +584,16 @@ def test_market_data_and_portfolio_reads_require_server_derived_scopes():
         "/v1/portfolios", token="valid-token", tenant="tenant-a",
     )
     assert no_portfolio_scope["status"] == "403 Forbidden"
+
+
+def test_invitation_creation_requires_idempotency_key():
+    result = request(
+        api(membership_lifecycle_store=FakeMembershipLifecycleStore()),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={
+            "target_subject": "user-2", "role_code": "viewer",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert result["status"] == "400 Bad Request"
