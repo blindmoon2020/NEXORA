@@ -129,3 +129,11 @@ The `NEXORA PostgreSQL Integration` workflow for PR #336 head `2ccb115ef95b139db
 5. Complete live sandbox IdP/JWKS contract tests and independent Security review before production onboarding.
 
 **Acceptance remains OPEN.** Green CI demonstrates only the tested code paths in an ephemeral PostgreSQL 16 environment. It does not certify a production identity provider, compliance program, customer onboarding or legal authorization.
+
+
+### Final pre-rebase CI checkpoint — 2026-12-23
+
+- PR #336 head `9411e40b9f73863289499ce1c97ede54ce9579a5` completed 9/9 required workflows successfully, including PostgreSQL identity integration run `51338132938` and PostgreSQL 16 worker soak run `51338132915`.
+- PR #335 subsequently merged to main as `7dfe0126aec9638272ca5f54535cf94d3bb94044`. PR #336 must incorporate that main commit and rerun the full required workflow set against the combined tree before merge.
+- The remaining revocation target/tenant-binding and governed membership administration work is tracked in issue #337: https://github.com/blindmoon2020/NEXORA/issues/337.
+- This successful CI is limited to ephemeral PostgreSQL 16 test databases and synthetic identities. It does not certify live IdP/JWKS, customer onboarding, KYC/AML, consent/retention compliance or production operations.
