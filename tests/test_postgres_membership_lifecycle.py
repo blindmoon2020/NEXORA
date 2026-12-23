@@ -568,3 +568,123 @@ def test_revoked_admin_session_cannot_commit_membership_changes(lifecycle_databa
                WHERE tenant_id=%s AND target_subject='new-user'""",
             (tenant_id,),
         ).fetchone() == (0,)
+
+
+def test_write_capable_roles_require_independent_approval_and_policy_guard(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    invitation = store.create_invitation(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token",
+        idempotency_key="admin1-portfolio-manager-0001",
+        target_subject="portfolio-user", role_code="portfolio_manager",
+        expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT approval_required FROM nexora_private.membership_invitations WHERE invitation_id=%s",
+            (invitation.invitation_id,),
+        ).fetchone() == (True,)
+        policies = dict(connection.execute(
+            """SELECT role_code,privileged FROM nexora_private.tenant_role_policies
+               WHERE role_code IN ('portfolio_manager','risk_officer','tenant_admin')
+                 AND active"""
+        ).fetchall())
+        assert policies == {
+            "portfolio_manager": True, "risk_officer": True, "tenant_admin": True,
+        }
+        with pytest.raises(psycopg.errors.CheckViolation):
+            connection.execute(
+                """INSERT INTO nexora_private.tenant_role_policies
+                   (role_code,policy_version,scopes,privileged,active)
+                   VALUES ('portfolio_manager',99,
+                           ARRAY['portfolio:write','paper:submit'],false,false)"""
+            )
+
+
+def test_expired_invitation_transition_is_audited_before_reinvitation(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    first = store.create_invitation(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token",
+        idempotency_key="admin1-expiring-invitation-0001",
+        target_subject="reinvite-user", role_code="viewer",
+        expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora_private.membership_invitations
+               SET expires_at=clock_timestamp()-interval '1 second'
+               WHERE invitation_id=%s""",
+            (first.invitation_id,),
+        )
+    second = store.create_invitation(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token",
+        idempotency_key="admin1-reinvite-after-expiry-0001",
+        target_subject="reinvite-user", role_code="viewer",
+        expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+        reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+    )
+    assert second.invitation_id != first.invitation_id
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT status FROM nexora_private.membership_invitations WHERE invitation_id=%s",
+            (first.invitation_id,),
+        ).fetchone() == ("expired",)
+        event = connection.execute(
+            """SELECT event_type,evidence->>'invitation_id'
+               FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND event_type='invitation_expired'
+                 AND evidence->>'invitation_id'=%s""",
+            (tenant_id, str(first.invitation_id)),
+        ).fetchone()
+        assert event == ("invitation_expired", str(first.invitation_id))
+
+
+def test_concurrent_invitation_idempotency_creates_one_audited_invitation(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    expiry = datetime.fromtimestamp(now + 600, tz=timezone.utc)
+    barrier = Barrier(2)
+
+    def create():
+        barrier.wait(timeout=10)
+        return store.create_invitation(
+            _principal(tenant_id, "admin-1", now_ts=now),
+            bearer_token="admin-1-token",
+            idempotency_key="admin1-concurrent-idempotency-0001",
+            target_subject="concurrent-user", role_code="analyst",
+            expires_at=expiry, reason_code="business_need",
+            correlation_id=uuid4(), now_ts=now,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = list(executor.map(lambda _: create(), range(2)))
+    assert first.invitation_id == second.invitation_id
+    assert sum(result.invitation_token is not None for result in (first, second)) == 1
+    assert sum(result.replayed for result in (first, second)) == 1
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_invitations
+               WHERE tenant_id=%s AND target_subject='concurrent-user'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND target_subject='concurrent-user'
+                 AND event_type='invitation_created'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
