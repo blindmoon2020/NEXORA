@@ -165,7 +165,10 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     provider = _ConnectionProvider(identity_database)
-    store = PostgresTokenRevocationStore(pool=provider)
+    store = PostgresTokenRevocationStore(
+        pool=provider, tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
     from nexora.security.postgres_identity import PostgresTenantMembershipStore
     admin_membership = PostgresTenantMembershipStore(
         pool=provider, tenant_context_signing_key=signing_key, tenant_context_key_id=key_id
@@ -175,9 +178,15 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     assert "identity:session:revoke" in admin_membership.scopes
     issuer = "https://issuer.example"
     token_id = "private-jwt-id-" + uuid4().hex
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
 
-    assert store.is_revoked(issuer=issuer, token_id=token_id) is False
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
     assert _revoke(
         identity_database, tenant_id=tenant_id, key_id=key_id, signing_key=signing_key,
         issuer=issuer, token_id=token_id, expires_at=expires_at,
@@ -186,7 +195,10 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
         identity_database, tenant_id=tenant_id, key_id=key_id, signing_key=signing_key,
         issuer=issuer, token_id=token_id, expires_at=expires_at,
     ) is False
-    assert store.is_revoked(issuer=issuer, token_id=token_id) is True
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is True
 
     digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
     with psycopg.connect(identity_database, autocommit=True) as connection:
@@ -249,7 +261,19 @@ def test_concurrent_postgres_revocation_has_one_winner(identity_database):
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     issuer = "https://issuer.example"
     token_id = "concurrent-" + uuid4().hex
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
     barrier = Barrier(2)
 
     def revoke_once():
