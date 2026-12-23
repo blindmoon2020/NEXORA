@@ -38,7 +38,7 @@ The implementation must define and enforce a versioned state machine, rather tha
 - Invitation tokens are generated with cryptographically secure randomness, stored only as a one-way digest, bound to tenant, intended recipient/subject, invitation version and expiry, and consumed once.
 - Expired, replayed, revoked or cross-tenant invitation tokens fail closed.
 - The initial implementation must not send real email or create external IdP identities. It may expose a provider-neutral delivery contract and test sink only until an approved provider and operational process exist.
-- Provisioning is idempotent and uses a unique request/idempotency key. A repeated request returns the prior outcome without duplicating membership or audit effects.
+- Invitation creation requires a tenant- and initiator-scoped `Idempotency-Key`; only its SHA-256 digest and a canonical request digest are stored. Concurrent retries serialize and return the prior invitation ID without duplicating audit effects. The raw invitation token is disclosed only on the first successful response; a replay never re-discloses it.
 
 ### 4. Roles and scopes
 
