@@ -3031,8 +3031,30 @@ def test_connection_pool_exhaustion_times_out_and_recovers_cleanly():
         pool.close()
 
 
+
+
+def _append_worker_recovery_metrics(record):
+    """Append one machine-readable benchmark record atomically for CI artifacts."""
+    artifact_path = Path(os.getenv(
+        "NEXORA_WORKER_METRICS_PATH", "artifacts/worker-recovery-metrics.json"
+    ))
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    artifact = {"schema_version": 1, "runs": []}
+    if artifact_path.exists():
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    record.setdefault("commit_sha", os.getenv("GITHUB_SHA"))
+    record.setdefault("workflow_run_id", os.getenv("GITHUB_RUN_ID"))
+    record.setdefault("recorded_at_utc", datetime.now(timezone.utc).isoformat())
+    artifact["runs"].append(record)
+    temporary_path = artifact_path.with_suffix(artifact_path.suffix + ".tmp")
+    temporary_path.write_text(
+        json.dumps(artifact, sort_keys=True, indent=2) + "\\n", encoding="utf-8"
+    )
+    temporary_path.replace(artifact_path)
+
+
 def test_worker_pool_tenant_context_soak_under_repeated_checkout():
-    """Sustained real pool reuse must not leak authenticated tenant context."""
+    """Ten-minute PostgreSQL worker-pool soak with checkout and context latency metrics."""
     from threading import Barrier, Lock
     from psycopg_pool import ConnectionPool
     from nexora.security.tenant_context import current_tenant_id
@@ -3051,40 +3073,103 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
     barrier = Barrier(16)
     lock = Lock()
     iterations = 0
+    attempts = 0
     observed_pids = set()
     failures = []
+    checkout_wait_ns = []
+    context_transaction_ns = []
 
     def soak_worker(index):
-        nonlocal iterations
+        nonlocal iterations, attempts
         tenant_id = tenant_ids[index % 2]
         local_iterations = 0
         local_pids = set()
-        barrier.wait(timeout=20)
-        deadline = time.monotonic() + duration_seconds
-        while time.monotonic() < deadline:
-            with pool.connection(timeout=10) as connection:
-                with connection.transaction():
-                    assert current_tenant_id(connection) is None
-                    set_tenant(connection, tenant_id)
-                    assert current_tenant_id(connection) == tenant_id
-                    assert connection.execute("SELECT 1").fetchone() == (1,)
-                    local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+        try:
+            barrier.wait(timeout=20)
+            deadline = time.monotonic() + duration_seconds
+            while time.monotonic() < deadline:
+                with lock:
+                    attempts += 1
+                checkout_started = time.perf_counter_ns()
+                with pool.connection(timeout=10) as connection:
+                    checkout_wait_ns.append(time.perf_counter_ns() - checkout_started)
+                    operation_started = time.perf_counter_ns()
+                    with connection.transaction():
+                        assert current_tenant_id(connection) is None
+                        set_tenant(connection, tenant_id)
+                        assert current_tenant_id(connection) == tenant_id
+                        assert connection.execute("SELECT 1").fetchone() == (1,)
+                        local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+                    context_transaction_ns.append(time.perf_counter_ns() - operation_started)
                 local_iterations += 1
-        with lock:
-            iterations += local_iterations
-            observed_pids.update(local_pids)
+        except Exception as exc:
+            with lock:
+                failures.append(f"worker-{index}: {type(exc).__name__}: {exc}")
+        finally:
+            with lock:
+                iterations += local_iterations
+                observed_pids.update(local_pids)
 
+    soak_started_ns = time.perf_counter_ns()
     try:
         pool.open(wait=True, timeout=25)
         with ThreadPoolExecutor(max_workers=16) as executor:
             list(executor.map(soak_worker, range(16)))
-        assert iterations >= 16
-        assert len(observed_pids) >= 4
         stats = pool.get_stats()
-        assert stats.get("pool_size", 0) <= 16
-        assert stats.get("connections_errors", 0) == 0
     finally:
+        soak_finished_ns = time.perf_counter_ns()
         pool.close()
+
+    elapsed_seconds = max(
+        (soak_finished_ns - soak_started_ns) / 1_000_000_000, 1e-9
+    )
+
+    def percentile_ms(values, percentile):
+        if not values:
+            return None
+        ordered = sorted(values)
+        index = min(len(ordered) - 1, max(0, math.ceil(percentile * len(ordered)) - 1))
+        return round(ordered[index] / 1_000_000, 3)
+
+    def distribution(values):
+        return {
+            "sample_count": len(values),
+            "p50_ms": percentile_ms(values, 0.50),
+            "p95_ms": percentile_ms(values, 0.95),
+            "p99_ms": percentile_ms(values, 0.99),
+        }
+
+    numeric_pool_stats = {
+        key: value for key, value in stats.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+    _append_worker_recovery_metrics({
+        "test_name": "worker_pool_tenant_context_soak",
+        "postgres_version": db().execute("SHOW server_version").fetchone()[0],
+        "worker_count": 16,
+        "pool_max_size": 16,
+        "tenant_count": len(tenant_ids),
+        "configured_soak_seconds": duration_seconds,
+        "elapsed_seconds": round(elapsed_seconds, 6),
+        "completed_context_operations": iterations,
+        "attempted_context_operations": attempts,
+        "throughput_context_operations_per_second": round(iterations / elapsed_seconds, 3),
+        "operation_errors": len(failures),
+        "error_rate": round(len(failures) / max(attempts, 1), 8),
+        "latency_ms": {
+            "pool_checkout_wait": distribution(checkout_wait_ns),
+            "tenant_context_transaction": distribution(context_transaction_ns),
+        },
+        "pool_stats": numeric_pool_stats,
+        "observed_backend_count": len(observed_pids),
+        "worker_errors": failures[:10],
+    })
+
+    assert not failures, f"worker soak failures: {failures[:5]}"
+    assert iterations >= 16
+    assert len(observed_pids) >= 4
+    assert numeric_pool_stats.get("pool_size", 0) <= 16
+    assert numeric_pool_stats.get("connections_errors", 0) == 0
 
 
 @pytest.mark.parametrize("pool_size", [8, 16, 32])
