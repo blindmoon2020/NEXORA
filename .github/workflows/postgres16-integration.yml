@@ -83,6 +83,11 @@ jobs:
           assert data["errors"]["test_failures"] == 0
           assert data["errors"]["unexpected_operational_errors"] == 0
           assert data["errors"]["expected_negative_path_outcomes"] > 0
+          diagnostic_count = sum(data["errors"]["diagnostics"]["by_exception_type"].values())
+          assert diagnostic_count == (
+              data["errors"]["expected_negative_path_outcomes"]
+              + data["errors"]["unexpected_operational_errors"]
+          )
           assert data["test_summary"]["failed"] == 0
           print(f"Recovery metrics SHA-256 verified: {actual}")
           print(json.dumps(data, indent=2, sort_keys=True))
