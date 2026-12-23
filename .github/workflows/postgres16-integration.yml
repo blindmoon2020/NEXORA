@@ -2,7 +2,7 @@ name: PostgreSQL 16 Integration
 
 on:
   push:
-    branches: ["main", "phase5/**", "phase7/**"]
+    branches: ["main", "phase5/**", "phase7/**", "feature/recovery-fault-injection-metrics-2026-12-23"]
   pull_request:
     branches: ["main"]
 
@@ -12,7 +12,7 @@ permissions:
 jobs:
   postgres16:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -29,6 +29,7 @@ jobs:
           --health-retries 10
     env:
       NEXORA_TEST_POSTGRES_DSN: postgresql://nexora:nexora_test_only@localhost:5432/nexora_test
+      NEXORA_RECOVERY_METRICS_PATH: artifacts/postgres16-worker-recovery-metrics.json
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -46,7 +47,52 @@ jobs:
           container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
-      - name: Run PostgreSQL 16 outbox integration tests (10-minute worker pool soak)
+      - name: Run PostgreSQL 16 outbox tests with live recovery instrumentation
         env:
           NEXORA_SOAK_SECONDS: "600"
-        run: python -m pytest -q -ra tests/test_postgres_outbox.py
+        run: |
+          mkdir -p artifacts
+          python -m pytest -p nexora.testing.recovery_metrics -q -ra tests/test_postgres_outbox.py tests/test_recovery_metrics.py
+      - name: Validate recovery metrics and SHA-256 evidence
+        if: always()
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          path = Path("artifacts/postgres16-worker-recovery-metrics.json")
+          digest_path = path.with_suffix(path.suffix + ".sha256")
+          summary_path = path.with_suffix(".md")
+          assert path.is_file() and path.stat().st_size > 0, "metrics JSON missing"
+          assert digest_path.is_file() and summary_path.is_file(), "digest or Markdown summary missing"
+          raw = path.read_bytes()
+          expected = digest_path.read_text(encoding="utf-8").split()[0]
+          actual = hashlib.sha256(raw).hexdigest()
+          assert actual == expected, "recovery metrics SHA-256 mismatch"
+          data = json.loads(raw)
+          assert data["schema_version"] == 1
+          assert data["measurement"]["pytest_exit_status"] == 0
+          assert data["throughput"]["successful_events"] > 0
+          assert data["throughput"]["events_per_second"] > 0
+          assert data["latency_ms"]["event_claim_to_ack"]["samples"] > 0
+          assert all(data["latency_ms"]["event_claim_to_ack"][key] is not None for key in ("p50", "p95", "p99"))
+          assert data["connection_pool"]["wait_samples"] > 0
+          assert all(data["connection_pool"]["wait_ms"][key] is not None for key in ("p50", "p95", "p99"))
+          assert set(data["measurement"]["worker_counts_observed"]) >= {8, 16, 32}
+          assert data["errors"]["test_failures"] == 0
+          assert data["test_summary"]["failed"] == 0
+          print(f"Recovery metrics SHA-256 verified: {actual}")
+          print(json.dumps(data, indent=2, sort_keys=True))
+          PY
+      - name: Upload PostgreSQL 16 worker recovery evidence
+        if: always() && hashFiles('artifacts/postgres16-worker-recovery-metrics.json') != ''
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: postgres16-worker-recovery-metrics-${{ github.run_id }}
+          path: |
+            artifacts/postgres16-worker-recovery-metrics.json
+            artifacts/postgres16-worker-recovery-metrics.json.sha256
+            artifacts/postgres16-worker-recovery-metrics.md
+          if-no-files-found: warn
+          retention-days: 30
