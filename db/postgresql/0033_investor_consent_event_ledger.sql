@@ -37,8 +37,15 @@ ALTER TABLE nexora.investor_consent_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nexora.investor_consent_events FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_isolation ON nexora.investor_consent_events;
 CREATE POLICY tenant_isolation ON nexora.investor_consent_events
-    USING (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid)
-    WITH CHECK (tenant_id = NULLIF(current_setting('nexora.tenant_id', true), '')::uuid);
+    USING (
+        tenant_id = nexora_private.current_tenant_id()::uuid
+        AND subject_id = nexora_private.current_subject_id()
+    )
+    WITH CHECK (
+        tenant_id = nexora_private.current_tenant_id()::uuid
+        AND subject_id = nexora_private.current_subject_id()
+        AND recorded_by = nexora_private.current_subject_id()
+    );
 
 CREATE OR REPLACE FUNCTION nexora.reject_consent_event_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
