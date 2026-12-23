@@ -209,3 +209,42 @@ The merge commit triggered independent main-branch workflows. At the time of thi
 ADR-0034 defines a versioned lifecycle state machine, hashed single-use invitations, server-owned role-to-scope policy, dual control for privileged grants, atomic suspension/offboarding and session invalidation, append-only audit evidence, and explicit retention/legal boundaries.
 
 ADR-0034 is a design proposal, not implementation or production authorization. No email delivery, external IdP provisioning, KYC/KYB/AML service, global revocation, paid provider or legal compliance claim is implied.
+
+
+---
+
+## 2026-12-23 — Governed membership lifecycle implementation (PR preparation)
+
+**Branch:** `feature/p2-governed-membership-lifecycle-2026-12-23`  
+**Base:** `46799d9f006e72b908de648490e2f8156686ec23`  
+**Status:** implementation committed to branch; exact-head CI and independent review NOT YET PASSED.
+
+### Implemented in this branch
+
+- Migration 0034 adds versioned server-owned role policies for newly provisioned memberships. Existing memberships are not silently expanded or rewritten.
+- Invitation tokens are generated using cryptographic randomness; only SHA-256 digests are persisted. Invitations are tenant-bound, target-subject-bound, expiring and single-use.
+- Privileged roles (`risk_officer`, `tenant_admin`) require a second, distinct active tenant administrator with a fresh-MFA step-up. The initiator cannot approve their own invitation.
+- Invitation acceptance verifies the OIDC token cryptographically before membership exists, binds the verified subject to the invitation target and registers the verified session in the same transaction. A revoked token causes the transaction to roll back.
+- Suspension/offboarding uses an expected membership version and row lock, updates membership state, writes immutable audit evidence and revokes registered sessions in the same transaction.
+- Session registration now takes a shared membership-row lock. Suspension/offboarding takes an exclusive row lock. This serializes the race so a session cannot remain live after a committed suspension.
+- Lifecycle audit stores event evidence, SHA-256 evidence hash, request correlation UUID and signed tenant-context nonce/key ID. Runtime has function-only access to private lifecycle tables.
+- WSGI routes are added for invitation creation, approval, acceptance, suspension and offboarding. Write bodies are bounded JSON, duplicate keys and unknown fields are rejected, cookie authentication is rejected, and writes are rate-limited per tenant.
+- PostgreSQL 16 integration tests cover invitation digest storage, distinct approver, approval replay, OIDC acceptance, role-policy derivation, cross-tenant acceptance denial, session invalidation, stale membership versions, append-only audit and concurrent session-registration/suspension.
+
+### Explicit constraints and remaining gaps
+
+- This branch does not update or broaden existing tenant-admin scopes. Existing deployments need a separately reviewed and dual-controlled bootstrap/provisioning procedure before these routes are operational.
+- Role/scope change after initial provisioning is not yet implemented.
+- Recovery/appeal and reinstatement are not implemented; no suspended/disabled member can self-reactivate.
+- Invitation delivery is not implemented. The raw invitation token is returned once to the trusted caller; no email provider or external IdP provisioning is activated.
+- Retention/cleanup policy is undefined and no lifecycle or audit rows are automatically purged.
+- Global emergency revocation remains a separate security-authority workflow.
+- No KYC/KYB/AML, sanctions, legal compliance, production IdP, production secret custody or customer-readiness claim is implied.
+
+### Acceptance gates
+
+1. Exact-head Python/unit/API CI and PostgreSQL 16 disposable-database integration tests pass.
+2. Race, replay, tenant-isolation, MFA and database ACL tests pass on the same exact commit.
+3. Independent Security review verifies that the application composition injects the trusted verifier and tenant-context key only into the server-side lifecycle store.
+4. Production remains blocked until existing-admin bootstrap, role-change, recovery/appeal, retention, operational drills and independent legal/Security approvals are resolved.
+
