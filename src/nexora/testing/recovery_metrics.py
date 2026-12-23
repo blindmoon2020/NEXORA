@@ -377,7 +377,7 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         f"- Event latency P50/P95/P99: {event['p50']} / {event['p95']} / {event['p99']} ms\n"
         f"- Pool wait P50/P95/P99: {pool['p50']} / {pool['p95']} / {pool['p99']} ms\n"
         f"- Unexpected operational errors: {unexpected_ops} / {total_ops} operations\n"
-        f"- Expected fault-injection outcomes: {expected_faults}\n"
+        f"- Expected negative-path outcomes: {expected_negative_paths}\n"
         f"- Test failures: {test_failures}\n"
         f"- Retry / Lease Takeover / Replay: {data['recovery_counters']['retry_count']} / "
         f"{data['recovery_counters']['lease_takeovers']} / {data['recovery_counters']['replay_count']}\n"
