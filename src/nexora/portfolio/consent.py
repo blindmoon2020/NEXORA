@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import hashlib
 import json
+import re
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -109,6 +110,8 @@ class PostgresConsentStore:
         locale = _required_text("locale", locale, maximum=35)
         capture_method = _required_text("capture_method", capture_method, maximum=32)
         correlation_id = _required_text("correlation_id", correlation_id, maximum=200)
+        if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", locale):
+            raise ValueError("locale must be a valid BCP-47-style language tag")
         policy_sha256 = _sha256("policy_sha256", policy_sha256)
         evidence_sha256 = _sha256("evidence_sha256", evidence_sha256)
         if not isinstance(purpose, ConsentPurpose):
@@ -153,7 +156,10 @@ class PostgresConsentStore:
                     raise ApprovalDenied("withdrawal must bind the exact policy version and digest previously granted")
 
             event_id = uuid4()
-            expires_at = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc)
+            try:
+                expires_at = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc)
+            except (OverflowError, OSError, ValueError) as exc:
+                raise ValueError("expires_at_ts is outside the supported timestamp range") from exc
             connection.execute(
                 """INSERT INTO nexora.investor_consent_events
                    (tenant_id, consent_event_id, subject_id, purpose_code, decision,
