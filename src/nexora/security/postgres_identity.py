@@ -1,8 +1,9 @@
 """PostgreSQL-backed tenant membership and JWT revocation stores.
 
-Membership is read only after cryptographic token verification and inside a
-signed tenant context. Revocation lookup runs before membership and fails closed
-if PostgreSQL is unavailable. Raw JWT identifiers are never stored.
+Membership is resolved after cryptographic token verification and inside a
+signed tenant context. A verified token session is registered only after active
+tenant membership is established. Revocation checks fail closed on database
+unavailability. Raw JWT identifiers are never stored.
 """
 from __future__ import annotations
 
