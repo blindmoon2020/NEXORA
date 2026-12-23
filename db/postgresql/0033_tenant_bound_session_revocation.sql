@@ -112,6 +112,11 @@ REVOKE ALL ON FUNCTION nexora_private.register_verified_token_session(text,text,
 GRANT EXECUTE ON FUNCTION nexora_private.register_verified_token_session(text,text,text,timestamptz)
     TO nexora_api_runtime;
 
+-- Runtime code must use the tenant-bound registration function; the old
+-- issuer-wide lookup is retained only as an internal legacy deny check.
+REVOKE EXECUTE ON FUNCTION nexora_private.is_token_revoked(text,text)
+    FROM nexora_api_runtime;
+
 CREATE OR REPLACE FUNCTION nexora_private.revoke_token(
     p_issuer text,
     p_token_id_sha256 text,
