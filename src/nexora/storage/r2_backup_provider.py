@@ -217,9 +217,12 @@ class CloudflareR2BackupProvider:
             etag = head_etag or put_etag
             if not isinstance(etag, str) or not etag.strip():
                 raise BackupStorageError("R2 did not return an object generation token")
-            generation = etag.strip()
-            if not generation:
-                raise BackupStorageError("R2 returned an empty object generation token")
+            etag = etag.strip()
+            if not etag:
+                raise BackupStorageError("R2 returned an empty ETag conditional validator")
+            # ETags may repeat for identical content. Bind the validator to this
+            # unique NEXORA object identity so the receipt token is generation-specific.
+            generation = f"r2-etag:{etag};object-id:{object_id}"
 
             evidence = BackupRetentionEvidence(
                 kind=RetentionEvidenceKind.UNKNOWN,
@@ -273,8 +276,13 @@ class CloudflareR2BackupProvider:
         expected_key = self._key(tenant, receipt.backup_id)
         if receipt.object_locator != expected_key or receipt.provider_version_id is not None:
             raise BackupStorageError("R2 receipt locator or provider-version semantics are invalid")
-        if not receipt.generation_token:
-            raise BackupStorageError("R2 receipt lacks an object generation token")
+        token_prefix = "r2-etag:"
+        token_separator = ";object-id:"
+        if not isinstance(receipt.generation_token, str) or not receipt.generation_token.startswith(token_prefix) or token_separator not in receipt.generation_token:
+            raise BackupStorageError("R2 receipt lacks a valid bound generation token")
+        etag, token_object_id = receipt.generation_token[len(token_prefix):].split(token_separator, 1)
+        if not etag or token_object_id != receipt.object_id:
+            raise BackupStorageError("R2 generation token is not bound to the receipt object identity")
         destination = Path(destination_path)
         if destination.exists():
             raise FileExistsError(destination)
@@ -286,7 +294,7 @@ class CloudflareR2BackupProvider:
             with os.fdopen(fd, "wb") as stream:
                 os.chmod(temporary, 0o600)
                 response = self._client.get_object(
-                    Bucket=self.config.bucket, Key=expected_key, IfMatch=receipt.generation_token,
+                    Bucket=self.config.bucket, Key=expected_key, IfMatch=etag,
                 )
                 body = response["Body"]
                 while chunk := body.read(1024 * 1024):
@@ -298,12 +306,14 @@ class CloudflareR2BackupProvider:
                 raise BackupStorageError("downloaded R2 bytes failed SHA-256 or size verification")
             head = self._client.head_object(Bucket=self.config.bucket, Key=expected_key)
             metadata = head.get("Metadata", {})
+            head_etag = (head.get("ETag") or "").strip()
+            head_generation = f"r2-etag:{head_etag};object-id:{receipt.object_id}"
             if (metadata.get("nexora-tenant-id") != tenant
                     or metadata.get("nexora-backup-id") != receipt.backup_id
                     or metadata.get("nexora-sha256") != digest
                     or metadata.get("nexora-object-id") != receipt.object_id
                     or int(head.get("ContentLength", -1)) != size
-                    or (head.get("ETag") or "").strip() != receipt.generation_token):
+                    or head_generation != receipt.generation_token):
                 raise BackupStorageError("downloaded R2 object identity or generation changed")
             os.link(temporary, destination)
             linked = True
