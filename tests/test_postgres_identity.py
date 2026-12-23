@@ -1305,3 +1305,42 @@ def test_postgres_identity_admin_does_not_trust_legacy_tenant_guc(identity_datab
                     "SELECT * FROM nexora_private.get_identity_membership_change_request(%s)",
                     (uuid4(),),
                 ).fetchall()
+
+
+def test_postgres_identity_admin_database_rejects_global_revocation_scope_grant(identity_database):
+    import psycopg
+    from datetime import timedelta
+    from nexora.security.tenant_context import establish_tenant_context
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    now = datetime.now(timezone.utc)
+    decision_hash = hashlib.sha256(b"forbidden global revocation scope grant").hexdigest()
+    with psycopg.connect(identity_database) as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            establish_tenant_context(
+                connection,
+                tenant_id=str(tenant_id),
+                subject_id="security-admin",
+                scopes=("identity:membership:request",),
+                signing_key=signing_key,
+                key_id=key_id,
+            )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    """SELECT nexora_private.request_identity_membership_change(
+                       %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (
+                        "target-user", "change_permissions", "analyst",
+                        ["portfolio:read"], "active", "tenant_admin",
+                        ["identity:session:revoke"], "role_change", None,
+                        "forbidden-global-revoke", decision_hash,
+                        now + timedelta(hours=1),
+                    ),
+                )
