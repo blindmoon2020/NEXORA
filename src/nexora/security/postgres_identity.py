@@ -189,6 +189,12 @@ class PostgresTokenRevocationStore:
         digest = _token_digest(token_id)
         if not isinstance(expires_at, datetime) or expires_at.tzinfo is None:
             raise ValueError("expires_at must be a timezone-aware datetime")
+        # JWT exp is an integer Unix timestamp. Canonicalize to the same UTC
+        # second used by register_session_and_check so revocation compares the
+        # exact registered session expiry rather than caller microseconds.
+        expires_at = datetime.fromtimestamp(
+            int(expires_at.timestamp()), tz=timezone.utc
+        )
         if not isinstance(reason, TokenRevocationReason):
             raise ValueError("reason must be a TokenRevocationReason code")
         if not isinstance(correlation_id, UUID):
