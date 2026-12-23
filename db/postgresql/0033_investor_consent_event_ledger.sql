@@ -20,12 +20,12 @@ CREATE TABLE IF NOT EXISTS nexora.investor_consent_events (
     correlation_id text NOT NULL,
     PRIMARY KEY (tenant_id, event_seq),
     UNIQUE (tenant_id, consent_event_id),
-    CHECK (length(trim(subject_id)) BETWEEN 1 AND 200),
+    CHECK (length(trim(subject_id)) BETWEEN 1 AND 255),
     CHECK (length(trim(policy_version)) BETWEEN 1 AND 80),
     CHECK (policy_sha256 ~ '^[0-9a-f]{64}$'),
     CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
     CHECK (length(trim(locale)) BETWEEN 2 AND 35),
-    CHECK (length(trim(recorded_by)) BETWEEN 1 AND 200),
+    CHECK (length(trim(recorded_by)) BETWEEN 1 AND 255),
     CHECK (length(trim(correlation_id)) BETWEEN 1 AND 200),
     CHECK (expires_at > recorded_at)
 );
