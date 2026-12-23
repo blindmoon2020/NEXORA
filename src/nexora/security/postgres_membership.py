@@ -297,11 +297,15 @@ class PostgresMembershipLifecycleStore:
         self,
         principal: AuthenticatedPrincipal,
         *,
+        bearer_token: str,
         invitation_id: UUID,
         now_ts: int,
     ) -> bool:
         tenant_id, actor = self._require_admin(
             principal, scope="identity:membership:approve", now_ts=now_ts
+        )
+        claims, token_id, token_expiry = self._verify_admin_token(
+            principal, bearer_token, actor=actor, now_ts=now_ts
         )
         invitation = _uuid("invitation_id", invitation_id)
         with self._pool.connection() as connection:
@@ -312,11 +316,16 @@ class PostgresMembershipLifecycleStore:
                     tenant_id=str(tenant_id),
                     subject_id=actor,
                     scopes=(
+                        "identity:session:register",
                         "identity:membership:approve",
                         "identity:membership:manage:mfa",
                     ),
                     signing_key=self._signing_key,
                     key_id=self._key_id,
+                )
+                self._register_actor_session(
+                    connection, claims=claims, subject=actor,
+                    token_id=token_id, expiry=token_expiry,
                 )
                 row = connection.execute(
                     "SELECT nexora_private.approve_membership_invitation(%s)",
