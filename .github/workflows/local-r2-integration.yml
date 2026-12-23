@@ -45,7 +45,7 @@ jobs:
           python -m pip install -e ".[dev,backup-s3,security]"
       - name: Start pinned Wrangler Local R2 emulator
         run: |
-          npx --yes wrangler@4.115.0 dev --local --config ops/local-r2/wrangler.toml --port 8787 > "$RUNNER_TEMP/wrangler-r2.log" 2>&1 &
+          npx --yes wrangler@4.177.0 dev --local --config ops/local-r2/wrangler.toml --port 8787 > "$RUNNER_TEMP/wrangler-r2.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/wrangler-r2.pid"
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:8787/ >/dev/null; then
