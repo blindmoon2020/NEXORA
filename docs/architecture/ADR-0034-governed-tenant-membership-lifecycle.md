@@ -40,6 +40,7 @@ The implementation must define and enforce a versioned state machine, rather tha
 - The initial implementation must not send real email or create external IdP identities. It may expose a provider-neutral delivery contract and test sink only until an approved provider and operational process exist.
 - Repeated requests with the same tenant/initiator-scoped idempotency key and canonical request digest return the prior invitation ID without duplicating audit effects. The raw invitation token is disclosed only on the first successful response; replay responses never disclose it again.
 - Invitation creation requires a tenant- and initiator-scoped `Idempotency-Key`; only its SHA-256 digest and a canonical request digest are stored. Concurrent retries serialize and return the prior invitation ID without duplicating audit effects. The raw invitation token is disclosed only on the first successful response; a replay never re-discloses it.
+- Expired invitations transition to `expired` only inside the next governed create operation and emit an append-only `invitation_expired` audit event before a replacement invitation is created.
 
 ### 4. Roles and scopes
 
