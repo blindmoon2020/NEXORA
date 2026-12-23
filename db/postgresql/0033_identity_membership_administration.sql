@@ -239,7 +239,7 @@ DECLARE
     v_expected_scopes text[];
     v_requested_scopes text[];
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:request') THEN
@@ -431,7 +431,7 @@ DECLARE
     v_actor_role text;
     v_actor_scopes text[];
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT (nexora_private.current_has_scope('identity:membership:approve')
@@ -487,7 +487,7 @@ DECLARE
     v_actor_role text;
     v_actor_scopes text[];
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:approve') THEN
@@ -546,7 +546,7 @@ DECLARE
     v_current_status text;
     v_privileged boolean;
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:approve') THEN
@@ -702,7 +702,7 @@ DECLARE
     v_actor_scopes text[];
     v_target_status text;
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:suspend') THEN
@@ -891,7 +891,7 @@ DECLARE
     v_actor_role text;
     v_actor_scopes text[];
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT (nexora_private.current_has_scope('identity:membership:approve')
@@ -947,7 +947,7 @@ DECLARE
     v_actor_role text;
     v_actor_scopes text[];
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:approve') THEN
@@ -1005,7 +1005,7 @@ DECLARE
     v_current_status text;
     v_privileged boolean;
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:approve') THEN
@@ -1160,7 +1160,7 @@ DECLARE
     v_actor_scopes text[];
     v_target_status text;
 BEGIN
-    v_tenant := nexora_private.current_tenant_id();
+    v_tenant := NULLIF(nexora_private.current_tenant_id(), '')::uuid;
     v_actor := nexora_private.current_subject_id();
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:membership:suspend') THEN
