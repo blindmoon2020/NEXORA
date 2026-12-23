@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-23 (PR #332 R2 adapter, PR #335 Recovery metrics, and PR #336 identity lifecycle tests merged; Suitability consent ledger in review)  
+**Status date:** 2026-12-23 (PR #332 R2 adapter, PR #335 Recovery metrics, and PR #336 identity lifecycle tests merged; PR #338 Suitability consent ledger in validation)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -13,20 +13,14 @@ This ordered sequence is the active engineering plan. Each item requires exact-h
 |---:|---|---|---|
 | 1 | R2 Data Plane + Control Plane Contract | Separate provider-neutral v2 adapter; Local R2 S3 create-only/upload/download tests; read-only Control Plane contract tests; exact tenant/object/digest/generation checks; prefix-policy evidence must never be represented as object-level WORM or Legal Hold; no remote account/token/bucket/billing | PR #332 merged at `69d79f8`; Local R2 and all 10 required PR workflows passed. Production R2 lock, IAM and restore remain unverified and disabled |
 | 2 | Recovery / Fault Injection | PostgreSQL 16 crash/replay, claim/consume/ACK/commit faults, Lease Fencing, pool saturation/recovery, duplicate financial-effect prevention; measured throughput, P95/P99, error rate and pool wait in digest-verifiable artifact; synthetic and production RPO/RTO kept distinct | PR #335 merged at `7dfe012`; 78/78 focused tests, 1,104 measured events, 34.019748 events/sec, P95/P99 and Pool Wait artifact verified; synthetic CI only, not production RPO/RTO |
-| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | Consent event ledger and least-privilege ACL implementation on `feature/suitability-consent-ledger-2026-12-23`; awaiting exact-head CI. No production policy is approved; no client suitability decision is authorized |
+| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | PR #338 implements subject-bound consent ledger, server-derived evidence digest, PostgreSQL-clock expiry and immutable audit; exact-head CI pending. No production policy is approved; no client suitability decision is authorized |
 | 4 | Data Gateway + Quant | Public sources with verified reuse terms, provenance, timestamps, entitlement and quality gates; ECB historical FX restricted to reference/research, not execution pricing; quantitative regression and independent review | Pending Suitability acceptance |
 | 5 | Paper Execution → Reconciliation → Accounting | Atomic PostgreSQL domain transaction, approval binding, idempotency, transactional Outbox/Inbox, crash/replay, reconciliation and recoverable audit; Paper-only, Live disabled | Pending Data/Quant acceptance |
 | 6 | Product-wide closeout | Update roadmap/status/architecture evidence, run full regression and security review, record unresolved operational/legal/independent gates; no unsupported production-readiness percentage | After workstreams 1–5 |
 
-**PR #332:** merged to `main` at `69d79f8e73e7eb3cc96067fbe6392926dac32fc1`. Local R2 S3 Data Plane and read-only Control Plane contract tests passed; the adapter preserves `PREFIX_POLICY_OBSERVED` and does not claim object-level WORM or Legal Hold. Production R2 and billing remain disabled.
-
-**PR #335:** merged to `main` at `7dfe0126aec9638272ca5f54535cf94d3bb94044`. PostgreSQL 16 worker resilience artifact: 78 passed, 0 failed; 1,104 successful benchmark events; 34.019748 events/sec; event latency P50/P95/P99 136.188669/1118.493634/1544.145959 ms; pool wait P50/P95/P99 0.007331/0.011818/0.023304 ms; 0 unexpected operational errors; 8/16/32 worker capacities observed. JSON SHA-256 `bfc00e210eefe4178969977a66b6a6adc7681a4cd228d5307d662cfd3830b755` independently recomputed. Evidence is synthetic CI only.
-
-**PR #336:** merged to `main` at `eac91a2af54f2bf1cd60d897192333bba24c3c6c`; it adds PostgreSQL membership and token-revocation lifecycle integration tests. This is engineering evidence, not production identity/KYC acceptance.
-
 **PR #331:** merged to `main` at `492f32be76866a7792abcd9d53a420d27fa0a409`. All six post-merge workflows on that exact commit passed: NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration (including the 10-minute worker-pool soak), OIDC/JWT and ephemeral Worker Smoke. This closes the PR #331 code/CI gate only; it does not establish production backup retention, witnessed restore or measured production RPO/RTO.
 
-**Cost and authorization boundary:** Local R2 uses Wrangler/Miniflare and arbitrary local-only S3 credentials. No Cloudflare account, production token, remote bucket, paid activation, or remote API call is authorized by this roadmap.
+**PR #332:** merged to `main` at `69d79f8e73e7eb3cc96067fbe6392926dac32fc1`. Local R2 S3 Data Plane and read-only Control Plane contract tests passed; the adapter preserves `PREFIX_POLICY_OBSERVED` and does not claim object-level WORM or Legal Hold. Production R2 and billing remain disabled.\n\n**Cost and authorization boundary:** Local R2 uses Wrangler/Miniflare and arbitrary local-only S3 credentials. No Cloudflare account, production token, remote bucket, paid activation, or remote API call is authorized by this roadmap.
 
 
 ## 1. Two different roadmaps — do not conflate them
@@ -352,3 +346,44 @@ No overall percentage is published until a weighted, auditable work breakdown an
 - Report `PASS`, `FAIL`, `BLOCKED` or `NOT MEASURED`; do not replace missing evidence with a percentage.
 - Never treat a green CI, local SeaweedFS, synthetic recovery metric, design document or adapter interface as production certification.
 - No paid service/API activation without explicit approval. Keep paper-only and Live Trading disabled.
+
+
+---
+
+## 2026-12-23 — Active execution checkpoint (evidence-linked)
+
+This checkpoint supplements the ordered roadmap above. It does not close any production or regulatory gate.
+
+### Recovery / Worker Resilience — merged
+
+- PR #335 was merged into main as commit 7dfe0126aec9638272ca5f54535cf94d3bb94044.
+- Exact-head commit tested: 036755e32d1ebd7bd668977a128d26b455cddb7c. All 9/9 required workflows succeeded, including PostgreSQL 16 Integration run 51340162398.
+- Final artifact: 17667400384. JSON SHA-256 independently recomputed and matched bfc00e210eefe4178969977a66b6a6adc7681a4cd228d5307d662cfd3830b755; ZIP SHA-256 matched GitHub artifact metadata d98a9e18b5236c662a208da3faa76de968f2739b8fd6b6bdfe3cb8516dee9149.
+- PostgreSQL 16 result: 78 passed, 0 failed. Worker capacities 8/16/32 observed. Successful benchmark ACKs: 1,104; measured throughput: 34.019748 events/sec. Event latency P50/P95/P99: 136.188669/1118.493634/1544.145959 ms. Pool wait P50/P95/P99: 0.007331/0.011818/0.023304 ms across 359,441 samples (2 pool wait timeouts).
+- Recovery counters: 27 lease takeovers, 7 replays, 4 retries, duplicate suppression Outbox/Inbox 1/7. Negative-path diagnostics: 20 explicitly expected outcomes; 0 unclassified operational errors; measured operational error rate 0.0.
+- The initial schema-v1 report incorrectly classified ten asserted negative-path exceptions as unexpected. Schema v2 now matches both exact exception type and exact test case, records diagnostic counts, includes regression tests for false-positive prevention, and fails CI on any unclassified operational error. This changes measurement classification only; it does not suppress pytest failures or change application behavior.
+- These are ephemeral synthetic CI measurements, not production throughput/SLO/availability, RPO or RTO. They do not prove off-site immutability or independent remote restore.
+
+### Backup / Restore evidence boundary
+
+- NEXORA PostgreSQL Integration run 51340162343, artifact 17665304263, passed logical restore validation and PostgreSQL 16 physical base-backup manifest verification.
+- Synthetic PITR restored markers A/B and excluded marker C; synthetic point-in-time loss window 0.277285s and local recovery-to-query time 1.141771s.
+- This remains local synthetic recovery evidence only. Remote fetch, external KMS/IAM separation, independent restore witness, production RPO/RTO and Security/Risk/Database approvals remain NOT MEASURED/BLOCKED. Issue #320 remains open.
+
+### Identity / Membership / Revocation
+
+- PR #336 merged to `main` at `eac91a2af54f2bf1cd60d897192333bba24c3c6c`. Its exact PR head `26f3a95d7367dc50ee3bf277a8f9799b2aad9aa9` passed all 12 check runs; post-merge NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT, Local R2 and Worker Smoke all passed on the exact merge commit.
+- The PR adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, digest-only token storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
+- Issue #337 remains open for revocation target/tenant binding and governed membership lifecycle. The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. Do not expose administration routes until the tenant/subject policy is explicitly decided and implemented.
+- Membership provisioning/offboarding, consent/retention, legal operating model, live IdP/JWKS, and independent Security review remain OPEN. PR #336 is not production identity acceptance.
+
+### Ordered next execution
+
+1. Complete Issue #337: decide and implement revocation target/tenant binding and governed membership lifecycle; rerun PostgreSQL 16 and security tests. Do not expose administration routes before this gate passes.
+2. Complete Stage 2 identity/compliance engineering: consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
+3. Complete P3 suitability: finish PR #338 consent CI/review, then implement evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+4. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
+5. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
+6. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
+
+**Reporting rule:** keep each gate marked PASS, FAIL, BLOCKED or NOT MEASURED against reproducible evidence. No overall completion percentage is inferred from green CI.
