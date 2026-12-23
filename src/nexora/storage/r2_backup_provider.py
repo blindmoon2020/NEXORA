@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from .backup_provider import BackupStorageError
@@ -78,11 +78,12 @@ def _snapshot(path: Path) -> tuple[Path, str, int]:
     size = 0
     try:
         os.chmod(target, 0o600)
-        with path.open("rb") as source, os.fdopen(fd, "wb") as output:
-            while chunk := source.read(1024 * 1024):
-                output.write(chunk)
-                digest.update(chunk)
-                size += len(chunk)
+        with os.fdopen(fd, "wb") as output:
+            with path.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    output.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
             output.flush()
             os.fsync(output.fileno())
         return target, digest.hexdigest(), size
@@ -106,7 +107,8 @@ class R2BackupConfig:
         if not isinstance(self.bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", self.bucket):
             raise ValueError("bucket must be a normalized R2 bucket name")
         if (not isinstance(self.prefix, str) or not self.prefix or self.prefix.startswith("/")
-                or any(part in {"", ".", ".."} for part in self.prefix.split("/"))):
+                or any(part in {"", ".", ".."} or not re.fullmatch(r"[A-Za-z0-9._=-]+", part)
+                       for part in self.prefix.split("/"))):
             raise ValueError("prefix must be a normalized relative object prefix")
         if type(self.allow_local_http) is not bool:
             raise TypeError("allow_local_http must be a strict boolean")
@@ -210,7 +212,11 @@ class CloudflareR2BackupProvider:
                     or metadata.get("nexora-object-id") != object_id
                     or int(head.get("ContentLength", -1)) != actual_size):
                 raise BackupStorageError("R2 object metadata identity, digest or size mismatch")
-            etag = head.get("ETag") or response.get("ETag")
+            put_etag = response.get("ETag") if isinstance(response, Mapping) else None
+            head_etag = head.get("ETag")
+            if put_etag is not None and head_etag is not None and put_etag != head_etag:
+                raise BackupStorageError("R2 PUT and HEAD generation tokens disagree")
+            etag = head_etag or put_etag
             if not isinstance(etag, str) or not etag.strip():
                 raise BackupStorageError("R2 did not return an object generation token")
             generation = etag.strip()
@@ -285,11 +291,11 @@ class CloudflareR2BackupProvider:
         temporary = Path(name)
         os.chmod(temporary, 0o600)
         try:
-            response = self._client.get_object(
-                Bucket=self.config.bucket, Key=expected_key, IfMatch=receipt.generation_token,
-            )
-            body = response["Body"]
             with os.fdopen(fd, "wb") as stream:
+                response = self._client.get_object(
+                    Bucket=self.config.bucket, Key=expected_key, IfMatch=receipt.generation_token,
+                )
+                body = response["Body"]
                 while chunk := body.read(1024 * 1024):
                     stream.write(chunk)
                 stream.flush()
