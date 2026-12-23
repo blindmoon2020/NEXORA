@@ -7,3 +7,7 @@ workers_dev = false
 binding = "BACKUP_BUCKET"
 bucket_name = "nexora-local-backups"
 preview_bucket_name = "nexora-local-backups"
+
+[r2_buckets.local_dev.experimental_s3_credentials]
+accessKeyId = "nexora-local-access"
+secretAccessKey = "nexora-local-secret"
