@@ -532,7 +532,7 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
     )
 
     grant_id = store.record(
-        **common, decision=ConsentDecision.GRANTED, evidence_sha256="b" * 64
+        **common, decision=ConsentDecision.GRANTED
     )
     assert grant_id is not None
     assert store.has_active_consent(
@@ -546,7 +546,7 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
     ) is True
 
     withdrawal_id = store.record(
-        **common, decision=ConsentDecision.WITHDRAWN, evidence_sha256="c" * 64
+        **common, decision=ConsentDecision.WITHDRAWN
     )
     assert withdrawal_id != grant_id
     assert store.has_active_consent(
