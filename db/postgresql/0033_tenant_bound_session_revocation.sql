@@ -3,6 +3,11 @@
 -- New tenant revocation requires a previously registered, verified session and an
 -- active tenant membership. No tenant API can create a global revocation.
 
+-- SECURITY DEFINER identity functions read only the tenant membership row
+-- visible under the already-verified transaction context.
+GRANT USAGE ON SCHEMA nexora TO nexora_security_owner;
+GRANT SELECT ON nexora.tenant_memberships TO nexora_security_owner;
+
 CREATE TABLE IF NOT EXISTS nexora_private.verified_token_sessions (
     issuer text NOT NULL CHECK (length(trim(issuer)) BETWEEN 1 AND 512),
     token_id_sha256 char(64) NOT NULL CHECK (token_id_sha256 ~ '^[0-9a-f]{64}$'),
