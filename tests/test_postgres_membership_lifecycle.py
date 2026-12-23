@@ -6,14 +6,14 @@ single-use invitations, atomic session invalidation and registration races.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
-import time
 from pathlib import Path
 from threading import Barrier
-from concurrent.futures import ThreadPoolExecutor
+import time
 from uuid import uuid4
 
 import pytest
@@ -413,7 +413,7 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
 
     tenant_id, key_id, signing_key = _seed(lifecycle_database)
     store = _store(lifecycle_database, key_id, signing_key)
-    invitation = store.create_invitation(
+    store.create_invitation(
         _principal(tenant_id, "admin-1"),
         bearer_token="admin-1-token",
         idempotency_key="admin1-invite-audit-0001",
