@@ -409,7 +409,6 @@ def test_postgres_identity_membership_change_requires_independent_signed_approva
         requested_scopes=("portfolio:read", "portfolio:write"),
         reason_code="role_change",
         idempotency_key="membership-change-001",
-        now_ts=now_ts,
     )
     evidence = _signed_identity_approval(
         verifier,
@@ -422,10 +421,10 @@ def test_postgres_identity_membership_change_requires_independent_signed_approva
     )
 
     assert store.approve_change(
-        principal=approver, request_id=request.request_id, evidence=evidence, now_ts=now_ts
+        principal=approver, request_id=request.request_id, evidence=evidence
     ) is True
     assert store.approve_change(
-        principal=approver, request_id=request.request_id, evidence=evidence, now_ts=now_ts
+        principal=approver, request_id=request.request_id, evidence=evidence
     ) is False
 
     membership = PostgresTenantMembershipStore(
@@ -496,7 +495,6 @@ def test_postgres_identity_membership_change_idempotency_and_conflict(identity_d
         requested_scopes=("portfolio:read", "portfolio:write"),
         reason_code="role_change",
         idempotency_key="same-membership-request",
-        now_ts=now_ts,
     )
     first = store.request_change(**kwargs)
     second = store.request_change(**kwargs)
@@ -547,7 +545,6 @@ def test_postgres_identity_membership_change_rejects_self_approval_and_cross_ten
         requested_scopes=("portfolio:read",),
         reason_code="role_change",
         idempotency_key="self-approval-denial",
-        now_ts=now_ts,
     )
     self_evidence = _signed_identity_approval(
         verifier,
@@ -561,7 +558,7 @@ def test_postgres_identity_membership_change_rejects_self_approval_and_cross_ten
     with pytest.raises(ApprovalDenied):
         store.approve_change(
             principal=self_admin, request_id=request.request_id,
-            evidence=self_evidence, now_ts=now_ts,
+            evidence=self_evidence,
         )
 
     cross_tenant_approver = _identity_principal(
@@ -586,7 +583,7 @@ def test_postgres_identity_membership_change_rejects_self_approval_and_cross_ten
     with pytest.raises(IdentityAdminError):
         store_b.approve_change(
             principal=cross_tenant_approver, request_id=request.request_id,
-            evidence=cross_evidence, now_ts=now_ts,
+            evidence=cross_evidence,
         )
 
 
@@ -622,11 +619,11 @@ def test_postgres_identity_membership_suspension_is_tenant_scoped_and_step_up_pr
     )
     assert store.suspend_membership(
         principal=admin, target_subject="shared-subject",
-        reason_code="offboarding", now_ts=now_ts,
+        reason_code="offboarding",
     ) is True
     assert store.suspend_membership(
         principal=admin, target_subject="shared-subject",
-        reason_code="offboarding", now_ts=now_ts,
+        reason_code="offboarding",
     ) is False
 
     membership_a = PostgresTenantMembershipStore(
@@ -650,12 +647,12 @@ def test_postgres_identity_membership_suspension_is_tenant_scoped_and_step_up_pr
     with pytest.raises(PermissionError):
         store.suspend_membership(
             principal=stale_admin, target_subject="shared-subject",
-            reason_code="offboarding", now_ts=now_ts,
+            reason_code="offboarding",
         )
     with pytest.raises(PermissionError):
         store.suspend_membership(
             principal=admin, target_subject="security-admin",
-            reason_code="security_incident", now_ts=now_ts,
+            reason_code="security_incident",
         )
 
 
@@ -704,7 +701,6 @@ def test_postgres_identity_membership_change_rollback_does_not_consume_approval_
         requested_scopes=("portfolio:read", "portfolio:write"),
         reason_code="role_change",
         idempotency_key="rollback-membership-change",
-        now_ts=now_ts,
     )
     evidence = _signed_identity_approval(
         verifier,
@@ -725,7 +721,7 @@ def test_postgres_identity_membership_change_rollback_does_not_consume_approval_
     with pytest.raises(psycopg.errors.SerializationFailure):
         store.approve_change(
             principal=approver, request_id=request.request_id,
-            evidence=evidence, now_ts=now_ts,
+            evidence=evidence,
         )
     with psycopg.connect(identity_database) as connection:
         assert connection.execute(
@@ -741,7 +737,7 @@ def test_postgres_identity_membership_change_rollback_does_not_consume_approval_
         )
     assert store.approve_change(
         principal=approver, request_id=request.request_id,
-        evidence=evidence, now_ts=now_ts,
+        evidence=evidence,
     ) is True
 
 
@@ -779,7 +775,6 @@ def test_postgres_identity_admin_runtime_has_no_direct_dml_and_audit_is_append_o
         requested_scopes=("portfolio:read", "portfolio:write"),
         reason_code="role_change",
         idempotency_key="privilege-boundary-request",
-        now_ts=now_ts,
     )
     with psycopg.connect(identity_database, autocommit=True) as connection:
         privileges = connection.execute(
