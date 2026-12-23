@@ -496,6 +496,7 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
     real_postgres_tenant_database,
 ):
     from datetime import datetime, timezone
+    from uuid import uuid4
 
     from nexora.portfolio.consent import (
         ConsentDecision,
@@ -515,6 +516,7 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
     database = real_postgres_tenant_database
     store = PostgresConsentStore(database, policy_registry=PolicyRegistry())
     now_ts = int(datetime.now(timezone.utc).timestamp())
+    correlation_id = f"runtime-consent-{uuid4()}"
     common = dict(
         bearer_token="runtime-test-token",
         tenant_id=RUNTIME_TENANT_ID,
@@ -525,7 +527,7 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
         locale="en-GB",
         capture_method="web",
         expires_at_ts=now_ts + 3600,
-        correlation_id="runtime-consent-test",
+        correlation_id=correlation_id,
         now_ts=now_ts,
     )
 
@@ -564,12 +566,12 @@ def test_real_postgres_consent_grant_withdrawal_and_audit_are_transactional(
     ) as (connection, _):
         assert connection.execute(
             """SELECT count(*) FROM nexora.investor_consent_events
-               WHERE tenant_id=%s AND subject_id=%s""",
-            (RUNTIME_TENANT_ID, "runtime-test-user"),
+               WHERE tenant_id=%s AND subject_id=%s AND correlation_id=%s""",
+            (RUNTIME_TENANT_ID, "runtime-test-user", correlation_id),
         ).fetchone() == (2,)
         assert connection.execute(
             """SELECT count(*) FROM nexora.audit_events
                WHERE tenant_id=%s AND correlation_id=%s
                  AND event_type IN ('investor_consent.granted','investor_consent.withdrawn')""",
-            (RUNTIME_TENANT_ID, "runtime-consent-test"),
+            (RUNTIME_TENANT_ID, correlation_id),
         ).fetchone() == (2,)
