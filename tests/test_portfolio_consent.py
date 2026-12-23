@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import UUID
 
 import pytest
@@ -35,8 +36,8 @@ class FakeCursor:
         return self
 
     def fetchone(self):
-        if "clock_timestamp()" in self.last_query:
-            return (1500,)
+        if "SELECT clock_timestamp()" in self.last_query:
+            return (datetime.fromtimestamp(1500, tz=timezone.utc),)
         return self.row
 
 
