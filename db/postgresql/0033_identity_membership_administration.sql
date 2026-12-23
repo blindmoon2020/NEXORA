@@ -156,6 +156,44 @@ CREATE TRIGGER identity_membership_audit_no_truncate
 BEFORE TRUNCATE ON nexora_private.identity_membership_audit
 FOR EACH STATEMENT EXECUTE FUNCTION nexora_private.reject_identity_admin_evidence_mutation();
 
+CREATE OR REPLACE FUNCTION nexora_private.guard_identity_membership_request_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path=pg_catalog,nexora_private
+AS $function$
+BEGIN
+    IF ROW(
+        NEW.request_id,NEW.tenant_id,NEW.target_subject,NEW.action,
+        NEW.expected_role,NEW.expected_scopes,NEW.expected_status,
+        NEW.requested_role,NEW.requested_scopes,NEW.reason_code,
+        NEW.evidence_ref_sha256,NEW.initiator_subject,NEW.idempotency_key,
+        NEW.decision_sha256,NEW.created_at,NEW.expires_at
+    ) IS DISTINCT FROM ROW(
+        OLD.request_id,OLD.tenant_id,OLD.target_subject,OLD.action,
+        OLD.expected_role,OLD.expected_scopes,OLD.expected_status,
+        OLD.requested_role,OLD.requested_scopes,OLD.reason_code,
+        OLD.evidence_ref_sha256,OLD.initiator_subject,OLD.idempotency_key,
+        OLD.decision_sha256,OLD.created_at,OLD.expires_at
+    ) THEN
+        RAISE EXCEPTION 'identity membership request decision fields are immutable'
+            USING ERRCODE='42501';
+    END IF;
+    IF OLD.status <> 'pending' OR NEW.status <> 'applied'
+       OR NEW.approved_by IS NULL OR NEW.approved_at IS NULL
+       OR NEW.applied_at IS NULL OR NEW.approval_evidence_sha256 IS NULL THEN
+        RAISE EXCEPTION 'invalid identity membership request state transition'
+            USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+REVOKE ALL ON FUNCTION nexora_private.guard_identity_membership_request_update() FROM PUBLIC;
+DROP TRIGGER IF EXISTS identity_membership_requests_guard_update
+    ON nexora_private.identity_membership_change_requests;
+CREATE TRIGGER identity_membership_requests_guard_update
+BEFORE UPDATE ON nexora_private.identity_membership_change_requests
+FOR EACH ROW EXECUTE FUNCTION nexora_private.guard_identity_membership_request_update();
+
 DROP TRIGGER IF EXISTS identity_membership_requests_no_delete
     ON nexora_private.identity_membership_change_requests;
 CREATE TRIGGER identity_membership_requests_no_delete
@@ -330,7 +368,8 @@ BEGIN
         'identity-request:' || v_request_id::text,
         jsonb_build_object('request_id',v_request_id,'action',p_action,
                            'expected_role',p_expected_role,'expected_status',p_expected_status,
-                           'requested_role',p_requested_role,'reason_code',p_reason_code)
+                           'requested_role',p_requested_role,'requested_scopes',v_requested_scopes,
+                           'expected_scopes',v_expected_scopes,'reason_code',p_reason_code)
     );
     RETURN v_request_id;
 END
