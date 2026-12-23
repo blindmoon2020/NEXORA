@@ -237,6 +237,33 @@ def test_r2_production_endpoint_requires_account_host():
     assert config.validated_endpoint() == f"https://{ACCOUNT}.r2.cloudflarestorage.com"
 
 
+
+def test_r2_restore_does_not_delete_a_destination_created_by_a_racing_writer(tmp_path: Path, monkeypatch):
+    import nexora.storage.r2_backup_provider as module
+
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    adapter = provider()
+    item = adapter.put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    destination = tmp_path / "racing-destination.enc"
+
+    def racing_link(_source, target):
+        Path(target).write_bytes(b"another writer's file")
+        raise FileExistsError(target)
+
+    monkeypatch.setattr(module.os, "link", racing_link)
+    with pytest.raises(BackupStorageError):
+        adapter.download(
+            tenant_id="tenant-a", receipt=item, destination_path=destination
+        )
+    assert destination.read_bytes() == b"another writer's file"
+
+
 def test_r2_download_rejects_changed_generation_token(tmp_path: Path):
     data = b"encrypted backup fixture"
     source = tmp_path / "source.enc"
