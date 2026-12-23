@@ -14,10 +14,10 @@ The prior revocation ledger was globally keyed by issuer and token digest. Its w
 2. Authentication verifies the token cryptographically, resolves an active membership for the requested tenant, then registers the verified session in a server-controlled PostgreSQL registry.
 3. The registry key is issuer + SHA-256 token identifier + tenant. It binds the digest to the verified subject and expiry. Raw JWTs and raw token identifiers are not stored.
 4. Revocation derives tenant and actor from the transaction-bound signed database context. The target subject and expiry are derived from the registry; callers cannot supply or override them.
-5. The database requires an active tenant_admin membership with the persisted identity:session:revoke scope and a previously registered target session in the same tenant.
+5. The database requires an active tenant_admin membership with the persisted identity:session:revoke scope, a transient signed identity:session:revoke:mfa marker added only after the trusted API validates recent MFA, and a previously registered target session in the same tenant.
 6. Session registration and revocation serialize on the same registry row. A revocation attempt for a session registered only in another tenant is rejected.
 7. Existing global revocation rows remain global deny entries for backward safety. No tenant API can create a global revocation. A future compromised-credential/global-security workflow requires a separate privileged authority, dual control, audit design and explicit approval; it is not exposed by this change.
-8. Revocation evidence is append-only and stores the signed transaction context nonce and key ID as its correlation/evidence reference. Runtime roles receive function execution only, not direct table access.
+8. Revocation evidence is append-only and stores an enumerated reason code, request correlation UUID, signed transaction context nonce and key ID. Free-form reason text is rejected. Runtime roles receive function execution only, not direct table access.
 
 ## Authentication order
 
@@ -32,7 +32,7 @@ The registration upsert and revocation SELECT FOR UPDATE contend on the same (is
 ## Boundaries and open work
 
 - Migration 0033 adds the verified-session registry and tenant-scoped append-only revocation ledger.
-- PostgreSQL 16 integration tests must prove cross-tenant denial, same-tenant success, idempotency, concurrency, immutable evidence and least-privilege ACLs.
+- PostgreSQL 16 integration tests must prove cross-tenant denial, same-token registration in two tenants with isolated revocation, same-tenant success, missing-MFA rejection, idempotency, concurrency, correlated reason-code evidence, immutable evidence and least-privilege ACLs.
 - This is not a production IdP/JWKS certification or a complete membership lifecycle.
 - Invitation/provisioning, role/scope changes, suspension/offboarding, recovery and appeal remain separate work.
 - Global emergency revocation, expired-session retention/cleanup, production key custody, live IdP/JWKS and independent Security review remain blocked/not measured.
@@ -40,4 +40,4 @@ The registration upsert and revocation SELECT FOR UPDATE contend on the same (is
 
 ## Consequences
 
-Tenant A cannot revoke a session that is registered only in tenant B. A single issuer/token identifier can be registered separately for multiple tenant memberships, and revoking one tenant session does not silently revoke another. Compromised-credential global invalidation remains a separate security authority and cannot be performed through the tenant administrator function.
+Tenant A cannot revoke a session that is registered only in tenant B. A single issuer/token identifier can be registered separately for multiple tenant memberships, and revoking one tenant session does not silently revoke another. Tenant revocation requires a recent-MFA step-up context and stores only bounded reason codes plus a request correlation UUID. Compromised-credential global invalidation remains a separate security authority and cannot be performed through the tenant administrator function.
