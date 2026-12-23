@@ -384,15 +384,6 @@ class PostgresIdentityAdminStore:
                         required_scope="identity:membership:approve_privileged",
                         now_ts=now_ts,
                     )
-                    scopes.append("identity:membership:approve_privileged")
-                    establish_tenant_context(
-                        connection,
-                        tenant_id=tenant_id,
-                        subject_id=approver,
-                        scopes=tuple(scopes),
-                        signing_key=self._signing_key,
-                        key_id=self._key_id,
-                    )
                 if not isinstance(evidence, ApprovalEvidence):
                     raise ApprovalDenied("signed identity approval evidence is required")
                 if evidence.approver_subject != approver or evidence.reason != reason_code:
