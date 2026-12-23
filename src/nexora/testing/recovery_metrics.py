@@ -41,10 +41,13 @@ def _test_name() -> str:
 
 def _is_benchmark(name: str | None = None) -> bool:
     value = name if name is not None else _test_name()
-    return (
+    if (
         "test_worker_pool_capacity_matrix_claims_and_applies_each_event_once" in value
         or "test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants" in value
-    )
+    ):
+        return True
+    with _LOCK:
+        return _ACTIVE_BENCHMARKS > 0
 
 
 def _lease_key(lease: Any) -> tuple[str, str, str]:
@@ -95,9 +98,10 @@ def _wrap_outbox_function(module: Any, name: str) -> None:
         elif name == "claim":
             with _LOCK:
                 for lease in result or ():
-                    _STATE["claim_started_ns"][_lease_key(lease)] = (
-                        time.monotonic_ns(), test_name
-                    )
+                    if _is_benchmark(test_name):
+                        _STATE["claim_started_ns"][_lease_key(lease)] = (
+                            time.monotonic_ns(), "active-benchmark"
+                        )
                     if int(getattr(lease, "attempts", 0)) > 1:
                         _STATE["lease_takeovers"] += 1
         elif name == "consume_once":
@@ -165,7 +169,12 @@ def pytest_configure(config: Any) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_call(item: Any):
+    global _ACTIVE_BENCHMARKS
     _CURRENT_TEST.nodeid = item.nodeid
+    is_benchmark = _is_benchmark(item.nodeid)
+    if is_benchmark:
+        with _LOCK:
+            _ACTIVE_BENCHMARKS += 1
     started = time.monotonic_ns()
     try:
         yield
@@ -183,6 +192,9 @@ def pytest_runtest_call(item: Any):
             if "test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants" in item.nodeid:
                 _STATE["worker_counts"].add(8)
         _CURRENT_TEST.nodeid = ""
+        if is_benchmark:
+            with _LOCK:
+                _ACTIVE_BENCHMARKS -= 1
 
 
 @pytest.hookimpl(hookwrapper=True)
