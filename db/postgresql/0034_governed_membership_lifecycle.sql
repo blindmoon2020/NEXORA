@@ -104,6 +104,9 @@ REVOKE ALL ON nexora_private.membership_invitations
 CREATE INDEX IF NOT EXISTS ix_membership_invitations_target
     ON nexora_private.membership_invitations(tenant_id, target_subject, expires_at)
     WHERE status = 'pending';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_membership_invitation_pending_target
+    ON nexora_private.membership_invitations(tenant_id, target_subject)
+    WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS nexora_private.membership_lifecycle_audit (
     event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -315,6 +318,18 @@ BEGIN
          WHERE tenant_id=v_tenant AND subject_id=p_target_subject
     ) THEN
         RAISE EXCEPTION 'membership already exists; disabled memberships require a new governed decision'
+            USING ERRCODE='23505';
+    END IF;
+    UPDATE nexora_private.membership_invitations
+       SET status='expired'
+     WHERE tenant_id=v_tenant AND target_subject=p_target_subject
+       AND status='pending' AND expires_at <= clock_timestamp();
+    IF EXISTS (
+        SELECT 1 FROM nexora_private.membership_invitations
+         WHERE tenant_id=v_tenant AND target_subject=p_target_subject
+           AND status='pending' AND expires_at > clock_timestamp()
+    ) THEN
+        RAISE EXCEPTION 'a pending invitation already exists for this tenant subject'
             USING ERRCODE='23505';
     END IF;
     INSERT INTO nexora_private.membership_invitations(
