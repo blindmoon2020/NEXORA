@@ -623,7 +623,8 @@ def test_expired_invitation_transition_is_audited_before_reinvitation(lifecycle_
     with psycopg.connect(lifecycle_database, autocommit=True) as connection:
         connection.execute(
             """UPDATE nexora_private.membership_invitations
-               SET expires_at=clock_timestamp()-interval '1 second'
+               SET created_at=clock_timestamp()-interval '10 minutes',
+                   expires_at=clock_timestamp()-interval '1 second'
                WHERE invitation_id=%s""",
             (first.invitation_id,),
         )
