@@ -58,8 +58,11 @@ class TenantMembershipStore(Protocol):
 
 
 class TokenRevocationStore(Protocol):
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
-        """Return whether the issuer-scoped token identifier has been revoked."""
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
+        """Atomically register this verified tenant session and report revocation."""
 
 
 class AuthenticationBoundary:
@@ -93,7 +96,7 @@ class AuthenticationBoundary:
     @property
     def revocation_enforced(self) -> bool:
         return self._revocations is not None and callable(
-            getattr(self._revocations, "is_revoked", None)
+            getattr(self._revocations, "register_session_and_check", None)
         )
 
     def authenticate(self, bearer_token: str, *, requested_tenant_id: str, now_ts: int) -> AuthenticatedPrincipal:
@@ -136,20 +139,11 @@ class AuthenticationBoundary:
             or mfa_ts < 0 or mfa_ts > now_ts + self._skew
         ):
             raise AuthenticationError("MFA authentication timestamp is invalid")
-        # A missing or unavailable revocation store is an authentication
-        # failure, never an implicit "not revoked" result.
+        # Membership must be established before the verified token can be
+        # registered against a tenant. This prevents a caller from choosing an
+        # arbitrary tenant to create or revoke a session.
         if self._revocations is None:
             raise AuthenticationError("token revocation store is not configured")
-        try:
-            revoked = self._revocations.is_revoked(
-                issuer=claims.issuer, token_id=claims.token_id
-            )
-        except Exception as exc:
-            raise AuthenticationError("token revocation check is unavailable") from exc
-        if type(revoked) is not bool:
-            raise AuthenticationError("token revocation store returned an invalid result")
-        if revoked:
-            raise AuthenticationError("token has been revoked")
 
         try:
             membership = self._memberships.get_membership(
@@ -161,6 +155,23 @@ class AuthenticationBoundary:
             raise AuthenticationError("tenant membership is not established")
         if not membership.active or membership.subject != claims.subject or membership.tenant_id != requested_tenant_id:
             raise AuthenticationError("tenant membership is inactive or mismatched")
+        # The store registers only this verified subject in the signed tenant
+        # context and checks both legacy global denies and tenant-scoped revokes.
+        try:
+            revoked = self._revocations.register_session_and_check(
+                issuer=claims.issuer,
+                token_id=claims.token_id,
+                subject=claims.subject,
+                tenant_id=requested_tenant_id,
+                expires_at=claims.expires_at,
+            )
+        except Exception as exc:
+            raise AuthenticationError("token session registration or revocation check is unavailable") from exc
+        if type(revoked) is not bool:
+            raise AuthenticationError("token revocation store returned an invalid result")
+        if revoked:
+            raise AuthenticationError("token has been revoked")
+
         if not isinstance(membership.roles, frozenset) or not isinstance(membership.scopes, frozenset):
             raise AuthenticationError("tenant permissions must be immutable sets")
         if any(not isinstance(role, str) or not role.strip() for role in membership.roles):
