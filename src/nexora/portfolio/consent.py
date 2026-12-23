@@ -5,11 +5,11 @@ minimal evidence metadata are persisted; consent is not a suitability approval.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import Enum
+from datetime import datetime, timezone
 import hashlib
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from nexora.security.approval import ApprovalDenied
 from nexora.storage.postgres import PostgresTenantDatabase
@@ -23,20 +23,6 @@ class ConsentPurpose(str, Enum):
 class ConsentDecision(str, Enum):
     GRANTED = "granted"
     WITHDRAWN = "withdrawn"
-
-
-@dataclass(frozen=True, slots=True)
-class ConsentState:
-    tenant_id: str
-    subject_id: str
-    purpose: ConsentPurpose
-    decision: ConsentDecision
-    policy_version: str
-    policy_sha256: str
-    evidence_sha256: str
-    recorded_at: object
-    expires_at: object
-    consent_event_id: UUID
 
 
 def _required_text(name: str, value: str, *, maximum: int) -> str:
@@ -126,10 +112,8 @@ class PostgresConsentStore:
             ):
                 raise ApprovalDenied("there is no active grant to withdraw")
 
-            event_id = UUID(int=__import__("uuid").uuid4().int)
-            expires_at = __import__("datetime").datetime.fromtimestamp(
-                expires_at_ts, tz=__import__("datetime").timezone.utc
-            )
+            event_id = uuid4()
+            expires_at = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc)
             connection.execute(
                 """INSERT INTO nexora.investor_consent_events
                    (tenant_id, consent_event_id, subject_id, purpose_code, decision,
