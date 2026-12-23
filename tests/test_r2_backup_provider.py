@@ -11,6 +11,7 @@ from nexora.storage.backup_provider import BackupStorageError
 from nexora.storage.backup_receipt_v2 import (
     LegalHoldState,
     RetentionEvidenceKind,
+    new_object_id,
     validate_upload_receipt_v2,
 )
 from nexora.storage.r2_backup_provider import (
@@ -89,7 +90,8 @@ def test_r2_create_only_upload_and_download_roundtrip(tmp_path: Path):
     )
     assert uploaded.provider_id == "cloudflare-r2"
     assert uploaded.provider_version_id is None
-    assert uploaded.generation_token == '"r2-generation-1"'
+    assert uploaded.generation_token.startswith('r2-etag:"r2-generation-1";object-id:')
+    assert uploaded.generation_token.endswith(uploaded.object_id)
     assert uploaded.retention.kind is RetentionEvidenceKind.UNKNOWN
     assert uploaded.retention.legal_hold is LegalHoldState.UNSUPPORTED
 
@@ -194,6 +196,7 @@ def test_r2_recreated_key_receives_a_new_nexora_object_identity(tmp_path: Path):
     second = adapter.put_backup(**kwargs)
     assert first.object_locator == second.object_locator
     assert first.object_id != second.object_id
+    assert first.generation_token != second.generation_token
 
 
 def test_r2_rejects_cross_tenant_and_tampered_receipt_before_download(tmp_path: Path):
@@ -281,6 +284,30 @@ def test_r2_restore_does_not_delete_a_destination_created_by_a_racing_writer(tmp
             tenant_id="tenant-a", receipt=item, destination_path=destination
         )
     assert destination.read_bytes() == b"another writer's file"
+
+
+
+def test_r2_generation_token_must_be_bound_to_receipt_object_id(tmp_path: Path):
+    from dataclasses import replace
+
+    data = b"encrypted backup fixture"
+    source = tmp_path / "source.enc"
+    source.write_bytes(data)
+    adapter = provider()
+    item = adapter.put_backup(
+        tenant_id="tenant-a", backup_id="backup-001",
+        source_path=source, sha256=digest(data),
+        retention_seconds=3600, now=NOW,
+    )
+    tampered = replace(
+        item,
+        generation_token=f'r2-etag:"r2-generation-1";object-id:{new_object_id()}',
+    )
+    with pytest.raises(BackupStorageError, match="bound"):
+        adapter.download(
+            tenant_id="tenant-a", receipt=tampered,
+            destination_path=tmp_path / "tampered-generation.enc",
+        )
 
 
 def test_r2_download_rejects_changed_generation_token(tmp_path: Path):
