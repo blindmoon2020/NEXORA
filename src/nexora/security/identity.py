@@ -155,6 +155,12 @@ class AuthenticationBoundary:
             raise AuthenticationError("tenant membership is not established")
         if not membership.active or membership.subject != claims.subject or membership.tenant_id != requested_tenant_id:
             raise AuthenticationError("tenant membership is inactive or mismatched")
+        if not isinstance(membership.roles, frozenset) or not isinstance(membership.scopes, frozenset):
+            raise AuthenticationError("tenant permissions must be immutable sets")
+        if any(not isinstance(role, str) or not role.strip() for role in membership.roles):
+            raise AuthenticationError("tenant role data is invalid")
+        if any(not isinstance(scope, str) or not scope.strip() for scope in membership.scopes):
+            raise AuthenticationError("tenant scope data is invalid")
         # The store registers only this verified subject in the signed tenant
         # context and checks both legacy global denies and tenant-scoped revokes.
         try:
@@ -172,12 +178,6 @@ class AuthenticationBoundary:
         if revoked:
             raise AuthenticationError("token has been revoked")
 
-        if not isinstance(membership.roles, frozenset) or not isinstance(membership.scopes, frozenset):
-            raise AuthenticationError("tenant permissions must be immutable sets")
-        if any(not isinstance(role, str) or not role.strip() for role in membership.roles):
-            raise AuthenticationError("tenant role data is invalid")
-        if any(not isinstance(scope, str) or not scope.strip() for scope in membership.scopes):
-            raise AuthenticationError("tenant scope data is invalid")
         return AuthenticatedPrincipal(
             subject=claims.subject, tenant_id=requested_tenant_id,
             roles=membership.roles, scopes=membership.scopes,
