@@ -230,6 +230,7 @@ DECLARE
     v_actor text;
     v_actor_role text;
     v_actor_status text;
+    v_actor_scopes text[];
     v_current_role text;
     v_current_scopes text[];
     v_current_status text;
@@ -245,10 +246,12 @@ BEGIN
         RAISE EXCEPTION 'signed identity:membership:request context is required'
             USING ERRCODE='42501';
     END IF;
-    SELECT role_code,status INTO v_actor_role,v_actor_status
+    SELECT role_code,status,scopes INTO v_actor_role,v_actor_status,v_actor_scopes
       FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor;
-    IF NOT FOUND OR v_actor_role <> 'tenant_admin' OR v_actor_status <> 'active' THEN
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
+       OR v_actor_status IS DISTINCT FROM 'active'
+       OR NOT ('identity:membership:request' = ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
         RAISE EXCEPTION 'active tenant administrator is required'
             USING ERRCODE='42501';
     END IF;
@@ -412,6 +415,7 @@ DECLARE
     v_tenant uuid;
     v_actor text;
     v_actor_role text;
+    v_actor_scopes text[];
 BEGIN
     v_tenant := nexora_private.current_tenant_id();
     v_actor := nexora_private.current_subject_id();
@@ -421,10 +425,16 @@ BEGIN
         RAISE EXCEPTION 'signed identity membership request or approval context is required'
             USING ERRCODE='42501';
     END IF;
-    SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
+    SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
-    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin' THEN
-        RAISE EXCEPTION 'active tenant administrator is required'
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
+       OR NOT (
+           (nexora_private.current_has_scope('identity:membership:approve')
+            AND 'identity:membership:approve'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[])))
+           OR (nexora_private.current_has_scope('identity:membership:request')
+            AND 'identity:membership:request'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[])))
+       ) THEN
+        RAISE EXCEPTION 'active tenant administrator with current identity scope is required'
             USING ERRCODE='42501';
     END IF;
     RETURN QUERY
@@ -461,6 +471,7 @@ DECLARE
     v_tenant uuid;
     v_actor text;
     v_actor_role text;
+    v_actor_scopes text[];
 BEGIN
     v_tenant := nexora_private.current_tenant_id();
     v_actor := nexora_private.current_subject_id();
@@ -469,10 +480,11 @@ BEGIN
         RAISE EXCEPTION 'signed identity:membership:approve context is required'
             USING ERRCODE='42501';
     END IF;
-    SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
+    SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
-    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin' THEN
-        RAISE EXCEPTION 'active tenant administrator is required'
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
+       OR NOT ('identity:membership:approve'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
+        RAISE EXCEPTION 'active tenant administrator with current approval scope is required'
             USING ERRCODE='42501';
     END IF;
     IF p_nonce IS NULL OR length(trim(p_nonce)) NOT BETWEEN 1 AND 255
@@ -512,6 +524,7 @@ DECLARE
     v_tenant uuid;
     v_actor text;
     v_actor_role text;
+    v_actor_scopes text[];
     v_request nexora_private.identity_membership_change_requests%ROWTYPE;
     v_current_role text;
     v_current_scopes text[];
@@ -525,10 +538,11 @@ BEGIN
         RAISE EXCEPTION 'signed identity:membership:approve context is required'
             USING ERRCODE='42501';
     END IF;
-    SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
+    SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
-    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin' THEN
-        RAISE EXCEPTION 'active tenant administrator is required'
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
+       OR NOT ('identity:membership:approve'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))) THEN
+        RAISE EXCEPTION 'active tenant administrator with current approval scope is required'
             USING ERRCODE='42501';
     END IF;
     IF p_decision_sha256 IS NULL OR p_decision_sha256 !~ '^[0-9a-f]{64}$'
@@ -592,7 +606,21 @@ BEGIN
         OR v_request.expected_role IN ('tenant_admin','risk_officer')
         OR 'identity:membership:approve_privileged' = ANY(v_request.requested_scopes)
         OR 'identity:membership:approve_privileged' = ANY(v_request.expected_scopes);
-    IF v_privileged AND NOT nexora_private.current_has_scope('identity:membership:approve_privileged') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM nexora.tenant_memberships AS initiator
+         WHERE initiator.tenant_id=v_tenant
+           AND initiator.subject_id=v_request.initiator_subject
+           AND initiator.status='active'
+           AND initiator.role_code='tenant_admin'
+           AND 'identity:membership:request'=ANY(COALESCE(initiator.scopes,ARRAY[]::text[]))
+    ) THEN
+        RAISE EXCEPTION 'membership request initiator is no longer authorized'
+            USING ERRCODE='42501';
+    END IF;
+    IF v_privileged AND NOT (
+        nexora_private.current_has_scope('identity:membership:approve_privileged')
+        AND 'identity:membership:approve_privileged'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[]))
+    ) THEN
         RAISE EXCEPTION 'privileged membership approval scope is required'
             USING ERRCODE='42501';
     END IF;
@@ -655,6 +683,7 @@ DECLARE
     v_tenant uuid;
     v_actor text;
     v_actor_role text;
+    v_actor_scopes text[];
     v_target_status text;
 BEGIN
     v_tenant := nexora_private.current_tenant_id();
@@ -664,9 +693,11 @@ BEGIN
         RAISE EXCEPTION 'signed identity:membership:suspend context is required'
             USING ERRCODE='42501';
     END IF;
-    SELECT role_code INTO v_actor_role FROM nexora.tenant_memberships
+    SELECT role_code,scopes INTO v_actor_role,v_actor_scopes FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=v_actor AND status='active';
-    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin' OR v_actor=p_target_subject THEN
+    IF NOT FOUND OR v_actor_role IS DISTINCT FROM 'tenant_admin'
+       OR NOT ('identity:membership:suspend'=ANY(COALESCE(v_actor_scopes,ARRAY[]::text[])))
+       OR v_actor=p_target_subject THEN
         RAISE EXCEPTION 'independent active tenant administrator is required to suspend membership'
             USING ERRCODE='42501';
     END IF;
