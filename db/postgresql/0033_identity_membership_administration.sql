@@ -132,6 +132,7 @@ BEGIN
         USING ERRCODE='42501';
 END
 $function$;
+ALTER FUNCTION nexora_private.reject_identity_admin_evidence_mutation() OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.reject_identity_admin_evidence_mutation() FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS identity_approval_nonces_no_update_delete
@@ -187,6 +188,7 @@ BEGIN
     RETURN NEW;
 END
 $function$;
+ALTER FUNCTION nexora_private.guard_identity_membership_request_update() OWNER TO nexora_security_owner;
 REVOKE ALL ON FUNCTION nexora_private.guard_identity_membership_request_update() FROM PUBLIC;
 DROP TRIGGER IF EXISTS identity_membership_requests_guard_update
     ON nexora_private.identity_membership_change_requests;
