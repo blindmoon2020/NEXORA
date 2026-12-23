@@ -423,7 +423,7 @@ RETURNS TABLE(
     status text
 )
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path=pg_catalog,nexora,nexora_private
 AS $function$
