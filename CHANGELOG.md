@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — P2 tenant membership administration (2026-12-23)
+
+- Added migration 0033 for tenant-scoped membership change requests, immutable decision fields, one-time approval nonces and append-only identity audit.
+- Added an internal PostgreSQL identity-admin store with trusted server time, signed tenant context, idempotency, independent signed approval, recent-MFA step-up and atomic approval-nonce/membership/audit transactions.
+- Added tenant-only emergency suspension; it does not revoke a JWT globally or affect the same subject's other tenant memberships.
+- Blocked the membership workflow from granting the global `identity:session:revoke` scope; legacy manual assignments remain a separate production blocker.
+- Added PostgreSQL 16 integration coverage for independent approval, self/cross-tenant denial, privileged-role approval, invalid signatures, nonce replay, idempotency conflicts, rollback recovery, least privilege and append-only evidence.
+- No administration API route, invitation flow, global session-revocation route, consent policy, retention period or production identity claim is introduced. PR #339 exact-head CI is pending.
+
 ## Unreleased — Tenant-bound keys and Stage 6 reconciliation (2026-12-15)
 
 - Merged PR #281 after all six exact-head workflows passed: NEXORA CI, Security Checks, PostgreSQL Integration including WAL/PITR, PostgreSQL 16 Integration, Browser E2E and OIDC/JWT.

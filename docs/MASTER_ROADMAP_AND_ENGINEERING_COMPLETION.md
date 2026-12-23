@@ -363,6 +363,7 @@ This checkpoint supplements the ordered roadmap above. It does not close any pro
 - Recovery counters: 27 lease takeovers, 7 replays, 4 retries, duplicate suppression Outbox/Inbox 1/7. Negative-path diagnostics: 20 explicitly expected outcomes; 0 unclassified operational errors; measured operational error rate 0.0.
 - The initial schema-v1 report incorrectly classified ten asserted negative-path exceptions as unexpected. Schema v2 now matches both exact exception type and exact test case, records diagnostic counts, includes regression tests for false-positive prevention, and fails CI on any unclassified operational error. This changes measurement classification only; it does not suppress pytest failures or change application behavior.
 - These are ephemeral synthetic CI measurements, not production throughput/SLO/availability, RPO or RTO. They do not prove off-site immutability or independent remote restore.
+- Post-merge main verification on commit 7dfe0126aec9638272ca5f54535cf94d3bb94044 also passed PostgreSQL 16 run 51342695504 (artifact 17667249597; JSON SHA-256 0a58081fa54163d145e138dfef25a4ed383f33f8ca1ac9de80ac7dbaf63f6e4b): 78 passed/0 failed; 1,264 benchmark events at 52.324587 events/sec; event latency P50/P95/P99 61.810410/813.904536/1098.982165 ms; pool wait P50/P95/P99 0.005528/0.007211/0.016525 ms over 585,140 samples; 20 expected negative paths, 0 unexpected operational errors.
 
 ### Backup / Restore evidence boundary
 
@@ -372,18 +373,17 @@ This checkpoint supplements the ordered roadmap above. It does not close any pro
 
 ### Identity / Membership / Revocation
 
-- PR #336 adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, digest-only token storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
-- Its pre-rebase head 9411e40b9f73863289499ce1c97ede54ce9579a5 passed 9/9 required workflows, including NEXORA PostgreSQL Integration run 51338132938 and PostgreSQL 16 worker soak run 51338132915. However, PR #335 has since advanced main to 7dfe0126aec9638272ca5f54535cf94d3bb94044; PR #336 must merge the new main history and rerun exact-head checks before it can be merged.
+- PR #336 was merged into main as commit eac91a2af54f2bf1cd60d897192333bba24c3c6c after incorporating PR #335's recovery merge. Its combined-tree head 26f3a95d7367dc50ee3bf277a8f9799b2aad9aa9 passed 9/9 required workflows, including PostgreSQL 16 run 51342953828.
+- Combined-tree PostgreSQL 16 artifact 17665989238: schema v2; 78 passed/0 failed; worker capacities 8/16/32; 1,248 successful events at 52.465128 events/sec; event latency P50/P95/P99 71.989304/669.473723/889.865357 ms; pool wait P50/P95/P99 0.005869/0.009784/0.020140 ms over 547,265 samples; 20 expected negative paths, 0 unexpected operational errors. JSON SHA-256 verified as 603f76a9a1a6f31856aa2a5a06fbd36dd6d321a0246f3dcca07ca20b25273f67; ZIP digest verified against GitHub metadata.
 - Issue #337 tracks the remaining revocation target/tenant binding and governed membership lifecycle. The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. Do not expose administration routes until the tenant/subject policy is explicitly decided and implemented.
-- Membership provisioning/offboarding, consent/retention, legal operating model, live IdP/JWKS, and independent Security review remain OPEN. PR #336 is not production identity acceptance.
+- Membership provisioning/offboarding, identity-specific dual-control administration, consent/retention, legal operating model, live IdP/JWKS, and independent Security review remain OPEN. PR #336 is integration-test/audit evidence, not production identity acceptance.
 
 ### Ordered next execution
 
-1. Reconcile PR #336 with the merged main commit, rerun exact-head PostgreSQL 16 and all required checks, review and merge only after the combined tree is green.
-2. Complete Stage 2 identity/compliance engineering: revocation tenant/subject policy, governed membership administration, consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
-3. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
-4. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
-5. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
-6. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
+1. Complete P2 identity administration under issue #337: tenant/subject-bound revocation policy, governed membership change requests, separate identity approval evidence, dual control, recent MFA, idempotency and immutable audit. Add consent event versioning/withdrawal with no inferred legal basis; keep retention/deletion disabled until jurisdiction-specific legal policy is approved. Run PostgreSQL 16 concurrency, rollback, replay and cross-tenant tests.
+2. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+3. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
+4. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
+5. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
 
 **Reporting rule:** keep each gate marked PASS, FAIL, BLOCKED or NOT MEASURED against reproducible evidence. No overall completion percentage is inferred from green CI.

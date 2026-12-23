@@ -78,7 +78,7 @@ Priority 2 remains **NOT ACCEPTED** until:
 No 99% score is assigned. A green OIDC unit workflow is not equivalent to production identity acceptance.
 
 ---
-**Last updated:** 2026-12-13.
+**Last updated:** 2026-12-23.
 
 
 ---
@@ -131,9 +131,10 @@ The `NEXORA PostgreSQL Integration` workflow for PR #336 head `2ccb115ef95b139db
 **Acceptance remains OPEN.** Green CI demonstrates only the tested code paths in an ephemeral PostgreSQL 16 environment. It does not certify a production identity provider, compliance program, customer onboarding or legal authorization.
 
 
-### Final pre-rebase CI checkpoint — 2026-12-23
+### Final combined-tree CI and merge checkpoint — 2026-12-23
 
-- PR #336 head `9411e40b9f73863289499ce1c97ede54ce9579a5` completed 9/9 required workflows successfully, including PostgreSQL identity integration run `51338132938` and PostgreSQL 16 worker soak run `51338132915`.
-- PR #335 subsequently merged to main as `7dfe0126aec9638272ca5f54535cf94d3bb94044`. PR #336 must incorporate that main commit and rerun the full required workflow set against the combined tree before merge.
-- The remaining revocation target/tenant-binding and governed membership administration work is tracked in issue #337: https://github.com/blindmoon2020/NEXORA/issues/337.
-- This successful CI is limited to ephemeral PostgreSQL 16 test databases and synthetic identities. It does not certify live IdP/JWKS, customer onboarding, KYC/AML, consent/retention compliance or production operations.
+- PR #336 merged into main as commit `eac91a2af54f2bf1cd60d897192333bba24c3c6c` after incorporating the Recovery merge.
+- Exact combined-tree PR head `26f3a95d7367dc50ee3bf277a8f9799b2aad9aa9` passed 9/9 required workflows, including PostgreSQL 16 worker soak run `51342953828` and `NEXORA PostgreSQL Integration` run `51342953547`.
+- PostgreSQL 16 artifact `17665989238`: schema v2; 78 passed/0 failed; worker capacities 8/16/32; 1,248 successful events at 52.465128 events/sec; event latency P50/P95/P99 71.989304/669.473723/889.865357 ms; pool wait P50/P95/P99 0.005869/0.009784/0.020140 ms across 547,265 samples; 20 expected negative paths and 0 unexpected operational errors. JSON SHA-256 verified as `603f76a9a1a6f31856aa2a5a06fbd36dd6d321a0246f3dcca07ca20b25273f67`; ZIP digest matched GitHub artifact metadata.
+- Remaining revocation target/tenant binding and governed membership administration work is tracked in issue #337: https://github.com/blindmoon2020/NEXORA/issues/337. The generic paper-approval store is not reusable for identity administration because it is portfolio/instrument-bound; identity needs its own tenant/target/action-bound approval record.
+- This CI remains limited to ephemeral PostgreSQL 16 test databases and synthetic identities. It does not certify live IdP/JWKS, customer onboarding, KYC/AML, consent/retention compliance or production operations.
