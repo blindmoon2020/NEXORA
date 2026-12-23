@@ -1,0 +1,311 @@
+"""Cloudflare R2 S3-compatible data-plane adapter.
+
+This adapter uses create-only object writes and verifies downloaded bytes.
+R2 bucket-lock policy is prefix-scoped: its observation is recorded as
+PREFIX_POLICY_OBSERVED, never promoted to OBJECT_ENFORCED. Consequently the
+v2 immutable-backup validator intentionally rejects this evidence until a
+provider capability can prove object-level enforcement.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from .backup_provider import BackupStorageError
+from .backup_receipt_v2 import (
+    BackupObjectReceiptV2,
+    BackupRetentionEvidence,
+    LegalHoldState,
+    RetentionEvidenceKind,
+    RetentionEvidenceScope,
+    new_object_id,
+)
+from .r2_control_plane import R2BucketLockPolicyVerifier
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _safe_id(value: str, field: str) -> str:
+    if not isinstance(value, str) or not _SAFE_ID.fullmatch(value) or value in {".", ".."}:
+        raise ValueError(f"{field} must be a safe 1-128 character identifier")
+    return value
+
+
+def _endpoint(value: str, *, account_id: str, allow_local_http: bool) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("endpoint_url is required")
+    parsed = urlsplit(value)
+    if (parsed.username is not None or parsed.password is not None or parsed.query
+            or parsed.fragment or parsed.port not in (None, 443, 80)):
+        raise ValueError("R2 endpoint must not contain credentials, query, fragment or a custom port")
+    production_host = f"{account_id}.r2.cloudflarestorage.com"
+    local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    if parsed.scheme == "https" and parsed.hostname == production_host and parsed.path in {"", "/"}:
+        return value.rstrip("/")
+    if (allow_local_http and parsed.scheme == "http" and local
+            and parsed.path == "/cdn-cgi/local/r2/s3"):
+        return value.rstrip("/")
+    raise ValueError("R2 endpoint must be the account HTTPS endpoint or explicitly enabled Local R2 loopback endpoint")
+
+
+def _hash_file(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _snapshot(path: Path) -> tuple[Path, str, int]:
+    fd, name = tempfile.mkstemp(prefix="nexora-r2-", suffix=".snapshot")
+    target = Path(name)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        os.chmod(target, 0o600)
+        with path.open("rb") as source, os.fdopen(fd, "wb") as output:
+            while chunk := source.read(1024 * 1024):
+                output.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        return target, digest.hexdigest(), size
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
+
+@dataclass(frozen=True, slots=True)
+class R2BackupConfig:
+    account_id: str
+    bucket: str
+    endpoint_url: str
+    prefix: str = "nexora/backups"
+    allow_local_http: bool = False
+    region: str = "auto"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.account_id, str) or not _ACCOUNT_ID.fullmatch(self.account_id):
+            raise ValueError("account_id must be a 32-character lowercase hex ID")
+        if not isinstance(self.bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", self.bucket):
+            raise ValueError("bucket must be a normalized R2 bucket name")
+        if (not isinstance(self.prefix, str) or not self.prefix or self.prefix.startswith("/")
+                or any(part in {"", ".", ".."} for part in self.prefix.split("/"))):
+            raise ValueError("prefix must be a normalized relative object prefix")
+        if type(self.allow_local_http) is not bool:
+            raise TypeError("allow_local_http must be a strict boolean")
+        _endpoint(self.endpoint_url, account_id=self.account_id, allow_local_http=self.allow_local_http)
+
+    def validated_endpoint(self) -> str:
+        return _endpoint(self.endpoint_url, account_id=self.account_id, allow_local_http=self.allow_local_http)
+
+
+class CloudflareR2BackupProvider:
+    """R2 data-plane adapter returning truthful provider-neutral v2 receipts."""
+
+    provider_id = "cloudflare-r2"
+
+    def __init__(
+        self,
+        config: R2BackupConfig,
+        *,
+        client: Any | None = None,
+        lock_verifier: R2BucketLockPolicyVerifier | None = None,
+    ) -> None:
+        self.config = config
+        self._lock_verifier = lock_verifier
+        if client is None:
+            try:
+                import boto3
+                from botocore.config import Config
+            except ImportError as exc:
+                raise RuntimeError("install nexora[backup-s3] to use the R2 S3-compatible adapter") from exc
+            access = os.getenv("NEXORA_R2_ACCESS_KEY_ID")
+            secret = os.getenv("NEXORA_R2_SECRET_ACCESS_KEY")
+            if not access or not secret:
+                raise ValueError("NEXORA_R2_ACCESS_KEY_ID and NEXORA_R2_SECRET_ACCESS_KEY are required")
+            client = boto3.client(
+                "s3", endpoint_url=config.validated_endpoint(), region_name=config.region,
+                aws_access_key_id=access, aws_secret_access_key=secret,
+                config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            )
+        self._client = client
+
+    def _key(self, tenant_id: str, backup_id: str) -> str:
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        return f"{self.config.prefix}/{tenant}/{backup}.nxenc"
+
+    def put_backup(
+        self,
+        *,
+        tenant_id: str,
+        backup_id: str,
+        source_path: Path,
+        sha256: str,
+        retention_seconds: int,
+        now: datetime | None = None,
+    ) -> BackupObjectReceiptV2:
+        """Create an object once; report prefix-policy observation separately from object WORM."""
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError("sha256 must be a lowercase SHA-256 digest")
+        if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or retention_seconds <= 0:
+            raise ValueError("retention_seconds must be a positive integer")
+        observed = now or datetime.now(timezone.utc)
+        if not isinstance(observed, datetime) or observed.tzinfo is None or observed.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        observed = observed.astimezone(timezone.utc)
+        source = Path(source_path)
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        snapshot, actual_digest, actual_size = _snapshot(source)
+        if actual_digest != sha256 or actual_size < 1:
+            snapshot.unlink(missing_ok=True)
+            raise BackupStorageError("source snapshot does not match supplied SHA-256 or is empty")
+
+        key = self._key(tenant, backup)
+        try:
+            with snapshot.open("rb") as stream:
+                response = self._client.put_object(
+                    Bucket=self.config.bucket,
+                    Key=key,
+                    Body=stream,
+                    ContentLength=actual_size,
+                    Metadata={
+                        "nexora-tenant-id": tenant,
+                        "nexora-backup-id": backup,
+                        "nexora-sha256": actual_digest,
+                        "nexora-object-id": new_object_id(),
+                    },
+                    IfNoneMatch="*",
+                )
+            head = self._client.head_object(Bucket=self.config.bucket, Key=key)
+            metadata = head.get("Metadata", {})
+            if (metadata.get("nexora-tenant-id") != tenant
+                    or metadata.get("nexora-backup-id") != backup
+                    or metadata.get("nexora-sha256") != actual_digest
+                    or int(head.get("ContentLength", -1)) != actual_size):
+                raise BackupStorageError("R2 object metadata identity, digest or size mismatch")
+            etag = head.get("ETag") or response.get("ETag")
+            if not isinstance(etag, str) or not etag.strip():
+                raise BackupStorageError("R2 did not return an object generation token")
+            generation = etag.strip().strip('"')
+            if not generation:
+                raise BackupStorageError("R2 returned an empty object generation token")
+
+            evidence = BackupRetentionEvidence(
+                kind=RetentionEvidenceKind.UNKNOWN,
+                scope=RetentionEvidenceScope.NONE,
+                observed_at=observed,
+                legal_hold=LegalHoldState.UNSUPPORTED,
+                source_reference="R2 S3 Data Plane; no object-level retention proof",
+            )
+            created = head.get("LastModified")
+            if self._lock_verifier is not None and isinstance(created, datetime):
+                try:
+                    lock = self._lock_verifier.verify_object_retention(
+                        object_key=key, retention_seconds=retention_seconds,
+                        now=observed, object_created_at=created,
+                    )
+                    evidence = BackupRetentionEvidence(
+                        kind=RetentionEvidenceKind.PREFIX_POLICY_OBSERVED,
+                        scope=RetentionEvidenceScope.PREFIX,
+                        observed_at=lock.observed_at,
+                        retention_until=lock.conservative_retention_until,
+                        policy_sha256=lock.policy_sha256,
+                        legal_hold=LegalHoldState.UNSUPPORTED,
+                        source_reference="R2 bucket-lock prefix rules: " + ",".join(lock.matched_rule_ids),
+                    )
+                except BackupStorageError:
+                    # Preserve the successful data write but never claim retention.
+                    pass
+            object_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL, f"nexora:{self.provider_id}:{tenant}:{backup}:{key}"
+            ))
+            return BackupObjectReceiptV2(
+                tenant_id=tenant, backup_id=backup, object_id=object_id,
+                object_locator=key, provider_id=self.provider_id,
+                provider_version_id=None, generation_token=generation,
+                content_sha256=actual_digest, size_bytes=actual_size, retention=evidence,
+            )
+        except BackupStorageError:
+            raise
+        except Exception as exc:
+            raise BackupStorageError("R2 create-only upload or evidence verification failed") from exc
+        finally:
+            snapshot.unlink(missing_ok=True)
+
+    def download(
+        self,
+        *,
+        tenant_id: str,
+        receipt: BackupObjectReceiptV2,
+        destination_path: Path,
+    ) -> BackupObjectReceiptV2:
+        tenant = _safe_id(tenant_id, "tenant_id")
+        if receipt.provider_id != self.provider_id or receipt.tenant_id != tenant:
+            raise BackupStorageError("R2 receipt provider or tenant identity mismatch")
+        expected_key = self._key(tenant, receipt.backup_id)
+        if receipt.object_locator != expected_key or receipt.provider_version_id is not None:
+            raise BackupStorageError("R2 receipt locator or provider-version semantics are invalid")
+        expected_id = str(uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"nexora:{self.provider_id}:{tenant}:{receipt.backup_id}:{expected_key}",
+        ))
+        if receipt.object_id != expected_id:
+            raise BackupStorageError("R2 stable object identity mismatch")
+        if not receipt.generation_token:
+            raise BackupStorageError("R2 receipt lacks an object generation token")
+        destination = Path(destination_path)
+        if destination.exists():
+            raise FileExistsError(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".part", dir=destination.parent)
+        temporary = Path(name)
+        os.chmod(temporary, 0o600)
+        try:
+            response = self._client.get_object(
+                Bucket=self.config.bucket, Key=expected_key, IfMatch=receipt.generation_token,
+            )
+            body = response["Body"]
+            with os.fdopen(fd, "wb") as stream:
+                while chunk := body.read(1024 * 1024):
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            digest, size = _hash_file(temporary)
+            if digest != receipt.content_sha256 or size != receipt.size_bytes:
+                raise BackupStorageError("downloaded R2 bytes failed SHA-256 or size verification")
+            head = self._client.head_object(Bucket=self.config.bucket, Key=expected_key)
+            metadata = head.get("Metadata", {})
+            if (metadata.get("nexora-tenant-id") != tenant
+                    or metadata.get("nexora-backup-id") != receipt.backup_id
+                    or metadata.get("nexora-sha256") != digest
+                    or int(head.get("ContentLength", -1)) != size
+                    or (head.get("ETag") or "").strip('"') != receipt.generation_token):
+                raise BackupStorageError("downloaded R2 object identity or generation changed")
+            os.link(temporary, destination)
+            temporary.unlink()
+            return receipt
+        except BackupStorageError:
+            temporary.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            temporary.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+            raise BackupStorageError("R2 download or identity verification failed") from exc
