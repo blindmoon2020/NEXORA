@@ -1114,3 +1114,155 @@ def test_postgres_identity_admin_idempotent_retry_returns_original_expiry(identi
     assert second.request_id == first.request_id
     assert second.expires_at == first.expires_at
     assert second.status == "pending"
+
+
+def test_postgres_identity_admin_rechecks_approver_scopes_at_database_boundary(identity_database):
+    import psycopg
+    from nexora.security.approval import ApprovalDenied
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    _insert_membership(
+        identity_database,
+        tenant_id=tenant_id,
+        subject="approval-admin",
+        role="tenant_admin",
+        scopes=("identity:membership:approve",),
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    verifier = _TestApprovalVerifier(b"ephemeral stale-approver-scope test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    request = store.request_change(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="stale-approver-scope",
+    )
+    evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_id,
+        initiator_subject="security-admin",
+        approver_subject="approval-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships SET scopes='{}'
+               WHERE tenant_id=%s AND subject_id='approval-admin'""",
+            (tenant_id,),
+        )
+    stale_principal = _identity_principal(
+        subject="approval-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:approve",), now_ts=now_ts,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_change(
+            principal=stale_principal, request_id=request.request_id,
+            evidence=evidence,
+        )
+    with psycopg.connect(identity_database) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM nexora_private.identity_approval_nonces WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 0
+
+
+def test_postgres_identity_admin_requires_initiator_to_remain_authorized_until_apply(identity_database):
+    import psycopg
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    _insert_membership(
+        identity_database,
+        tenant_id=tenant_id,
+        subject="approval-admin",
+        role="tenant_admin",
+        scopes=("identity:membership:approve",),
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    verifier = _TestApprovalVerifier(b"ephemeral initiator-offboarding test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    approver = _identity_principal(
+        subject="approval-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:approve",), now_ts=now_ts,
+    )
+    request = store.request_change(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="initiator-offboarded-before-approval",
+    )
+    evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_id,
+        initiator_subject="security-admin",
+        approver_subject="approval-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships SET status='disabled'
+               WHERE tenant_id=%s AND subject_id='security-admin'""",
+            (tenant_id,),
+        )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_change(
+            principal=approver, request_id=request.request_id,
+            evidence=evidence,
+        )
+    with psycopg.connect(identity_database) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM nexora_private.identity_approval_nonces WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            """SELECT status FROM nexora_private.identity_membership_change_requests
+               WHERE tenant_id=%s AND request_id=%s""",
+            (tenant_id, request.request_id),
+        ).fetchone()[0] == "pending"
