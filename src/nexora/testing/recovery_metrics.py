@@ -174,13 +174,13 @@ def pytest_runtest_call(item: Any):
         with _LOCK:
             if _is_benchmark(item.nodeid):
                 _STATE["benchmark_test_durations_seconds"].append(elapsed)
-            if "pool_size-" in item.nodeid:
+            if "test_worker_pool_capacity_matrix_claims_and_applies_each_event_once" in item.nodeid:
                 try:
-                    value = int(item.nodeid.split("pool_size-", 1)[1].split("-", 1)[0].split("]", 1)[0])
+                    value = int(item.nodeid.rsplit("[", 1)[1].rstrip("]"))
                     _STATE["worker_counts"].add(value)
                 except (ValueError, IndexError):
                     pass
-            if "sustained_soak" in item.nodeid:
+            if "test_worker_pool_sustained_soak_with_concurrent_producer_and_four_tenants" in item.nodeid:
                 _STATE["worker_counts"].add(8)
         _CURRENT_TEST.nodeid = ""
 
