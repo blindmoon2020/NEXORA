@@ -346,3 +346,35 @@ No overall percentage is published until a weighted, auditable work breakdown an
 - Report `PASS`, `FAIL`, `BLOCKED` or `NOT MEASURED`; do not replace missing evidence with a percentage.
 - Never treat a green CI, local SeaweedFS, synthetic recovery metric, design document or adapter interface as production certification.
 - No paid service/API activation without explicit approval. Keep paper-only and Live Trading disabled.
+
+
+---
+
+## 2026-12-23 — Active execution checkpoint (evidence-linked)
+
+This checkpoint supplements the ordered roadmap above. It does not close any production or regulatory gate.
+
+### Recovery / Worker Resilience
+
+- PR #335 (`feature/recovery-fault-injection-metrics-2026-12-23`) instruments the real PostgreSQL 16 Outbox/Inbox worker and connection-pool integration suite and publishes JSON, Markdown and detached SHA-256 evidence.
+- The first complete instrumented run on commit `b84291d87d7aefc632e87b74d56a248bde0691be` passed 66 tests and produced 1,248 successful benchmark ACKs, 50.097863 events/sec, event latency P50/P95/P99 of 72.073189/811.685793/1177.417298 ms, and pool wait P50/P95/P99 of 0.007290/0.009469/0.022823 ms. Worker capacities 8/16/32 were observed. Artifact `17664206813` SHA-256 was independently recomputed and matched `a6f21faf57166ad95ea9e4b7b37e28b4148afbcc3fe2ac4c54b8738b260430b1`.
+- That artifact also reported 10 unexpected operational errors and 10 expected fault outcomes. A follow-up instrumentation change attributes worker-thread exceptions to the active pytest case and records exception/test diagnostics. Exact-head reruns for PR #335 commit `fca975e23ce7fd9a42c95e8a3735f3f7b568b5f7` are in progress; do not treat the first artifact as final acceptance or merge until the new diagnostic evidence is reviewed.
+- These are ephemeral synthetic CI measurements, not production throughput, availability, RPO or RTO. Production restore and off-site immutability remain NOT MEASURED/BLOCKED.
+
+### Identity / Membership / Revocation
+
+- PR #336 (`feature/p2-postgres-identity-lifecycle-2026-12-23`) adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, token digest-only storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
+- Its initial PostgreSQL integration run `51337423648` completed successfully on commit `2ccb115ef95b139dbaef37e98b57a3902a9107ef`. The P2 audit has been refreshed to distinguish historical findings from current code and to record remaining governance/security gaps. Full required checks are being rerun on the final documentation-updated head `6e30fb268127114722faae73af06d2ae7dc73511`; PR #336 is not merged.
+- The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. This must receive an explicit tenant/subject policy decision before any administration route is exposed. Membership provisioning/offboarding workflows, consent/retention, legal operating model, live IdP/JWKS and independent Security review remain OPEN.
+
+### Ordered next execution
+
+1. Finish PR #335 exact-head PostgreSQL 16 metrics, inspect error diagnostics and all required CI, review diff, then merge only if evidence is valid.
+2. Reconcile PR #336 with the resulting `main`, rerun exact-head PostgreSQL 16 and full required checks, and merge only after review.
+3. Complete Stage 2 identity/compliance engineering: revocation tenant/subject policy, governed membership administration, consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
+4. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+5. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, and independent quantitative regression.
+6. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
+7. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
+
+**Reporting rule:** keep each gate marked PASS, FAIL, BLOCKED or NOT MEASURED against reproducible evidence. No overall completion percentage is inferred from green CI.
