@@ -1,0 +1,9 @@
+name = "nexora-local-r2-test"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "BACKUP_BUCKET"
+bucket_name = "nexora-local-backups"
+preview_bucket_name = "nexora-local-backups"
