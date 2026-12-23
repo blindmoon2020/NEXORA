@@ -20,7 +20,7 @@ Each capacity run records:
 - pool checkout wait P50/P95/P99;
 - claim latency P50/P95/P99;
 - consume-plus-ACK latency P50/P95/P99;
-- operation attempts, worker errors and error rate;
+- operation attempts, worker-task errors, and error rate with an explicit denominator (failed worker tasks divided by attempted operations);
 - pool counters, PostgreSQL version, commit SHA and workflow run ID;
 - duplicate financial effects and tenant-scoped outbox/inbox/audit invariant counts.
 
