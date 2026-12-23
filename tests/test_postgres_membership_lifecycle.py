@@ -135,7 +135,7 @@ def _store(dsn, key_id, signing_key):
         return VerifiedTokenClaims(
             subject=subject, issuer="https://issuer.example",
             audiences=("nexora-api",), issued_at=current_time - 20,
-            not_before=current_time - 20, expires_at=current_time + 1800,
+            not_before=current_time - 20, expires_at=current_time + 600,
             token_id=token_id, mfa_authenticated_at=current_time - 10,
         )
 
@@ -162,6 +162,7 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
     now = int(time.time())
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token",
         target_subject="new-user", role_code="tenant_admin",
         expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="business_need", correlation_id=uuid4(), now_ts=now,
@@ -436,6 +437,13 @@ def test_lifecycle_requires_recent_mfa_and_does_not_accept_forged_oidc_token(lif
             reason_code="business_need", correlation_id=uuid4(), now_ts=now,
         )
     expired_principal = _principal(tenant_id, "admin-1", now_ts=now - 601)
+    expired_principal = AuthenticatedPrincipal(
+        subject=expired_principal.subject, tenant_id=expired_principal.tenant_id,
+        roles=expired_principal.roles, scopes=expired_principal.scopes,
+        authenticated_at=expired_principal.authenticated_at,
+        session_expires_at=now - 1,
+        mfa_authenticated_at=expired_principal.mfa_authenticated_at,
+    )
     with pytest.raises(AuthenticationError):
         store.create_invitation(
             expired_principal, bearer_token="admin-1-token", target_subject="new-user", role_code="viewer",
