@@ -98,12 +98,24 @@ def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analy
     return tenant_id, key_id, signing_key
 
 
-def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
-            issuer: str, token_id: str, expires_at: datetime, subject: str = "security-admin"):
+def _revoke(
+    dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
+    issuer: str, token_id: str, expires_at: datetime,
+    subject: str = "security-admin", mfa_step_up: bool = True,
+    correlation_id=None,
+):
     import psycopg
-    from nexora.security.postgres_identity import PostgresTokenRevocationStore
+    from nexora.security.postgres_identity import (
+        PostgresTokenRevocationStore,
+        TokenRevocationReason,
+    )
     from nexora.security.tenant_context import establish_tenant_context
 
+    if correlation_id is None:
+        correlation_id = uuid4()
+    scopes = ("identity:session:revoke",)
+    if mfa_step_up:
+        scopes += ("identity:session:revoke:mfa",)
     with psycopg.connect(dsn) as connection:
         with connection.transaction():
             connection.execute("SET LOCAL ROLE nexora_api_runtime")
@@ -111,7 +123,7 @@ def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
                 connection,
                 tenant_id=str(tenant_id),
                 subject_id=subject,
-                scopes=("identity:session:revoke",),
+                scopes=scopes,
                 signing_key=signing_key,
                 key_id=key_id,
             )
@@ -120,7 +132,8 @@ def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
                 issuer=issuer,
                 token_id=token_id,
                 expires_at=expires_at,
-                reason="P2 integration test revocation",
+                reason=TokenRevocationReason.USER_REQUEST,
+                correlation_id=correlation_id,
             )
 
 
@@ -207,8 +220,8 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
     with psycopg.connect(identity_database, autocommit=True) as connection:
         row = connection.execute(
-            """SELECT token_id_sha256,target_subject,revoked_by,reason,
-                      context_nonce,context_key_id
+            """SELECT token_id_sha256,target_subject,revoked_by,reason_code,
+                      correlation_id,context_nonce,context_key_id
                FROM nexora_private.tenant_revoked_tokens
                WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
             (issuer, digest, tenant_id),
@@ -216,8 +229,10 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
         assert row is not None
         assert row[0] == digest
         assert row[1] == "identity-user"
+        assert row[3] == "user_request"
         assert row[4] is not None
-        assert row[5] == key_id
+        assert row[5] is not None
+        assert row[6] == key_id
         assert token_id not in repr(row)
         assert connection.execute(
             """SELECT has_table_privilege('nexora_api_runtime',
@@ -234,13 +249,13 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.is_token_revoked(text,text)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
-                       'nexora_private.revoke_token(text,text,timestamptz,text)','EXECUTE')"""
+                       'nexora_private.revoke_token(text,text,timestamptz,text,uuid)','EXECUTE')"""
         ).fetchone() == (False, False, False, True, True, True, False, True)
 
         # Tenant-scoped revocation evidence is immutable.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
-                """UPDATE nexora_private.tenant_revoked_tokens SET reason='tampered'
+                """UPDATE nexora_private.tenant_revoked_tokens SET reason_code='tampered'
                    WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
                 (issuer, digest, tenant_id),
             )
@@ -357,7 +372,7 @@ def test_postgres_revocation_requires_signed_tenant_scope(identity_database):
                 PostgresTokenRevocationStore.revoke_in_transaction(
                     connection, issuer=issuer, token_id=token_id,
                     expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
-                    reason="must be denied",
+                    reason=TokenRevocationReason.USER_REQUEST, correlation_id=uuid4(),
                 )
 
 
