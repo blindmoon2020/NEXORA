@@ -143,6 +143,10 @@ class CloudflareR2BackupProvider:
         lock_verifier: R2BucketLockPolicyVerifier | None = None,
     ) -> None:
         self.config = config
+        if lock_verifier is not None:
+            if (getattr(lock_verifier, "account_id", None) != config.account_id
+                    or getattr(lock_verifier, "bucket", None) != config.bucket):
+                raise ValueError("R2 lock verifier account and bucket must match the Data Plane configuration")
         self._lock_verifier = lock_verifier
         if client is None:
             try:
