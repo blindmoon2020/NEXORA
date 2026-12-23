@@ -503,3 +503,39 @@ def test_offboarding_is_terminal_and_records_tenant_scoped_revocation(lifecycle_
                 (tenant_id,),
             )
 
+
+
+def test_revoked_admin_session_cannot_commit_membership_changes(lifecycle_database):
+    import psycopg
+    from nexora.security.identity import AuthenticationError
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    claims = store._verifier.claims_by_token["admin-1-token"]
+    token_digest = hashlib.sha256(claims.token_id.encode("utf-8")).hexdigest()
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora_private.revoked_tokens
+               (issuer,token_id_sha256,expires_at,revoked_by,reason)
+               VALUES (%s,%s,%s,'security-test','compromised administrative session')""",
+            (
+                claims.issuer, token_digest,
+                datetime.fromtimestamp(claims.expires_at, tz=timezone.utc),
+            ),
+        )
+
+    now = int(time.time())
+    with pytest.raises(AuthenticationError):
+        store.create_invitation(
+            _principal(tenant_id, "admin-1", now_ts=now),
+            bearer_token="admin-1-token",
+            target_subject="new-user", role_code="viewer",
+            expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+            reason_code="business_need", correlation_id=uuid4(), now_ts=now,
+        )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_invitations
+               WHERE tenant_id=%s AND target_subject='new-user'""",
+            (tenant_id,),
+        ).fetchone() == (0,)
