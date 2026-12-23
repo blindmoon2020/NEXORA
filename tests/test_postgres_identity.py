@@ -187,6 +187,10 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
         issuer=issuer, token_id=token_id, subject="identity-user",
         tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
     ) is False
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
     assert _revoke(
         identity_database, tenant_id=tenant_id, key_id=key_id, signing_key=signing_key,
         issuer=issuer, token_id=token_id, expires_at=expires_at,
@@ -241,6 +245,28 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                    WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
                 (issuer, digest, tenant_id),
             )
+
+
+def test_session_registration_rejects_nonmember_and_expired_tokens(identity_database):
+    import psycopg
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    future = int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.register_session_and_check(
+            issuer="https://issuer.example", token_id="not-member-" + uuid4().hex,
+            subject="not-a-tenant-member", tenant_id=str(tenant_id), expires_at=future,
+        )
+    with pytest.raises(psycopg.errors.InvalidParameterValue):
+        store.register_session_and_check(
+            issuer="https://issuer.example", token_id="expired-" + uuid4().hex,
+            subject="identity-user", tenant_id=str(tenant_id),
+            expires_at=int((datetime.now(timezone.utc) - timedelta(minutes=1)).timestamp()),
+        )
 
 
 def test_tenant_admin_cannot_revoke_a_session_registered_in_another_tenant(identity_database):
