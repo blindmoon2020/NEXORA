@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-23 (PR #331 merged; R2 Data Plane adapter under isolated implementation and CI validation)  
+**Status date:** 2026-12-23 (PR #332 R2 adapter, PR #335 Recovery metrics, and PR #336 identity lifecycle tests merged; PR #338 Suitability consent ledger in validation)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -11,14 +11,16 @@ This ordered sequence is the active engineering plan. Each item requires exact-h
 
 | Order | Workstream | Acceptance boundary | Current status |
 |---:|---|---|---|
-| 1 | R2 Data Plane + Control Plane Contract | Separate provider-neutral v2 adapter; Local R2 S3 create-only/upload/download tests; read-only Control Plane contract tests; exact tenant/object/digest/generation checks; prefix-policy evidence must never be represented as object-level WORM or Legal Hold; no remote account/token/bucket/billing | Implementation branch `feature/r2-provider-neutral-adapter-2026-12-23`; CI running; not merged |
-| 2 | Recovery / Fault Injection | PostgreSQL 16 crash/replay, claim/consume/ACK/commit faults, Lease Fencing, pool saturation/recovery, duplicate financial-effect prevention; measured throughput, P95/P99, error rate and pool wait in digest-verifiable artifact; synthetic and production RPO/RTO kept distinct | Pending R2 acceptance |
-| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | Pending Recovery acceptance |
+| 1 | R2 Data Plane + Control Plane Contract | Separate provider-neutral v2 adapter; Local R2 S3 create-only/upload/download tests; read-only Control Plane contract tests; exact tenant/object/digest/generation checks; prefix-policy evidence must never be represented as object-level WORM or Legal Hold; no remote account/token/bucket/billing | PR #332 merged at `69d79f8`; Local R2 and all 10 required PR workflows passed. Production R2 lock, IAM and restore remain unverified and disabled |
+| 2 | Recovery / Fault Injection | PostgreSQL 16 crash/replay, claim/consume/ACK/commit faults, Lease Fencing, pool saturation/recovery, duplicate financial-effect prevention; measured throughput, P95/P99, error rate and pool wait in digest-verifiable artifact; synthetic and production RPO/RTO kept distinct | PR #335 merged at `7dfe012`; 78/78 focused tests, 1,104 measured events, 34.019748 events/sec, P95/P99 and Pool Wait artifact verified; synthetic CI only, not production RPO/RTO |
+| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | PR #338 implements subject-bound consent ledger, server-derived evidence digest, PostgreSQL-clock expiry and immutable audit; exact-head CI pending. No production policy is approved; no client suitability decision is authorized |
 | 4 | Data Gateway + Quant | Public sources with verified reuse terms, provenance, timestamps, entitlement and quality gates; ECB historical FX restricted to reference/research, not execution pricing; quantitative regression and independent review | Pending Suitability acceptance |
 | 5 | Paper Execution → Reconciliation → Accounting | Atomic PostgreSQL domain transaction, approval binding, idempotency, transactional Outbox/Inbox, crash/replay, reconciliation and recoverable audit; Paper-only, Live disabled | Pending Data/Quant acceptance |
 | 6 | Product-wide closeout | Update roadmap/status/architecture evidence, run full regression and security review, record unresolved operational/legal/independent gates; no unsupported production-readiness percentage | After workstreams 1–5 |
 
 **PR #331:** merged to `main` at `492f32be76866a7792abcd9d53a420d27fa0a409`. All six post-merge workflows on that exact commit passed: NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration (including the 10-minute worker-pool soak), OIDC/JWT and ephemeral Worker Smoke. This closes the PR #331 code/CI gate only; it does not establish production backup retention, witnessed restore or measured production RPO/RTO.
+
+**PR #332:** merged to `main` at `69d79f8e73e7eb3cc96067fbe6392926dac32fc1`. Local R2 S3 Data Plane and read-only Control Plane contract tests passed; the adapter preserves `PREFIX_POLICY_OBSERVED` and does not claim object-level WORM or Legal Hold. Production R2 and billing remain disabled.
 
 **Cost and authorization boundary:** Local R2 uses Wrangler/Miniflare and arbitrary local-only S3 credentials. No Cloudflare account, production token, remote bucket, paid activation, or remote API call is authorized by this roadmap.
 
@@ -372,16 +374,16 @@ This checkpoint supplements the ordered roadmap above. It does not close any pro
 
 ### Identity / Membership / Revocation
 
-- PR #336 adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, digest-only token storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
-- Its pre-rebase head 9411e40b9f73863289499ce1c97ede54ce9579a5 passed 9/9 required workflows, including NEXORA PostgreSQL Integration run 51338132938 and PostgreSQL 16 worker soak run 51338132915. However, PR #335 has since advanced main to 7dfe0126aec9638272ca5f54535cf94d3bb94044; PR #336 must merge the new main history and rerun exact-head checks before it can be merged.
-- Issue #337 tracks the remaining revocation target/tenant binding and governed membership lifecycle. The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. Do not expose administration routes until the tenant/subject policy is explicitly decided and implemented.
+- PR #336 merged to `main` at `eac91a2af54f2bf1cd60d897192333bba24c3c6c`. Its exact PR head `26f3a95d7367dc50ee3bf277a8f9799b2aad9aa9` passed all 12 check runs; post-merge NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT, Local R2 and Worker Smoke all passed on the exact merge commit.
+- The PR adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, digest-only token storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
+- Issue #337 remains open for revocation target/tenant binding and governed membership lifecycle. The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. Do not expose administration routes until the tenant/subject policy is explicitly decided and implemented.
 - Membership provisioning/offboarding, consent/retention, legal operating model, live IdP/JWKS, and independent Security review remain OPEN. PR #336 is not production identity acceptance.
 
 ### Ordered next execution
 
-1. Reconcile PR #336 with the merged main commit, rerun exact-head PostgreSQL 16 and all required checks, review and merge only after the combined tree is green.
-2. Complete Stage 2 identity/compliance engineering: revocation tenant/subject policy, governed membership administration, consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
-3. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+1. Complete Issue #337: decide and implement revocation target/tenant binding and governed membership lifecycle; rerun PostgreSQL 16 and security tests. Do not expose administration routes before this gate passes.
+2. Complete Stage 2 identity/compliance engineering: consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
+3. Complete P3 suitability: finish PR #338 consent CI/review, then implement evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
 4. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
 5. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
 6. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
