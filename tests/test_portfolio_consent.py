@@ -88,7 +88,7 @@ def kwargs(**overrides):
 
 def test_grant_records_append_only_event_and_audit_in_same_transaction():
     database = FakeDatabase()
-    store = PostgresConsentStore(database)
+    store = PostgresConsentStore(database, policy_registry=FakePolicyRegistry())
     event_id = store.record(**kwargs())
     assert isinstance(event_id, UUID)
     inserts = [call for call in database.cursor.calls if "INSERT INTO" in call[0]]
@@ -106,7 +106,7 @@ def test_withdrawal_requires_prior_grant():
 
 def test_withdrawal_appends_event_after_grant():
     database = FakeDatabase(latest=("granted",))
-    event_id = PostgresConsentStore(database).record(
+    event_id = PostgresConsentStore(database, policy_registry=FakePolicyRegistry()).record(
         **kwargs(decision=ConsentDecision.WITHDRAWN)
     )
     assert isinstance(event_id, UUID)
@@ -163,7 +163,7 @@ def test_consent_check_accepts_only_current_unexpired_policy_grant():
     args = dict(
         bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
         purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
-        policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
+        policy_version="suitability-2026-12-23-v1", policy_sha256="a" * 64, now_ts=1000,
     )
     assert granted.has_active_consent(**args) is True
     with pytest.raises(ApprovalDenied):
