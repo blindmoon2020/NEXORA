@@ -295,10 +295,10 @@ class R2BucketLockPolicyVerifier:
                 # R2 Age is measured from object creation, not policy-read time.
                 # Without the provider's actual LastModified timestamp, an absolute
                 # retention-until value cannot be established.
-                if age >= retention_seconds and object_created_at is not None:
-                    matching.append(
-                        (rule_id, object_created_at + timedelta(seconds=age), False)
-                    )
+                if object_created_at is not None:
+                    retain_until = object_created_at + timedelta(seconds=age)
+                    if retain_until >= observed_at + timedelta(seconds=retention_seconds):
+                        matching.append((rule_id, retain_until, False))
             elif condition_type == "Date":
                 # A fixed Date rule cannot prove retention for a not-yet-created
                 # object. Require the provider's actual object creation time and
@@ -306,7 +306,7 @@ class R2BucketLockPolicyVerifier:
                 if object_created_at is None:
                     continue
                 retain_until = self._parse_date(condition.get("date"))
-                if retain_until >= object_created_at + timedelta(seconds=retention_seconds):
+                if retain_until >= observed_at + timedelta(seconds=retention_seconds):
                     matching.append((rule_id, retain_until, False))
             else:
                 raise BackupStorageError("matching R2 lock rule has an unsupported condition")
