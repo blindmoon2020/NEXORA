@@ -4517,7 +4517,11 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         subject="not-a-member", tenant_id=str(tenant_id)
     ) is None
 
-    token_store = PostgresTokenRevocationStore(pool=pool)
+    token_store = PostgresTokenRevocationStore(
+        pool=pool,
+        tenant_context_signing_key=_tenant_test_key(tenant_id),
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
 
     class IdentityVerifier:
         def verify(self, token, *, issuer, audience, now_ts):
@@ -4525,10 +4529,10 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
             return VerifiedTokenClaims(
                 subject="identity-user", issuer=issuer, audiences=(audience,),
                 issued_at=now_ts - 1, not_before=now_ts - 1,
-                expires_at=now_ts + 600, token_id="jti-to-revoke",
+                expires_at=now_ts + 600, token_id="jti-to-register",
             )
 
-    from nexora.security.identity import AuthenticationBoundary, AuthenticationError, VerifiedTokenClaims
+    from nexora.security.identity import AuthenticationBoundary, VerifiedTokenClaims
     now_ts = int(datetime.now(timezone.utc).timestamp())
     boundary = AuthenticationBoundary(
         verifier=IdentityVerifier(),
@@ -4541,72 +4545,15 @@ def test_postgres_identity_stores_enforce_membership_rls_and_token_revocation(po
         "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
     )
     assert principal.subject == "identity-user"
-    assert token_store.is_revoked(
-        issuer="https://issuer.example", token_id="jti-to-revoke"
-    ) is False
-
-    connection.execute("BEGIN")
-    connection.execute("SET LOCAL ROLE nexora_api_runtime")
-    establish_tenant_context(
-        connection,
-        tenant_id=str(tenant_id),
-        subject_id="identity-admin",
-        scopes=("identity:session:revoke",),
-        signing_key=_tenant_test_key(tenant_id),
-        key_id=TEST_CONTEXT_KEY_ID,
-    )
-    revoked = token_store.revoke_in_transaction(
-        connection,
+    assert token_store.register_session_and_check(
         issuer="https://issuer.example",
-        token_id="jti-to-revoke",
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-        reason="administrator session revocation",
-    )
-    assert revoked is True
-    connection.execute("COMMIT")
-
-    assert token_store.is_revoked(
-        issuer="https://issuer.example", token_id="jti-to-revoke"
-    ) is True
-    with pytest.raises(AuthenticationError, match="revoked"):
-        boundary.authenticate(
-            "valid-identity-token", requested_tenant_id=str(tenant_id), now_ts=now_ts
-        )
-    assert token_store.is_revoked(
-        issuer="https://other-issuer.example", token_id="jti-to-revoke"
-    ) is False
-
-    import hashlib
-    import psycopg
-
-    connection.execute("BEGIN")
-    connection.execute("SET LOCAL ROLE nexora_api_runtime")
-    establish_tenant_context(
-        connection,
+        token_id="jti-to-register",
+        subject="identity-user",
         tenant_id=str(tenant_id),
-        subject_id="ordinary-analyst",
-        scopes=("market_data:read",),
-        signing_key=_tenant_test_key(tenant_id),
-        key_id=TEST_CONTEXT_KEY_ID,
-    )
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        token_store.revoke_in_transaction(
-            connection,
-            issuer="https://issuer.example",
-            token_id="jti-must-not-be-revoked",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-            reason="unauthorized revocation attempt",
-        )
-    connection.execute("ROLLBACK")
-
-    token_hash = hashlib.sha256(b"jti-to-revoke").hexdigest()
-    with pytest.raises(psycopg.Error) as mutation:
-        connection.execute(
-            """UPDATE nexora_private.revoked_tokens SET reason='tampered'
-               WHERE issuer='https://issuer.example' AND token_id_sha256=%s""",
-            (token_hash,),
-        )
-    assert mutation.value.sqlstate == "42501"
+        expires_at=now_ts + 600,
+    ) is False
+    # Tenant-scoped revocation authorization, MFA step-up and immutable audit
+    # are exercised in the dedicated PostgreSQL 16 identity integration module.
 
 
 
