@@ -89,6 +89,12 @@ def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analy
                VALUES (%s,%s,%s,%s,%s)""",
             (tenant_id, subject, role, status, list(scopes)),
         )
+        connection.execute(
+            """INSERT INTO nexora.tenant_memberships
+               (tenant_id,subject_id,role_code,status,scopes)
+               VALUES (%s,'security-admin','tenant_admin','active',%s)""",
+            (tenant_id, ["identity:session:revoke"]),
+        )
     return tenant_id, key_id, signing_key
 
 
@@ -160,6 +166,13 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     provider = _ConnectionProvider(identity_database)
     store = PostgresTokenRevocationStore(pool=provider)
+    from nexora.security.postgres_identity import PostgresTenantMembershipStore
+    admin_membership = PostgresTenantMembershipStore(
+        pool=provider, tenant_context_signing_key=signing_key, tenant_context_key_id=key_id
+    ).get_membership(subject="security-admin", tenant_id=str(tenant_id))
+    assert admin_membership is not None and admin_membership.active is True
+    assert admin_membership.roles == frozenset({"tenant_admin"})
+    assert "identity:session:revoke" in admin_membership.scopes
     issuer = "https://issuer.example"
     token_id = "private-jwt-id-" + uuid4().hex
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
@@ -220,7 +233,7 @@ def test_postgres_revocation_requires_signed_tenant_scope(identity_database):
         with connection.transaction():
             connection.execute("SET LOCAL ROLE nexora_api_runtime")
             establish_tenant_context(
-                connection, tenant_id=str(tenant_id), subject_id="ordinary-user",
+                connection, tenant_id=str(tenant_id), subject_id="identity-user",
                 scopes=("portfolio:read",), signing_key=signing_key, key_id=key_id,
             )
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
