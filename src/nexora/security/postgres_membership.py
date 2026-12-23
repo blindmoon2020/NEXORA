@@ -433,42 +433,14 @@ class PostgresMembershipLifecycleStore:
         now_ts: int,
     ) -> AcceptedMembershipInvitation:
         """Verify OIDC independently of membership, consume invite and register session."""
-        if not isinstance(bearer_token, str) or not bearer_token.strip() or len(bearer_token) > 16384:
-            raise AuthenticationError("bearer token is missing or exceeds the accepted size")
-        if not isinstance(invitation_token, str) or not _TOKEN.fullmatch(invitation_token):
-            raise AuthenticationError("invitation token is invalid")
         tenant = _uuid("tenant_id", tenant_id)
         if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
             raise ValueError("now_ts must be a non-negative integer")
-        try:
-            claims = self._verifier.verify(
-                bearer_token, issuer=self._issuer,
-                audience=self._audience, now_ts=now_ts,
-            )
-        except Exception as exc:
-            raise AuthenticationError("invitation token verification failed") from exc
-        if not isinstance(claims, VerifiedTokenClaims):
-            raise AuthenticationError("OIDC verifier returned invalid claims")
-        subject = _normalized_text("token subject", claims.subject, maximum=255)
-        token_id = _normalized_text("token id", claims.token_id, maximum=256)
-        if (
-            claims.issuer != self._issuer
-            or not isinstance(claims.audiences, tuple)
-            or self._audience not in claims.audiences
-        ):
-            raise AuthenticationError("OIDC issuer or audience mismatch")
-        times = (claims.issued_at, claims.not_before, claims.expires_at)
-        if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in times):
-            raise AuthenticationError("OIDC time claims are invalid")
-        if (
-            claims.issued_at > now_ts + self._clock_skew
-            or claims.not_before > now_ts + self._clock_skew
-            or claims.expires_at <= now_ts - self._clock_skew
-            or claims.expires_at <= claims.issued_at
-            or now_ts - claims.issued_at > self._maximum_token_age + self._clock_skew
-        ):
-            raise AuthenticationError("OIDC token is expired, premature or too old")
-        expiry = datetime.fromtimestamp(claims.expires_at, tz=timezone.utc)
+        claims, subject, token_id, expiry = self._verify_oidc_token(
+            bearer_token, now_ts=now_ts
+        )
+        if not isinstance(invitation_token, str) or not _TOKEN.fullmatch(invitation_token):
+            raise AuthenticationError("invitation token is invalid")
 
         with self._pool.connection() as connection:
             with connection.transaction():
