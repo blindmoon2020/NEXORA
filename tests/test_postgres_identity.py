@@ -1027,3 +1027,90 @@ def test_postgres_identity_approval_nonce_is_one_time_and_tenant_scoped(identity
                WHERE tenant_id=%s AND nonce=%s""",
             (tenant_id, nonce),
         ).fetchone()[0] == 1
+
+
+def test_postgres_identity_admin_rejects_duplicate_and_invalid_scopes(identity_database):
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    verifier = _TestApprovalVerifier(b"ephemeral scope-validation test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    common = dict(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="scope-validation",
+    )
+    with pytest.raises(ValueError):
+        store.request_change(**{**common, "expected_scopes": ("portfolio:read", "portfolio:read")})
+    with pytest.raises(ValueError):
+        store.request_change(**{**common, "requested_scopes": ("portfolio:read", "bad scope")})
+
+
+def test_postgres_identity_admin_idempotent_retry_returns_original_expiry(identity_database):
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    clock_value = [now_ts]
+    verifier = _TestApprovalVerifier(b"ephemeral stable-idempotency test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+        clock=lambda: clock_value[0],
+    )
+    first_principal = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    kwargs = dict(
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="stable-expiry-idempotency",
+    )
+    first = store.request_change(principal=first_principal, **kwargs)
+    clock_value[0] = now_ts + 600
+    retry_principal = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=clock_value[0],
+    )
+    second = store.request_change(principal=retry_principal, **kwargs)
+    assert second.request_id == first.request_id
+    assert second.expires_at == first.expires_at
+    assert second.status == "pending"
