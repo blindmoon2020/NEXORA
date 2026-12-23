@@ -242,7 +242,8 @@ class PostgresConsentStore:
             if "investor_consent:read" not in principal.scopes:
                 raise PermissionError("investor_consent:read scope is required")
             row = connection.execute(
-                """SELECT decision, policy_version, policy_sha256, expires_at
+                """SELECT decision, policy_version, policy_sha256,
+                          expires_at > clock_timestamp() AS is_unexpired
                    FROM nexora.investor_consent_events
                    WHERE tenant_id=%s AND subject_id=%s AND purpose_code=%s
                    ORDER BY event_seq DESC LIMIT 1""",
@@ -250,10 +251,10 @@ class PostgresConsentStore:
             ).fetchone()
             if row is None:
                 return False
-            decision, stored_version, stored_hash, expires_at = row
+            decision, stored_version, stored_hash, is_unexpired = row
             return (
                 decision == ConsentDecision.GRANTED.value
                 and stored_version == policy_version
                 and stored_hash == policy_sha256
-                and expires_at.timestamp() > now_ts
+                and is_unexpired is True
             )
