@@ -316,8 +316,8 @@ class PostgresMembershipLifecycleStore:
         now_ts: int,
     ) -> AcceptedMembershipInvitation:
         """Verify OIDC independently of membership, consume invite and register session."""
-        if not isinstance(bearer_token, str) or not bearer_token.strip():
-            raise AuthenticationError("bearer token is required")
+        if not isinstance(bearer_token, str) or not bearer_token.strip() or len(bearer_token) > 16384:
+            raise AuthenticationError("bearer token is missing or exceeds the accepted size")
         if not isinstance(invitation_token, str) or not _TOKEN.fullmatch(invitation_token):
             raise AuthenticationError("invitation token is invalid")
         tenant = _uuid("tenant_id", tenant_id)
