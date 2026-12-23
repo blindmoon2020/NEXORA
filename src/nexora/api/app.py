@@ -220,6 +220,14 @@ class NexoraAPI:
         token = authorization[7:].strip()
         if not token or not isinstance(tenant_id, str) or not tenant_id.strip():
             return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+        try:
+            principal = self.authentication.authenticate(
+                token, requested_tenant_id=tenant_id, now_ts=self.clock()
+            )
+        except (AuthenticationError, ValueError, TypeError):
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_failed"})
+        if "market:read" not in principal.scopes:
+            return _response(start_response, "403 Forbidden", {"error": "access_denied"})
 
         try:
             raw_query = environ.get("QUERY_STRING", "")
@@ -325,6 +333,14 @@ class NexoraAPI:
         token = authorization[7:].strip()
         if not token or not isinstance(tenant_id, str) or not tenant_id.strip():
             return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
+        try:
+            principal = self.authentication.authenticate(
+                token, requested_tenant_id=tenant_id, now_ts=self.clock()
+            )
+        except (AuthenticationError, ValueError, TypeError):
+            return _response(start_response, "401 Unauthorized", {"error": "authentication_failed"})
+        if "portfolio:read" not in principal.scopes:
+            return _response(start_response, "403 Forbidden", {"error": "access_denied"})
 
         try:
             raw_query = environ.get("QUERY_STRING", "")
