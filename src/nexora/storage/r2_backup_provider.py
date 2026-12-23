@@ -43,14 +43,19 @@ def _endpoint(value: str, *, account_id: str, allow_local_http: bool) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("endpoint_url is required")
     parsed = urlsplit(value)
-    if (parsed.username is not None or parsed.password is not None or parsed.query
-            or parsed.fragment or parsed.port not in (None, 443, 80)):
-        raise ValueError("R2 endpoint must not contain credentials, query, fragment or a custom port")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("R2 endpoint has an invalid port") from exc
+    if (parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        raise ValueError("R2 endpoint must not contain credentials, query or fragment")
     production_host = f"{account_id}.r2.cloudflarestorage.com"
     local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
-    if parsed.scheme == "https" and parsed.hostname == production_host and parsed.path in {"", "/"}:
+    if (parsed.scheme == "https" and parsed.hostname == production_host
+            and parsed.path in {"", "/"} and port in (None, 443)):
         return value.rstrip("/")
-    if (allow_local_http and parsed.scheme == "http" and local
+    if (allow_local_http and parsed.scheme == "http" and local and port == 8787
             and parsed.path == "/cdn-cgi/local/r2/s3"):
         return value.rstrip("/")
     raise ValueError("R2 endpoint must be the account HTTPS endpoint or explicitly enabled Local R2 loopback endpoint")
@@ -105,6 +110,8 @@ class R2BackupConfig:
             raise ValueError("prefix must be a normalized relative object prefix")
         if type(self.allow_local_http) is not bool:
             raise TypeError("allow_local_http must be a strict boolean")
+        if self.region != "auto":
+            raise ValueError("R2 S3 region must be 'auto'")
         _endpoint(self.endpoint_url, account_id=self.account_id, allow_local_http=self.allow_local_http)
 
     def validated_endpoint(self) -> str:
@@ -206,7 +213,7 @@ class CloudflareR2BackupProvider:
             etag = head.get("ETag") or response.get("ETag")
             if not isinstance(etag, str) or not etag.strip():
                 raise BackupStorageError("R2 did not return an object generation token")
-            generation = etag.strip().strip('"')
+            generation = etag.strip()
             if not generation:
                 raise BackupStorageError("R2 returned an empty object generation token")
 
@@ -297,7 +304,7 @@ class CloudflareR2BackupProvider:
                     or metadata.get("nexora-sha256") != digest
                     or metadata.get("nexora-object-id") != receipt.object_id
                     or int(head.get("ContentLength", -1)) != size
-                    or (head.get("ETag") or "").strip('"') != receipt.generation_token):
+                    or (head.get("ETag") or "").strip() != receipt.generation_token):
                 raise BackupStorageError("downloaded R2 object identity or generation changed")
             os.link(temporary, destination)
             temporary.unlink()
