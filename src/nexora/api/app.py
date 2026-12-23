@@ -1,8 +1,8 @@
-"""Provider-neutral WSGI API boundary with entitlement-aware market-data reads.
+"""Provider-neutral WSGI API boundary with read-only portfolio/data and governed identity routes.
 
-Only health, session introspection and explicitly licensed market-data display
-are exposed. Portfolio mutations, customer administration and trading routes
-remain absent; live execution is always disabled.
+Identity lifecycle writes are exposed only when a trusted PostgreSQL lifecycle
+store is explicitly injected. Live execution and portfolio mutations remain
+disabled; all responses are non-cacheable.
 """
 from __future__ import annotations
 
@@ -396,6 +396,8 @@ class NexoraAPI:
         path = environ.get("PATH_INFO", "")
         authorization = environ.get("HTTP_AUTHORIZATION", "")
         tenant_id = environ.get("HTTP_X_TENANT_ID", "")
+        if environ.get("QUERY_STRING") not in (None, ""):
+            return _response(start_response, "400 Bad Request", {"error": "query_not_supported"})
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             return _response(start_response, "400 Bad Request", {"error": "tenant_required"})
         if environ.get("HTTP_COOKIE"):
