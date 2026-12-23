@@ -15,6 +15,8 @@ from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+from nexora.security.postgres_identity import PostgresTokenRevocationStore
+
 import pytest
 
 
@@ -39,7 +41,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 33))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 34))
         yield isolated_dsn
     finally:
         if target is not None:
@@ -98,12 +100,24 @@ def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analy
     return tenant_id, key_id, signing_key
 
 
-def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
-            issuer: str, token_id: str, expires_at: datetime, subject: str = "security-admin"):
+def _revoke(
+    dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
+    issuer: str, token_id: str, expires_at: datetime,
+    subject: str = "security-admin", mfa_step_up: bool = True,
+    correlation_id=None,
+):
     import psycopg
-    from nexora.security.postgres_identity import PostgresTokenRevocationStore
+    from nexora.security.postgres_identity import (
+        PostgresTokenRevocationStore,
+        TokenRevocationReason,
+    )
     from nexora.security.tenant_context import establish_tenant_context
 
+    if correlation_id is None:
+        correlation_id = uuid4()
+    scopes = ("identity:session:revoke",)
+    if mfa_step_up:
+        scopes += ("identity:session:revoke:mfa",)
     with psycopg.connect(dsn) as connection:
         with connection.transaction():
             connection.execute("SET LOCAL ROLE nexora_api_runtime")
@@ -111,7 +125,7 @@ def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
                 connection,
                 tenant_id=str(tenant_id),
                 subject_id=subject,
-                scopes=("identity:session:revoke",),
+                scopes=scopes,
                 signing_key=signing_key,
                 key_id=key_id,
             )
@@ -120,7 +134,8 @@ def _revoke(dsn: str, *, tenant_id, key_id: str, signing_key: bytes,
                 issuer=issuer,
                 token_id=token_id,
                 expires_at=expires_at,
-                reason="P2 integration test revocation",
+                reason=TokenRevocationReason.USER_REQUEST,
+                correlation_id=correlation_id,
             )
 
 
@@ -161,11 +176,14 @@ def test_postgres_membership_store_resolves_active_disabled_and_cross_tenant_mem
 
 def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least_privilege(identity_database):
     import psycopg
-    from nexora.security.postgres_identity import PostgresTokenRevocationStore
+    from nexora.security.postgres_identity import PostgresTokenRevocationStore, TokenRevocationReason
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     provider = _ConnectionProvider(identity_database)
-    store = PostgresTokenRevocationStore(pool=provider)
+    store = PostgresTokenRevocationStore(
+        pool=provider, tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
     from nexora.security.postgres_identity import PostgresTenantMembershipStore
     admin_membership = PostgresTenantMembershipStore(
         pool=provider, tenant_context_signing_key=signing_key, tenant_context_key_id=key_id
@@ -175,55 +193,243 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
     assert "identity:session:revoke" in admin_membership.scopes
     issuer = "https://issuer.example"
     token_id = "private-jwt-id-" + uuid4().hex
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
 
-    assert store.is_revoked(issuer=issuer, token_id=token_id) is False
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
+    correlation_id = uuid4()
     assert _revoke(
         identity_database, tenant_id=tenant_id, key_id=key_id, signing_key=signing_key,
         issuer=issuer, token_id=token_id, expires_at=expires_at,
+        correlation_id=correlation_id,
     ) is True
     assert _revoke(
         identity_database, tenant_id=tenant_id, key_id=key_id, signing_key=signing_key,
         issuer=issuer, token_id=token_id, expires_at=expires_at,
+        correlation_id=correlation_id,
     ) is False
-    assert store.is_revoked(issuer=issuer, token_id=token_id) is True
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is True
 
     digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
     with psycopg.connect(identity_database, autocommit=True) as connection:
         row = connection.execute(
-            """SELECT token_id_sha256,revoked_by,reason
-               FROM nexora_private.revoked_tokens WHERE issuer=%s AND token_id_sha256=%s""",
-            (issuer, digest),
+            """SELECT token_id_sha256,target_subject,revoked_by,reason_code,
+                      correlation_id,context_nonce,context_key_id
+               FROM nexora_private.tenant_revoked_tokens
+               WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+            (issuer, digest, tenant_id),
         ).fetchone()
         assert row is not None
         assert row[0] == digest
+        assert row[1] == "identity-user"
+        assert row[3] == "user_request"
+        assert row[4] == correlation_id
+        assert row[5] is not None
+        assert row[6] == key_id
         assert token_id not in repr(row)
         assert connection.execute(
             """SELECT has_table_privilege('nexora_api_runtime',
-                       'nexora_private.revoked_tokens','SELECT'),
+                       'nexora_private.tenant_revoked_tokens','SELECT'),
                       has_table_privilege('nexora_api_runtime',
-                       'nexora_private.revoked_tokens','INSERT'),
+                       'nexora_private.tenant_revoked_tokens','INSERT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.verified_token_sessions','SELECT'),
+                      has_schema_privilege('nexora_security_owner','nexora','USAGE'),
+                      has_table_privilege('nexora_security_owner',
+                       'nexora.tenant_memberships','SELECT'),
+                      has_function_privilege('nexora_api_runtime',
+                       'nexora_private.register_verified_token_session(text,text,text,timestamptz)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.is_token_revoked(text,text)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
-                       'nexora_private.revoke_token(text,text,timestamptz,text)','EXECUTE')"""
-        ).fetchone() == (False, False, True, True)
+                       'nexora_private.revoke_token(text,text,timestamptz,text,uuid)','EXECUTE'),
+                      to_regprocedure('nexora_private.revoke_token(text,text,timestamptz,text)') IS NULL"""
+        ).fetchone() == (False, False, False, True, True, True, False, True, True)
 
-        # Revocation evidence is immutable even when attempted by the database owner.
+        # Tenant-scoped revocation evidence is immutable.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
-                "UPDATE nexora_private.revoked_tokens SET reason='tampered' WHERE issuer=%s AND token_id_sha256=%s",
-                (issuer, digest),
+                """UPDATE nexora_private.tenant_revoked_tokens SET reason_code='tampered'
+                   WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+                (issuer, digest, tenant_id),
             )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
-                "DELETE FROM nexora_private.revoked_tokens WHERE issuer=%s AND token_id_sha256=%s",
-                (issuer, digest),
+                """DELETE FROM nexora_private.tenant_revoked_tokens
+                   WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
+                (issuer, digest, tenant_id),
             )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute("TRUNCATE nexora_private.tenant_revoked_tokens")
+
+
+def test_non_admin_with_misassigned_revoke_scope_cannot_revoke(identity_database):
+    import psycopg
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database, scopes=("identity:session:revoke",)
+    )
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp()),
+        tz=timezone.utc,
+    )
+    token_id = "non-admin-" + uuid4().hex
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.register_session_and_check(
+        issuer="https://issuer.example", token_id=token_id,
+        subject="identity-user", tenant_id=str(tenant_id),
+        expires_at=int(expires_at.timestamp()),
+    ) is False
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _revoke(
+            identity_database, tenant_id=tenant_id, key_id=key_id,
+            signing_key=signing_key, issuer="https://issuer.example",
+            token_id=token_id, expires_at=expires_at, subject="identity-user",
+        )
+
+
+def test_session_registration_rejects_nonmember_and_expired_tokens(identity_database):
+    import psycopg
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    future = int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.register_session_and_check(
+            issuer="https://issuer.example", token_id="not-member-" + uuid4().hex,
+            subject="not-a-tenant-member", tenant_id=str(tenant_id), expires_at=future,
+        )
+    with pytest.raises(psycopg.errors.InvalidParameterValue):
+        store.register_session_and_check(
+            issuer="https://issuer.example", token_id="expired-" + uuid4().hex,
+            subject="identity-user", tenant_id=str(tenant_id),
+            expires_at=int((datetime.now(timezone.utc) - timedelta(minutes=1)).timestamp()),
+        )
+
+
+def test_tenant_admin_cannot_revoke_a_session_registered_in_another_tenant(identity_database):
+    import psycopg
+    tenant_a, key_a, signing_a = _seed_tenant(identity_database)
+    tenant_b, key_b, signing_b = _seed_tenant(identity_database)
+    issuer = "https://issuer.example"
+    token_id = "cross-tenant-" + uuid4().hex
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
+    store_b = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+    )
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _revoke(
+            identity_database, tenant_id=tenant_a, key_id=key_a,
+            signing_key=signing_a, issuer=issuer, token_id=token_id,
+            expires_at=expires_at,
+        )
+
+    # The denied tenant-A attempt must not invalidate the tenant-B session.
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
+
+
+def test_postgres_revocation_requires_recent_mfa_step_up(identity_database):
+    import psycopg
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    issuer = "https://issuer.example"
+    token_id = "mfa-step-up-" + uuid4().hex
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _revoke(
+            identity_database, tenant_id=tenant_id, key_id=key_id,
+            signing_key=signing_key, issuer=issuer, token_id=token_id,
+            expires_at=expires_at, mfa_step_up=False,
+        )
+    assert _revoke(
+        identity_database, tenant_id=tenant_id, key_id=key_id,
+        signing_key=signing_key, issuer=issuer, token_id=token_id,
+        expires_at=expires_at, mfa_step_up=True,
+    ) is True
+
+
+def test_same_token_can_be_revoked_in_one_tenant_without_affecting_another(identity_database):
+    tenant_a, key_a, signing_a = _seed_tenant(identity_database, subject="same-subject")
+    tenant_b, key_b, signing_b = _seed_tenant(identity_database, subject="same-subject")
+    issuer = "https://issuer.example"
+    token_id = "same-token-multi-tenant-" + uuid4().hex
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    store_a = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_a,
+        tenant_context_key_id=key_a,
+    )
+    store_b = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+    )
+    assert store_a.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="same-subject",
+        tenant_id=str(tenant_a), expires_at=int(expires_at.timestamp()),
+    ) is False
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="same-subject",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
+    correlation_id = uuid4()
+    assert _revoke(
+        identity_database, tenant_id=tenant_a, key_id=key_a, signing_key=signing_a,
+        issuer=issuer, token_id=token_id, expires_at=expires_at,
+        correlation_id=correlation_id,
+    ) is True
+    assert store_a.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="same-subject",
+        tenant_id=str(tenant_a), expires_at=int(expires_at.timestamp()),
+    ) is True
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="same-subject",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
 
 
 def test_postgres_revocation_requires_signed_tenant_scope(identity_database):
     import psycopg
+    from nexora.security.postgres_identity import TokenRevocationReason
     from nexora.security.tenant_context import establish_tenant_context
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
@@ -241,7 +447,7 @@ def test_postgres_revocation_requires_signed_tenant_scope(identity_database):
                 PostgresTokenRevocationStore.revoke_in_transaction(
                     connection, issuer=issuer, token_id=token_id,
                     expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
-                    reason="must be denied",
+                    reason=TokenRevocationReason.USER_REQUEST, correlation_id=uuid4(),
                 )
 
 
@@ -249,7 +455,19 @@ def test_concurrent_postgres_revocation_has_one_winner(identity_database):
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
     issuer = "https://issuer.example"
     token_id = "concurrent-" + uuid4().hex
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_id), expires_at=int(expires_at.timestamp()),
+    ) is False
     barrier = Barrier(2)
 
     def revoke_once():

@@ -390,5 +390,8 @@ def test_api_rejects_all_unconsumed_request_bodies_and_unknown_length_streams():
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
         return False

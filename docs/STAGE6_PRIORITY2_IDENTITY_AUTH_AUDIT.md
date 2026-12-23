@@ -137,3 +137,34 @@ The `NEXORA PostgreSQL Integration` workflow for PR #336 head `2ccb115ef95b139db
 - PR #335 subsequently merged to main as `7dfe0126aec9638272ca5f54535cf94d3bb94044`. PR #336 must incorporate that main commit and rerun the full required workflow set against the combined tree before merge.
 - The remaining revocation target/tenant-binding and governed membership administration work is tracked in issue #337: https://github.com/blindmoon2020/NEXORA/issues/337.
 - This successful CI is limited to ephemeral PostgreSQL 16 test databases and synthetic identities. It does not certify live IdP/JWKS, customer onboarding, KYC/AML, consent/retention compliance or production operations.
+
+
+---
+
+## 2026-12-23 — Tenant-bound session revocation remediation (PR #341; acceptance pending)
+
+This section supersedes the earlier statement that authentication checks revocation before membership lookup.
+
+### Implemented on the isolated PR branch
+
+- Authentication order is now: cryptographic JWT verification → active tenant membership → signed tenant session registration and revocation check.
+- Migration 0033 adds a private verified-session registry keyed by issuer, SHA-256 token identifier and tenant. It binds the verified subject and expiry without storing raw JWTs or raw jti values.
+- Tenant revocation derives actor/tenant from the signed transaction context and derives target subject/expiry from the registered session. The caller cannot nominate another subject or tenant.
+- The database requires an active tenant_admin membership with the persisted identity:session:revoke scope and a transient signed identity:session:revoke:mfa marker. The latter must be set only after the trusted API validates recent MFA.
+- A session registered only in tenant B cannot be revoked from tenant A. The same issuer/token identifier can be registered independently in multiple tenant memberships.
+- Legacy global revocation rows remain global deny entries for backward safety. The runtime role loses direct execution on the legacy issuer-wide lookup; the old four-argument revocation function is removed and no tenant API can create a global revocation.
+- Tenant revocation evidence is append-only and stores a bounded reason code, request correlation UUID, signed transaction context nonce and key ID; runtime roles have function-only access to the private registry and revocation tables.
+
+### Evidence in progress
+
+- PR #341 adds PostgreSQL 16 integration tests for migration 0033, same-tenant idempotent registration/revocation, cross-tenant denial, same-token multi-tenant isolation, non-admin denial despite a misassigned scope, missing-MFA rejection, expired/nonmember session registration rejection, reason/correlation evidence, append-only evidence and ACLs.
+- Authentication unit tests verify membership is resolved before session registration and fail-closed behavior on revocation-store errors.
+- The exact PR-head workflows and PostgreSQL 16 disposable-database tests must pass before this remediation is accepted or merged.
+
+### Remaining P2 blockers
+
+- Governed invitation/provisioning, role/scope changes, suspension/offboarding, recovery and appeal workflows are not implemented.
+- Session registry retention/cleanup policy is not yet defined or implemented.
+- Global emergency revocation remains a separate unimplemented security-authority workflow requiring dual control.
+- Live IdP/JWKS lifecycle, key rotation, production secret custody, operational offboarding drills, independent Security review and jurisdiction-specific legal/compliance approval remain BLOCKED / NOT MEASURED.
+- No production identity onboarding or regulatory compliance claim is inferred from this code or CI.

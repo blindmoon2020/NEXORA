@@ -488,5 +488,8 @@ def test_read_only_tenant_context_cannot_be_replaced_after_caller_clears_gucs(
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
         return False

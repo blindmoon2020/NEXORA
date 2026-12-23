@@ -79,5 +79,5 @@ def test_composition_rejects_missing_trusted_verifier_and_authentication():
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(self, *, issuer: str, token_id: str, subject: str, tenant_id: str, expires_at: int) -> bool:
         return False

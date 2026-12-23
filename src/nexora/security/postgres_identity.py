@@ -1,12 +1,14 @@
 """PostgreSQL-backed tenant membership and JWT revocation stores.
 
-Membership is read only after cryptographic token verification and inside a
-signed tenant context. Revocation lookup runs before membership and fails closed
-if PostgreSQL is unavailable. Raw JWT identifiers are never stored.
+Membership is resolved after cryptographic token verification and inside a
+signed tenant context. A verified token session is registered only after active
+tenant membership is established. Revocation checks fail closed on database
+unavailability. Raw JWT identifiers are never stored.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from enum import Enum
 import hashlib
 import re
 from typing import Any
@@ -20,6 +22,13 @@ _SCOPE = re.compile(r"^[a-z][a-z0-9:_-]{0,127}$")
 _ALLOWED_ROLES = frozenset({
     "viewer", "analyst", "portfolio_manager", "risk_officer", "tenant_admin",
 })
+
+
+class TokenRevocationReason(str, Enum):
+    USER_REQUEST = "user_request"
+    SECURITY_INCIDENT = "security_incident"
+    OFFBOARDING = "offboarding"
+    COMPLIANCE = "compliance"
 
 
 def _required_text(name: str, value: object, *, maximum: int) -> str:
@@ -105,27 +114,60 @@ class PostgresTenantMembershipStore:
 
 
 class PostgresTokenRevocationStore:
-    """Query and append revocations through private PostgreSQL functions."""
+    """Register verified tenant sessions and append tenant-scoped revocations."""
 
-    def __init__(self, *, pool: Any, database_role: str = "nexora_api_runtime") -> None:
+    def __init__(
+        self, *, pool: Any, tenant_context_signing_key: bytes,
+        tenant_context_key_id: str, database_role: str = "nexora_api_runtime",
+    ) -> None:
         if not callable(getattr(pool, "connection", None)):
             raise TypeError("pool must provide connection()")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant_context_key_id is required")
         if database_role != "nexora_api_runtime":
-            raise ValueError("token revocation lookup must use nexora_api_runtime")
+            raise ValueError("token session registry must use nexora_api_runtime")
         self._pool = pool
+        self._signing_key = tenant_context_signing_key
+        self._key_id = tenant_context_key_id
 
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(
+        self, *, issuer: str, token_id: str, subject: str,
+        tenant_id: str, expires_at: int,
+    ) -> bool:
+        """Atomically register a verified session inside its active tenant."""
         issuer = _required_text("issuer", issuer, maximum=512)
+        subject = _required_text("subject", subject, maximum=255)
         digest = _token_digest(token_id)
+        try:
+            tenant_uuid = UUID(tenant_id)
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("tenant_id must be a UUID") from exc
+        if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= 0:
+            raise ValueError("expires_at must be a positive Unix timestamp")
+        try:
+            expiry = datetime.fromtimestamp(expires_at, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError("expires_at is outside the supported timestamp range") from exc
+
         with self._pool.connection() as connection:
             with connection.transaction():
                 connection.execute("SET LOCAL ROLE nexora_api_runtime")
+                establish_tenant_context(
+                    connection,
+                    tenant_id=str(tenant_uuid),
+                    subject_id=subject,
+                    scopes=("identity:session:register",),
+                    signing_key=self._signing_key,
+                    key_id=self._key_id,
+                )
                 row = connection.execute(
-                    "SELECT nexora_private.is_token_revoked(%s,%s)",
-                    (issuer, digest),
+                    "SELECT nexora_private.register_verified_token_session(%s,%s,%s,%s)",
+                    (issuer, digest, subject, expiry),
                 ).fetchone()
         if row is None or type(row[0]) is not bool:
-            raise RuntimeError("token revocation store returned an invalid result")
+            raise RuntimeError("token session registry returned an invalid result")
         return row[0]
 
     @staticmethod
@@ -135,21 +177,31 @@ class PostgresTokenRevocationStore:
         issuer: str,
         token_id: str,
         expires_at: datetime,
-        reason: str,
+        reason: TokenRevocationReason,
+        correlation_id: UUID,
     ) -> bool:
-        """Revoke within an already authenticated tenant transaction.
+        """Revoke only a previously registered session in the signed actor tenant.
 
-        The database function independently enforces the signed
-        identity:session:revoke scope and derives the revoker from that context.
+        The database derives target subject and tenant from its private session
+        registry; callers cannot nominate a different tenant or target subject.
         """
         issuer = _required_text("issuer", issuer, maximum=512)
         digest = _token_digest(token_id)
         if not isinstance(expires_at, datetime) or expires_at.tzinfo is None:
             raise ValueError("expires_at must be a timezone-aware datetime")
-        reason = _required_text("reason", reason, maximum=500)
+        # JWT exp is an integer Unix timestamp. Canonicalize to the same UTC
+        # second used by register_session_and_check so revocation compares the
+        # exact registered session expiry rather than caller microseconds.
+        expires_at = datetime.fromtimestamp(
+            int(expires_at.timestamp()), tz=timezone.utc
+        )
+        if not isinstance(reason, TokenRevocationReason):
+            raise ValueError("reason must be a TokenRevocationReason code")
+        if not isinstance(correlation_id, UUID):
+            raise ValueError("correlation_id must be a UUID")
         row = connection.execute(
-            "SELECT nexora_private.revoke_token(%s,%s,%s,%s)",
-            (issuer, digest, expires_at, reason),
+            "SELECT nexora_private.revoke_token(%s,%s,%s,%s,%s)",
+            (issuer, digest, expires_at, reason.value, correlation_id),
         ).fetchone()
         if row is None or type(row[0]) is not bool:
             raise RuntimeError("token revocation function returned an invalid result")
@@ -212,7 +264,11 @@ def build_postgres_authentication_boundary(
         tenant_context_signing_key=tenant_context_signing_key,
         tenant_context_key_id=tenant_context_key_id,
     )
-    revocations = PostgresTokenRevocationStore(pool=pool)
+    revocations = PostgresTokenRevocationStore(
+        pool=pool,
+        tenant_context_signing_key=tenant_context_signing_key,
+        tenant_context_key_id=tenant_context_key_id,
+    )
     return AuthenticationBoundary(
         verifier=verifier,
         memberships=memberships,
