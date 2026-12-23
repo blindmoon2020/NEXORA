@@ -1,9 +1,27 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-22 (PRs #324–#327 merged; authoritative remaining roadmap and product decisions proposed in PR #328)  
+**Status date:** 2026-12-23 (PR #331 merged; R2 Data Plane adapter under isolated implementation and CI validation)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
+
+## 0. Active execution sequence — 2026-12-23
+
+This ordered sequence is the active engineering plan. Each item requires exact-head CI, focused diff review, reproducible evidence and a recorded status update. No stage is declared complete merely because code or a test stub exists.
+
+| Order | Workstream | Acceptance boundary | Current status |
+|---:|---|---|---|
+| 1 | R2 Data Plane + Control Plane Contract | Separate provider-neutral v2 adapter; Local R2 S3 create-only/upload/download tests; read-only Control Plane contract tests; exact tenant/object/digest/generation checks; prefix-policy evidence must never be represented as object-level WORM or Legal Hold; no remote account/token/bucket/billing | Implementation branch `feature/r2-provider-neutral-adapter-2026-12-23`; CI running; not merged |
+| 2 | Recovery / Fault Injection | PostgreSQL 16 crash/replay, claim/consume/ACK/commit faults, Lease Fencing, pool saturation/recovery, duplicate financial-effect prevention; measured throughput, P95/P99, error rate and pool wait in digest-verifiable artifact; synthetic and production RPO/RTO kept distinct | Pending R2 acceptance |
+| 3 | Suitability | Versioned policy, explicit consent/revocation, evidence provenance/expiry, contradiction handling, Human Review and immutable decision record; no invented financial thresholds | Pending Recovery acceptance |
+| 4 | Data Gateway + Quant | Public sources with verified reuse terms, provenance, timestamps, entitlement and quality gates; ECB historical FX restricted to reference/research, not execution pricing; quantitative regression and independent review | Pending Suitability acceptance |
+| 5 | Paper Execution → Reconciliation → Accounting | Atomic PostgreSQL domain transaction, approval binding, idempotency, transactional Outbox/Inbox, crash/replay, reconciliation and recoverable audit; Paper-only, Live disabled | Pending Data/Quant acceptance |
+| 6 | Product-wide closeout | Update roadmap/status/architecture evidence, run full regression and security review, record unresolved operational/legal/independent gates; no unsupported production-readiness percentage | After workstreams 1–5 |
+
+**PR #331:** merged to `main` at `492f32be76866a7792abcd9d53a420d27fa0a409`. Post-merge NEXORA CI, Security, PostgreSQL Integration, OIDC/JWT and ephemeral Worker Smoke passed. PostgreSQL 16 Integration was still running at the last status check; its 10-minute worker-pool soak must complete successfully before its gate is marked closed.
+
+**Cost and authorization boundary:** Local R2 uses Wrangler/Miniflare and arbitrary local-only S3 credentials. No Cloudflare account, production token, remote bucket, paid activation, or remote API call is authorized by this roadmap.
+
 
 ## 1. Two different roadmaps — do not conflate them
 
