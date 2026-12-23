@@ -36,10 +36,10 @@ class FakeS3:
         return {"Body": BytesIO(item["body"]), "Metadata": item["metadata"]}
 
 def build_provider(rules=None):
-    control = FakeControlPlane(rules or [{
+    control = FakeControlPlane(([{
         "id": "test-age-policy", "enabled": True, "prefix": "nexora/backups/",
         "condition": {"type": "Age", "maxAgeSeconds": 365 * 86400},
-    }])
+    }]) if rules is None else rules)
     from nexora.storage.r2_control_plane import R2BucketLockPolicyVerifier
     verifier = R2BucketLockPolicyVerifier(control, required_prefix="nexora/backups/")
     client = FakeS3()
