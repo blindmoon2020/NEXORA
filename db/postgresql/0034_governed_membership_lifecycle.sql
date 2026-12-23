@@ -314,11 +314,11 @@ BEGIN
         RAISE EXCEPTION 'invalid membership invitation'
             USING ERRCODE='22023';
     END IF;
-    SELECT invitation_id, request_sha256
+    SELECT invitation.invitation_id, invitation.request_sha256
       INTO v_invitation, v_existing_request
-      FROM nexora_private.membership_invitations
-     WHERE tenant_id=v_tenant
-       AND idempotency_key_sha256=p_idempotency_key_sha256
+      FROM nexora_private.membership_invitations AS invitation
+     WHERE invitation.tenant_id=v_tenant
+       AND invitation.idempotency_key_sha256=p_idempotency_key_sha256
      FOR UPDATE;
     IF FOUND THEN
         IF v_existing_request <> p_request_sha256 THEN
@@ -355,7 +355,7 @@ BEGIN
         RAISE EXCEPTION 'a pending invitation already exists for this tenant subject'
             USING ERRCODE='23505';
     END IF;
-    INSERT INTO nexora_private.membership_invitations(
+    INSERT INTO nexora_private.membership_invitations AS created_invitation(
         tenant_id,target_subject,role_code,policy_version,token_sha256,
         idempotency_key_sha256,request_sha256,created_by,expires_at,
         approval_required,reason_code,correlation_id
@@ -363,7 +363,7 @@ BEGIN
         v_tenant,p_target_subject,p_role_code,v_policy_version,p_token_sha256,
         p_idempotency_key_sha256,p_request_sha256,v_actor,p_expires_at,
         v_privileged,p_reason_code,p_correlation_id
-    ) RETURNING invitation_id INTO v_invitation;
+    ) RETURNING created_invitation.invitation_id INTO v_invitation;
     PERFORM nexora_private.write_membership_lifecycle_audit(
         v_tenant,v_actor,p_target_subject,'invitation_created',p_reason_code,
         p_correlation_id,NULL,jsonb_build_object(
