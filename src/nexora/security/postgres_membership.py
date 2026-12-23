@@ -228,6 +228,7 @@ class PostgresMembershipLifecycleStore:
         self,
         principal: AuthenticatedPrincipal,
         *,
+        bearer_token: str,
         target_subject: str,
         role_code: str,
         expires_at: datetime,
@@ -237,6 +238,9 @@ class PostgresMembershipLifecycleStore:
     ) -> CreatedMembershipInvitation:
         tenant_id, actor = self._require_admin(
             principal, scope="identity:invitation:create", now_ts=now_ts
+        )
+        claims, token_id, token_expiry = self._verify_admin_token(
+            principal, bearer_token, actor=actor, now_ts=now_ts
         )
         target = _normalized_text("target_subject", target_subject, maximum=255)
         if not _SUBJECT.fullmatch(target):
@@ -262,11 +266,16 @@ class PostgresMembershipLifecycleStore:
                     tenant_id=str(tenant_id),
                     subject_id=actor,
                     scopes=(
+                        "identity:session:register",
                         "identity:invitation:create",
                         "identity:membership:manage:mfa",
                     ),
                     signing_key=self._signing_key,
                     key_id=self._key_id,
+                )
+                self._register_actor_session(
+                    connection, claims=claims, subject=actor,
+                    token_id=token_id, expiry=token_expiry,
                 )
                 row = connection.execute(
                     """SELECT nexora_private.create_membership_invitation(
