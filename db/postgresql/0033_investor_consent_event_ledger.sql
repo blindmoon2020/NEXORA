@@ -58,6 +58,11 @@ DROP TRIGGER IF EXISTS trg_investor_consent_events_immutable
 CREATE TRIGGER trg_investor_consent_events_immutable
     BEFORE UPDATE OR DELETE ON nexora.investor_consent_events
     FOR EACH ROW EXECUTE FUNCTION nexora.reject_consent_event_mutation();
+DROP TRIGGER IF EXISTS trg_investor_consent_events_no_truncate
+    ON nexora.investor_consent_events;
+CREATE TRIGGER trg_investor_consent_events_no_truncate
+    BEFORE TRUNCATE ON nexora.investor_consent_events
+    FOR EACH STATEMENT EXECUTE FUNCTION nexora.reject_consent_event_mutation();
 
 COMMENT ON TABLE nexora.investor_consent_events IS
     'Append-only consent evidence. Current consent is the latest event per tenant, subject and purpose.';
