@@ -3048,7 +3048,7 @@ def _append_worker_recovery_metrics(record):
     artifact["runs"].append(record)
     temporary_path = artifact_path.with_suffix(artifact_path.suffix + ".tmp")
     temporary_path.write_text(
-        json.dumps(artifact, sort_keys=True, indent=2) + "\\n", encoding="utf-8"
+        json.dumps(artifact, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )
     temporary_path.replace(artifact_path)
 
@@ -3401,19 +3401,8 @@ def test_worker_pool_capacity_matrix_claims_and_applies_each_event_once(pool_siz
         "worker_errors": worker_errors[:10],
     }
 
-    artifact_path = Path(os.getenv(
-        "NEXORA_WORKER_METRICS_PATH", "artifacts/worker-soak-metrics.json"
-    ))
-    artifact_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact = {"schema_version": 1, "runs": []}
-    if artifact_path.exists():
-        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
-    artifact["runs"].append(record)
-    temporary_path = artifact_path.with_suffix(artifact_path.suffix + ".tmp")
-    temporary_path.write_text(
-        json.dumps(artifact, sort_keys=True, indent=2) + "\n", encoding="utf-8"
-    )
-    temporary_path.replace(artifact_path)
+    record["test_name"] = "worker_pool_capacity_matrix"
+    _append_worker_recovery_metrics(record)
 
     assert not worker_errors, f"worker errors: {worker_errors[:5]}"
     assert len(completed) == len(expected)
