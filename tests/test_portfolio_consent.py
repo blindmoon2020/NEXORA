@@ -105,7 +105,7 @@ def test_withdrawal_requires_prior_grant():
 
 
 def test_withdrawal_appends_event_after_grant():
-    database = FakeDatabase(latest=("granted",))
+    database = FakeDatabase(latest=("granted", "suitability-2026-12-23-v1", "a" * 64))
     event_id = PostgresConsentStore(database, policy_registry=FakePolicyRegistry()).record(
         **kwargs(decision=ConsentDecision.WITHDRAWN)
     )
@@ -117,6 +117,18 @@ def test_withdrawal_appends_event_after_grant():
     {"tenant_id": "tenant-b"},
     {"subject_id": "another-investor"},
 ])
+
+def test_withdrawal_remains_available_when_policy_is_retired_or_unapproved():
+    database = FakeDatabase(
+        latest=("granted", "suitability-2026-12-23-v1", "a" * 64)
+    )
+    store = PostgresConsentStore(
+        database, policy_registry=FakePolicyRegistry(approved=False)
+    )
+    event_id = store.record(**kwargs(decision=ConsentDecision.WITHDRAWN))
+    assert isinstance(event_id, UUID)
+
+
 def test_consent_cannot_be_recorded_for_another_tenant_or_subject(changes):
     with pytest.raises(ApprovalDenied):
         make_store().record(**kwargs(**changes))
