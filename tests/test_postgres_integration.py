@@ -4464,7 +4464,7 @@ def test_postgres_egress_audit_sink_persists_with_verified_tenant_context(postgr
 
 
 class NeverRevoked:
-    def is_revoked(self, *, issuer: str, token_id: str) -> bool:
+    def register_session_and_check(self, *, issuer: str, token_id: str, subject: str, tenant_id: str, expires_at: int) -> bool:
         return False
 
 
@@ -4940,7 +4940,7 @@ def test_postgres_market_writer_atomically_enforces_tenant_storage_entitlement(p
     tenant_id_expected = tenant_id
 
     class NeverRevoked:
-        def is_revoked(self, *, issuer, token_id):
+        def register_session_and_check(self, *, issuer, token_id, subject, tenant_id, expires_at):
             return False
 
     class RuntimeRoleConnection:
