@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _CURRENT_TEST = threading.local()
 _STATE: dict[str, Any] = {}
 _ACTIVE_BENCHMARKS = 0
