@@ -35,7 +35,7 @@ class Memberships:
             return None
         return TenantMembership(
             subject, tenant_id, frozenset({"analyst"}),
-            frozenset({"portfolio:read", "market:read"}), True,
+            self.scopes, True,
         )
 
 
