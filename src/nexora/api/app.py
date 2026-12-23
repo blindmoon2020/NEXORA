@@ -457,7 +457,7 @@ class NexoraAPI:
                     raise ValueError("invitation fields must be strings")
                 correlation = UUID(str(environ["nexora.correlation_id"]))
                 created = store.create_invitation(
-                    principal,
+                    principal, bearer_token=bearer_token,
                     target_subject=body["target_subject"],
                     role_code=body["role_code"],
                     expires_at=_aware_datetime(body["expires_at"], "expires_at"),
@@ -482,7 +482,8 @@ class NexoraAPI:
                 if environ.get("CONTENT_LENGTH", "0") not in ("", "0"):
                     raise ValueError("approval endpoint does not accept a request body")
                 approved = store.approve_invitation(
-                    principal, invitation_id=UUID(parts[4]), now_ts=self.clock()
+                    principal, bearer_token=bearer_token,
+                    invitation_id=UUID(parts[4]), now_ts=self.clock()
                 )
                 return _response(start_response, "200 OK", {"approved": approved})
 
@@ -497,13 +498,15 @@ class NexoraAPI:
                 correlation = UUID(str(environ["nexora.correlation_id"]))
                 if path.endswith("/suspend"):
                     new_version = store.suspend_member(
-                        principal, target_subject=target, expected_version=version,
+                        principal, bearer_token=bearer_token,
+                        target_subject=target, expected_version=version,
                         correlation_id=correlation, now_ts=self.clock(),
                     )
                     state = "suspended"
                 else:
                     new_version = store.offboard_member(
-                        principal, target_subject=target, expected_version=version,
+                        principal, bearer_token=bearer_token,
+                        target_subject=target, expected_version=version,
                         correlation_id=correlation, now_ts=self.clock(),
                     )
                     state = "disabled"
