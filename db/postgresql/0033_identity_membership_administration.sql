@@ -324,6 +324,17 @@ BEGIN
         END IF;
     END IF;
 
+    SELECT request_id,decision_sha256 INTO v_request_id,v_existing_hash
+      FROM nexora_private.identity_membership_change_requests
+     WHERE tenant_id=v_tenant AND idempotency_key=p_idempotency_key;
+    IF FOUND THEN
+        IF v_existing_hash <> p_decision_sha256 THEN
+            RAISE EXCEPTION 'identity membership idempotency key conflicts with a different decision'
+                USING ERRCODE='23505';
+        END IF;
+        RETURN v_request_id;
+    END IF;
+
     SELECT role_code,scopes,status INTO v_current_role,v_current_scopes,v_current_status
       FROM nexora.tenant_memberships
      WHERE tenant_id=v_tenant AND subject_id=p_target_subject
