@@ -140,7 +140,7 @@ See [FREE_DATA_ACCESS_POLICY.md](FREE_DATA_ACCESS_POLICY.md).
 | Priority | Merged PRs | Verified engineering change | Remaining acceptance boundary |
 |---:|---|---|---|
 | P1 — Data protection and egress | #223, #224, #225, #226 | PostgreSQL append-only egress audit table with RLS; real PostgreSQL 16 tenant-isolation and mutation tests; request-scoped AI composition that persists audit before adapter invocation; missing/rejected trusted approval verifier fails closed | No production vendor-approval registry or legal DPA/retention evidence is provisioned. Non-public external processing remains denied; public external AI also remains denied unless a trusted server-side verifier is configured. |
-| P2 — Identity and access revocation | #227, #228 | PostgreSQL membership store under signed tenant RLS context; issuer/JTI-hash revocation ledger; fail-closed authentication when revocation lookup is missing/unavailable; API/database constructors require revocation enforcement; HTTPS JWKS host policy; action-specific recent-MFA step-up helper | No production IdP/issuer/JWKS configuration, KYC/KYB provider, or deployed MFA/step-up route has been independently verified. |
+| P2 — Identity and access revocation | #227, #228, #337, PR #341 | PostgreSQL membership lookup under signed tenant context; verified-session registry keyed by issuer/JTI digest/tenant; tenant-bound revocation with target subject derived from registry; active tenant-admin + persisted scope + signed MFA step-up marker; bounded reason/correlation evidence; append-only ledger; runtime function-only ACL | PR #341 merged as `a1a645c80b4f53fd00657466be730d4f9d02a05e`; exact PR-head 12/12 checks passed. Post-merge CI still being verified. P2 remains OPEN: no governed invitation/provisioning, role/scope administration, suspension/offboarding, recovery/appeal API, no revocation route that wires trusted recent-MFA proof, session retention policy, global emergency authority, live IdP/JWKS/key rotation, independent Security/legal review. |
 | P3 — Liquidity and suitability | #229 | Liquidity need is mandatory; missing value produces UNASSESSED; supplied horizon is preserved and requires human review; no unsupported numeric liquidity cutoff; outputs explicitly disclaim psychometric validation, suitability approval, investment recommendation and execution authorization | No expert-validated psychometric/behavioral assessment, consent/versioning workflow, bias/locale validation, or approved Risk Governance liquidity thresholds. |
 | P4 — Data rights and independent Quant | #230 | Official free-source rights assessment; independent Decimal principal-minor covariance reference; independent FX stress reference; Staging admission gates; README links | No free commercial multi-asset market-price feed has been approved or connected. Eurostat/ECB are macro/statistical candidates only after series-level rights checks. External Quant sign-off, authoritative calendar/instrument-master provenance and real-data Staging remain open. |
 
@@ -331,72 +331,40 @@ No overall percentage is published until a weighted, auditable work breakdown an
 
 ### E. Immediate next engineering sequence
 
-1. Confirm post-merge `main` CI for `b647256d6a340b6df51dd4e1312b5eb8e2c082dd`; inspect any failed/cancelled runs and rerun only where appropriate.
-2. Reconcile this roadmap with the project status report and README, then merge the documentation update only after exact-head checks pass.
-3. Run a focused file-by-file audit of the remaining P1/P5/P8 controls, mapping each finding to code, test, owner, evidence and blocker.
-4. Design the provider-neutral immutable object identity/receipt contract before any R2 object adapter. Do not modify the existing S3 contract in a way that fabricates version IDs.
-5. Extend PostgreSQL 16 recovery artifacts with repeated larger synthetic drills and explicit witness/acknowledgement records; keep production RPO/RTO as NOT MEASURED until separate trust domains exist.
-6. Establish the no-cost Staging path only after host, database, network, TLS and backup constraints are verified. No paid activation or billing commitment.
-
-### F. Change control and completion rules
-
-- This roadmap is the baseline for prioritization and product/architecture decisions. New work must cite the relevant PD/architecture decision and roadmap gate in its PR description.
-- Changes to product wedge, geographic launch order, live execution, custody, data entitlements, vendor lock-in or risk authority require a dated decision record and explicit owner approval.
-- A stage closes only with code/test evidence where applicable plus independent operational/legal/quantitative approval where required.
-- Report `PASS`, `FAIL`, `BLOCKED` or `NOT MEASURED`; do not replace missing evidence with a percentage.
-- Never treat a green CI, local SeaweedFS, synthetic recovery metric, design document or adapter interface as production certification.
-- No paid service/API activation without explicit approval. Keep paper-only and Live Trading disabled.
-
-
----
-
-## 2026-12-23 — Active execution checkpoint (evidence-linked)
-
-This checkpoint supplements the ordered roadmap above. It does not close any production or regulatory gate.
-
-### Recovery / Worker Resilience — merged
-
-- PR #335 was merged into main as commit 7dfe0126aec9638272ca5f54535cf94d3bb94044.
-- Exact-head commit tested: 036755e32d1ebd7bd668977a128d26b455cddb7c. All 9/9 required workflows succeeded, including PostgreSQL 16 Integration run 51340162398.
-- Final artifact: 17667400384. JSON SHA-256 independently recomputed and matched bfc00e210eefe4178969977a66b6a6adc7681a4cd228d5307d662cfd3830b755; ZIP SHA-256 matched GitHub artifact metadata d98a9e18b5236c662a208da3faa76de968f2739b8fd6b6bdfe3cb8516dee9149.
-- PostgreSQL 16 result: 78 passed, 0 failed. Worker capacities 8/16/32 observed. Successful benchmark ACKs: 1,104; measured throughput: 34.019748 events/sec. Event latency P50/P95/P99: 136.188669/1118.493634/1544.145959 ms. Pool wait P50/P95/P99: 0.007331/0.011818/0.023304 ms across 359,441 samples (2 pool wait timeouts).
-- Recovery counters: 27 lease takeovers, 7 replays, 4 retries, duplicate suppression Outbox/Inbox 1/7. Negative-path diagnostics: 20 explicitly expected outcomes; 0 unclassified operational errors; measured operational error rate 0.0.
-- The initial schema-v1 report incorrectly classified ten asserted negative-path exceptions as unexpected. Schema v2 now matches both exact exception type and exact test case, records diagnostic counts, includes regression tests for false-positive prevention, and fails CI on any unclassified operational error. This changes measurement classification only; it does not suppress pytest failures or change application behavior.
-- These are ephemeral synthetic CI measurements, not production throughput/SLO/availability, RPO or RTO. They do not prove off-site immutability or independent remote restore.
-
-### Backup / Restore evidence boundary
-
-- NEXORA PostgreSQL Integration run 51340162343, artifact 17665304263, passed logical restore validation and PostgreSQL 16 physical base-backup manifest verification.
-- Synthetic PITR restored markers A/B and excluded marker C; synthetic point-in-time loss window 0.277285s and local recovery-to-query time 1.141771s.
-- This remains local synthetic recovery evidence only. Remote fetch, external KMS/IAM separation, independent restore witness, production RPO/RTO and Security/Risk/Database approvals remain NOT MEASURED/BLOCKED. Issue #320 remains open.
-
-### Identity / Membership / Revocation
-
-- PR #336 adds isolated PostgreSQL integration tests for active/disabled membership, signed tenant-context binding, cross-tenant key rejection, digest-only token storage, least-privilege function access, revocation scope, append-only evidence, idempotency and concurrent single-winner behavior.
-- Its pre-rebase head 9411e40b9f73863289499ce1c97ede54ce9579a5 passed 9/9 required workflows, including NEXORA PostgreSQL Integration run 51338132938 and PostgreSQL 16 worker soak run 51338132915. However, PR #335 has since advanced main to 7dfe0126aec9638272ca5f54535cf94d3bb94044; PR #336 must merge the new main history and rerun exact-head checks before it can be merged.
-- Issue #337 tracks the remaining revocation target/tenant binding and governed membership lifecycle. The current revocation ledger is globally keyed by issuer and token digest and does not persist target subject or revoking tenant. Do not expose administration routes until the tenant/subject policy is explicitly decided and implemented.
-- Membership provisioning/offboarding, consent/retention, legal operating model, live IdP/JWKS, and independent Security review remain OPEN. PR #336 is not production identity acceptance.
-
-### Ordered next execution
-
-1. Reconcile PR #336 with the merged main commit, rerun exact-head PostgreSQL 16 and all required checks, review and merge only after the combined tree is green.
-2. Complete Stage 2 identity/compliance engineering: revocation tenant/subject policy, governed membership administration, consent and retention/deletion contracts, audit and human review. Obtain legal/Compliance approval separately; do not invent regulatory requirements.
-3. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
-4. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
-5. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
-6. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
+1. Verify all post-merge workflows on main commit `a1a645c80b4f53fd00657466be730d4f9d02a05e`; investigate any failed, cancelled or missing run before treating the merge as integrated.
+2. Continue P2 with a reviewed membership-lifecycle design and then a dedicated implementation PR: invitation/provisioning, server-owned role/scope policy, privileged grants with distinct initiator/approver and recent MFA, suspension/offboarding with tenant-scoped session invalidation, recovery/appeal, idempotency and immutable audit. Keep global emergency revocation outside tenant-admin authority.
+3. Wire the existing verified OIDC `amr=mfa`/`auth_time` evidence and `require_step_up` contract into any sensitive identity route; do not mint the database MFA marker from client-supplied values. The current API is read-only and has no membership-administration or session-revocation route.
+4. Define session-registry retention/cleanup only after an accountable legal/compliance owner approves the retention schedule. Never purge append-only revocation or material decision audit evidence through routine cleanup.
+5. Complete P3 suitability: versioned policy, consent linkage, evidence provenance/expiry, contradiction handling, bias/locale validation and mandatory human review; no unapproved financial thresholds.
+6. Complete P4 Data Gateway and Quant: licensed data rights, provenance/freshness/entitlement gates, reference FX separated from execution pricing, real-provider integration tests and independent quantitative regression.
+7. Complete Stage 7 paper decision-to-accounting: atomic ledger, idempotent Outbox/Inbox, reconciliation, correction/reversal, crash/replay and audit. Live Trading remains disabled.
+8. Continue remaining security, backup/DR, product, operational and legal gates in the ordered roadmap; no synthetic CI or design-only evidence closes production acceptance.
 
 **Reporting rule:** keep each gate marked PASS, FAIL, BLOCKED or NOT MEASURED against reproducible evidence. No overall completion percentage is inferred from green CI.
 
 
 ---
 
-## 2026-12-23 — P2 tenant-bound session revocation implementation
+## 2026-12-23 — P2 tenant-bound session revocation (PR #341 merged)
 
-- PR #336 is merged as `eac91a2af54f2bf1cd60d897192333bba24c3c6c`; its PostgreSQL 16 combined-tree suite passed 78/78 tests and all 9/9 required workflows. This closes only the tested membership lookup and prior revocation-store integration contract, not production identity onboarding.
-- Issue #337 remains OPEN for tenant/subject-bound revocation and governed membership lifecycle.
-- Branch `feature/p2-tenant-bound-session-revocation-2026-12-23` adds migration 0033, changes authentication ordering to verify active tenant membership before session registration, introduces a tenant-bound verified-session registry, and requires the database to derive target subject/tenant from signed context and registry, and requires an active tenant_admin membership with the persisted revoke scope plus a transient signed MFA step-up marker. Revocation rows bind a bounded reason code and request correlation UUID to the signed transaction context nonce/key ID as immutable evidence.
-- Conservative authority boundary: tenant administrators can revoke only a previously registered session in their own tenant. Existing legacy global revocation rows remain global deny entries; no tenant API can create global revocations. A global compromised-credential workflow remains separate and unimplemented pending explicit security authority and dual-control design.
-- ADR: [ADR-0033 — Tenant-scoped verified-session revocation](architecture/ADR-0033-tenant-scoped-session-revocation.md).
-- Current state: implementation branch only; PostgreSQL 16 and full CI acceptance are pending. Do not mark P2 closed until same-tenant success, cross-tenant denial, idempotency, concurrent revoke/register behavior, append-only evidence and least-privilege ACLs pass on the exact PR head.
-- Remaining P2 work after this boundary: governed invitation/provisioning, role/scope changes, suspension/offboarding, recovery and appeal; session-registry retention/cleanup; live IdP/JWKS contract tests; independent Security and legal/compliance review. No customer identity, production IdP, paid provider or legal compliance claim is involved.
+- PR #341 was merged by squash as `a1a645c80b4f53fd00657466be730d4f9d02a05e`.
+- All 12 checks on exact PR head `942d117bad16f4a1bbb727ac6c3c3cf88ef34b25` succeeded, including PostgreSQL 16, PostgreSQL Integration, Security, OIDC/JWT, CI, S3 Object Lock, Local R2, Chromium E2E and Worker Smoke.
+- Post-merge workflows were created on the exact merge commit. Their results are tracked separately; pre-merge success is not a substitute for post-merge confirmation.
+- Migration 0033 registers verified sessions only after cryptographic JWT verification and active tenant membership. It stores a digest of the token identifier, subject, tenant and expiry; it does not store raw JWT or raw `jti`.
+- Tenant revocation derives actor/tenant from signed transaction context and target subject/expiry from the private registry. The database requires an active `tenant_admin`, persisted revoke scope and a signed MFA step-up marker. Revocation evidence binds a bounded reason code and correlation UUID to the signed context nonce/key ID and is append-only.
+- Tenant administrators can revoke only sessions registered in their own tenant. Legacy global revocations remain deny-only. No tenant API can create a global revocation; global compromised-credential response remains a separate unimplemented dual-control security-authority workflow.
+- ADR-0033: [Tenant-scoped verified-session revocation](architecture/ADR-0033-tenant-scoped-session-revocation.md).
+
+### P2 remains OPEN — implementation and operational blockers
+
+1. Governed invitation/provisioning, role/scope changes, suspension/offboarding, recovery and appeal workflows are not implemented.
+2. The current API is read-only. There is no membership-administration or session-revocation route, and the database MFA marker is not yet wired to a trusted route. OIDC verifier recognizes `amr=mfa` with `auth_time`; the action-specific `require_step_up` helper exists, but route enforcement remains unimplemented.
+3. Session registry retention/cleanup policy is undefined. No deletion schedule is inferred.
+4. Global emergency revocation remains unimplemented pending an explicit authority model and dual-control design.
+5. Live IdP/JWKS lifecycle, key rotation, production secret custody, operational offboarding drills, independent Security review and jurisdiction-specific legal/compliance approval remain BLOCKED / NOT MEASURED.
+6. No production identity onboarding, KYC/AML compliance, legal authorization or customer identity readiness is inferred from this PR or CI.
+
+### Next P2 design/implementation boundary
+
+The next package is a governed membership lifecycle. It must keep roles/scopes server-owned, bind each transition to tenant/target/version/request correlation, require independent approval for privileged grants, and atomically invalidate only the affected tenant's sessions on suspension/offboarding. Invitations must use hashed single-use expiring tokens; recovery/appeal must not silently restore access. Retention and jurisdiction-specific obligations remain subject to qualified approval. See ADR-0034 for the proposed state machine and acceptance contract.
+
