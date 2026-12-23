@@ -385,10 +385,16 @@ def test_lifecycle_audit_is_append_only_and_runtime_cannot_read_private_tables(l
                        'nexora_private.membership_invitations','INSERT'),
                       has_table_privilege('nexora_api_runtime',
                        'nexora_private.membership_lifecycle_audit','SELECT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.tenant_role_policies','SELECT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora.tenant_memberships','INSERT'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora.tenant_memberships','UPDATE'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.create_membership_invitation(text,text,text,timestamptz,text,uuid)','EXECUTE')"""
         ).fetchone()
-        assert privileges == (False, False, False, True)
+        assert privileges == (False, False, False, False, False, False, True)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
                 """UPDATE nexora_private.membership_lifecycle_audit
