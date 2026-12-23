@@ -201,6 +201,24 @@ def test_age_rule_covers_tenant_object_and_returns_policy_digest():
 
 
 
+
+def test_age_rule_with_insufficient_remaining_retention_fails_closed():
+    verifier, _ = build_verifier([
+        {
+            "id": "nexora-backups-90d",
+            "enabled": True,
+            "prefix": "nexora/backups/",
+            "condition": {"type": "Age", "maxAgeSeconds": 90 * 86400},
+        }
+    ])
+
+    with pytest.raises(BackupStorageError):
+        verifier.verify_object_retention(
+            object_key=KEY, retention_seconds=30 * 86400, now=NOW,
+            object_created_at=NOW - __import__("datetime").timedelta(days=80),
+        )
+
+
 def test_age_rule_cannot_establish_absolute_retention_without_object_creation_time():
     verifier, _ = build_verifier([
         {
@@ -252,6 +270,24 @@ def test_date_rule_is_accepted_only_when_it_covers_requested_horizon():
 
     assert evidence.matched_rule_ids == ("fixed-date",)
 
+
+
+
+def test_date_rule_must_cover_requested_horizon_from_observation_time():
+    verifier, _ = build_verifier([
+        {
+            "id": "fixed-date-too-short-from-now",
+            "enabled": True,
+            "prefix": "nexora/backups/",
+            "condition": {"type": "Date", "date": "2027-06-01T00:00:00Z"},
+        }
+    ])
+
+    with pytest.raises(BackupStorageError):
+        verifier.verify_object_retention(
+            object_key=KEY, retention_seconds=365 * 86400, now=NOW,
+            object_created_at=NOW - __import__("datetime").timedelta(days=300),
+        )
 
 
 def test_date_rule_cannot_authorize_pre_upload_without_object_creation_time():
