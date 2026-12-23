@@ -8,6 +8,7 @@ unavailability. Raw JWT identifiers are never stored.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from enum import Enum
 import hashlib
 import re
 from typing import Any
@@ -21,6 +22,13 @@ _SCOPE = re.compile(r"^[a-z][a-z0-9:_-]{0,127}$")
 _ALLOWED_ROLES = frozenset({
     "viewer", "analyst", "portfolio_manager", "risk_officer", "tenant_admin",
 })
+
+
+class TokenRevocationReason(str, Enum):
+    USER_REQUEST = "user_request"
+    SECURITY_INCIDENT = "security_incident"
+    OFFBOARDING = "offboarding"
+    COMPLIANCE = "compliance"
 
 
 def _required_text(name: str, value: object, *, maximum: int) -> str:
@@ -169,7 +177,8 @@ class PostgresTokenRevocationStore:
         issuer: str,
         token_id: str,
         expires_at: datetime,
-        reason: str,
+        reason: TokenRevocationReason,
+        correlation_id: UUID,
     ) -> bool:
         """Revoke only a previously registered session in the signed actor tenant.
 
@@ -180,10 +189,13 @@ class PostgresTokenRevocationStore:
         digest = _token_digest(token_id)
         if not isinstance(expires_at, datetime) or expires_at.tzinfo is None:
             raise ValueError("expires_at must be a timezone-aware datetime")
-        reason = _required_text("reason", reason, maximum=500)
+        if not isinstance(reason, TokenRevocationReason):
+            raise ValueError("reason must be a TokenRevocationReason code")
+        if not isinstance(correlation_id, UUID):
+            raise ValueError("correlation_id must be a UUID")
         row = connection.execute(
-            "SELECT nexora_private.revoke_token(%s,%s,%s,%s)",
-            (issuer, digest, expires_at, reason),
+            "SELECT nexora_private.revoke_token(%s,%s,%s,%s,%s)",
+            (issuer, digest, expires_at, reason.value, correlation_id),
         ).fetchone()
         if row is None or type(row[0]) is not bool:
             raise RuntimeError("token revocation function returned an invalid result")
