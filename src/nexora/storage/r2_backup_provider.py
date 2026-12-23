@@ -26,7 +26,6 @@ from .backup_receipt_v2 import (
     LegalHoldState,
     RetentionEvidenceKind,
     RetentionEvidenceScope,
-    new_object_id,
 )
 from .r2_control_plane import R2BucketLockPolicyVerifier
 
@@ -178,6 +177,9 @@ class CloudflareR2BackupProvider:
             raise BackupStorageError("source snapshot does not match supplied SHA-256 or is empty")
 
         key = self._key(tenant, backup)
+        object_id = str(uuid.uuid5(
+            uuid.NAMESPACE_URL, f"nexora:{self.provider_id}:{tenant}:{backup}:{key}"
+        ))
         try:
             with snapshot.open("rb") as stream:
                 response = self._client.put_object(
@@ -189,7 +191,7 @@ class CloudflareR2BackupProvider:
                         "nexora-tenant-id": tenant,
                         "nexora-backup-id": backup,
                         "nexora-sha256": actual_digest,
-                        "nexora-object-id": new_object_id(),
+                        "nexora-object-id": object_id,
                     },
                     IfNoneMatch="*",
                 )
@@ -198,6 +200,7 @@ class CloudflareR2BackupProvider:
             if (metadata.get("nexora-tenant-id") != tenant
                     or metadata.get("nexora-backup-id") != backup
                     or metadata.get("nexora-sha256") != actual_digest
+                    or metadata.get("nexora-object-id") != object_id
                     or int(head.get("ContentLength", -1)) != actual_size):
                 raise BackupStorageError("R2 object metadata identity, digest or size mismatch")
             etag = head.get("ETag") or response.get("ETag")
@@ -233,9 +236,6 @@ class CloudflareR2BackupProvider:
                 except BackupStorageError:
                     # Preserve the successful data write but never claim retention.
                     pass
-            object_id = str(uuid.uuid5(
-                uuid.NAMESPACE_URL, f"nexora:{self.provider_id}:{tenant}:{backup}:{key}"
-            ))
             return BackupObjectReceiptV2(
                 tenant_id=tenant, backup_id=backup, object_id=object_id,
                 object_locator=key, provider_id=self.provider_id,
@@ -295,6 +295,7 @@ class CloudflareR2BackupProvider:
             if (metadata.get("nexora-tenant-id") != tenant
                     or metadata.get("nexora-backup-id") != receipt.backup_id
                     or metadata.get("nexora-sha256") != digest
+                    or metadata.get("nexora-object-id") != receipt.object_id
                     or int(head.get("ContentLength", -1)) != size
                     or (head.get("ETag") or "").strip('"') != receipt.generation_token):
                 raise BackupStorageError("downloaded R2 object identity or generation changed")
