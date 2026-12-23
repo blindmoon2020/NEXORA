@@ -28,7 +28,7 @@ The existing `nexora.human_approvals` / `PostgresApprovalStore` is paper-order-s
 3. Provisioning, reactivation, role changes and scope changes require a pending change request and a second independent approver. The initiator, approver and target subject must be distinct.
 4. Grants of `tenant_admin` or `risk_officer` require the stronger `identity:membership:approve_privileged` scope and recent MFA by the independent approver.
 5. The exact decision digest binds tenant, target subject, action, current membership state, requested role/scopes/status, reason code, evidence reference, initiator and idempotency key. Request expiry is stored and enforced separately; an idempotent retry returns the original persisted expiry. A changed decision requires a new approval.
-6. All write operations use narrow PostgreSQL functions with signed tenant-context and scope checks. Runtime roles receive no direct INSERT/UPDATE/DELETE/TRUNCATE access to identity administration or audit tables.
+6. All write operations use narrow PostgreSQL functions with signed tenant-context and scope checks. Each function rechecks the actor's current active membership and stored scopes in PostgreSQL; approval also rechecks that the initiator remains active and authorized at apply time. Runtime roles receive no direct INSERT/UPDATE/DELETE/TRUNCATE access to identity administration or audit tables.
 7. Approval nonce consumption and membership mutation occur in the same PostgreSQL transaction. A rollback must not consume the approval nonce or leave partial membership/audit state.
 
 ### 3. Identity-specific approval evidence
