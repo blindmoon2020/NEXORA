@@ -107,6 +107,9 @@ def postgres():
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexora TO nexora_runtime_test"
     )
     connection.execute(
+        "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA nexora TO nexora_runtime_test"
+    )
+    connection.execute(
         """GRANT EXECUTE ON FUNCTION nexora.initialize_paper_account(uuid,character,numeric,text)
            TO nexora_runtime_test"""
     )
@@ -5123,3 +5126,120 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
                VALUES (%s,%s,%s,true,NULL)""",
             (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )
+
+
+def test_investor_consent_ledger_is_tenant_isolated_and_append_only(postgres):
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    connection.execute(
+        """INSERT INTO nexora.tenants
+           (tenant_id,tenant_key,display_name,territory_code)
+           VALUES (%s,%s,'Consent Tenant A','DE'),(%s,%s,'Consent Tenant B','DE')""",
+        (tenant_a, f"consent-a-{tenant_a}", tenant_b, f"consent-b-{tenant_b}"),
+    )
+    now = datetime.now(timezone.utc)
+    event_a, event_b = uuid4(), uuid4()
+    connection.execute(
+        """INSERT INTO nexora.investor_consent_events
+           (tenant_id,consent_event_id,subject_id,purpose_code,decision,
+            policy_version,policy_sha256,evidence_sha256,locale,capture_method,
+            recorded_by,expires_at,correlation_id)
+           VALUES
+           (%s,%s,'investor-a','suitability_assessment','granted',
+            'suitability-v1',%s,%s,'en-GB','web','investor-a',%s,'consent-a'),
+           (%s,%s,'investor-b','suitability_assessment','granted',
+            'suitability-v1',%s,%s,'en-GB','web','investor-b',%s,'consent-b')""",
+        (tenant_a, event_a, "a" * 64, "b" * 64, now + timedelta(days=30),
+         tenant_b, event_b, "a" * 64, "c" * 64, now + timedelta(days=30)),
+    )
+
+    _tenant_transaction(connection, tenant_a, subject_id="investor-a")
+    visible = connection.execute(
+        """SELECT subject_id,decision FROM nexora.investor_consent_events
+           ORDER BY event_seq"""
+    ).fetchall()
+    assert visible == [("investor-a", "granted")]
+
+    psycopg = pytest.importorskip("psycopg")
+    connection.execute("SAVEPOINT consent_cross_tenant")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """INSERT INTO nexora.investor_consent_events
+               (tenant_id,subject_id,purpose_code,decision,policy_version,
+                policy_sha256,evidence_sha256,locale,capture_method,
+                recorded_by,expires_at,correlation_id)
+               VALUES (%s,'forged','suitability_assessment','granted',
+                       'suitability-v1',%s,%s,'en-GB','web','forged',%s,'forged')""",
+            (tenant_b, "d" * 64, "e" * 64, now + timedelta(days=30)),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_cross_tenant")
+
+    connection.execute("SAVEPOINT consent_cross_subject")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """INSERT INTO nexora.investor_consent_events
+               (tenant_id,subject_id,purpose_code,decision,policy_version,
+                policy_sha256,evidence_sha256,locale,capture_method,
+                recorded_by,expires_at,correlation_id)
+               VALUES (%s,'forged-subject','suitability_assessment','granted',
+                       'suitability-v1',%s,%s,'en-GB','web','investor-a',%s,'forged-subject')""",
+            (tenant_a, "d" * 64, "e" * 64, now + timedelta(days=30)),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_cross_subject")
+
+    connection.execute("SAVEPOINT consent_update")
+    with pytest.raises(psycopg.errors.RaiseException, match="consent events are immutable"):
+        connection.execute(
+            "UPDATE nexora.investor_consent_events SET decision='withdrawn' WHERE consent_event_id=%s",
+            (event_a,),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_update")
+
+    connection.execute("SAVEPOINT consent_delete")
+    with pytest.raises(psycopg.errors.RaiseException, match="consent events are immutable"):
+        connection.execute(
+            "DELETE FROM nexora.investor_consent_events WHERE consent_event_id=%s",
+            (event_a,),
+        )
+    connection.execute("ROLLBACK TO SAVEPOINT consent_delete")
+    connection.execute("ROLLBACK")
+
+
+def test_investor_consent_withdrawal_is_a_new_event(postgres):
+    connection = postgres
+    tenant_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.tenants
+           (tenant_id,tenant_key,display_name,territory_code)
+           VALUES (%s,%s,%s,'DE')""",
+        (tenant_id, f"consent-withdraw-{tenant_id}", "Consent Withdrawal Tenant"),
+    )
+    _tenant_transaction(connection, tenant_id, subject_id="investor-1")
+    now = datetime.now(timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.investor_consent_events
+           (tenant_id,subject_id,purpose_code,decision,policy_version,
+            policy_sha256,evidence_sha256,locale,capture_method,
+            recorded_by,expires_at,correlation_id)
+           VALUES (%s,'investor-1','suitability_assessment','granted',
+                   'suitability-v1',%s,%s,'en-GB','web','investor-1',%s,'grant')""",
+        (tenant_id, "a" * 64, "b" * 64, now + timedelta(days=30)),
+    )
+    connection.execute(
+        """INSERT INTO nexora.investor_consent_events
+           (tenant_id,subject_id,purpose_code,decision,policy_version,
+            policy_sha256,evidence_sha256,locale,capture_method,
+            recorded_by,expires_at,correlation_id)
+           VALUES (%s,'investor-1','suitability_assessment','withdrawn',
+                   'suitability-v1',%s,%s,'en-GB','web','investor-1',%s,'withdraw')""",
+        (tenant_id, "a" * 64, "c" * 64, now + timedelta(days=30)),
+    )
+    latest = connection.execute(
+        """SELECT decision FROM nexora.investor_consent_events
+           WHERE tenant_id=%s AND subject_id='investor-1'
+             AND purpose_code='suitability_assessment'
+           ORDER BY event_seq DESC LIMIT 1""",
+        (tenant_id,),
+    ).fetchone()
+    assert latest == ("withdrawn",)
+    connection.execute("ROLLBACK")
