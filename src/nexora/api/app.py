@@ -411,6 +411,8 @@ class NexoraAPI:
         if store is None:
             return _response(start_response, "404 Not Found", {"error": "not_found"})
         path = environ.get("PATH_INFO", "")
+        if environ.get("REQUEST_METHOD") != "POST":
+            return _response(start_response, "405 Method Not Allowed", {"error": "method_not_allowed"})
         authorization = environ.get("HTTP_AUTHORIZATION", "")
         tenant_id = environ.get("HTTP_X_TENANT_ID", "")
         if environ.get("QUERY_STRING") not in (None, ""):
