@@ -39,7 +39,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 33))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 34))
         yield isolated_dsn
     finally:
         if target is not None:
@@ -232,6 +232,40 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                 "DELETE FROM nexora_private.revoked_tokens WHERE issuer=%s AND token_id_sha256=%s",
                 (issuer, digest),
             )
+
+
+def test_tenant_admin_cannot_revoke_a_session_registered_in_another_tenant(identity_database):
+    import psycopg
+    tenant_a, key_a, signing_a = _seed_tenant(identity_database)
+    tenant_b, key_b, signing_b = _seed_tenant(identity_database)
+    issuer = "https://issuer.example"
+    token_id = "cross-tenant-" + uuid4().hex
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+        tz=timezone.utc,
+    )
+    store_b = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+    )
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _revoke(
+            identity_database, tenant_id=tenant_a, key_id=key_a,
+            signing_key=signing_a, issuer=issuer, token_id=token_id,
+            expires_at=expires_at,
+        )
+
+    # The denied tenant-A attempt must not invalidate the tenant-B session.
+    assert store_b.register_session_and_check(
+        issuer=issuer, token_id=token_id, subject="identity-user",
+        tenant_id=str(tenant_b), expires_at=int(expires_at.timestamp()),
+    ) is False
 
 
 def test_postgres_revocation_requires_signed_tenant_scope(identity_database):
