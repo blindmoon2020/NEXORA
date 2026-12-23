@@ -13,6 +13,7 @@ from nexora.portfolio.consent import (
     PostgresConsentStore,
 )
 from nexora.security.approval import ApprovalDenied
+from nexora.storage.postgres import PostgresTenantDatabase
 
 
 @dataclass
@@ -35,7 +36,7 @@ class FakeCursor:
         return self.row
 
 
-class FakeDatabase:
+class FakeDatabase(PostgresTenantDatabase):
     def __init__(self, latest=None, principal=None):
         self.cursor = FakeCursor(latest)
         self.principal = principal or Principal()
@@ -134,6 +135,24 @@ def test_consent_check_fails_closed_for_missing_or_old_policy_version():
         purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
         policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
     ) is False
+
+
+def test_consent_check_accepts_only_current_unexpired_policy_grant():
+    expiry = datetime.fromtimestamp(1500, tz=timezone.utc)
+    granted = make_store(latest=("granted", "suitability-v1", "a" * 64, expiry))
+    args = dict(
+        bearer_token="opaque-token", tenant_id="tenant-a", subject_id="investor-1",
+        purpose=ConsentPurpose.SUITABILITY_ASSESSMENT,
+        policy_version="suitability-v1", policy_sha256="a" * 64, now_ts=1000,
+    )
+    assert granted.has_active_consent(**args) is True
+    assert granted.has_active_consent(**{**args, "policy_version": "suitability-v2"}) is False
+    assert granted.has_active_consent(**{**args, "policy_sha256": "c" * 64}) is False
+
+    expired = make_store(latest=("granted", "suitability-v1", "a" * 64, expiry))
+    assert expired.has_active_consent(**{**args, "now_ts": 1500}) is False
+    withdrawn = make_store(latest=("withdrawn", "suitability-v1", "a" * 64, expiry))
+    assert withdrawn.has_active_consent(**args) is False
 
 
 def test_consent_check_requires_read_scope():
