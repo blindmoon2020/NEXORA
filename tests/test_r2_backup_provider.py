@@ -68,7 +68,7 @@ def test_upload_download_roundtrip_and_v2_receipt(tmp_path: Path):
     assert receipt.generation_token == "opaque-etag-1"
     assert receipt.retention.kind is RetentionEvidenceKind.PREFIX_POLICY_OBSERVED
     assert receipt.retention.scope is RetentionEvidenceScope.PREFIX
-    assert control.calls == 1 and client.put_calls[0]["IfNoneMatch"] == "*"
+    assert control.calls == 2 and client.put_calls[0]["IfNoneMatch"] == "*"
     assert client.put_calls[0]["Metadata"]["nexora-tenant-id"] == TENANT
     target = tmp_path / "restored.enc"
     assert provider.download(tenant_id=TENANT, receipt=receipt, destination_path=target).object_id == receipt.object_id
