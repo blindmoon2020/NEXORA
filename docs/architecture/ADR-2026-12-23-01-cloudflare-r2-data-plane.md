@@ -31,7 +31,7 @@ The tests cover create-only upload, duplicate rejection, metadata identity, down
 
 The existing R2 Control Plane client remains HTTPS-only, host-pinned and GET-only. Contract tests use a fake transport; no real Cloudflare account, token or API request is used. Policy mutation methods are intentionally absent.
 
-R2 Age retention is measured from the object's actual creation time. If that timestamp is unavailable, the verifier cannot establish an absolute retention-until date and must fail closed.
+R2 Age retention is measured from the object's actual creation time. The resulting retention-until timestamp must still cover the full requested horizon from the policy observation time. If the creation timestamp is unavailable or the remaining period is too short, the verifier fails closed.
 
 ## Consequences and limitations
 
