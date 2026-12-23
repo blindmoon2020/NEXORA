@@ -665,7 +665,7 @@ def test_postgres_market_observation_store_uses_rls_and_keyset_pages(postgres):
                 return None
             return TenantMembership(
                 subject, tenant_id, frozenset({"analyst"}),
-                frozenset({"market_data:read"}), True,
+                frozenset({"market:read", "market_data:read"}), True,
             )
 
     class RuntimeConnection:
