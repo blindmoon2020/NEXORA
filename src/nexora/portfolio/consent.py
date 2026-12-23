@@ -6,11 +6,11 @@ minimal evidence metadata are persisted; consent is not a suitability approval.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 from datetime import datetime, timezone
-from typing import Protocol
+from enum import Enum
 import hashlib
 import json
+from typing import Protocol
 from uuid import UUID, uuid4
 
 from nexora.security.approval import ApprovalDenied
