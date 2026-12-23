@@ -34,6 +34,7 @@ _REASON_CODES = frozenset({
 })
 _SUBJECT = re.compile(r"^[^\s\x00-\x1f]{1,255}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,8 +262,8 @@ class PostgresMembershipLifecycleStore:
             raise ValueError("invitation expiry must be in the future")
         correlation = _uuid("correlation_id", correlation_id)
         key = _normalized_text("idempotency_key", idempotency_key, maximum=128)
-        if len(key) < 16:
-            raise ValueError("idempotency_key must contain at least 16 characters")
+        if not _IDEMPOTENCY_KEY.fullmatch(key):
+            raise ValueError("idempotency_key must use 16-128 safe ASCII characters")
         idempotency_digest = _token_digest(key)
         request_document = json.dumps(
             {
