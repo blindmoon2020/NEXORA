@@ -35,12 +35,6 @@ _SUSPEND_REASONS = frozenset({
     "offboarding", "security_incident", "compliance_review", "user_request",
 })
 _PRIVILEGED_ROLES = frozenset({"tenant_admin", "risk_officer"})
-_PRIVILEGED_SCOPES = frozenset({
-    "identity:membership:approve_privileged",
-    "identity:membership:request",
-    "identity:membership:approve",
-    "identity:membership:suspend",
-})
 
 
 class IdentityAdminError(RuntimeError):
@@ -224,6 +218,10 @@ class PostgresIdentityAdminStore:
             raise ValueError("reactivate preserves existing role and scopes")
         if reason_code not in _CHANGE_REASONS:
             raise ValueError("unsupported membership change reason_code")
+        if action == "change_permissions" and reason_code not in {"role_change", "scope_change", "compliance_review", "user_request"}:
+            raise ValueError("reason_code is not valid for a permission change")
+        if action == "reactivate" and reason_code not in {"reactivation", "compliance_review", "user_request"}:
+            raise ValueError("reason_code is not valid for reactivation")
         idempotency_key = _required_text("idempotency_key", idempotency_key, maximum=128)
         evidence_ref_sha256 = _hash_or_none("evidence_ref_sha256", evidence_ref_sha256)
         if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
