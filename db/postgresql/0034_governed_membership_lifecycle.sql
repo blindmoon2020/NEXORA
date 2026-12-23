@@ -503,6 +503,7 @@ DECLARE
     v_nonce uuid;
     v_key_id text;
     v_new_version bigint;
+    v_revoked_count bigint := 0;
 BEGIN
     IF v_tenant IS NULL OR v_actor IS NULL OR v_actor=p_target_subject
        OR NOT nexora_private.current_has_scope(
@@ -523,6 +524,7 @@ BEGIN
        OR length(p_target_subject) NOT BETWEEN 1 AND 255
        OR p_terminal IS NULL OR p_expected_version IS NULL OR p_expected_version <= 0
        OR p_correlation_id IS NULL
+       OR p_reason_code IS NULL
        OR (p_terminal AND p_reason_code <> 'offboarding')
        OR (NOT p_terminal AND p_reason_code <> 'security_incident') THEN
         RAISE EXCEPTION 'invalid membership state transition'
@@ -574,6 +576,7 @@ BEGIN
        AND session.subject_id=p_target_subject
        AND session.expires_at > clock_timestamp()
     ON CONFLICT (issuer,token_id_sha256,tenant_id) DO NOTHING;
+    GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
 
     PERFORM nexora_private.write_membership_lifecycle_audit(
         v_tenant,v_actor,p_target_subject,
@@ -581,7 +584,7 @@ BEGIN
         p_reason_code,p_correlation_id,v_new_version,
         jsonb_build_object('prior_status','active','new_status',v_new_status,
                            'prior_version',v_target.version,'new_version',v_new_version,
-                           'sessions_revoked',true)
+                           'new_revocation_records',v_revoked_count)
     );
     RETURN v_new_version;
 END
