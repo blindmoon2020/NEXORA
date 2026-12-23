@@ -1,6 +1,6 @@
 # ADR-0034: Governed tenant membership lifecycle
 
-**Status:** Proposed architecture for implementation review  
+**Status:** Implementation in progress in PR #343; exact-head CI and independent review pending  
 **Date:** 2026-12-23  
 **Owners:** NEXORA Product, Security and Compliance  
 **Related:** Issue #337, ADR-0033, migration 0033, `docs/STAGE6_PRIORITY2_IDENTITY_AUTH_AUDIT.md`
@@ -38,6 +38,7 @@ The implementation must define and enforce a versioned state machine, rather tha
 - Invitation tokens are generated with cryptographically secure randomness, stored only as a one-way digest, bound to tenant, intended recipient/subject, invitation version and expiry, and consumed once.
 - Expired, replayed, revoked or cross-tenant invitation tokens fail closed.
 - The initial implementation must not send real email or create external IdP identities. It may expose a provider-neutral delivery contract and test sink only until an approved provider and operational process exist.
+- Repeated requests with the same tenant/initiator-scoped idempotency key and canonical request digest return the prior invitation ID without duplicating audit effects. The raw invitation token is disclosed only on the first successful response; replay responses never disclose it again.
 - Invitation creation requires a tenant- and initiator-scoped `Idempotency-Key`; only its SHA-256 digest and a canonical request digest are stored. Concurrent retries serialize and return the prior invitation ID without duplicating audit effects. The raw invitation token is disclosed only on the first successful response; a replay never re-discloses it.
 
 ### 4. Roles and scopes
@@ -50,6 +51,7 @@ The implementation must define and enforce a versioned state machine, rather tha
 
 ### 5. Suspension, offboarding and session invalidation
 
+- Each administrative write re-verifies the bearer token and registers/checks the actor session in the same transaction as the action. This serializes the action against concurrent revocation.
 - Suspension/offboarding and tenant-scoped session invalidation execute in one PostgreSQL transaction.
 - The transaction locks the membership and relevant registered sessions, validates expected membership version, changes membership state, writes immutable audit evidence and appends revocation rows for sessions belonging to that tenant/subject.
 - Concurrent authenticate/register versus suspend/offboard races must serialize so no newly registered session survives a committed suspension.
