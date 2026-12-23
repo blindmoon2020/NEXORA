@@ -163,7 +163,7 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         migration_dir = Path("db/postgresql")
         first = apply_migrations(target, migration_dir)
-        expected = tuple(f"{number:04d}" for number in range(1, 33))
+        expected = tuple(f"{number:04d}" for number in range(1, 34))
         assert first.applied_versions == expected
         assert first.already_applied_versions == ()
 
@@ -188,6 +188,22 @@ def test_checksum_migration_runner_clean_install_repeat_and_drift_detection(tmp_
                  has_column_privilege('nexora_operations_runtime','nexora.outbox_quarantine','released_at','UPDATE'),
                  has_table_privilege('nexora_operations_runtime','nexora.outbox_quarantine','INSERT')"""
         ).fetchone() == (True, False, True, False)
+
+        assert target.execute(
+            """SELECT
+                 has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','SELECT'),
+                 has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','INSERT'),
+                 has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','UPDATE'),
+                 has_table_privilege('nexora_api_runtime','nexora.investor_consent_events','DELETE'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','INSERT'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','UPDATE'),
+                 has_table_privilege('nexora_api_runtime','nexora.audit_events','DELETE'),
+                 has_sequence_privilege(
+                     'nexora_api_runtime',
+                     'nexora.investor_consent_events_event_seq_seq',
+                     'USAGE'
+                 )"""
+        ).fetchone() == (True, True, False, False, True, False, False, True)
 
         second = apply_migrations(target, migration_dir)
         assert second.applied_versions == ()
