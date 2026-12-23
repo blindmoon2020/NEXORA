@@ -17,7 +17,7 @@ class _UnusedMemberships:
 
 
 class _NeverRevoked:
-    def is_revoked(self, *, issuer, token_id):
+    def register_session_and_check(self, *, issuer, token_id, subject, tenant_id, expires_at):
         raise AssertionError("unknown execution routes must not check revocations")
 
 
