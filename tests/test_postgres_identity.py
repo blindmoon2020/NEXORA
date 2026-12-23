@@ -229,8 +229,10 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.register_verified_token_session(text,text,text,timestamptz)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
+                       'nexora_private.is_token_revoked(text,text)','EXECUTE'),
+                      has_function_privilege('nexora_api_runtime',
                        'nexora_private.revoke_token(text,text,timestamptz,text)','EXECUTE')"""
-        ).fetchone() == (False, False, False, True, True, True, True)
+        ).fetchone() == (False, False, False, True, True, True, False, True)
 
         # Tenant-scoped revocation evidence is immutable.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -245,6 +247,34 @@ def test_postgres_revocation_is_digest_only_idempotent_and_runtime_role_is_least
                    WHERE issuer=%s AND token_id_sha256=%s AND tenant_id=%s""",
                 (issuer, digest, tenant_id),
             )
+
+
+def test_non_admin_with_misassigned_revoke_scope_cannot_revoke(identity_database):
+    import psycopg
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database, scopes=("identity:session:revoke",)
+    )
+    expires_at = datetime.fromtimestamp(
+        int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp()),
+        tz=timezone.utc,
+    )
+    token_id = "non-admin-" + uuid4().hex
+    store = PostgresTokenRevocationStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.register_session_and_check(
+        issuer="https://issuer.example", token_id=token_id,
+        subject="identity-user", tenant_id=str(tenant_id),
+        expires_at=int(expires_at.timestamp()),
+    ) is False
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _revoke(
+            identity_database, tenant_id=tenant_id, key_id=key_id,
+            signing_key=signing_key, issuer="https://issuer.example",
+            token_id=token_id, expires_at=expires_at, subject="identity-user",
+        )
 
 
 def test_session_registration_rejects_nonmember_and_expired_tokens(identity_database):
