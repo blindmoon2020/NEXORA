@@ -39,7 +39,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 33))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 34))
         yield isolated_dsn
     finally:
         if target is not None:
@@ -64,7 +64,8 @@ class _ConnectionProvider:
 
 
 def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analyst",
-                 scopes: tuple[str, ...] = ("portfolio:read",), status: str = "active"):
+                 scopes: tuple[str, ...] = ("portfolio:read",), status: str = "active",
+                 admin_scopes: tuple[str, ...] = ("identity:session:revoke",)):
     import psycopg
 
     tenant_id = uuid4()
@@ -93,7 +94,7 @@ def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analy
             """INSERT INTO nexora.tenant_memberships
                (tenant_id,subject_id,role_code,status,scopes)
                VALUES (%s,'security-admin','tenant_admin','active',%s)""",
-            (tenant_id, ["identity:session:revoke"]),
+            (tenant_id, list(admin_scopes)),
         )
     return tenant_id, key_id, signing_key
 
@@ -262,3 +263,550 @@ def test_concurrent_postgres_revocation_has_one_winner(identity_database):
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = sorted(executor.map(lambda _: revoke_once(), range(2)))
     assert results == [False, True]
+
+
+def _insert_membership(dsn: str, *, tenant_id, subject: str, role: str, scopes: tuple[str, ...],
+                       status: str = "active") -> None:
+    import psycopg
+
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora.tenant_memberships
+               (tenant_id,subject_id,role_code,status,scopes)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (tenant_id, subject, role, status, list(scopes)),
+        )
+
+
+def _identity_principal(*, subject: str, tenant_id, scopes: tuple[str, ...], now_ts: int,
+                        mfa_age_seconds: int = 10):
+    from nexora.security.identity import AuthenticatedPrincipal
+
+    return AuthenticatedPrincipal(
+        subject=subject,
+        tenant_id=str(tenant_id),
+        roles=frozenset({"tenant_admin"}),
+        scopes=frozenset(scopes),
+        authenticated_at=now_ts - mfa_age_seconds,
+        session_expires_at=now_ts + 3600,
+        mfa_authenticated_at=now_ts - mfa_age_seconds,
+    )
+
+
+def _approval_payload(evidence) -> bytes:
+    import json
+
+    return json.dumps(
+        {
+            "approval_id": evidence.approval_id,
+            "tenant_id": evidence.tenant_id,
+            "approver_subject": evidence.approver_subject,
+            "initiator_subject": evidence.initiator_subject,
+            "decision_sha256": evidence.decision_sha256,
+            "action_scope": evidence.action_scope,
+            "reason": evidence.reason,
+            "issued_at": evidence.issued_at,
+            "expires_at": evidence.expires_at,
+            "mfa_authenticated_at": evidence.mfa_authenticated_at,
+            "nonce": evidence.nonce,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+class _TestApprovalVerifier:
+    def __init__(self, secret: bytes):
+        self._secret = secret
+
+    def sign(self, evidence) -> bytes:
+        import hmac
+        import hashlib
+
+        return hmac.new(self._secret, _approval_payload(evidence), hashlib.sha256).digest()
+
+    def verify(self, evidence) -> bool:
+        import hmac
+
+        return hmac.compare_digest(evidence.signature, self.sign(evidence))
+
+
+def _signed_identity_approval(
+    verifier: _TestApprovalVerifier,
+    *,
+    tenant_id,
+    initiator_subject: str,
+    approver_subject: str,
+    decision_sha256: str,
+    reason: str,
+    now_ts: int,
+):
+    from dataclasses import replace
+    from uuid import uuid4
+    from nexora.security.approval import ApprovalEvidence
+
+    unsigned = ApprovalEvidence(
+        approval_id=str(uuid4()),
+        tenant_id=str(tenant_id),
+        approver_subject=approver_subject,
+        initiator_subject=initiator_subject,
+        decision_sha256=decision_sha256,
+        action_scope="identity:membership:change",
+        reason=reason,
+        issued_at=now_ts - 1,
+        expires_at=now_ts + 300,
+        mfa_authenticated_at=now_ts - 10,
+        nonce=str(uuid4()),
+        signature=b"unsigned-test-evidence",
+    )
+    return replace(unsigned, signature=verifier.sign(unsigned))
+
+
+def test_postgres_identity_membership_change_requires_independent_signed_approval(identity_database):
+    from nexora.security.postgres_identity import PostgresTenantMembershipStore
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request", "identity:membership:suspend"),
+    )
+    _insert_membership(
+        identity_database,
+        tenant_id=tenant_id,
+        subject="approval-admin",
+        role="tenant_admin",
+        scopes=("identity:membership:approve", "identity:membership:approve_privileged"),
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    verifier = _TestApprovalVerifier(b"ephemeral identity approval test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    approver = _identity_principal(
+        subject="approval-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:approve", "identity:membership:approve_privileged"),
+        now_ts=now_ts,
+    )
+
+    request = store.request_change(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="membership-change-001",
+        now_ts=now_ts,
+    )
+    evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_id,
+        initiator_subject="security-admin",
+        approver_subject="approval-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+
+    assert store.approve_change(
+        principal=approver, request_id=request.request_id, evidence=evidence, now_ts=now_ts
+    ) is True
+    assert store.approve_change(
+        principal=approver, request_id=request.request_id, evidence=evidence, now_ts=now_ts
+    ) is False
+
+    membership = PostgresTenantMembershipStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    ).get_membership(subject="target-user", tenant_id=str(tenant_id))
+    assert membership is not None and membership.active is True
+    assert membership.roles == frozenset({"portfolio_manager"})
+    assert membership.scopes == frozenset({"portfolio:read", "portfolio:write"})
+
+    import psycopg
+    with psycopg.connect(identity_database) as connection:
+        request_row = connection.execute(
+            """SELECT status,approved_by,approval_evidence_sha256
+               FROM nexora_private.identity_membership_change_requests
+               WHERE tenant_id=%s AND request_id=%s""",
+            (tenant_id, request.request_id),
+        ).fetchone()
+        assert request_row[0] == "applied"
+        assert request_row[1] == "approval-admin"
+        assert len(request_row[2].strip()) == 64
+        audit = connection.execute(
+            """SELECT event_type,actor_subject,target_subject
+               FROM nexora_private.identity_membership_audit
+               WHERE tenant_id=%s AND request_id=%s ORDER BY occurred_at""",
+            (tenant_id, request.request_id),
+        ).fetchall()
+        assert [row[0] for row in audit] == ["change_requested", "change_applied"]
+        assert audit[0][1:] == ("security-admin", "target-user")
+        assert audit[1][1:] == ("approval-admin", "target-user")
+        assert connection.execute(
+            "SELECT count(*) FROM nexora_private.identity_approval_nonces WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 1
+
+
+def test_postgres_identity_membership_change_idempotency_and_conflict(identity_database):
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    verifier = _TestApprovalVerifier(b"ephemeral idempotency test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    kwargs = dict(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="same-membership-request",
+        now_ts=now_ts,
+    )
+    first = store.request_change(**kwargs)
+    second = store.request_change(**kwargs)
+    assert first.request_id == second.request_id
+    with pytest.raises(Exception):
+        store.request_change(**{**kwargs, "requested_role": "risk_officer"})
+
+
+def test_postgres_identity_membership_change_rejects_self_approval_and_cross_tenant(identity_database):
+    from nexora.security.approval import ApprovalDenied
+    from nexora.security.postgres_identity_admin import IdentityAdminError, PostgresIdentityAdminStore
+
+    tenant_a, key_a, signing_a = _seed_tenant(
+        identity_database,
+        subject="target-a",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request", "identity:membership:approve"),
+    )
+    tenant_b, key_b, signing_b = _seed_tenant(
+        identity_database,
+        subject="target-b",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:approve",),
+    )
+    verifier = _TestApprovalVerifier(b"ephemeral separation-of-duties test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_a,
+        tenant_context_key_id=key_a,
+        approval_verifier=verifier,
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    self_admin = _identity_principal(
+        subject="security-admin", tenant_id=tenant_a,
+        scopes=("identity:membership:request", "identity:membership:approve"),
+        now_ts=now_ts,
+    )
+    request = store.request_change(
+        principal=self_admin,
+        target_subject="target-a",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read",),
+        reason_code="role_change",
+        idempotency_key="self-approval-denial",
+        now_ts=now_ts,
+    )
+    self_evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_a,
+        initiator_subject="security-admin",
+        approver_subject="security-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+    with pytest.raises(ApprovalDenied):
+        store.approve_change(
+            principal=self_admin, request_id=request.request_id,
+            evidence=self_evidence, now_ts=now_ts,
+        )
+
+    cross_tenant_approver = _identity_principal(
+        subject="security-admin", tenant_id=tenant_b,
+        scopes=("identity:membership:approve",), now_ts=now_ts,
+    )
+    store_b = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+        approval_verifier=verifier,
+    )
+    cross_evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_a,
+        initiator_subject="security-admin",
+        approver_subject="security-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+    with pytest.raises(IdentityAdminError):
+        store_b.approve_change(
+            principal=cross_tenant_approver, request_id=request.request_id,
+            evidence=cross_evidence, now_ts=now_ts,
+        )
+
+
+def test_postgres_identity_membership_suspension_is_tenant_scoped_and_step_up_protected(identity_database):
+    from nexora.security.postgres_identity import PostgresTenantMembershipStore
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_a, key_a, signing_a = _seed_tenant(
+        identity_database,
+        subject="shared-subject",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:suspend",),
+    )
+    tenant_b, key_b, signing_b = _seed_tenant(
+        identity_database,
+        subject="shared-subject",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:suspend",),
+    )
+    verifier = _TestApprovalVerifier(b"ephemeral suspension test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_a,
+        tenant_context_key_id=key_a,
+        approval_verifier=verifier,
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    admin = _identity_principal(
+        subject="security-admin", tenant_id=tenant_a,
+        scopes=("identity:membership:suspend",), now_ts=now_ts,
+    )
+    assert store.suspend_membership(
+        principal=admin, target_subject="shared-subject",
+        reason_code="offboarding", now_ts=now_ts,
+    ) is True
+    assert store.suspend_membership(
+        principal=admin, target_subject="shared-subject",
+        reason_code="offboarding", now_ts=now_ts,
+    ) is False
+
+    membership_a = PostgresTenantMembershipStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_a,
+        tenant_context_key_id=key_a,
+    ).get_membership(subject="shared-subject", tenant_id=str(tenant_a))
+    membership_b = PostgresTenantMembershipStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+    ).get_membership(subject="shared-subject", tenant_id=str(tenant_b))
+    assert membership_a is not None and membership_a.active is False
+    assert membership_b is not None and membership_b.active is True
+
+    stale_admin = _identity_principal(
+        subject="security-admin", tenant_id=tenant_a,
+        scopes=("identity:membership:suspend",), now_ts=now_ts,
+        mfa_age_seconds=400,
+    )
+    with pytest.raises(PermissionError):
+        store.suspend_membership(
+            principal=stale_admin, target_subject="shared-subject",
+            reason_code="offboarding", now_ts=now_ts,
+        )
+    with pytest.raises(PermissionError):
+        store.suspend_membership(
+            principal=admin, target_subject="security-admin",
+            reason_code="security_incident", now_ts=now_ts,
+        )
+
+
+def test_postgres_identity_membership_change_rollback_does_not_consume_approval_nonce(identity_database):
+    import psycopg
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    _insert_membership(
+        identity_database,
+        tenant_id=tenant_id,
+        subject="approval-admin",
+        role="tenant_admin",
+        scopes=("identity:membership:approve",),
+    )
+    verifier = _TestApprovalVerifier(b"ephemeral rollback test key")
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    initiator = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    approver = _identity_principal(
+        subject="approval-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:approve",), now_ts=now_ts,
+    )
+    request = store.request_change(
+        principal=initiator,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="rollback-membership-change",
+        now_ts=now_ts,
+    )
+    evidence = _signed_identity_approval(
+        verifier,
+        tenant_id=tenant_id,
+        initiator_subject="security-admin",
+        approver_subject="approval-admin",
+        decision_sha256=request.decision_sha256,
+        reason="role_change",
+        now_ts=now_ts,
+    )
+
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships SET role_code='viewer'
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        )
+    with pytest.raises(psycopg.errors.SerializationFailure):
+        store.approve_change(
+            principal=approver, request_id=request.request_id,
+            evidence=evidence, now_ts=now_ts,
+        )
+    with psycopg.connect(identity_database) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM nexora_private.identity_approval_nonces WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == 0
+
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships SET role_code='analyst'
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        )
+    assert store.approve_change(
+        principal=approver, request_id=request.request_id,
+        evidence=evidence, now_ts=now_ts,
+    ) is True
+
+
+def test_postgres_identity_admin_runtime_has_no_direct_dml_and_audit_is_append_only(identity_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database,
+        subject="target-user",
+        role="analyst",
+        scopes=("portfolio:read",),
+        admin_scopes=("identity:membership:request",),
+    )
+    verifier = _TestApprovalVerifier(b"ephemeral privilege test key")
+    from nexora.security.postgres_identity_admin import PostgresIdentityAdminStore
+    store = PostgresIdentityAdminStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+        approval_verifier=verifier,
+    )
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    principal = _identity_principal(
+        subject="security-admin", tenant_id=tenant_id,
+        scopes=("identity:membership:request",), now_ts=now_ts,
+    )
+    request = store.request_change(
+        principal=principal,
+        target_subject="target-user",
+        action="change_permissions",
+        expected_role="analyst",
+        expected_scopes=("portfolio:read",),
+        expected_status="active",
+        requested_role="portfolio_manager",
+        requested_scopes=("portfolio:read", "portfolio:write"),
+        reason_code="role_change",
+        idempotency_key="privilege-boundary-request",
+        now_ts=now_ts,
+    )
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        privileges = connection.execute(
+            """SELECT
+                 has_table_privilege('nexora_api_runtime',
+                   'nexora_private.identity_membership_change_requests','SELECT'),
+                 has_table_privilege('nexora_api_runtime',
+                   'nexora_private.identity_membership_change_requests','INSERT'),
+                 has_table_privilege('nexora_api_runtime',
+                   'nexora_private.identity_membership_change_requests','UPDATE'),
+                 has_table_privilege('nexora_api_runtime',
+                   'nexora_private.identity_membership_audit','INSERT'),
+                 has_table_privilege('nexora_api_runtime',
+                   'nexora.tenant_memberships','UPDATE'),
+                 has_function_privilege('nexora_api_runtime',
+                   'nexora_private.request_identity_membership_change(text,text,text,text[],text,text,text[],text,text,text,text,timestamptz)','EXECUTE')"""
+        ).fetchone()
+        assert privileges == (False, False, False, False, False, True)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """UPDATE nexora_private.identity_membership_audit
+                   SET reason_code='tampered' WHERE tenant_id=%s""",
+                (tenant_id,),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """DELETE FROM nexora_private.identity_membership_change_requests
+                   WHERE tenant_id=%s AND request_id=%s""",
+                (tenant_id, request.request_id),
+            )
