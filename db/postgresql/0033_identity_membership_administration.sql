@@ -114,8 +114,8 @@ BEGIN
         EXECUTE format('DROP POLICY IF EXISTS identity_tenant_isolation ON nexora_private.%I', v_table);
         EXECUTE format(
             'CREATE POLICY identity_tenant_isolation ON nexora_private.%I '
-            'USING (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid) '
-            'WITH CHECK (tenant_id = NULLIF(current_setting(''nexora.tenant_id'', true), '''')::uuid)',
+            'USING (tenant_id = nexora_private.current_tenant_id()) '
+            'WITH CHECK (tenant_id = nexora_private.current_tenant_id())',
             v_table
         );
     END LOOP;
