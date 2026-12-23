@@ -134,6 +134,7 @@ BEGIN
             WHERE actor_membership.tenant_id = v_tenant
               AND actor_membership.subject_id = v_actor
               AND actor_membership.status = 'active'
+              AND actor_membership.role_code = 'tenant_admin'
               AND 'identity:session:revoke' = ANY(actor_membership.scopes)
        ) THEN
         RAISE EXCEPTION 'active tenant administrator with session-revocation scope is required'
