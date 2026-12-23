@@ -411,13 +411,16 @@ class NeverRevoked:
 
 
 class FakeMembershipLifecycleStore:
-    def __init__(self):
+    def __init__(self, *, replayed=False):
         self.calls = []
+        self.replayed = replayed
 
     def create_invitation(self, principal, **kwargs):
         self.calls.append(("create", principal, kwargs))
         return SimpleNamespace(
-            invitation_id=uuid4(), invitation_token="a" * 43, replayed=False,
+            invitation_id=uuid4(),
+            invitation_token=None if self.replayed else "a" * 43,
+            replayed=self.replayed,
             tenant_id=kwargs.get("tenant_id", "tenant-a"),
             target_subject=kwargs["target_subject"], role_code=kwargs["role_code"],
             expires_at=kwargs["expires_at"],
@@ -597,3 +600,20 @@ def test_invitation_creation_requires_idempotency_key():
         },
     )
     assert result["status"] == "400 Bad Request"
+
+
+def test_invitation_idempotency_replay_never_redelivers_raw_token():
+    store = FakeMembershipLifecycleStore(replayed=True)
+    result = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        headers={"HTTP_IDEMPOTENCY_KEY": "idempotency-key-0001"},
+        body={
+            "target_subject": "user-2", "role_code": "analyst",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert result["status"] == "200 OK"
+    assert result["body"]["replayed"] is True
+    assert result["body"]["invitation_token"] is None
