@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
+import time
 from pathlib import Path
 from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor
@@ -113,7 +114,8 @@ def _seed(dsn: str, *, target_subject: str = "target-user"):
     return tenant_id, key_id, signing_key
 
 
-def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=1000):
+def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=None):
+    now_ts = int(time.time()) if now_ts is None else now_ts
     return AuthenticatedPrincipal(
         subject=subject,
         tenant_id=str(tenant_id),
@@ -126,10 +128,11 @@ def _principal(tenant_id, subject: str, scopes=ADMIN_SCOPES, *, now_ts=1000):
 
 
 def _store(dsn, key_id, signing_key):
+    current_time = int(time.time())
     claims = VerifiedTokenClaims(
         subject="new-user", issuer="https://issuer.example",
-        audiences=("nexora-api",), issued_at=900, not_before=900,
-        expires_at=1800, token_id="invite-acceptance-jti",
+        audiences=("nexora-api",), issued_at=current_time - 20, not_before=current_time - 20,
+        expires_at=current_time + 1800, token_id="invite-acceptance-jti",
         mfa_authenticated_at=None,
     )
     return PostgresMembershipLifecycleStore(
@@ -147,11 +150,11 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
 
     tenant_id, key_id, signing_key = _seed(lifecycle_database)
     store = _store(lifecycle_database, key_id, signing_key)
-    now = 1000
+    now = int(time.time())
     invitation = store.create_invitation(
         _principal(tenant_id, "admin-1", now_ts=now),
         target_subject="new-user", role_code="tenant_admin",
-        expires_at=datetime.fromtimestamp(1600, tz=timezone.utc),
+        expires_at=datetime.fromtimestamp(int(time.time()) + 600, tz=timezone.utc),
         reason_code="business_need", correlation_id=uuid4(), now_ts=now,
     )
     digest = hashlib.sha256(invitation.invitation_token.encode("ascii")).hexdigest()
@@ -179,7 +182,7 @@ def test_privileged_invitation_requires_independent_mfa_approval_and_is_single_u
 
     accepted = store.accept_invitation(
         "verified-oidc-token", tenant_id=str(tenant_id),
-        invitation_token=invitation.invitation_token, now_ts=1000,
+        invitation_token=invitation.invitation_token, now_ts=int(time.time()),
     )
     assert accepted.subject == "new-user"
     assert accepted.role_code == "tenant_admin"
