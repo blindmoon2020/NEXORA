@@ -704,7 +704,7 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
     finally:
         cleanup()
     # Even an enabled policy cannot be executed by its own approver.
-    tenant_b, key_b, signing_b = _seed_tenant()
+    tenant_b, key_b, signing_b = _seed_tenant(identity_database)
     with psycopg.connect(identity_database, autocommit=True) as connection:
         connection.execute(
             """INSERT INTO nexora_private.identity_session_retention_policies
