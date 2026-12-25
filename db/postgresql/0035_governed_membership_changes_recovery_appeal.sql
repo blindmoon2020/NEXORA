@@ -246,6 +246,7 @@ DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
     v_id uuid;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL OR p_case_type NOT IN ('recovery','appeal')
+   OR NOT nexora_private.current_has_scope('identity:membership:recovery:submit')
    OR p_reason_code NOT IN ('user_request','security_incident','compliance')
    OR p_evidence_sha256 !~ '^[0-9a-f]{64}$' OR p_correlation_id IS NULL
    OR p_expires_at<=clock_timestamp()
