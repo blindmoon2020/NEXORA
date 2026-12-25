@@ -41,12 +41,28 @@ jobs:
             -subj "/CN=localhost" \
             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
           chmod 644 .ci/keycloak/tls.key .ci/keycloak/tls.crt
+      - name: Generate per-run Keycloak not-before claim
+        run: |
+          mkdir -p .ci/keycloak/import
+          python - <<'PY'
+          import json
+          import time
+          from pathlib import Path
+
+          source = Path("tests/fixtures/keycloak/nexora-integration-realm.json")
+          target = Path(".ci/keycloak/import/nexora-integration-realm.json")
+          realm = json.loads(source.read_text(encoding="utf-8"))
+          user = realm["users"][0]
+          attributes = user.setdefault("attributes", {})
+          attributes["nexora_nbf"] = [str(max(1, int(time.time()) - 1))]
+          target.write_text(json.dumps(realm, indent=2) + "\\n", encoding="utf-8")
+          PY
       - name: Start ephemeral Keycloak OIDC provider
         run: |
           docker run --detach --name nexora-keycloak \
             --publish 8443:8443 \
             --volume "$PWD/.ci/keycloak:/certs:ro" \
-            --volume "$PWD/tests/fixtures/keycloak:/opt/keycloak/data/import:ro" \
+            --volume "$PWD/.ci/keycloak/import:/opt/keycloak/data/import:ro" \
             --env KC_BOOTSTRAP_ADMIN_USERNAME=nexora-admin \
             --env KC_BOOTSTRAP_ADMIN_PASSWORD=nexora-admin-test-only \
             --env KC_HOSTNAME=https://localhost:8443 \
