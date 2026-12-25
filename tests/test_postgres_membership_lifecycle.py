@@ -811,3 +811,48 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
             bearer_token="admin-2-token", case_id=case_id,
             approve=True, review_reason="replay", now_ts=now,
         )
+
+
+def test_suspended_tenant_admin_reinstatement_requires_two_other_independent_admin_actions(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database, target_subject="admin-3")
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships
+               SET role_code='tenant_admin',scopes=%s
+               WHERE tenant_id=%s AND subject_id='admin-3'""",
+            (list(ADMIN_SCOPES), tenant_id),
+        )
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    store.suspend_member(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="admin-3",
+        expected_version=1, correlation_id=uuid4(), now_ts=now,
+    )
+    decision = hashlib.sha256(b"admin-reconstitution-decision").hexdigest()
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="admin-3",
+        expected_version=2, role_code="tenant_admin",
+        reason_code="compliance", correlation_id=uuid4(),
+        decision_sha256=decision, now_ts=now,
+    )
+    assert store.approve_governance_request(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", request_id=request_id,
+        decision_sha256=decision, now_ts=now,
+    ) == 3
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,role_code,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='admin-3'""",
+            (tenant_id,),
+        ).fetchone() == ("active", "tenant_admin", 3)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND target_subject='admin-3'
+                 AND event_type='membership_reinstated'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
