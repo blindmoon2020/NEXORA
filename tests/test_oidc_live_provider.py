@@ -70,6 +70,11 @@ def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
         },
         algorithms=["RS256"],
     )
+    print("live Keycloak token claim names:", sorted(raw_claims))
+    print("live Keycloak identity/time claims:", {
+        key: raw_claims.get(key)
+        for key in ("iss", "aud", "sub", "nbf", "iat", "exp", "typ", "azp", "preferred_username")
+    })
     required_claims = {"iss", "aud", "sub", "jti", "iat", "nbf", "exp"}
     assert required_claims.issubset(raw_claims), (
         "live IdP token does not satisfy the NEXORA required-claim contract; "
