@@ -12,7 +12,7 @@
       "publicClient": false,
       "secret": "nexora-test-client-secret",
       "directAccessGrantsEnabled": true,
-      "standardFlowEnabled": false,
+      "standardFlowEnabled": true,
       "serviceAccountsEnabled": false,
       "defaultClientScopes": [
         "profile",
@@ -21,7 +21,13 @@
       ],
       "attributes": {
         "access.token.lifespan": "300"
-      }
+      },
+      "redirectUris": [
+        "https://localhost:8444/callback"
+      ],
+      "webOrigins": [
+        "https://localhost:8444"
+      ]
     }
   ],
   "clientScopes": [
