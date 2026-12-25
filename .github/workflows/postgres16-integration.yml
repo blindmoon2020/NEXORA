@@ -52,7 +52,8 @@ jobs:
           NEXORA_SOAK_SECONDS: "600"
         run: |
           mkdir -p artifacts
-          python -m pytest -p nexora.testing.recovery_metrics -q -ra tests/test_postgres_outbox.py tests/test_recovery_metrics.py
+          # Stream each test name for diagnosis and cap a stuck suite below the job timeout.
+          timeout --signal=INT --kill-after=30s 20m python -u -m pytest -p nexora.testing.recovery_metrics -vv -s -ra --tb=short tests/test_postgres_outbox.py tests/test_recovery_metrics.py
       - name: Validate recovery metrics and SHA-256 evidence
         if: always()
         run: |
