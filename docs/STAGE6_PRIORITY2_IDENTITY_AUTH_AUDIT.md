@@ -311,3 +311,12 @@ Migration 0036 introduces a safe cleanup boundary for `verified_token_sessions`:
 **Validation status:** PR #347 PostgreSQL 16, migration-chain, non-superuser role and negative-path tests are pending. Do not treat the retention policy as configured or approved. A qualified legal/compliance reviewer and independent Security reviewer must approve the duration and evidence before a policy row is activated. P2 remains OPEN / NOT ACCEPTED.
 
 See `docs/ADR-0036-SESSION-REGISTRY-RETENTION.md`.
+
+
+---
+
+## 2026-12-25 — Live Keycloak OIDC evidence and rotation follow-up
+
+PR #346 is merged at `11c17465279b72862e7240dd3c456c21fd388e31`. Its exact PR head `72daba26a915c7941073985630923c9b325f387a` passed 9/9 required workflows, including PostgreSQL 16 Integration. The live OIDC workflow used Keycloak 26.3.3 over TLS, authorization-code + PKCE, state validation and real HTTPS JWKS verification. The access token satisfied `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, and `exp`; no NEXORA verifier rule was weakened.
+
+**Not yet proven:** live key rotation, JWKS cache refresh on unknown `kid`, and overlap acceptance of old/new tokens. PR #348 and ADR-0037 address this. Production key custody, HSM/KMS, approved overlap duration, compromise response and independent Security approval remain open.
