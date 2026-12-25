@@ -158,7 +158,7 @@ BEGIN
  SELECT * INTO v_policy FROM nexora_private.tenant_role_policies
   WHERE role_code=p_role_code AND active FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'no active role policy' USING ERRCODE='22023'; END IF;
- IF p_role_code=v_target.role_code THEN
+ IF p_role_code=v_target.role_code AND v_target.status='active' THEN
    RAISE EXCEPTION 'requested role is already assigned' USING ERRCODE='22023';
  END IF;
  INSERT INTO nexora_private.membership_governance_requests(
