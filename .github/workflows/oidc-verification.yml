@@ -90,6 +90,8 @@ jobs:
           NEXORA_OIDC_TEST_CLIENT_SECRET: nexora-test-client-secret
           NEXORA_OIDC_TEST_USERNAME: nexora-p2-integration-user
           NEXORA_OIDC_TEST_PASSWORD: nexora-integration-password
+          NEXORA_OIDC_TEST_ADMIN_USERNAME: nexora-admin
+          NEXORA_OIDC_TEST_ADMIN_PASSWORD: nexora-admin-test-only
           SSL_CERT_FILE: ${{ github.workspace }}/.ci/keycloak/tls.crt
         run: python -m pytest -vv -s -ra tests/test_oidc_live_provider.py
       - name: Stop ephemeral Keycloak provider
