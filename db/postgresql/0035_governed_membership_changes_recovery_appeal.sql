@@ -81,9 +81,9 @@ CREATE OR REPLACE FUNCTION nexora_private.cancel_membership_invitation(
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private,nexora AS $function$
 DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
-DECLARE v_actor text:=nexora_private.current_subject_id();
-DECLARE v_invitation nexora_private.membership_invitations%ROWTYPE;
-DECLARE v_nonce uuid; DECLARE v_key_id text;
+    v_actor text:=nexora_private.current_subject_id();
+    v_invitation nexora_private.membership_invitations%ROWTYPE;
+    v_nonce uuid; DECLARE v_key_id text;
 BEGIN
     IF v_tenant IS NULL OR v_actor IS NULL
        OR NOT nexora_private.current_has_scope('identity:invitation:create')
@@ -128,10 +128,10 @@ CREATE OR REPLACE FUNCTION nexora_private.request_membership_role_change(
 ) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private,nexora AS $function$
 DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
-DECLARE v_actor text:=nexora_private.current_subject_id();
-DECLARE v_target nexora.tenant_memberships%ROWTYPE;
-DECLARE v_policy nexora_private.tenant_role_policies%ROWTYPE;
-DECLARE v_id uuid;
+    v_actor text:=nexora_private.current_subject_id();
+    v_target nexora.tenant_memberships%ROWTYPE;
+    v_policy nexora_private.tenant_role_policies%ROWTYPE;
+    v_id uuid;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL
     OR NOT nexora_private.current_has_scope('identity:membership:approve')
@@ -181,11 +181,11 @@ CREATE OR REPLACE FUNCTION nexora_private.approve_membership_governance_request(
 ) RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private,nexora AS $function$
 DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
-DECLARE v_actor text:=nexora_private.current_subject_id();
-DECLARE v_req nexora_private.membership_governance_requests%ROWTYPE;
-DECLARE v_target nexora.tenant_memberships%ROWTYPE;
-DECLARE v_policy nexora_private.tenant_role_policies%ROWTYPE;
-DECLARE v_nonce uuid; DECLARE v_key_id text; DECLARE v_new_version bigint;
+    v_actor text:=nexora_private.current_subject_id();
+    v_req nexora_private.membership_governance_requests%ROWTYPE;
+    v_target nexora.tenant_memberships%ROWTYPE;
+    v_policy nexora_private.tenant_role_policies%ROWTYPE;
+    v_nonce uuid; DECLARE v_key_id text; DECLARE v_new_version bigint;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL
     OR NOT nexora_private.current_has_scope('identity:membership:approve')
@@ -244,8 +244,8 @@ CREATE OR REPLACE FUNCTION nexora_private.submit_membership_recovery_case(
 ) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private,nexora AS $function$
 DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
-DECLARE v_actor text:=nexora_private.current_subject_id();
-DECLARE v_id uuid;
+    v_actor text:=nexora_private.current_subject_id();
+    v_id uuid;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL OR p_case_type NOT IN ('recovery','appeal')
    OR p_reason_code NOT IN ('user_request','security_incident','compliance')
@@ -281,8 +281,8 @@ CREATE OR REPLACE FUNCTION nexora_private.review_membership_recovery_case(
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,nexora_private,nexora AS $function$
 DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
-DECLARE v_actor text:=nexora_private.current_subject_id();
-DECLARE v_case nexora_private.membership_recovery_cases%ROWTYPE;
+    v_actor text:=nexora_private.current_subject_id();
+    v_case nexora_private.membership_recovery_cases%ROWTYPE;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL OR p_approve IS NULL
    OR p_review_reason IS NULL OR length(trim(p_review_reason)) NOT BETWEEN 1 AND 500
