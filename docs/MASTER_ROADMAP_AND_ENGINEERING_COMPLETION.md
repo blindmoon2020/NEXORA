@@ -377,3 +377,14 @@ The next package is a governed membership lifecycle. It must keep roles/scopes s
 - Remaining implementation: versioned role/scope changes; invitation cancellation; durable recovery/appeal cases; dual-control continuity/reconstitution for existing administrators.
 - Mandatory gates: two distinct fresh-MFA actors for privilege increases/reinstatement, decision-hash and policy binding, atomic one-time approval, tenant isolation, append-only audit, session revocation and PostgreSQL 16 race/crash/replay tests.
 - P2 remains OPEN. No role/scope change, cancellation, appeal, recovery, or administrator reconstitution is considered complete until implementation and exact-head CI evidence are reviewed.
+
+
+## 2026-12-25 — P2 governance implementation checkpoint (PR #344)
+
+**Verified merge:** PR #344 merged by squash at `3df6e10fd085115e931f30f174e46b859ccdbb18` after 9/9 required PR workflows passed on exact head `cc56b779399b4927cdda8aeb83c51ecafb1c6f60`. The branch included migration 0035, governed invitation cancellation, server-policy-derived role/scope changes, two-person approval and suspended-member reinstatement, OIDC-verified recovery/appeal submission, independent human review, API boundary tests and PostgreSQL lifecycle tests.
+
+**Post-merge main CI:** initiated on exact merge SHA `3df6e10fd085115e931f30f174e46b859ccdbb18`; status at this document checkpoint: pending. Do not mark the post-merge gate passed until every required main workflow completes successfully on this exact SHA.
+
+**PostgreSQL 16 CI evidence (pre-merge exact head):** migration/lifecycle integration job passed; independent PG16 recovery instrumentation reported 78/78 tests passed, 1,240 successful events, throughput 51.628438 events/s, claim-to-ack P95 601.510102 ms and P99 836.769445 ms, zero test failures and zero unexpected operational errors. Artifact ZIP SHA-256: `37fb2d52b91d6e72e1a59ac09d7afbdbdf131186e1c1b010886c244211c65467`. This is synthetic/CI evidence, not production backup, production RPO/RTO, availability or performance certification.
+
+**P2 status: OPEN / NOT ACCEPTED for production.** PR #344 closes a material implementation slice only. Remaining blockers include live IdP/JWKS trust and key rotation, production secret custody, operational suspension/offboarding/recovery drills, retention and cleanup policy, global emergency revocation authority decision, independent Security/legal review, and jurisdiction-specific compliance/consent/retention decisions. Issue #337 remains open. P3 Suitability implementation is gated until P2 receives its required independent security/governance acceptance; design requirements may be prepared, but do not claim P3 has started or P2 is complete.
