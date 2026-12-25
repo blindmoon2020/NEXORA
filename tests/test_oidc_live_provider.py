@@ -34,7 +34,6 @@ def _live_token() -> tuple[str, str]:
         "client_secret": client_secret,
         "username": os.environ["NEXORA_OIDC_TEST_USERNAME"],
         "password": os.environ["NEXORA_OIDC_TEST_PASSWORD"],
-        "scope": "openid profile email",
     }).encode("ascii")
     request = Request(
         f"{issuer}/protocol/openid-connect/token",
