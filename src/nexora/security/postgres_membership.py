@@ -451,6 +451,138 @@ class PostgresMembershipLifecycleStore:
             raise RuntimeError("membership state transition returned an invalid version")
         return row[0]
 
+    def _governance_function(
+        self, principal: AuthenticatedPrincipal, *, bearer_token: str,
+        scope: str, function_sql: str, parameters: tuple[Any, ...], now_ts: int,
+    ) -> Any:
+        tenant_id, actor = self._require_admin(principal, scope=scope, now_ts=now_ts)
+        claims, token_id, token_expiry = self._verify_admin_token(
+            principal, bearer_token, actor=actor, now_ts=now_ts
+        )
+        with self._pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_api_runtime")
+                establish_tenant_context(
+                    connection, tenant_id=str(tenant_id), subject_id=actor,
+                    scopes=("identity:session:register", scope,
+                            "identity:membership:manage:mfa"),
+                    signing_key=self._signing_key, key_id=self._key_id,
+                )
+                self._register_actor_session(
+                    connection, claims=claims, subject=actor,
+                    token_id=token_id, expiry=token_expiry,
+                )
+                row = connection.execute(function_sql, parameters).fetchone()
+        if row is None:
+            raise RuntimeError("membership governance function returned no result")
+        return row[0]
+
+    def cancel_invitation(
+        self, principal: AuthenticatedPrincipal, *, bearer_token: str,
+        invitation_id: UUID, reason_code: str, correlation_id: UUID, now_ts: int,
+    ) -> bool:
+        if reason_code not in {"user_request", "security_incident", "compliance"}:
+            raise ValueError("invalid invitation cancellation reason")
+        result = self._governance_function(
+            principal, bearer_token=bearer_token, scope="identity:invitation:create",
+            function_sql="SELECT nexora_private.cancel_membership_invitation(%s,%s,%s)",
+            parameters=(_uuid("invitation_id", invitation_id), reason_code,
+                        _uuid("correlation_id", correlation_id)), now_ts=now_ts,
+        )
+        if type(result) is not bool:
+            raise RuntimeError("invitation cancellation returned an invalid result")
+        return result
+
+    def request_role_change(
+        self, principal: AuthenticatedPrincipal, *, bearer_token: str,
+        target_subject: str, expected_version: int, role_code: str,
+        reason_code: str, correlation_id: UUID, decision_sha256: str, now_ts: int,
+    ) -> UUID:
+        target = _normalized_text("target_subject", target_subject, maximum=255)
+        if not _SUBJECT.fullmatch(target) or target == principal.subject:
+            raise ValueError("target_subject must be another valid tenant subject")
+        if role_code not in _ALLOWED_ROLES or reason_code not in _REASON_CODES:
+            raise ValueError("role or reason code is invalid")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version <= 0:
+            raise ValueError("expected_version must be positive")
+        if not isinstance(decision_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", decision_sha256):
+            raise ValueError("decision_sha256 must be a lowercase SHA-256 digest")
+        result = self._governance_function(
+            principal, bearer_token=bearer_token, scope="identity:membership:approve",
+            function_sql="SELECT nexora_private.request_membership_role_change(%s,%s,%s,%s,%s,%s)",
+            parameters=(target, expected_version, role_code, reason_code,
+                        _uuid("correlation_id", correlation_id), decision_sha256),
+            now_ts=now_ts,
+        )
+        return _uuid("request_id", result)
+
+    def approve_governance_request(
+        self, principal: AuthenticatedPrincipal, *, bearer_token: str,
+        request_id: UUID, decision_sha256: str, now_ts: int,
+    ) -> int:
+        if not isinstance(decision_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", decision_sha256):
+            raise ValueError("decision_sha256 must be a lowercase SHA-256 digest")
+        result = self._governance_function(
+            principal, bearer_token=bearer_token, scope="identity:membership:approve",
+            function_sql="SELECT nexora_private.approve_membership_governance_request(%s,%s)",
+            parameters=(_uuid("request_id", request_id), decision_sha256), now_ts=now_ts,
+        )
+        if isinstance(result, bool) or not isinstance(result, int) or result <= 0:
+            raise RuntimeError("governance approval returned an invalid membership version")
+        return result
+
+    def submit_recovery_case(
+        self, bearer_token: str, *, tenant_id: str, case_type: str,
+        reason_code: str, evidence_sha256: str, correlation_id: UUID,
+        expires_at: datetime, now_ts: int,
+    ) -> UUID:
+        if case_type not in {"recovery", "appeal"} or reason_code not in {"user_request", "security_incident", "compliance"}:
+            raise ValueError("invalid recovery case type or reason")
+        if not isinstance(evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_sha256):
+            raise ValueError("evidence_sha256 must be a lowercase SHA-256 digest")
+        if not isinstance(expires_at, datetime) or expires_at.tzinfo is None or expires_at.utcoffset() is None:
+            raise ValueError("expires_at must be timezone-aware")
+        claims, subject, token_id, token_expiry = self._verify_oidc_token(bearer_token, now_ts=now_ts)
+        tenant = _uuid("tenant_id", tenant_id)
+        if expires_at <= datetime.fromtimestamp(now_ts, tz=timezone.utc):
+            raise ValueError("case expiry must be in the future")
+        with self._pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_api_runtime")
+                establish_tenant_context(
+                    connection, tenant_id=str(tenant), subject_id=subject,
+                    scopes=("identity:session:register",),
+                    signing_key=self._signing_key, key_id=self._key_id,
+                )
+                self._register_actor_session(
+                    connection, claims=claims, subject=subject,
+                    token_id=token_id, expiry=token_expiry,
+                )
+                row = connection.execute(
+                    "SELECT nexora_private.submit_membership_recovery_case(%s,%s,%s,%s,%s)",
+                    (case_type, reason_code, evidence_sha256,
+                     _uuid("correlation_id", correlation_id), expires_at),
+                ).fetchone()
+        if row is None:
+            raise RuntimeError("recovery case creation returned no result")
+        return _uuid("case_id", row[0])
+
+    def review_recovery_case(
+        self, principal: AuthenticatedPrincipal, *, bearer_token: str,
+        case_id: UUID, approve: bool, review_reason: str, now_ts: int,
+    ) -> bool:
+        if type(approve) is not bool:
+            raise ValueError("approve must be a boolean")
+        reason = _normalized_text("review_reason", review_reason, maximum=500)
+        result = self._governance_function(
+            principal, bearer_token=bearer_token, scope="identity:membership:approve",
+            function_sql="SELECT nexora_private.review_membership_recovery_case(%s,%s,%s)",
+            parameters=(_uuid("case_id", case_id), approve, reason), now_ts=now_ts,
+        )
+        if type(result) is not bool:
+            raise RuntimeError("recovery review returned an invalid result")
+        return result
+
     def accept_invitation(
         self,
         bearer_token: str,
