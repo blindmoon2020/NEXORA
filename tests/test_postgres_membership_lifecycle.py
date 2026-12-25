@@ -779,6 +779,37 @@ def test_role_change_requires_two_distinct_admins_and_consumes_approval_once(lif
         )
 
 
+
+def test_governance_approval_rejects_initiator_after_admin_privilege_is_revoked(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=1, role_code="portfolio_manager",
+        reason_code="business_need", correlation_id=uuid4(),
+        decision_sha256=hashlib.sha256(b"untrusted-client-input").hexdigest(),
+        now_ts=now,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships
+               SET status='suspended',version=version+1
+               WHERE tenant_id=%s AND subject_id='admin-1'""",
+            (tenant_id,),
+        )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_governance_request(
+            _principal(tenant_id, "admin-2", now_ts=now),
+            bearer_token="admin-2-token", request_id=request_id,
+            decision_sha256=hashlib.sha256(b"arbitrary-approval-input").hexdigest(),
+            now_ts=now,
+        )
+
+
 def test_recovery_case_requires_independent_human_review_and_is_single_decision(lifecycle_database):
     import psycopg
 
