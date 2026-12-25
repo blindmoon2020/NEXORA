@@ -41,7 +41,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 36))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 37))
         yield isolated_dsn
     finally:
         if target is not None:
@@ -480,3 +480,208 @@ def test_concurrent_postgres_revocation_has_one_winner(identity_database):
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = sorted(executor.map(lambda _: revoke_once(), range(2)))
     assert results == [False, True]
+
+
+def test_session_cleanup_fails_closed_without_approved_retention_policy(identity_database):
+    import psycopg
+    from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    issuer = "https://issuer.example"
+    token_id = "retention-no-policy-" + uuid4().hex
+    expired_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    digest = hashlib.sha256(token_id.encode("utf-8")).hexdigest()
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora_private.verified_token_sessions
+               (issuer,token_id_sha256,tenant_id,subject_id,expires_at)
+               VALUES (%s,%s,%s,'identity-user',%s)""",
+            (issuer, digest, tenant_id, expired_at),
+        )
+
+    store = PostgresSessionRegistryMaintenanceStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.purge_expired_sessions(
+            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+            batch_size=10,
+        )
+
+    with psycopg.connect(identity_database) as connection:
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.verified_token_sessions
+               WHERE tenant_id=%s AND token_id_sha256=%s""",
+            (tenant_id, digest),
+        ).fetchone() == (1,)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.identity_session_cleanup_audit
+               WHERE tenant_id=%s""",
+            (tenant_id,),
+        ).fetchone() == (0,)
+
+
+def test_session_cleanup_obeys_approved_policy_batches_and_preserves_audit_ledgers(identity_database):
+    import psycopg
+    from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    issuer = "https://issuer.example"
+    now_at = datetime.now(timezone.utc)
+    sessions = [
+        ("retention-old-" + uuid4().hex, now_at - timedelta(minutes=5)),
+        ("retention-old-2-" + uuid4().hex, now_at - timedelta(minutes=4)),
+        ("retention-recent-" + uuid4().hex, now_at - timedelta(seconds=30)),
+        ("retention-future-" + uuid4().hex, now_at + timedelta(hours=1)),
+    ]
+    digests = {
+        hashlib.sha256(token_id.encode("utf-8")).hexdigest(): expiry
+        for token_id, expiry in sessions
+    }
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora_private.identity_session_retention_policies
+               (tenant_id,policy_version,retention_after_expiry_seconds,enabled,
+                approved_by,approval_evidence_sha256,approved_at)
+               VALUES (%s,1,60,true,'independent-compliance-reviewer',%s,%s)""",
+            (tenant_id, "a" * 64, now_at),
+        )
+        for digest, expiry in digests.items():
+            connection.execute(
+                """INSERT INTO nexora_private.verified_token_sessions
+                   (issuer,token_id_sha256,tenant_id,subject_id,expires_at)
+                   VALUES (%s,%s,%s,'identity-user',%s)""",
+                (issuer, digest, tenant_id, expiry),
+            )
+        revoked_before = connection.execute(
+            "SELECT count(*) FROM nexora_private.tenant_revoked_tokens WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0]
+
+    store = PostgresSessionRegistryMaintenanceStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    assert store.purge_expired_sessions(
+        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+        batch_size=1,
+    ) == 1
+    assert store.purge_expired_sessions(
+        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+        batch_size=1,
+    ) == 1
+    # A third empty batch is still audited, making the maintenance run observable.
+    assert store.purge_expired_sessions(
+        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+        batch_size=1,
+    ) == 0
+
+    with psycopg.connect(identity_database) as connection:
+        remaining = connection.execute(
+            """SELECT token_id_sha256 FROM nexora_private.verified_token_sessions
+               WHERE tenant_id=%s ORDER BY token_id_sha256""",
+            (tenant_id,),
+        ).fetchall()
+        expected_remaining = sorted(
+            digest for digest, expiry in digests.items()
+            if expiry > now_at - timedelta(seconds=60)
+        )
+        assert [row[0].strip() for row in remaining] == expected_remaining
+        audit = connection.execute(
+            """SELECT actor_subject,policy_version,retention_after_expiry_seconds,
+                      batch_size,deleted_count,context_nonce,context_key_id
+               FROM nexora_private.identity_session_cleanup_audit
+               WHERE tenant_id=%s ORDER BY cleanup_id""",
+            (tenant_id,),
+        ).fetchall()
+        assert [row[4] for row in audit] == [1, 1, 0]
+        assert all(row[0] == "session-retention-worker" for row in audit)
+        assert all(row[1:3] == (1, 60) for row in audit)
+        assert all(row[3] == 1 and row[5] is not None and row[6] == key_id for row in audit)
+        assert connection.execute(
+            "SELECT count(*) FROM nexora_private.tenant_revoked_tokens WHERE tenant_id=%s",
+            (tenant_id,),
+        ).fetchone()[0] == revoked_before
+        assert connection.execute(
+            """SELECT has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.verified_token_sessions','SELECT'),
+                      has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.verified_token_sessions','DELETE'),
+                      has_table_privilege('nexora_api_runtime',
+                       'nexora_private.identity_session_cleanup_audit','SELECT'),
+                      has_function_privilege('nexora_operations_runtime',
+                       'nexora_private.purge_expired_verified_token_sessions(integer)','EXECUTE'),
+                      has_function_privilege('nexora_api_runtime',
+                       'nexora_private.purge_expired_verified_token_sessions(integer)','EXECUTE')"""
+        ).fetchone() == (False, False, False, True, False)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """UPDATE nexora_private.identity_session_cleanup_audit
+                   SET deleted_count=999 WHERE tenant_id=%s""",
+                (tenant_id,),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                """DELETE FROM nexora_private.identity_session_retention_policies
+                   WHERE tenant_id=%s""",
+                (tenant_id,),
+            )
+
+
+def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(identity_database):
+    import psycopg
+    from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
+
+    tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    store = PostgresSessionRegistryMaintenanceStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_key,
+        tenant_context_key_id=key_id,
+    )
+    now_at = datetime.now(timezone.utc)
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora_private.identity_session_retention_policies
+               (tenant_id,policy_version,retention_after_expiry_seconds,enabled,
+                approved_by,approval_evidence_sha256,approved_at)
+               VALUES (%s,1,60,true,'compliance-reviewer',%s,%s)""",
+            (tenant_id, "b" * 64, now_at),
+        )
+        connection.execute(
+            """INSERT INTO nexora_private.identity_session_retention_policies
+               (tenant_id,policy_version,retention_after_expiry_seconds,enabled)
+               VALUES (%s,2,60,false)""",
+            (tenant_id,),
+        )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.purge_expired_sessions(
+            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+        )
+    # Even an enabled policy cannot be executed by its own approver.
+    tenant_b, key_b, signing_b = _seed_tenant()
+    with psycopg.connect(identity_database, autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO nexora_private.identity_session_retention_policies
+               (tenant_id,policy_version,retention_after_expiry_seconds,enabled,
+                approved_by,approval_evidence_sha256,approved_at)
+               VALUES (%s,1,60,true,'same-actor',%s,%s)""",
+            (tenant_b, "c" * 64, now_at),
+        )
+    store_b = PostgresSessionRegistryMaintenanceStore(
+        pool=_ConnectionProvider(identity_database),
+        tenant_context_signing_key=signing_b,
+        tenant_context_key_id=key_b,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store_b.purge_expired_sessions(
+            tenant_id=str(tenant_b), actor_subject="same-actor",
+        )
+    for invalid in (True, 0, 1001):
+        with pytest.raises(ValueError):
+            store_b.purge_expired_sessions(
+                tenant_id=str(tenant_b), actor_subject="session-retention-worker",
+                batch_size=invalid,
+            )
