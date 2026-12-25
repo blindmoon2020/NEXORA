@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -26,18 +27,21 @@ class Verifier:
 
 
 class Memberships:
+    def __init__(self, scopes=frozenset({"portfolio:read", "market:read"})):
+        self.scopes = scopes
+
     def get_membership(self, *, subject, tenant_id):
         if subject != "user-1" or tenant_id != "tenant-a":
             return None
         return TenantMembership(
             subject, tenant_id, frozenset({"analyst"}),
-            frozenset({"portfolio:read"}), True,
+            self.scopes, True,
         )
 
 
-def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
+def api(market_store=None, portfolio_store=None, *, membership_lifecycle_store=None, membership_scopes=frozenset({"market:read", "portfolio:read"}), rate_limiter=None, maximum_request_bytes=1_048_576, require_shared_rate_limit_store=False):
     boundary = AuthenticationBoundary(
-        verifier=Verifier(), memberships=Memberships(),
+        verifier=Verifier(), memberships=Memberships(membership_scopes),
         issuer="https://issuer.example", audience="nexora-api",
         revocations=NeverRevoked(),
     )
@@ -45,13 +49,14 @@ def api(market_store=None, portfolio_store=None, *, rate_limiter=None, maximum_r
         boundary, clock=lambda: 1000,
         market_observation_store=market_store,
         portfolio_store=portfolio_store,
+        membership_lifecycle_store=membership_lifecycle_store,
         rate_limiter=rate_limiter,
         maximum_request_bytes=maximum_request_bytes,
         require_shared_rate_limit_store=require_shared_rate_limit_store,
     )
 
 
-def request(app, path, *, method="GET", token=None, tenant=None, query=None, headers=None, content_length=None):
+def request(app, path, *, method="GET", token=None, tenant=None, query=None, headers=None, content_length=None, body=None):
     environ = {"REQUEST_METHOD": method, "PATH_INFO": path}
     if query is not None:
         environ["QUERY_STRING"] = query
@@ -61,6 +66,14 @@ def request(app, path, *, method="GET", token=None, tenant=None, query=None, hea
         environ["HTTP_X_TENANT_ID"] = tenant
     if headers:
         environ.update(headers)
+    if body is not None:
+        raw_body = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        environ["wsgi.input"] = io.BytesIO(raw_body)
+        environ["CONTENT_LENGTH"] = str(len(raw_body))
+        environ["CONTENT_TYPE"] = "application/json"
+    elif method == "POST":
+        environ["wsgi.input"] = io.BytesIO(b"")
+        environ["CONTENT_LENGTH"] = "0"
     if content_length is not None:
         environ["CONTENT_LENGTH"] = content_length
     captured = {}
@@ -89,7 +102,7 @@ def test_session_uses_server_side_tenant_membership_and_scopes():
     result = request(api(), "/v1/session", token="valid-token", tenant="tenant-a")
     assert result["status"] == "200 OK"
     assert result["body"]["roles"] == ["analyst"]
-    assert result["body"]["scopes"] == ["portfolio:read"]
+    assert result["body"]["scopes"] == ["market:read", "portfolio:read"]
 
 
 def test_session_rejects_missing_token_and_cross_tenant_access():
@@ -395,3 +408,227 @@ class NeverRevoked:
         tenant_id: str, expires_at: int,
     ) -> bool:
         return False
+
+
+class FakeMembershipLifecycleStore:
+    def __init__(self, *, replayed=False):
+        self.calls = []
+        self.replayed = replayed
+
+    def create_invitation(self, principal, **kwargs):
+        self.calls.append(("create", principal, kwargs))
+        return SimpleNamespace(
+            invitation_id=uuid4(),
+            invitation_token=None if self.replayed else "a" * 43,
+            replayed=self.replayed,
+            tenant_id=kwargs.get("tenant_id", "tenant-a"),
+            target_subject=kwargs["target_subject"], role_code=kwargs["role_code"],
+            expires_at=kwargs["expires_at"],
+        )
+
+    def approve_invitation(self, principal, **kwargs):
+        self.calls.append(("approve", principal, kwargs))
+        return True
+
+    def accept_invitation(self, bearer_token, **kwargs):
+        self.calls.append(("accept", bearer_token, kwargs))
+        return SimpleNamespace(
+            tenant_id=kwargs["tenant_id"], subject="user-1", role_code="analyst"
+        )
+
+    def suspend_member(self, principal, **kwargs):
+        self.calls.append(("suspend", principal, kwargs))
+        return kwargs["expected_version"] + 1
+
+    def offboard_member(self, principal, **kwargs):
+        self.calls.append(("offboard", principal, kwargs))
+        return kwargs["expected_version"] + 1
+
+
+def test_membership_invitation_route_returns_single_use_token_and_correlation():
+    store = FakeMembershipLifecycleStore()
+    result = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        headers={"HTTP_IDEMPOTENCY_KEY": "idempotency-key-0001"},
+        body={
+            "target_subject": "user-2", "role_code": "analyst",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert result["status"] == "201 Created"
+    assert result["body"]["target_subject"] == "user-2"
+    assert result["body"]["role_code"] == "analyst"
+    assert result["body"]["invitation_token"] == "a" * 43
+    assert result["body"]["replayed"] is False
+    assert store.calls[0][0] == "create"
+    assert store.calls[0][2]["idempotency_key"] == "idempotency-key-0001"
+    assert store.calls[0][2]["correlation_id"]
+
+
+def test_membership_approval_suspend_and_offboard_routes_are_explicit():
+    store = FakeMembershipLifecycleStore()
+    invitation_id = uuid4()
+    approved = request(
+        api(membership_lifecycle_store=store),
+        f"/v1/identity/invitations/{invitation_id}/approve",
+        method="POST", token="valid-token", tenant="tenant-a",
+    )
+    assert approved["status"] == "200 OK"
+    assert approved["body"] == {"approved": True}
+
+    suspended = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/members/suspend", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"target_subject": "user-2", "expected_version": 4},
+    )
+    assert suspended["status"] == "200 OK"
+    assert suspended["body"] == {"subject": "user-2", "status": "suspended", "version": 5}
+
+    offboarded = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/members/offboard", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"target_subject": "user-2", "expected_version": 5},
+    )
+    assert offboarded["status"] == "200 OK"
+    assert offboarded["body"]["status"] == "disabled"
+    assert [call[0] for call in store.calls] == ["approve", "suspend", "offboard"]
+
+
+def test_invitation_acceptance_uses_pre_membership_verifier_boundary():
+    store = FakeMembershipLifecycleStore()
+    result = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations/accept", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"invitation_token": "x" * 43},
+    )
+    assert result["status"] == "200 OK"
+    assert result["body"] == {
+        "accepted": True, "tenant_id": "tenant-a",
+        "subject": "user-1", "role_code": "analyst",
+    }
+    assert store.calls[0][0] == "accept"
+
+
+@pytest.mark.parametrize("body", [
+    b'{"target_subject":"a","target_subject":"b","role_code":"viewer","expires_at":"2026-12-24T12:00:00Z","reason_code":"business_need"}',
+    {"target_subject": "a", "role_code": "unknown", "expires_at": "2026-12-24T12:00:00Z"},
+    ["not", "an", "object"],
+])
+def test_membership_routes_reject_duplicate_keys_unknown_fields_and_non_object_json(body):
+    store = FakeMembershipLifecycleStore()
+    result = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a", body=body,
+    )
+    assert result["status"] == "400 Bad Request"
+
+
+def test_membership_write_routes_reject_cookie_auth_and_missing_store():
+    cookie = request(
+        api(membership_lifecycle_store=FakeMembershipLifecycleStore()),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        headers={"HTTP_COOKIE": "session=not-supported"},
+        body={
+            "target_subject": "user-2", "role_code": "viewer",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert cookie["status"] == "400 Bad Request"
+    unavailable = request(
+        api(), "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={
+            "target_subject": "user-2", "role_code": "viewer",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert unavailable["status"] == "404 Not Found"
+
+
+def test_membership_routes_reject_query_strings_and_oversized_bodies():
+    store = FakeMembershipLifecycleStore()
+    payload = {
+        "target_subject": "user-2", "role_code": "viewer",
+        "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+    }
+    query = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a", query="role=tenant_admin",
+        body=payload,
+    )
+    assert query["status"] == "400 Bad Request"
+
+    oversized = request(
+        api(membership_lifecycle_store=store, maximum_request_bytes=32),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a", body=payload,
+    )
+    assert oversized["status"] == "413 Payload Too Large"
+
+
+def test_market_data_and_portfolio_reads_require_server_derived_scopes():
+    no_market_scope = request(
+        api(FakeMarketStore(), membership_scopes=frozenset({"portfolio:read"})),
+        "/v1/market-data/observations", token="valid-token",
+        tenant="tenant-a", query=market_query(),
+    )
+    assert no_market_scope["status"] == "403 Forbidden"
+
+    no_portfolio_scope = request(
+        api(portfolio_store=FakePortfolioStore(), membership_scopes=frozenset({"market:read"})),
+        "/v1/portfolios", token="valid-token", tenant="tenant-a",
+    )
+    assert no_portfolio_scope["status"] == "403 Forbidden"
+
+
+def test_invitation_creation_requires_idempotency_key():
+    result = request(
+        api(membership_lifecycle_store=FakeMembershipLifecycleStore()),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={
+            "target_subject": "user-2", "role_code": "viewer",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert result["status"] == "400 Bad Request"
+
+
+def test_invitation_idempotency_replay_never_redelivers_raw_token():
+    store = FakeMembershipLifecycleStore(replayed=True)
+    result = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/invitations", method="POST",
+        token="valid-token", tenant="tenant-a",
+        headers={"HTTP_IDEMPOTENCY_KEY": "idempotency-key-0001"},
+        body={
+            "target_subject": "user-2", "role_code": "analyst",
+            "expires_at": "2026-12-24T12:00:00Z", "reason_code": "business_need",
+        },
+    )
+    assert result["status"] == "200 OK"
+    assert result["body"]["replayed"] is True
+    assert result["body"]["invitation_token"] is None
+
+
+@pytest.mark.parametrize("path", [
+    "/v1/identity/invitations",
+    "/v1/identity/invitations/accept",
+    "/v1/identity/members/suspend",
+])
+def test_identity_lifecycle_mutations_reject_non_post_methods(path):
+    store = FakeMembershipLifecycleStore()
+    result = request(
+        api(membership_lifecycle_store=store), path, method="GET",
+        token="valid-token", tenant="tenant-a",
+    )
+    assert result["status"] == "405 Method Not Allowed"
+    assert store.calls == []
