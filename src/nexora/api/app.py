@@ -430,8 +430,9 @@ class NexoraAPI:
             return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
 
         is_acceptance = path == "/v1/identity/invitations/accept"
+        is_self_service_case = path == "/v1/identity/members/recovery-cases"
         principal = None
-        if not is_acceptance:
+        if not is_acceptance and not is_self_service_case:
             try:
                 principal = self.authentication.authenticate(
                     bearer_token, requested_tenant_id=tenant_id, now_ts=self.clock()
@@ -586,8 +587,9 @@ class NexoraAPI:
 
             return _response(start_response, "404 Not Found", {"error": "not_found"})
         except AuthenticationError:
-            status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
-            return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+            unauthenticated_flow = is_acceptance or is_self_service_case
+            status = "401 Unauthorized" if unauthenticated_flow else "403 Forbidden"
+            return _response(start_response, status, {"error": "authentication_failed" if unauthenticated_flow else "access_denied"})
         except PermissionError:
             return _response(start_response, "403 Forbidden", {"error": "access_denied"})
         except (ValueError, TypeError, OverflowError):
@@ -597,8 +599,9 @@ class NexoraAPI:
             if sqlstate in {"23505", "40001"}:
                 return _response(start_response, "409 Conflict", {"error": "membership_state_conflict"})
             if sqlstate == "42501":
-                status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
-                return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+                unauthenticated_flow = is_acceptance or is_self_service_case
+                status = "401 Unauthorized" if unauthenticated_flow else "403 Forbidden"
+                return _response(start_response, status, {"error": "authentication_failed" if unauthenticated_flow else "access_denied"})
             return _response(start_response, "503 Service Unavailable", {"error": "identity_service_unavailable"})
 
     def _dispatch(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
