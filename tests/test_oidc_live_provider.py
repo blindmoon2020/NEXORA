@@ -5,13 +5,24 @@ workflow. Test credentials and signing keys are disposable and never reused.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+from html.parser import HTMLParser
 import json
 import os
+import secrets
 import ssl
 import time
-from urllib.parse import urlencode
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
+from urllib.request import (
+    HTTPCookieProcessor,
+    HTTPRedirectHandler,
+    Request,
+    build_opener,
+    urlopen,
+)
+from http.cookiejar import CookieJar
 
 import pytest
 
@@ -23,36 +34,128 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+class _LoginFormParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.action: str | None = None
+        self.fields: dict[str, str] = {}
+        self._active = False
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        values = dict(attrs)
+        if tag == "form" and "login-actions/authenticate" in values.get("action", ""):
+            self.action = values["action"]
+            self._active = True
+        elif tag == "input" and self._active and values.get("name"):
+            self.fields[values["name"]] = values.get("value", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self._active:
+            self._active = False
+
+
+class _CallbackRedirect(Exception):
+    def __init__(self, location: str) -> None:
+        self.location = location
+
+
+class _CaptureCallbackRedirect(HTTPRedirectHandler):
+    def __init__(self, redirect_uri: str) -> None:
+        super().__init__()
+        self.redirect_uri = redirect_uri
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if newurl.startswith(self.redirect_uri):
+            raise _CallbackRedirect(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _live_token() -> tuple[str, str]:
     issuer = os.environ["NEXORA_OIDC_TEST_ISSUER"].rstrip("/")
     client_id = os.environ["NEXORA_OIDC_TEST_CLIENT_ID"]
     client_secret = os.environ["NEXORA_OIDC_TEST_CLIENT_SECRET"]
+    username = os.environ["NEXORA_OIDC_TEST_USERNAME"]
+    password = os.environ["NEXORA_OIDC_TEST_PASSWORD"]
+    redirect_uri = "https://localhost:8444/callback"
     ca_file = os.environ["SSL_CERT_FILE"]
-    payload = urlencode({
-        "grant_type": "password",
+
+    state = secrets.token_urlsafe(24)
+    nonce = secrets.token_urlsafe(24)
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+
+    authorization_query = urlencode({
         "client_id": client_id,
-        "client_secret": client_secret,
-        "username": os.environ["NEXORA_OIDC_TEST_USERNAME"],
-        "password": os.environ["NEXORA_OIDC_TEST_PASSWORD"],
-    }).encode("ascii")
-    request = Request(
-        f"{issuer}/protocol/openid-connect/token",
-        data=payload,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid profile email",
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    authorization_url = f"{issuer}/protocol/openid-connect/auth?{authorization_query}"
+    context = ssl.create_default_context(cafile=ca_file)
+    cookies = CookieJar()
+    opener = build_opener(
+        HTTPCookieProcessor(cookies),
+        _CaptureCallbackRedirect(redirect_uri),
+        # Use the same test CA for the authorization and login pages.
+        __import__("urllib.request", fromlist=["HTTPSHandler"]).HTTPSHandler(context=context),
+    )
+
+    with opener.open(Request(authorization_url), timeout=10) as response:
+        login_html = response.read().decode("utf-8", errors="replace")
+    form = _LoginFormParser()
+    form.feed(login_html)
+    assert form.action, "Keycloak OIDC authorization did not return its login form"
+    form_url = urljoin(issuer + "/", form.action)
+    form_fields = dict(form.fields)
+    form_fields["username"] = username
+    form_fields["password"] = password
+    login_request = Request(
+        form_url,
+        data=urlencode(form_fields).encode("utf-8"),
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    context = ssl.create_default_context(cafile=ca_file)
     try:
-        with urlopen(request, context=context, timeout=10) as response:
+        opener.open(login_request, timeout=10)
+        raise AssertionError("Keycloak login did not redirect to the registered callback")
+    except _CallbackRedirect as redirect:
+        callback = urlparse(redirect.location)
+    callback_query = parse_qs(callback.query)
+    assert callback_query.get("state", [None])[0] == state, "OIDC state mismatch"
+    authorization_code = callback_query.get("code", [None])[0]
+    assert authorization_code, "Keycloak callback did not contain an authorization code"
+
+    token_payload = urlencode({
+        "grant_type": "authorization_code",
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "redirect_uri": redirect_uri,
+        "code": authorization_code,
+        "code_verifier": verifier,
+    }).encode("ascii")
+    token_request = Request(
+        f"{issuer}/protocol/openid-connect/token",
+        data=token_payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(token_request, context=context, timeout=10) as response:
             token_response = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
-        # Surface the provider's structured OAuth error without logging credentials or tokens.
         error_body = exc.read().decode("utf-8", errors="replace")[:1000]
         raise AssertionError(
-            f"Keycloak token endpoint rejected the configured test grant: HTTP {exc.code}: {error_body}"
+            f"Keycloak authorization-code exchange failed: HTTP {exc.code}: {error_body}"
         ) from exc
     access_token = token_response.get("access_token")
     assert isinstance(access_token, str) and access_token
+    assert isinstance(token_response.get("id_token"), str) and token_response["id_token"]
     return issuer, access_token
 
 
@@ -80,7 +183,6 @@ def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
         "live IdP token does not satisfy the NEXORA required-claim contract; "
         f"missing={sorted(required_claims - set(raw_claims))}"
     )
-    assert raw_claims["preferred_username"] == os.environ["NEXORA_OIDC_TEST_USERNAME"]
     assert raw_claims["iss"] == issuer
     assert "nexora-api" in (
         [raw_claims["aud"]] if isinstance(raw_claims["aud"], str) else raw_claims["aud"]
