@@ -75,6 +75,9 @@ REVOKE ALL ON nexora_private.membership_recovery_cases
 CREATE INDEX IF NOT EXISTS ix_membership_recovery_pending
     ON nexora_private.membership_recovery_cases(tenant_id,subject_id,created_at DESC)
     WHERE status='pending';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_membership_recovery_one_pending
+    ON nexora_private.membership_recovery_cases(tenant_id,subject_id,case_type)
+    WHERE status='pending';
 
 CREATE OR REPLACE FUNCTION nexora_private.cancel_membership_invitation(
     p_invitation_id uuid,p_reason_code text,p_correlation_id uuid
@@ -150,8 +153,7 @@ BEGIN
   WHERE tenant_id=v_tenant AND subject_id=p_target_subject FOR UPDATE;
  IF NOT FOUND OR v_target.version<>p_expected_version
     OR (v_target.status<>'active' AND NOT (
-        v_target.status='suspended' AND v_target.role_code='tenant_admin'
-        AND p_role_code='tenant_admin'
+        v_target.status='suspended' AND p_role_code=v_target.role_code
     )) THEN
    RAISE EXCEPTION 'membership missing, inactive or stale' USING ERRCODE='40001';
  END IF;
@@ -212,8 +214,7 @@ BEGIN
   WHERE tenant_id=v_tenant AND subject_id=v_req.target_subject FOR UPDATE;
  IF NOT FOUND OR v_target.version<>v_req.expected_membership_version
    OR (v_target.status<>'active' AND NOT (
-       v_target.status='suspended' AND v_target.role_code='tenant_admin'
-       AND v_req.requested_role='tenant_admin'
+       v_target.status='suspended' AND v_req.requested_role=v_target.role_code
    )) THEN
    RAISE EXCEPTION 'membership changed since request' USING ERRCODE='40001';
  END IF;
