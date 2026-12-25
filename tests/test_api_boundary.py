@@ -652,3 +652,65 @@ def test_identity_lifecycle_mutations_reject_non_post_methods(path):
     )
     assert result["status"] == "405 Method Not Allowed"
     assert store.calls == []
+
+
+def test_governed_membership_cancellation_role_change_and_recovery_routes():
+    store = FakeMembershipLifecycleStore()
+    invitation_id = uuid4()
+    cancelled = request(
+        api(membership_lifecycle_store=store),
+        f"/v1/identity/invitations/{invitation_id}/cancel", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"reason_code": "user_request"},
+    )
+    assert cancelled["status"] == "200 OK"
+    assert cancelled["body"] == {"cancelled": True}
+
+    changed = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/members/role-change", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={
+            "target_subject": "member-2", "expected_version": 3,
+            "role_code": "analyst", "reason_code": "business_need",
+            "decision_sha256": "a" * 64,
+        },
+    )
+    assert changed["status"] == "202 Accepted"
+    request_id = changed["body"]["request_id"]
+
+    approved = request(
+        api(membership_lifecycle_store=store),
+        f"/v1/identity/members/role-change/{request_id}/approve", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"decision_sha256": "a" * 64},
+    )
+    assert approved["status"] == "200 OK"
+    assert approved["body"] == {"approved": True, "membership_version": 7}
+
+    recovery = request(
+        api(membership_lifecycle_store=store),
+        "/v1/identity/members/recovery-cases", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={
+            "case_type": "appeal", "reason_code": "user_request",
+            "evidence_sha256": "b" * 64,
+            "expires_at": "2030-01-01T00:00:00+00:00",
+        },
+    )
+    assert recovery["status"] == "201 Created"
+    case_id = recovery["body"]["case_id"]
+
+    reviewed = request(
+        api(membership_lifecycle_store=store),
+        f"/v1/identity/members/recovery-cases/{case_id}/review", method="POST",
+        token="valid-token", tenant="tenant-a",
+        body={"approve": True, "review_reason": "Evidence reviewed"},
+    )
+    assert reviewed["status"] == "200 OK"
+    assert reviewed["body"] == {"reviewed": True, "approved": True}
+
+    assert [call[0] for call in store.calls] == [
+        "cancel_invitation", "request_role_change",
+        "approve_governance_request", "submit_recovery_case", "review_recovery_case",
+    ]
