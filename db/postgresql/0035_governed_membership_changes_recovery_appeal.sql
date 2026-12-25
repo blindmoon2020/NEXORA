@@ -148,7 +148,11 @@ BEGIN
  END IF;
  SELECT * INTO v_target FROM nexora.tenant_memberships
   WHERE tenant_id=v_tenant AND subject_id=p_target_subject FOR UPDATE;
- IF NOT FOUND OR v_target.status<>'active' OR v_target.version<>p_expected_version THEN
+ IF NOT FOUND OR v_target.version<>p_expected_version
+    OR (v_target.status<>'active' AND NOT (
+        v_target.status='suspended' AND v_target.role_code='tenant_admin'
+        AND p_role_code='tenant_admin'
+    )) THEN
    RAISE EXCEPTION 'membership missing, inactive or stale' USING ERRCODE='40001';
  END IF;
  SELECT * INTO v_policy FROM nexora_private.tenant_role_policies
@@ -206,8 +210,11 @@ BEGIN
  END IF;
  SELECT * INTO v_target FROM nexora.tenant_memberships
   WHERE tenant_id=v_tenant AND subject_id=v_req.target_subject FOR UPDATE;
- IF NOT FOUND OR v_target.status<>'active'
-   OR v_target.version<>v_req.expected_membership_version THEN
+ IF NOT FOUND OR v_target.version<>v_req.expected_membership_version
+   OR (v_target.status<>'active' AND NOT (
+       v_target.status='suspended' AND v_target.role_code='tenant_admin'
+       AND v_req.requested_role='tenant_admin'
+   )) THEN
    RAISE EXCEPTION 'membership changed since request' USING ERRCODE='40001';
  END IF;
  SELECT * INTO v_policy FROM nexora_private.tenant_role_policies
@@ -215,7 +222,10 @@ BEGIN
     AND active FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'requested policy version is no longer active' USING ERRCODE='40001'; END IF;
  UPDATE nexora.tenant_memberships SET role_code=v_req.requested_role,
-   scopes=v_policy.scopes,version=version+1,updated_at=clock_timestamp()
+   scopes=v_policy.scopes,
+   status=CASE WHEN status='suspended' THEN 'active' ELSE status END,
+   suspended_at=CASE WHEN status='suspended' THEN NULL ELSE suspended_at END,
+   version=version+1,updated_at=clock_timestamp()
   WHERE tenant_id=v_tenant AND subject_id=v_req.target_subject
   RETURNING version INTO v_new_version;
  UPDATE nexora_private.membership_governance_requests SET status='applied',
@@ -226,7 +236,8 @@ BEGIN
   WHERE backend_pid=pg_backend_pid() AND transaction_id=pg_current_xact_id();
  IF v_nonce IS NULL OR v_key_id IS NULL THEN RAISE EXCEPTION 'signed context unavailable' USING ERRCODE='42501'; END IF;
  PERFORM nexora_private.write_membership_lifecycle_audit(
-  v_tenant,v_actor,v_req.target_subject,'membership_role_changed',
+  v_tenant,v_actor,v_req.target_subject,
+  CASE WHEN v_target.status='suspended' THEN 'membership_reinstated' ELSE 'membership_role_changed' END,
   v_req.reason_code,v_req.correlation_id,v_new_version,
   jsonb_build_object('request_id',p_request_id,'initiator',v_req.initiator_subject,
    'approver',v_actor,'decision_sha256',v_req.decision_sha256,
