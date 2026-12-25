@@ -256,3 +256,27 @@ ADR-0034 is a design proposal, not implementation or production authorization. N
 PR #343 (Migration 0034) is merged. It provides governed invitations, privileged invitation approval, acceptance, suspension and terminal offboarding. It does NOT implement role/scope change, invitation cancellation, recovery, appeal, or administrator reconstitution.
 
 ADR-0035 defines the next implementation boundary. These gaps remain open until PostgreSQL 16 implementation tests, concurrency/rollback/replay tests, API security tests and independent review pass. Existing administrator recovery must fail closed if two eligible administrators are unavailable; no break-glass authority is assumed.
+
+
+---
+
+## 2026-12-25 — PR #344 merged; P2 governance checkpoint
+
+**Merge:** PR #344 merged to `main` at `3df6e10fd085115e931f30f174e46b859ccdbb18`; exact PR head `cc56b779399b4927cdda8aeb83c51ecafb1c6f60`. Nine of nine PR workflows passed on that exact head, including PostgreSQL Integration, PostgreSQL 16 Integration, Security, OIDC/JWT, NEXORA CI, Local R2, S3 backup, Browser E2E and Stage 7 Worker Smoke.
+
+### New remediation evidenced by migration 0035 and PR #344
+
+- Tenant-bound invitation cancellation records an audit event and rejects later token acceptance.
+- Role/scope change requests derive scopes and policy version from active server-owned role policy rows, lock/check expected membership version, and require distinct initiating and approving active tenant administrators with recent MFA/signed tenant context.
+- Governance decision SHA-256 is computed by PostgreSQL over canonical persisted fields and recomputed at approval; the caller-provided digest is not trusted as the stored decision. Initiator authority is revalidated at approval time.
+- Suspended-member reinstatement follows the same dual-admin governance path. Disabled/offboarded memberships remain terminal and require a new governed invitation.
+- Active or suspended members can submit OIDC-verified recovery/appeal cases through a narrowly scoped signed context. A separate independent human reviewer records a single decision; case approval does not itself reinstate the membership.
+- PostgreSQL lifecycle tests cover cancellation, replay/one-time consumption, independent role approval, initiator privilege loss, appeal self-review denial, audit decision semantics, suspended-member reinstatement and two-admin administrator reinstatement.
+
+### Evidence boundary and remaining findings
+
+PostgreSQL 16 integration on the exact PR head successfully applied the full migration chain including migration 0035 and passed lifecycle/backup recovery steps. The separate PG16 recovery artifact reports 78/78 tests, 1,240 successful events, 51.628438 events/sec, claim-to-ack P95/P99 601.510102/836.769445 ms, 0 unexpected operational errors and 0 test failures. ZIP SHA-256: `37fb2d52b91d6e72e1a59ac09d7afbdbdf131186e1c1b010886c244211c65467`. Metrics are CI/synthetic and must not be represented as production SLO or RPO/RTO.
+
+**P2 remains NOT ACCEPTED for production.** Still outstanding: live sandbox IdP/JWKS configuration and key rotation; production secret/key custody; session-registry retention and cleanup; operational drills for suspension/offboarding/recovery and incident response; an explicitly governed global emergency revocation authority; independent Security review and qualified legal/compliance approval for jurisdiction, consent and retention; external identity-provider integration evidence. Issue #337 remains OPEN. P3 implementation must not begin until these P2 acceptance gates are independently signed off. No live trading or production onboarding is authorized by these CI results.
+
+**Post-merge main CI:** started on merge SHA `3df6e10fd085115e931f30f174e46b859ccdbb18`; this entry is intentionally pending until exact-main workflows complete.
