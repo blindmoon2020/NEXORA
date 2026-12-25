@@ -13,7 +13,7 @@ Migration 0033 stores only hashed token identifiers, issuer, tenant, verified su
 Migration 0036 adds an append-only, per-tenant, versioned retention policy ledger. There is deliberately **no default or active policy**. Cleanup fails closed until an independently approved policy row exists and contains:
 - a monotonically increasing policy version;
 - an explicit `retention_after_expiry_seconds` value (including zero only if explicitly approved);
-- an approver identifier distinct from the cleanup service actor;
+- an approver identifier and a SHA-256 digest referring to the external approval evidence;
 - a SHA-256 digest referring to the external approval evidence; and
 - an approval timestamp that is not in the future.
 
@@ -31,7 +31,7 @@ It does **not** delete `tenant_revoked_tokens`, membership lifecycle audit, invi
 
 ## Consequences
 
-- Missing, disabled, self-approved, future-dated or malformed policy fails closed.
+- Missing, disabled, future-dated or malformed policy fails closed; the operations role cannot read or provision policy rows.
 - The API/runtime roles have no direct access to the private session registry, policy ledger or cleanup audit.
 - Operations receives only function execution; it cannot select/delete registry rows directly.
 - A policy's actual duration remains unconfigured until the accountable external approval exists.
@@ -42,7 +42,7 @@ It does **not** delete `tenant_revoked_tokens`, membership lifecycle audit, invi
 - Clean migration chain through 0036 on PostgreSQL 16.
 - Default-no-policy denial with no deletion.
 - Approved policy cutoff behavior and bounded batch progression.
-- Disabled latest policy and self-approval denial.
+- Disabled latest policy and denial of policy insertion by the operations role.
 - Non-superuser operations login, signed tenant context, cross-tenant denial.
 - Function-only ACLs and append-only policy/cleanup evidence.
 - Concurrent `SKIP LOCKED` cleanup and rollback/retry behavior.
