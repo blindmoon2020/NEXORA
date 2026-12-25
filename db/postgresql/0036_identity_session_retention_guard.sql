@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.identity_session_retention_policies (
     tenant_id uuid NOT NULL,
     policy_version integer NOT NULL CHECK (policy_version > 0),
     retention_after_expiry_seconds integer NOT NULL
-        CHECK (retention_after_expiry_seconds BETWEEN 0 AND 31536000),
+        CHECK (retention_after_expiry_seconds >= 0),
     enabled boolean NOT NULL,
     approved_by text,
     approval_evidence_sha256 char(64),
@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS nexora_private.identity_session_cleanup_audit (
     actor_subject text NOT NULL CHECK (length(trim(actor_subject)) BETWEEN 1 AND 255),
     policy_version integer NOT NULL CHECK (policy_version > 0),
     retention_after_expiry_seconds integer NOT NULL
-        CHECK (retention_after_expiry_seconds BETWEEN 0 AND 31536000),
+        CHECK (retention_after_expiry_seconds >= 0),
     cutoff_at timestamptz NOT NULL,
     batch_size integer NOT NULL CHECK (batch_size BETWEEN 1 AND 1000),
     deleted_count integer NOT NULL CHECK (deleted_count BETWEEN 0 AND batch_size),
