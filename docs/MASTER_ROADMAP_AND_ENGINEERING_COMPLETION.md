@@ -377,3 +377,10 @@ The next package is a governed membership lifecycle. It must keep roles/scopes s
 - Remaining implementation: versioned role/scope changes; invitation cancellation; durable recovery/appeal cases; dual-control continuity/reconstitution for existing administrators.
 - Mandatory gates: two distinct fresh-MFA actors for privilege increases/reinstatement, decision-hash and policy binding, atomic one-time approval, tenant isolation, append-only audit, session revocation and PostgreSQL 16 race/crash/replay tests.
 - P2 remains OPEN. No role/scope change, cancellation, appeal, recovery, or administrator reconstitution is considered complete until implementation and exact-head CI evidence are reviewed.
+
+
+## 2026-12-25 — P2 session registry retention guard (PR #347; validation pending)
+
+Migration 0036 adds an immutable per-tenant versioned retention-policy ledger and a bounded cleanup function for expired verified OIDC session registry rows only. There is no default retention duration or active policy. Cleanup is fail-closed until an independently approved policy with an evidence digest exists; the latest disabled policy blocks cleanup. The operations runtime requires signed tenant context and `identity:session:cleanup`, and has function-only access. Each batch is append-audited. Revocation and membership audit ledgers and invitation records are not deleted. PostgreSQL 16 CI and security acceptance are pending; no policy is configured and no scheduled cleanup is enabled. See ADR-0036.
+
+P2 remains OPEN / NOT ACCEPTED. External legal/compliance and independent Security review must approve the actual duration before any tenant policy is activated.
