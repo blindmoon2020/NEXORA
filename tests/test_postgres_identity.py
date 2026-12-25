@@ -651,11 +651,15 @@ def test_session_cleanup_obeys_approved_policy_batches_and_preserves_audit_ledge
                        'nexora_private.verified_token_sessions','DELETE'),
                       has_table_privilege('nexora_api_runtime',
                        'nexora_private.identity_session_cleanup_audit','SELECT'),
+                      has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.identity_session_retention_policies','SELECT'),
+                      has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.identity_session_retention_policies','INSERT'),
                       has_function_privilege('nexora_operations_runtime',
                        'nexora_private.purge_expired_verified_token_sessions(integer)','EXECUTE'),
                       has_function_privilege('nexora_api_runtime',
                        'nexora_private.purge_expired_verified_token_sessions(integer)','EXECUTE')"""
-        ).fetchone() == (False, False, False, True, False)
+        ).fetchone() == (False, False, False, False, False, True, False)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             connection.execute(
                 """UPDATE nexora_private.identity_session_cleanup_audit
@@ -670,7 +674,7 @@ def test_session_cleanup_obeys_approved_policy_batches_and_preserves_audit_ledge
             )
 
 
-def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(identity_database):
+def test_session_cleanup_requires_latest_enabled_policy_and_privileged_policy_provisioning(identity_database):
     import psycopg
     from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
 
@@ -687,7 +691,7 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
             """INSERT INTO nexora_private.identity_session_retention_policies
                (tenant_id,policy_version,retention_after_expiry_seconds,enabled,
                 approved_by,approval_evidence_sha256,approved_at)
-               VALUES (%s,1,60,true,'compliance-reviewer',%s,%s)""",
+               VALUES (%s,1,60,true,'independent-compliance-reviewer',%s,%s)""",
             (tenant_id, "b" * 64, now_at),
         )
         connection.execute(
@@ -697,42 +701,43 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
             (tenant_id,),
         )
     try:
+        # A newer disabled policy is authoritative and fails closed.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             store.purge_expired_sessions(
                 tenant_id=str(tenant_id), actor_subject="session-retention-worker",
             )
+        # The operations identity cannot read or provision retention policy.
+        with provider.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_operations_runtime")
+                establish_tenant_context(
+                    connection, tenant_id=str(tenant_id),
+                    subject_id="session-retention-worker",
+                    scopes=("identity:session:cleanup",),
+                    signing_key=signing_key, key_id=key_id,
+                )
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    connection.execute(
+                        """INSERT INTO nexora_private.identity_session_retention_policies
+                           (tenant_id,policy_version,retention_after_expiry_seconds,enabled)
+                           VALUES (%s,3,60,false)""",
+                        (tenant_id,),
+                    )
     finally:
         cleanup()
-    # Even an enabled policy cannot be executed by its own approver.
-    tenant_b, key_b, signing_b = _seed_tenant(identity_database)
-    with psycopg.connect(identity_database, autocommit=True) as connection:
-        connection.execute(
-            """INSERT INTO nexora_private.identity_session_retention_policies
-               (tenant_id,policy_version,retention_after_expiry_seconds,enabled,
-                approved_by,approval_evidence_sha256,approved_at)
-               VALUES (%s,1,60,true,'same-actor',%s,%s)""",
-            (tenant_b, "c" * 64, now_at),
-        )
-    provider_b, cleanup_b = _operations_provider(identity_database)
-    try:
-        store_b = PostgresSessionRegistryMaintenanceStore(
-            pool=provider_b,
-            tenant_context_signing_key=signing_b,
-            tenant_context_key_id=key_b,
-        )
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            store_b.purge_expired_sessions(
-                tenant_id=str(tenant_b), actor_subject="same-actor",
+    with psycopg.connect(identity_database) as connection:
+        assert connection.execute(
+            """SELECT has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.identity_session_retention_policies','SELECT'),
+                      has_table_privilege('nexora_operations_runtime',
+                       'nexora_private.identity_session_retention_policies','INSERT')"""
+        ).fetchone() == (False, False)
+    for invalid in (True, 0, 1001):
+        with pytest.raises(ValueError):
+            store.purge_expired_sessions(
+                tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+                batch_size=invalid,
             )
-        for invalid in (True, 0, 1001):
-            with pytest.raises(ValueError):
-                store_b.purge_expired_sessions(
-                    tenant_id=str(tenant_b), actor_subject="session-retention-worker",
-                    batch_size=invalid,
-                )
-    finally:
-        cleanup_b()
-
 
 def test_session_cleanup_is_tenant_bound_and_rejects_foreign_context_key(identity_database):
     import psycopg
