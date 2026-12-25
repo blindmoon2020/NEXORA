@@ -59,7 +59,11 @@
           "value": "nexora-integration-password",
           "temporary": false
         }
-      ]
+      ],
+      "email": "nexora-p2-integration-user@example.invalid",
+      "firstName": "NEXORA",
+      "lastName": "Integration",
+      "requiredActions": []
     }
   ]
 }
