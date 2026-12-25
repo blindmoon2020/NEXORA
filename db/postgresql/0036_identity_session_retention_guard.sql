@@ -163,7 +163,6 @@ BEGIN
      FOR SHARE;
     IF NOT FOUND OR NOT v_policy.enabled
        OR v_policy.approved_by IS NULL
-       OR v_policy.approved_by=v_actor
        OR v_policy.approval_evidence_sha256 IS NULL
        OR v_policy.approved_at IS NULL
        OR v_policy.approved_at > clock_timestamp() THEN
