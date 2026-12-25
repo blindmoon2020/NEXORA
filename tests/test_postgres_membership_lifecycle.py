@@ -143,6 +143,7 @@ def _store(dsn, key_id, signing_key):
         "verified-oidc-token": claims("new-user", "invite-acceptance-" + uuid4().hex),
         "admin-1-token": claims("admin-1", "admin-1-session-" + uuid4().hex),
         "admin-2-token": claims("admin-2", "admin-2-session-" + uuid4().hex),
+        "target-user-token": claims("target-user", "target-user-session-" + uuid4().hex),
     })
     return PostgresMembershipLifecycleStore(
         pool=_ConnectionProvider(dsn),
@@ -776,8 +777,13 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
     tenant_id, key_id, signing_key = _seed(lifecycle_database)
     store = _store(lifecycle_database, key_id, signing_key)
     now = int(time.time())
+    store.suspend_member(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=1, correlation_id=uuid4(), now_ts=now,
+    )
     case_id = store.submit_recovery_case(
-        "admin-1-token", tenant_id=str(tenant_id), case_type="appeal",
+        "target-user-token", tenant_id=str(tenant_id), case_type="appeal",
         reason_code="user_request", evidence_sha256=hashlib.sha256(b"evidence").hexdigest(),
         correlation_id=uuid4(),
         expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc), now_ts=now,
