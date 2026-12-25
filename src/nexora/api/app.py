@@ -524,12 +524,12 @@ class NexoraAPI:
                 )
                 return _response(start_response, "202 Accepted", {"request_id": str(request_id), "status": "pending"})
 
-            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[5] == "role-change" and parts[6] == "approve":
+            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[4] == "role-change" and parts[6] == "approve":
                 body = _read_json_object(environ)
                 if set(body) != {"decision_sha256"} or not isinstance(body["decision_sha256"], str):
                     raise ValueError("invalid governance approval payload")
                 version = store.approve_governance_request(
-                    principal, bearer_token=bearer_token, request_id=UUID(parts[4]),
+                    principal, bearer_token=bearer_token, request_id=UUID(parts[5]),
                     decision_sha256=body["decision_sha256"], now_ts=self.clock(),
                 )
                 return _response(start_response, "200 OK", {"approved": True, "membership_version": version})
@@ -547,12 +547,12 @@ class NexoraAPI:
                 )
                 return _response(start_response, "201 Created", {"case_id": str(case_id), "status": "pending"})
 
-            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[5] == "recovery-cases" and parts[6] == "review":
+            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[4] == "recovery-cases" and parts[6] == "review":
                 body = _read_json_object(environ)
                 if set(body) != {"approve", "review_reason"} or type(body["approve"]) is not bool or not isinstance(body["review_reason"], str):
                     raise ValueError("invalid recovery review payload")
                 approved = store.review_recovery_case(
-                    principal, bearer_token=bearer_token, case_id=UUID(parts[4]),
+                    principal, bearer_token=bearer_token, case_id=UUID(parts[5]),
                     approve=body["approve"], review_reason=body["review_reason"], now_ts=self.clock(),
                 )
                 return _response(start_response, "200 OK", {"reviewed": True, "approved": approved})
