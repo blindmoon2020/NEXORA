@@ -368,3 +368,12 @@ No overall percentage is published until a weighted, auditable work breakdown an
 
 The next package is a governed membership lifecycle. It must keep roles/scopes server-owned, bind each transition to tenant/target/version/request correlation, require independent approval for privileged grants, and atomically invalidate only the affected tenant's sessions on suspension/offboarding. Invitations must use hashed single-use expiring tokens; recovery/appeal must not silently restore access. Retention and jurisdiction-specific obligations remain subject to qualified approval. See ADR-0034 for the proposed state machine and acceptance contract.
 
+
+
+## P2 continuation — governed role changes, cancellation, recovery and appeal (2026-12-25)
+
+- PR #343 has been merged as `e94bc4e61f08f97c460cefea2c442e67ee1c6272`; its exact PR head had 9/9 successful workflows. Post-merge checks on `main` are being verified separately.
+- Next P2 scope is specified in ADR-0035 on branch `feature/p2-role-scope-recovery-appeal-2026-12-25`.
+- Remaining implementation: versioned role/scope changes; invitation cancellation; durable recovery/appeal cases; dual-control continuity/reconstitution for existing administrators.
+- Mandatory gates: two distinct fresh-MFA actors for privilege increases/reinstatement, decision-hash and policy binding, atomic one-time approval, tenant isolation, append-only audit, session revocation and PostgreSQL 16 race/crash/replay tests.
+- P2 remains OPEN. No role/scope change, cancellation, appeal, recovery, or administrator reconstitution is considered complete until implementation and exact-head CI evidence are reviewed.
