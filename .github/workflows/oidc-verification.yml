@@ -55,7 +55,7 @@ jobs:
           user = realm["users"][0]
           attributes = user.setdefault("attributes", {})
           attributes["nexora_nbf"] = [str(max(1, int(time.time()) - 1))]
-          target.write_text(json.dumps(realm, indent=2) + "\\n", encoding="utf-8")
+          target.write_text(json.dumps(realm, indent=2) + "\n", encoding="utf-8")
           PY
       - name: Start ephemeral Keycloak OIDC provider
         run: |
