@@ -100,7 +100,10 @@ CREATE TABLE IF NOT EXISTS nexora_private.identity_session_cleanup_audit (
     deleted_count integer NOT NULL CHECK (deleted_count BETWEEN 0 AND batch_size),
     context_nonce uuid NOT NULL,
     context_key_id text NOT NULL CHECK (context_key_id ~ '^[A-Za-z0-9._-]{1,64}$'),
-    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, policy_version)
+        REFERENCES nexora_private.identity_session_retention_policies(tenant_id, policy_version)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
 );
 ALTER TABLE nexora_private.identity_session_cleanup_audit OWNER TO nexora_security_owner;
 REVOKE ALL ON nexora_private.identity_session_cleanup_audit
