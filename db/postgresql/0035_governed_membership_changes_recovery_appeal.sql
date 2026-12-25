@@ -145,7 +145,7 @@ BEGIN
     OR NOT nexora_private.current_has_scope('identity:membership:manage:mfa')
     OR p_target_subject=v_actor OR p_expected_version<=0
     OR p_reason_code NOT IN ('business_need','user_request','security_incident','compliance')
-    OR p_decision_sha256 !~ '^[0-9a-f]{64}
+    OR p_decision_sha256 !~ '^[0-9a-f]{64}$' THEN
    RAISE EXCEPTION 'authorized MFA role change request required' USING ERRCODE='42501';
  END IF;
  IF NOT EXISTS(SELECT 1 FROM nexora.tenant_memberships m WHERE m.tenant_id=v_tenant
@@ -300,7 +300,8 @@ BEGIN
    OR p_case_type NOT IN ('recovery','appeal')
    OR NOT nexora_private.current_has_scope('identity:membership:recovery:submit')
    OR p_reason_code NOT IN ('user_request','security_incident','compliance')
-   OR p_evidence_sha256 !~ '^[0-9a-f]{64}
+   OR p_evidence_sha256 !~ '^[0-9a-f]{64}$'
+   OR p_expires_at<=clock_timestamp()
    OR NOT EXISTS(SELECT 1 FROM nexora.tenant_memberships m
       WHERE m.tenant_id=v_tenant AND m.subject_id=v_actor
         AND m.status IN ('active','suspended')) THEN
