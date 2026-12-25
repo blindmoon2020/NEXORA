@@ -15,8 +15,6 @@
       "standardFlowEnabled": true,
       "serviceAccountsEnabled": false,
       "defaultClientScopes": [
-        "profile",
-        "email",
         "nexora-api-audience"
       ],
       "attributes": {
