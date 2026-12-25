@@ -676,6 +676,7 @@ def test_session_cleanup_obeys_approved_policy_batches_and_preserves_audit_ledge
 
 def test_session_cleanup_requires_latest_enabled_policy_and_privileged_policy_provisioning(identity_database):
     import psycopg
+    from nexora.security.tenant_context import establish_tenant_context
     from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
