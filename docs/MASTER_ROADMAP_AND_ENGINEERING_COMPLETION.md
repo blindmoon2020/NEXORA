@@ -399,3 +399,10 @@ All 8 post-merge workflow runs observed on exact `main` merge SHA `3df6e10fd0851
 **Post-merge PG16 backup/PITR artifact** (run [51752403709](https://github.com/blindmoon2020/NEXORA/actions/runs/51752403709), artifact `17834588571`): logical custom archive 1,894 bytes; backup 0.121276 s; restore 0.095150 s; backup-window proxy 0.202574 s; restore validation passed; logical-backup RPO explicitly not measured. Physical base backup 40,401,472 bytes; manifest verified; four archived WAL segments; synthetic PITR data-loss window 0.271609 s; markers A/B restored and marker C excluded; local recovery start-to-query 1.138727 s. ZIP SHA-256: `ac3e30aee37e85c7aa002188b93855e6bbcd3cc379a66b8819909cf66f5075d7`; JSON SHA-256: `a82d40c0c6105f291d9d58fb43072df584cc07c6d911260eba8f74bb3ad47c51`.
 
 Both artifacts were downloaded, their ZIP hashes matched the GitHub artifact digests, and the JSON hashes were recomputed from the extracted files. These are **ephemeral synthetic CI results only**. They do not prove off-site backup, independent restore witness, production RPO/RTO, remote fetch/KMS recovery, or production SLOs. Issue #320 remains open.
+
+
+## 2026-12-25 — P2 session registry retention guard (PR #347; validation pending)
+
+Migration 0036 adds an immutable per-tenant versioned retention-policy ledger and a bounded cleanup function for expired verified OIDC session registry rows only. There is no default retention duration or active policy. Cleanup is fail-closed until an independently approved policy with an evidence digest exists; the latest disabled policy blocks cleanup. The operations runtime requires signed tenant context and `identity:session:cleanup`, and has function-only access. Each batch is append-audited. Revocation and membership audit ledgers and invitation records are not deleted. PostgreSQL 16 CI and security acceptance are pending; no policy is configured and no scheduled cleanup is enabled. See ADR-0036.
+
+P2 remains OPEN / NOT ACCEPTED. External legal/compliance and independent Security review must approve the actual duration before any tenant policy is activated.
