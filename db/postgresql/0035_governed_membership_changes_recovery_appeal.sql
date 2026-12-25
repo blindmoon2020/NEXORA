@@ -188,7 +188,10 @@ DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
     v_nonce uuid; v_key_id text; v_new_version bigint;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL OR p_decision_sha256 IS NULL
-    OR p_decision_sha256 !~ '^[0-9a-f]{64}
+    OR length(p_decision_sha256) <> 64
+    OR NOT nexora_private.current_has_scope('identity:membership:approve')
+    OR NOT nexora_private.current_has_scope('identity:membership:manage:mfa') THEN
+   RAISE EXCEPTION 'independent MFA approval required' USING ERRCODE='42501';
  END IF;
  IF NOT EXISTS(SELECT 1 FROM nexora.tenant_memberships m WHERE m.tenant_id=v_tenant
    AND m.subject_id=v_actor AND m.status='active' AND m.role_code='tenant_admin'
