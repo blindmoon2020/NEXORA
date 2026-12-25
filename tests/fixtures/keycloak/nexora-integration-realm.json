@@ -15,11 +15,11 @@
       "standardFlowEnabled": true,
       "serviceAccountsEnabled": false,
       "defaultClientScopes": [
+        "basic",
         "nexora-api-audience"
       ],
       "attributes": {
-        "access.token.lifespan": "300",
-        "use.lightweight.access.token": "false"
+        "access.token.lifespan": "300"
       },
       "redirectUris": [
         "https://localhost:8444/callback"
@@ -71,6 +71,5 @@
       "requiredActions": []
     }
   ],
-  "notBefore": 1,
-  "lightweightAccessTokenEnabled": false
+  "notBefore": 1
 }
