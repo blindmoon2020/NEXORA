@@ -444,6 +444,26 @@ class FakeMembershipLifecycleStore:
         self.calls.append(("offboard", principal, kwargs))
         return kwargs["expected_version"] + 1
 
+    def cancel_invitation(self, principal, **kwargs):
+        self.calls.append(("cancel_invitation", principal, kwargs))
+        return True
+
+    def request_role_change(self, principal, **kwargs):
+        self.calls.append(("request_role_change", principal, kwargs))
+        return uuid4()
+
+    def approve_governance_request(self, principal, **kwargs):
+        self.calls.append(("approve_governance_request", principal, kwargs))
+        return 7
+
+    def submit_recovery_case(self, bearer_token, **kwargs):
+        self.calls.append(("submit_recovery_case", bearer_token, kwargs))
+        return uuid4()
+
+    def review_recovery_case(self, principal, **kwargs):
+        self.calls.append(("review_recovery_case", principal, kwargs))
+        return True
+
 
 def test_membership_invitation_route_returns_single_use_token_and_correlation():
     store = FakeMembershipLifecycleStore()
