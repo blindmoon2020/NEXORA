@@ -790,8 +790,8 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
     )
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.review_recovery_case(
-            _principal(tenant_id, "admin-1", now_ts=now),
-            bearer_token="admin-1-token", case_id=case_id,
+             _principal(tenant_id, "target-user", now_ts=now),
+            bearer_token="target-user-token", case_id=case_id,
             approve=True, review_reason="self review", now_ts=now,
         )
     assert store.review_recovery_case(
