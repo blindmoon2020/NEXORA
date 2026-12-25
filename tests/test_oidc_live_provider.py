@@ -10,6 +10,7 @@ import os
 import ssl
 import time
 from urllib.parse import urlencode
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
@@ -42,8 +43,15 @@ def _live_token() -> tuple[str, str]:
         method="POST",
     )
     context = ssl.create_default_context(cafile=ca_file)
-    with urlopen(request, context=context, timeout=10) as response:
-        token_response = json.loads(response.read().decode("utf-8"))
+    try:
+        with urlopen(request, context=context, timeout=10) as response:
+            token_response = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        # Surface the provider's structured OAuth error without logging credentials or tokens.
+        error_body = exc.read().decode("utf-8", errors="replace")[:1000]
+        raise AssertionError(
+            f"Keycloak token endpoint rejected the configured test grant: HTTP {exc.code}: {error_body}"
+        ) from exc
     access_token = token_response.get("access_token")
     assert isinstance(access_token, str) and access_token
     return issuer, access_token
