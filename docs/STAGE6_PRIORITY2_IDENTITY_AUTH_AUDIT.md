@@ -294,3 +294,20 @@ Exact merge SHA: `3df6e10fd085115e931f30f174e46b859ccdbb18`. All 8 observed post
 Both ZIP hashes matched GitHub artifact digests and both JSON hashes were recomputed from extracted bytes. This is ephemeral CI evidence, not proof of off-site backup, independent restore witness, production RPO/RTO, remote KMS or production SLO. Issue #320 remains open.
 
 **P2 remains OPEN / NOT ACCEPTED.** Passing post-merge CI does not replace live external IdP integration, production secret custody, operational drills, approved retention policy, global emergency revocation authority decision, or independent Security/legal acceptance. Issue #337 remains open.
+
+
+---
+
+## 2026-12-25 — Session registry retention guard (PR #347; validation pending)
+
+Migration 0036 introduces a safe cleanup boundary for `verified_token_sessions`:
+
+- No default or active retention policy is inserted. An explicit per-tenant versioned policy must contain an accountable approver identifier, an external approval evidence SHA-256 and a non-future approval timestamp. Policy provisioning is privileged governance-only; the operations runtime cannot read or insert policy rows.
+- Policy versions are monotonic and immutable. The latest disabled version blocks cleanup.
+- The cleanup function is callable only by `nexora_operations_runtime`, requires a signed tenant context plus `identity:session:cleanup`, and deletes only expired verified-session registry rows after the approved post-expiry retention interval.
+- Batch size is bounded to 1–1000; rows are locked with `SKIP LOCKED`; each run writes append-only audit evidence.
+- The function does not purge tenant revocation records, membership lifecycle audit, invitation records or other compliance evidence. No scheduler is enabled.
+
+**Validation status:** PR #347 PostgreSQL 16, migration-chain, non-superuser role and negative-path tests are pending. Do not treat the retention policy as configured or approved. A qualified legal/compliance reviewer and independent Security reviewer must approve the duration and evidence before a policy row is activated. P2 remains OPEN / NOT ACCEPTED.
+
+See `docs/ADR-0036-SESSION-REGISTRY-RETENTION.md`.

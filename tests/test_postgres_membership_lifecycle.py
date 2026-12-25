@@ -49,7 +49,7 @@ def lifecycle_database():
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 36))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 37))
         yield make_conninfo(dsn, dbname=database_name)
     finally:
         if target is not None:
