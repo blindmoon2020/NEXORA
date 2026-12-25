@@ -249,3 +249,10 @@ ADR-0034 is a design proposal, not implementation or production authorization. N
 3. Independent Security review verifies that the application composition injects the trusted verifier and tenant-context key only into the server-side lifecycle store.
 4. Production remains blocked until existing-admin bootstrap, role-change, recovery/appeal, retention, operational drills and independent legal/Security approvals are resolved.
 
+
+
+## P2 continuation audit — 2026-12-25
+
+PR #343 (Migration 0034) is merged. It provides governed invitations, privileged invitation approval, acceptance, suspension and terminal offboarding. It does NOT implement role/scope change, invitation cancellation, recovery, appeal, or administrator reconstitution.
+
+ADR-0035 defines the next implementation boundary. These gaps remain open until PostgreSQL 16 implementation tests, concurrency/rollback/replay tests, API security tests and independent review pass. Existing administrator recovery must fail closed if two eligible administrators are unavailable; no break-glass authority is assumed.
