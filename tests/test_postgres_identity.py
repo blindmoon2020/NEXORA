@@ -41,7 +41,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 35))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 36))
         yield isolated_dsn
     finally:
         if target is not None:
