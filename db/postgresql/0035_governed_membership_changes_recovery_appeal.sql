@@ -134,6 +134,7 @@ DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
     v_actor text:=nexora_private.current_subject_id();
     v_target nexora.tenant_memberships%ROWTYPE;
     v_policy nexora_private.tenant_role_policies%ROWTYPE;
+    v_canonical_digest text;
     v_id uuid;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL
@@ -163,19 +164,28 @@ BEGIN
  IF p_role_code=v_target.role_code AND v_target.status='active' THEN
    RAISE EXCEPTION 'requested role is already assigned' USING ERRCODE='22023';
  END IF;
+ v_canonical_digest := encode(public.digest(convert_to(
+  jsonb_build_object(
+   'tenant_id',v_tenant,'target_subject',p_target_subject,
+   'action_code','role_change','requested_role',p_role_code,
+   'requested_policy_version',v_policy.policy_version,
+   'expected_membership_version',p_expected_version,
+   'initiator_subject',v_actor,'reason_code',p_reason_code,
+   'correlation_id',p_correlation_id
+  )::text,'UTF8'),'sha256'),'hex');
  INSERT INTO nexora_private.membership_governance_requests(
   tenant_id,target_subject,action_code,requested_role,requested_policy_version,
   expected_membership_version,initiator_subject,decision_sha256,reason_code,
   correlation_id,expires_at)
  VALUES(v_tenant,p_target_subject,'role_change',p_role_code,v_policy.policy_version,
-  p_expected_version,v_actor,p_decision_sha256,p_reason_code,p_correlation_id,
+  p_expected_version,v_actor,v_canonical_digest,p_reason_code,p_correlation_id,
   clock_timestamp()+interval '15 minutes') RETURNING request_id INTO v_id;
  PERFORM nexora_private.write_membership_lifecycle_audit(
   v_tenant,v_actor,p_target_subject,'membership_role_change_requested',
   p_reason_code,p_correlation_id,p_expected_version,
   jsonb_build_object('request_id',v_id,'from_role',v_target.role_code,
     'to_role',p_role_code,'policy_version',v_policy.policy_version,
-    'decision_sha256',p_decision_sha256));
+    'decision_sha256',v_canonical_digest));
  RETURN v_id;
 END $function$;
 ALTER FUNCTION nexora_private.request_membership_role_change(text,bigint,text,text,uuid,text) OWNER TO nexora_security_owner;
@@ -191,6 +201,7 @@ DECLARE v_tenant uuid:=nexora_private.current_tenant_id()::uuid;
     v_req nexora_private.membership_governance_requests%ROWTYPE;
     v_target nexora.tenant_memberships%ROWTYPE;
     v_policy nexora_private.tenant_role_policies%ROWTYPE;
+    v_canonical_digest text;
     v_nonce uuid; v_key_id text; v_new_version bigint;
 BEGIN
  IF v_tenant IS NULL OR v_actor IS NULL OR p_decision_sha256 IS NULL
@@ -207,8 +218,29 @@ BEGIN
  SELECT * INTO v_req FROM nexora_private.membership_governance_requests
   WHERE tenant_id=v_tenant AND request_id=p_request_id FOR UPDATE;
  IF NOT FOUND OR v_req.status<>'pending' OR v_req.expires_at<=clock_timestamp()
-   OR v_req.initiator_subject=v_actor OR v_req.decision_sha256<>p_decision_sha256 THEN
-   RAISE EXCEPTION 'request expired, replayed, mismatched or self-approved' USING ERRCODE='42501';
+   OR v_req.initiator_subject=v_actor THEN
+   RAISE EXCEPTION 'request expired, replayed or self-approved' USING ERRCODE='42501';
+ END IF;
+ v_canonical_digest := encode(public.digest(convert_to(
+  jsonb_build_object(
+   'tenant_id',v_req.tenant_id,'target_subject',v_req.target_subject,
+   'action_code',v_req.action_code,'requested_role',v_req.requested_role,
+   'requested_policy_version',v_req.requested_policy_version,
+   'expected_membership_version',v_req.expected_membership_version,
+   'initiator_subject',v_req.initiator_subject,'reason_code',v_req.reason_code,
+   'correlation_id',v_req.correlation_id
+  )::text,'UTF8'),'sha256'),'hex');
+ IF v_req.decision_sha256<>v_canonical_digest THEN
+   RAISE EXCEPTION 'stored governance decision digest is invalid' USING ERRCODE='42501';
+ END IF;
+ IF NOT EXISTS (
+   SELECT 1 FROM nexora.tenant_memberships initiator
+    WHERE initiator.tenant_id=v_tenant
+      AND initiator.subject_id=v_req.initiator_subject
+      AND initiator.status='active' AND initiator.role_code='tenant_admin'
+      AND 'identity:membership:approve'=ANY(initiator.scopes)
+ ) THEN
+   RAISE EXCEPTION 'initiator is no longer an active administrator' USING ERRCODE='42501';
  END IF;
  SELECT * INTO v_target FROM nexora.tenant_memberships
   WHERE tenant_id=v_tenant AND subject_id=v_req.target_subject FOR UPDATE;
