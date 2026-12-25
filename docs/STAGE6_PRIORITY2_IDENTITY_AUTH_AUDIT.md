@@ -256,3 +256,20 @@ ADR-0034 is a design proposal, not implementation or production authorization. N
 PR #343 (Migration 0034) is merged. It provides governed invitations, privileged invitation approval, acceptance, suspension and terminal offboarding. It does NOT implement role/scope change, invitation cancellation, recovery, appeal, or administrator reconstitution.
 
 ADR-0035 defines the next implementation boundary. These gaps remain open until PostgreSQL 16 implementation tests, concurrency/rollback/replay tests, API security tests and independent review pass. Existing administrator recovery must fail closed if two eligible administrators are unavailable; no break-glass authority is assumed.
+
+
+---
+
+## 2026-12-25 — Session registry retention guard (PR #347; validation pending)
+
+Migration 0036 introduces a safe cleanup boundary for `verified_token_sessions`:
+
+- No default or active retention policy is inserted. An explicit per-tenant versioned policy must contain an approver distinct from the cleanup service, an approval evidence SHA-256 and a non-future approval timestamp.
+- Policy versions are monotonic and immutable. The latest disabled version blocks cleanup.
+- The cleanup function is callable only by `nexora_operations_runtime`, requires a signed tenant context plus `identity:session:cleanup`, and deletes only expired verified-session registry rows after the approved post-expiry retention interval.
+- Batch size is bounded to 1–1000; rows are locked with `SKIP LOCKED`; each run writes append-only audit evidence.
+- The function does not purge tenant revocation records, membership lifecycle audit, invitation records or other compliance evidence. No scheduler is enabled.
+
+**Validation status:** PR #347 PostgreSQL 16, migration-chain, non-superuser role and negative-path tests are pending. Do not treat the retention policy as configured or approved. A qualified legal/compliance reviewer and independent Security reviewer must approve the duration and evidence before a policy row is activated. P2 remains OPEN / NOT ACCEPTED.
+
+See `docs/ADR-0036-SESSION-REGISTRY-RETENTION.md`.
