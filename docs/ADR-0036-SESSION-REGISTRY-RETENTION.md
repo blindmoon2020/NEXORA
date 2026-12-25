@@ -13,7 +13,7 @@ Migration 0033 stores only hashed token identifiers, issuer, tenant, verified su
 Migration 0036 adds an append-only, per-tenant, versioned retention policy ledger. There is deliberately **no default or active policy**. Cleanup fails closed until an independently approved policy row exists and contains:
 - a monotonically increasing policy version;
 - an explicit `retention_after_expiry_seconds` value (including zero only if explicitly approved);
-- an approver identifier and a SHA-256 digest referring to the external approval evidence;
+- an accountable approver identifier;
 - a SHA-256 digest referring to the external approval evidence; and
 - an approval timestamp that is not in the future.
 
