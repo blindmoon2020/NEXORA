@@ -742,6 +742,14 @@ def test_role_change_requires_two_distinct_admins_and_consumes_approval_once(lif
         reason_code="business_need", correlation_id=uuid4(),
         decision_sha256=decision, now_ts=now,
     )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        stored_digest = connection.execute(
+            """SELECT decision_sha256 FROM nexora_private.membership_governance_requests
+               WHERE tenant_id=%s AND request_id=%s""",
+            (tenant_id, request_id),
+        ).fetchone()[0]
+        assert stored_digest != decision
+        assert len(stored_digest) == 64
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.approve_governance_request(
             _principal(tenant_id, "admin-1", now_ts=now),
