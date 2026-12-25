@@ -65,6 +65,37 @@ class _ConnectionProvider:
             yield connection
 
 
+
+def _operations_provider(dsn: str):
+    """Create a unique non-superuser login that may SET ROLE to operations runtime."""
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    login = "nexora_ops_" + uuid4().hex[:16]
+    password = "ops-test-" + uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(
+            sql.SQL(
+                "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOBYPASSRLS "
+                "NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION"
+            ).format(sql.Identifier(login), sql.Literal(password))
+        )
+        admin.execute(
+            sql.SQL("GRANT nexora_operations_runtime TO {}").format(sql.Identifier(login))
+        )
+    provider = _ConnectionProvider(make_conninfo(dsn, user=login, password=password))
+
+    def cleanup():
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            admin.execute(
+                sql.SQL("REVOKE nexora_operations_runtime FROM {}").format(sql.Identifier(login))
+            )
+            admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
+
+    return provider, cleanup
+
+
 def _seed_tenant(dsn: str, *, subject: str = "identity-user", role: str = "analyst",
                  scopes: tuple[str, ...] = ("portfolio:read",), status: str = "active"):
     import psycopg
@@ -499,16 +530,20 @@ def test_session_cleanup_fails_closed_without_approved_retention_policy(identity
             (issuer, digest, tenant_id, expired_at),
         )
 
-    store = PostgresSessionRegistryMaintenanceStore(
-        pool=_ConnectionProvider(identity_database),
-        tenant_context_signing_key=signing_key,
-        tenant_context_key_id=key_id,
-    )
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        store.purge_expired_sessions(
-            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
-            batch_size=10,
+    provider, cleanup = _operations_provider(identity_database)
+    try:
+        store = PostgresSessionRegistryMaintenanceStore(
+            pool=provider,
+            tenant_context_signing_key=signing_key,
+            tenant_context_key_id=key_id,
         )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            store.purge_expired_sessions(
+                tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+                batch_size=10,
+            )
+    finally:
+        cleanup()
 
     with psycopg.connect(identity_database) as connection:
         assert connection.execute(
@@ -560,26 +595,30 @@ def test_session_cleanup_obeys_approved_policy_batches_and_preserves_audit_ledge
             (tenant_id,),
         ).fetchone()[0]
 
-    store = PostgresSessionRegistryMaintenanceStore(
-        pool=_ConnectionProvider(identity_database),
-        tenant_context_signing_key=signing_key,
-        tenant_context_key_id=key_id,
-    )
-    assert store.purge_expired_sessions(
-        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
-        batch_size=1,
-    ) == 1
-    assert store.purge_expired_sessions(
-        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
-        batch_size=1,
-    ) == 1
-    # A third empty batch is still audited, making the maintenance run observable.
-    assert store.purge_expired_sessions(
-        tenant_id=str(tenant_id), actor_subject="session-retention-worker",
-        batch_size=1,
-    ) == 0
+    provider, cleanup = _operations_provider(identity_database)
+    try:
+        store = PostgresSessionRegistryMaintenanceStore(
+            pool=provider,
+            tenant_context_signing_key=signing_key,
+            tenant_context_key_id=key_id,
+        )
+        assert store.purge_expired_sessions(
+            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+            batch_size=1,
+        ) == 1
+        assert store.purge_expired_sessions(
+            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+            batch_size=1,
+        ) == 1
+        # A third empty batch is still audited, making the maintenance run observable.
+        assert store.purge_expired_sessions(
+            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+            batch_size=1,
+        ) == 0
+    finally:
+        cleanup()
 
-    with psycopg.connect(identity_database) as connection:
+    with psycopg.connect(identity_database, autocommit=True) as connection:
         remaining = connection.execute(
             """SELECT token_id_sha256 FROM nexora_private.verified_token_sessions
                WHERE tenant_id=%s ORDER BY token_id_sha256""",
@@ -636,8 +675,9 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
     from nexora.security.postgres_identity import PostgresSessionRegistryMaintenanceStore
 
     tenant_id, key_id, signing_key = _seed_tenant(identity_database)
+    provider, cleanup = _operations_provider(identity_database)
     store = PostgresSessionRegistryMaintenanceStore(
-        pool=_ConnectionProvider(identity_database),
+        pool=provider,
         tenant_context_signing_key=signing_key,
         tenant_context_key_id=key_id,
     )
@@ -656,10 +696,13 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
                VALUES (%s,2,60,false)""",
             (tenant_id,),
         )
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        store.purge_expired_sessions(
-            tenant_id=str(tenant_id), actor_subject="session-retention-worker",
-        )
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            store.purge_expired_sessions(
+                tenant_id=str(tenant_id), actor_subject="session-retention-worker",
+            )
+    finally:
+        cleanup()
     # Even an enabled policy cannot be executed by its own approver.
     tenant_b, key_b, signing_b = _seed_tenant()
     with psycopg.connect(identity_database, autocommit=True) as connection:
@@ -670,18 +713,22 @@ def test_session_cleanup_requires_latest_enabled_policy_and_distinct_approver(id
                VALUES (%s,1,60,true,'same-actor',%s,%s)""",
             (tenant_b, "c" * 64, now_at),
         )
-    store_b = PostgresSessionRegistryMaintenanceStore(
-        pool=_ConnectionProvider(identity_database),
-        tenant_context_signing_key=signing_b,
-        tenant_context_key_id=key_b,
-    )
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        store_b.purge_expired_sessions(
-            tenant_id=str(tenant_b), actor_subject="same-actor",
+    provider_b, cleanup_b = _operations_provider(identity_database)
+    try:
+        store_b = PostgresSessionRegistryMaintenanceStore(
+            pool=provider_b,
+            tenant_context_signing_key=signing_b,
+            tenant_context_key_id=key_b,
         )
-    for invalid in (True, 0, 1001):
-        with pytest.raises(ValueError):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             store_b.purge_expired_sessions(
-                tenant_id=str(tenant_b), actor_subject="session-retention-worker",
-                batch_size=invalid,
+                tenant_id=str(tenant_b), actor_subject="same-actor",
             )
+        for invalid in (True, 0, 1001):
+            with pytest.raises(ValueError):
+                store_b.purge_expired_sessions(
+                    tenant_id=str(tenant_b), actor_subject="session-retention-worker",
+                    batch_size=invalid,
+                )
+    finally:
+        cleanup_b()
