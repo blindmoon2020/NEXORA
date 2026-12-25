@@ -845,11 +845,12 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
             (tenant_id, case_id),
         ).fetchone() == ("approved", "admin-2")
         assert connection.execute(
-            """SELECT event_type FROM nexora_private.membership_lifecycle_audit
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
                WHERE tenant_id=%s AND target_subject='target-user'
+                 AND event_type='membership_appeal_decided'
                  AND evidence->>'case_id'=%s""",
             (tenant_id, str(case_id)),
-        ).fetchone() == ("membership_appeal_decided",)
+        ).fetchone() == (1,)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.review_recovery_case(
             _principal(tenant_id, "admin-2", now_ts=now),
