@@ -165,7 +165,8 @@ BEGIN
        OR v_policy.approved_by IS NULL
        OR v_policy.approved_by=v_actor
        OR v_policy.approval_evidence_sha256 IS NULL
-       OR v_policy.approved_at IS NULL THEN
+       OR v_policy.approved_at IS NULL
+       OR v_policy.approved_at > clock_timestamp() THEN
         RAISE EXCEPTION 'a current independently approved session retention policy is required'
             USING ERRCODE='42501';
     END IF;
