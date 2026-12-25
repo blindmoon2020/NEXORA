@@ -811,6 +811,24 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
             bearer_token="admin-2-token", case_id=case_id,
             approve=True, review_reason="replay", now_ts=now,
         )
+    decision = hashlib.sha256(b"suspended-member-recovery").hexdigest()
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=2, role_code="analyst", reason_code="user_request",
+        correlation_id=uuid4(), decision_sha256=decision, now_ts=now,
+    )
+    assert store.approve_governance_request(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", request_id=request_id,
+        decision_sha256=decision, now_ts=now,
+    ) == 3
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,role_code,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("active", "analyst", 3)
 
 
 def test_suspended_tenant_admin_reinstatement_requires_two_other_independent_admin_actions(lifecycle_database):
