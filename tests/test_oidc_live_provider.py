@@ -12,9 +12,14 @@ import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-import jwt
+import pytest
 
 from nexora.security.oidc import PyJWTJWKSVerifier
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("NEXORA_OIDC_TEST_ISSUER"),
+    reason="live OIDC provider is started only in the dedicated OIDC workflow",
+)
 
 
 def _live_token() -> tuple[str, str]:
@@ -45,6 +50,8 @@ def _live_token() -> tuple[str, str]:
 
 
 def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
+    import jwt
+
     issuer, token = _live_token()
     raw_claims = jwt.decode(
         token,
