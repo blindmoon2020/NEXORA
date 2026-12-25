@@ -91,7 +91,7 @@ def _live_token() -> tuple[str, str]:
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": "openid profile email",
+        "scope": "openid",
         "state": state,
         "nonce": nonce,
         "code_challenge": challenge,
@@ -128,6 +128,13 @@ def _live_token() -> tuple[str, str]:
     except _CallbackRedirect as redirect:
         callback = urlparse(redirect.location)
     callback_query = parse_qs(callback.query)
+    if callback_query.get("error"):
+        raise AssertionError(
+            "Keycloak OIDC authorization failed: "
+            + callback_query["error"][0]
+            + " "
+            + callback_query.get("error_description", [""])[0]
+        )
     assert callback_query.get("state", [None])[0] == state, "OIDC state mismatch"
     authorization_code = callback_query.get("code", [None])[0]
     assert authorization_code, "Keycloak callback did not contain an authorization code"
