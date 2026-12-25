@@ -49,7 +49,7 @@ def lifecycle_database():
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
         target = psycopg.connect(make_conninfo(dsn, dbname=database_name), autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 35))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 36))
         yield make_conninfo(dsn, dbname=database_name)
     finally:
         if target is not None:
@@ -143,6 +143,7 @@ def _store(dsn, key_id, signing_key):
         "verified-oidc-token": claims("new-user", "invite-acceptance-" + uuid4().hex),
         "admin-1-token": claims("admin-1", "admin-1-session-" + uuid4().hex),
         "admin-2-token": claims("admin-2", "admin-2-session-" + uuid4().hex),
+        "target-user-token": claims("target-user", "target-user-session-" + uuid4().hex),
     })
     return PostgresMembershipLifecycleStore(
         pool=_ConnectionProvider(dsn),
@@ -687,5 +688,235 @@ def test_concurrent_invitation_idempotency_creates_one_audited_invitation(lifecy
             """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
                WHERE tenant_id=%s AND target_subject='concurrent-user'
                  AND event_type='invitation_created'""",
+            (tenant_id,),
+        ).fetchone() == (1,)
+
+
+def test_invitation_cancellation_is_tenant_bound_audited_and_blocks_token_acceptance(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    invitation = store.create_invitation(
+        _principal(tenant_id, "admin-1"), bearer_token="admin-1-token",
+        idempotency_key="admin1-cancel-invitation-0001",
+        target_subject="new-user", role_code="viewer",
+        expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc),
+        reason_code="user_request", correlation_id=uuid4(), now_ts=now,
+    )
+    assert store.cancel_invitation(
+        _principal(tenant_id, "admin-1"), bearer_token="admin-1-token",
+        invitation_id=invitation.invitation_id, reason_code="user_request",
+        correlation_id=uuid4(), now_ts=int(time.time()),
+    ) is True
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            "SELECT status FROM nexora_private.membership_invitations WHERE invitation_id=%s",
+            (invitation.invitation_id,),
+        ).fetchone() == ("revoked",)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND event_type='invitation_cancelled'
+                 AND evidence->>'invitation_id'=%s""",
+            (tenant_id, str(invitation.invitation_id)),
+        ).fetchone() == (1,)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.accept_invitation(
+            "verified-oidc-token", tenant_id=str(tenant_id),
+            invitation_token=invitation.invitation_token, now_ts=int(time.time()),
+        )
+
+
+def test_role_change_requires_two_distinct_admins_and_consumes_approval_once(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    decision = hashlib.sha256(b"role-change-decision").hexdigest()
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=1, role_code="portfolio_manager",
+        reason_code="business_need", correlation_id=uuid4(),
+        decision_sha256=decision, now_ts=now,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        stored_digest = connection.execute(
+            """SELECT decision_sha256 FROM nexora_private.membership_governance_requests
+               WHERE tenant_id=%s AND request_id=%s""",
+            (tenant_id, request_id),
+        ).fetchone()[0]
+        assert stored_digest != decision
+        assert len(stored_digest) == 64
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_governance_request(
+            _principal(tenant_id, "admin-1", now_ts=now),
+            bearer_token="admin-1-token", request_id=request_id,
+            decision_sha256=decision, now_ts=now,
+        )
+    assert store.approve_governance_request(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", request_id=request_id,
+        decision_sha256=decision, now_ts=now,
+    ) == 2
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT role_code,scopes,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == (
+            "portfolio_manager",
+            ["market:read","portfolio:read","portfolio:write","research:read","risk:read","paper:submit"],
+            2,
+        )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_governance_request(
+            _principal(tenant_id, "admin-2", now_ts=now),
+            bearer_token="admin-2-token", request_id=request_id,
+            decision_sha256=decision, now_ts=now,
+        )
+
+
+
+def test_governance_approval_rejects_initiator_after_admin_privilege_is_revoked(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=1, role_code="portfolio_manager",
+        reason_code="business_need", correlation_id=uuid4(),
+        decision_sha256=hashlib.sha256(b"untrusted-client-input").hexdigest(),
+        now_ts=now,
+    )
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships
+               SET status='suspended',version=version+1
+               WHERE tenant_id=%s AND subject_id='admin-1'""",
+            (tenant_id,),
+        )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.approve_governance_request(
+            _principal(tenant_id, "admin-2", now_ts=now),
+            bearer_token="admin-2-token", request_id=request_id,
+            decision_sha256=hashlib.sha256(b"arbitrary-approval-input").hexdigest(),
+            now_ts=now,
+        )
+
+
+def test_recovery_case_requires_independent_human_review_and_is_single_decision(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database)
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    store.suspend_member(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=1, correlation_id=uuid4(), now_ts=now,
+    )
+    case_id = store.submit_recovery_case(
+        "target-user-token", tenant_id=str(tenant_id), case_type="appeal",
+        reason_code="user_request", evidence_sha256=hashlib.sha256(b"evidence").hexdigest(),
+        correlation_id=uuid4(),
+        expires_at=datetime.fromtimestamp(now + 600, tz=timezone.utc), now_ts=now,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.review_recovery_case(
+             _principal(tenant_id, "target-user", now_ts=now),
+            bearer_token="target-user-token", case_id=case_id,
+            approve=True, review_reason="self review", now_ts=now,
+        )
+    assert store.review_recovery_case(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", case_id=case_id,
+        approve=True, review_reason="independent evidence review", now_ts=now,
+    ) is True
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,reviewer_subject FROM nexora_private.membership_recovery_cases
+               WHERE tenant_id=%s AND case_id=%s""",
+            (tenant_id, case_id),
+        ).fetchone() == ("approved", "admin-2")
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND target_subject='target-user'
+                 AND event_type='membership_appeal_decided'
+                 AND evidence->>'case_id'=%s""",
+            (tenant_id, str(case_id)),
+        ).fetchone() == (1,)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        store.review_recovery_case(
+            _principal(tenant_id, "admin-2", now_ts=now),
+            bearer_token="admin-2-token", case_id=case_id,
+            approve=True, review_reason="replay", now_ts=now,
+        )
+    decision = hashlib.sha256(b"suspended-member-recovery").hexdigest()
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="target-user",
+        expected_version=2, role_code="analyst", reason_code="user_request",
+        correlation_id=uuid4(), decision_sha256=decision, now_ts=now,
+    )
+    assert store.approve_governance_request(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", request_id=request_id,
+        decision_sha256=decision, now_ts=now,
+    ) == 3
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,role_code,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='target-user'""",
+            (tenant_id,),
+        ).fetchone() == ("active", "analyst", 3)
+
+
+def test_suspended_tenant_admin_reinstatement_requires_two_other_independent_admin_actions(lifecycle_database):
+    import psycopg
+
+    tenant_id, key_id, signing_key = _seed(lifecycle_database, target_subject="admin-3")
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        connection.execute(
+            """UPDATE nexora.tenant_memberships
+               SET role_code='tenant_admin',scopes=%s
+               WHERE tenant_id=%s AND subject_id='admin-3'""",
+            (list(ADMIN_SCOPES), tenant_id),
+        )
+    store = _store(lifecycle_database, key_id, signing_key)
+    now = int(time.time())
+    store.suspend_member(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="admin-3",
+        expected_version=1, correlation_id=uuid4(), now_ts=now,
+    )
+    decision = hashlib.sha256(b"admin-reconstitution-decision").hexdigest()
+    request_id = store.request_role_change(
+        _principal(tenant_id, "admin-1", now_ts=now),
+        bearer_token="admin-1-token", target_subject="admin-3",
+        expected_version=2, role_code="tenant_admin",
+        reason_code="compliance", correlation_id=uuid4(),
+        decision_sha256=decision, now_ts=now,
+    )
+    assert store.approve_governance_request(
+        _principal(tenant_id, "admin-2", now_ts=now),
+        bearer_token="admin-2-token", request_id=request_id,
+        decision_sha256=decision, now_ts=now,
+    ) == 3
+    with psycopg.connect(lifecycle_database, autocommit=True) as connection:
+        assert connection.execute(
+            """SELECT status,role_code,version FROM nexora.tenant_memberships
+               WHERE tenant_id=%s AND subject_id='admin-3'""",
+            (tenant_id,),
+        ).fetchone() == ("active", "tenant_admin", 3)
+        assert connection.execute(
+            """SELECT count(*) FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND target_subject='admin-3'
+                 AND event_type='membership_reinstated'""",
             (tenant_id,),
         ).fetchone() == (1,)

@@ -181,7 +181,9 @@ class NexoraAPI:
         if membership_lifecycle_store is not None:
             required = (
                 "create_invitation", "approve_invitation", "accept_invitation",
-                "suspend_member", "offboard_member",
+                "suspend_member", "offboard_member", "cancel_invitation",
+                "request_role_change", "approve_governance_request",
+                "submit_recovery_case", "review_recovery_case",
             )
             if any(not callable(getattr(membership_lifecycle_store, name, None)) for name in required):
                 raise TypeError("membership_lifecycle_store does not implement the governed lifecycle contract")
@@ -428,8 +430,9 @@ class NexoraAPI:
             return _response(start_response, "401 Unauthorized", {"error": "authentication_required"})
 
         is_acceptance = path == "/v1/identity/invitations/accept"
+        is_self_service_case = path == "/v1/identity/members/recovery-cases"
         principal = None
-        if not is_acceptance:
+        if not is_acceptance and not is_self_service_case:
             try:
                 principal = self.authentication.authenticate(
                     bearer_token, requested_tenant_id=tenant_id, now_ts=self.clock()
@@ -494,6 +497,67 @@ class NexoraAPI:
                 )
                 return _response(start_response, "200 OK", {"approved": approved})
 
+            if len(parts) == 6 and parts[:4] == ["", "v1", "identity", "invitations"] and parts[5] == "cancel":
+                body = _read_json_object(environ)
+                if set(body) != {"reason_code"} or not isinstance(body["reason_code"], str):
+                    raise ValueError("invalid invitation cancellation payload")
+                cancelled = store.cancel_invitation(
+                    principal, bearer_token=bearer_token, invitation_id=UUID(parts[4]),
+                    reason_code=body["reason_code"],
+                    correlation_id=UUID(str(environ["nexora.correlation_id"])), now_ts=self.clock(),
+                )
+                return _response(start_response, "200 OK", {"cancelled": cancelled})
+
+            if path == "/v1/identity/members/role-change":
+                body = _read_json_object(environ)
+                required = {"target_subject", "expected_version", "role_code", "reason_code", "decision_sha256"}
+                if set(body) != required:
+                    raise ValueError("invalid role change payload")
+                if not isinstance(body["target_subject"], str) or not isinstance(body["role_code"], str) or not isinstance(body["reason_code"], str) or not isinstance(body["decision_sha256"], str):
+                    raise ValueError("invalid role change fields")
+                if isinstance(body["expected_version"], bool) or not isinstance(body["expected_version"], int):
+                    raise ValueError("invalid expected membership version")
+                request_id = store.request_role_change(
+                    principal, bearer_token=bearer_token, target_subject=body["target_subject"],
+                    expected_version=body["expected_version"], role_code=body["role_code"],
+                    reason_code=body["reason_code"], correlation_id=UUID(str(environ["nexora.correlation_id"])),
+                    decision_sha256=body["decision_sha256"], now_ts=self.clock(),
+                )
+                return _response(start_response, "202 Accepted", {"request_id": str(request_id), "status": "pending"})
+
+            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[4] == "role-change" and parts[6] == "approve":
+                body = _read_json_object(environ)
+                if set(body) != {"decision_sha256"} or not isinstance(body["decision_sha256"], str):
+                    raise ValueError("invalid governance approval payload")
+                version = store.approve_governance_request(
+                    principal, bearer_token=bearer_token, request_id=UUID(parts[5]),
+                    decision_sha256=body["decision_sha256"], now_ts=self.clock(),
+                )
+                return _response(start_response, "200 OK", {"approved": True, "membership_version": version})
+
+            if path == "/v1/identity/members/recovery-cases":
+                body = _read_json_object(environ)
+                required = {"case_type", "reason_code", "evidence_sha256", "expires_at"}
+                if set(body) != required or any(not isinstance(body[key], str) for key in required):
+                    raise ValueError("invalid recovery case payload")
+                case_id = store.submit_recovery_case(
+                    bearer_token, tenant_id=tenant_id, case_type=body["case_type"],
+                    reason_code=body["reason_code"], evidence_sha256=body["evidence_sha256"],
+                    correlation_id=UUID(str(environ["nexora.correlation_id"])),
+                    expires_at=_aware_datetime(body["expires_at"], "expires_at"), now_ts=self.clock(),
+                )
+                return _response(start_response, "201 Created", {"case_id": str(case_id), "status": "pending"})
+
+            if len(parts) == 7 and parts[:4] == ["", "v1", "identity", "members"] and parts[4] == "recovery-cases" and parts[6] == "review":
+                body = _read_json_object(environ)
+                if set(body) != {"approve", "review_reason"} or type(body["approve"]) is not bool or not isinstance(body["review_reason"], str):
+                    raise ValueError("invalid recovery review payload")
+                approved = store.review_recovery_case(
+                    principal, bearer_token=bearer_token, case_id=UUID(parts[5]),
+                    approve=body["approve"], review_reason=body["review_reason"], now_ts=self.clock(),
+                )
+                return _response(start_response, "200 OK", {"reviewed": True, "approved": approved})
+
             if path in ("/v1/identity/members/suspend", "/v1/identity/members/offboard"):
                 body = _read_json_object(environ)
                 if set(body) != {"target_subject", "expected_version"}:
@@ -523,8 +587,9 @@ class NexoraAPI:
 
             return _response(start_response, "404 Not Found", {"error": "not_found"})
         except AuthenticationError:
-            status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
-            return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+            unauthenticated_flow = is_acceptance or is_self_service_case
+            status = "401 Unauthorized" if unauthenticated_flow else "403 Forbidden"
+            return _response(start_response, status, {"error": "authentication_failed" if unauthenticated_flow else "access_denied"})
         except PermissionError:
             return _response(start_response, "403 Forbidden", {"error": "access_denied"})
         except (ValueError, TypeError, OverflowError):
@@ -534,8 +599,9 @@ class NexoraAPI:
             if sqlstate in {"23505", "40001"}:
                 return _response(start_response, "409 Conflict", {"error": "membership_state_conflict"})
             if sqlstate == "42501":
-                status = "401 Unauthorized" if is_acceptance else "403 Forbidden"
-                return _response(start_response, status, {"error": "authentication_failed" if is_acceptance else "access_denied"})
+                unauthenticated_flow = is_acceptance or is_self_service_case
+                status = "401 Unauthorized" if unauthenticated_flow else "403 Forbidden"
+                return _response(start_response, status, {"error": "authentication_failed" if unauthenticated_flow else "access_denied"})
             return _response(start_response, "503 Service Unavailable", {"error": "identity_service_unavailable"})
 
     def _dispatch(self, environ: dict[str, object], start_response: StartResponse) -> Iterable[bytes]:
