@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 from urllib.request import (
     HTTPCookieProcessor,
     HTTPRedirectHandler,
+    HTTPSHandler,
     Request,
     build_opener,
     urlopen,
@@ -103,7 +104,7 @@ def _live_token() -> tuple[str, str]:
         HTTPCookieProcessor(cookies),
         _CaptureCallbackRedirect(redirect_uri),
         # Use the same test CA for the authorization and login pages.
-        __import__("urllib.request", fromlist=["HTTPSHandler"]).HTTPSHandler(context=context),
+        HTTPSHandler(context=context),
     )
 
     with opener.open(Request(authorization_url), timeout=10) as response:
