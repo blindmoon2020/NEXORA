@@ -551,13 +551,12 @@ class PostgresMembershipLifecycleStore:
                 connection.execute("SET LOCAL ROLE nexora_api_runtime")
                 establish_tenant_context(
                     connection, tenant_id=str(tenant), subject_id=subject,
-                    scopes=("identity:session:register",),
+                    scopes=("identity:membership:recovery:submit",),
                     signing_key=self._signing_key, key_id=self._key_id,
                 )
-                self._register_actor_session(
-                    connection, claims=claims, subject=subject,
-                    token_id=token_id, expiry=token_expiry,
-                )
+                # Suspended members cannot register a normal session. Their
+                # appeal token is verified cryptographically and used only to
+                # create this narrowly scoped, signed-context recovery case.
                 row = connection.execute(
                     "SELECT nexora_private.submit_membership_recovery_case(%s,%s,%s,%s,%s)",
                     (case_type, reason_code, evidence_sha256,
