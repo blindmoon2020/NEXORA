@@ -1,0 +1,75 @@
+{
+  "realm": "nexora-integration",
+  "enabled": true,
+  "displayName": "NEXORA Ephemeral OIDC Integration",
+  "sslRequired": "all",
+  "clients": [
+    {
+      "clientId": "nexora-api",
+      "name": "NEXORA OIDC integration test client",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "nexora-test-client-secret",
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": false,
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "nexora-api-audience"
+      ],
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "redirectUris": [
+        "https://localhost:8444/callback"
+      ],
+      "webOrigins": [
+        "https://localhost:8444"
+      ]
+    }
+  ],
+  "clientScopes": [
+    {
+      "name": "nexora-api-audience",
+      "description": "Add NEXORA API audience to integration access tokens",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "nexora-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "nexora-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "nexora-p2-integration-user",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nexora-integration-password",
+          "temporary": false
+        }
+      ],
+      "email": "nexora-p2-integration-user@example.invalid",
+      "firstName": "NEXORA",
+      "lastName": "Integration",
+      "requiredActions": []
+    }
+  ]
+}

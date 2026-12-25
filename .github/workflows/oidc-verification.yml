@@ -33,3 +33,49 @@ jobs:
           python -m pip install -e ".[dev,oidc]"
       - name: Verify signed JWT and rejection paths
         run: python -m pytest -q -ra tests/test_oidc_jwt_verifier.py
+      - name: Create ephemeral TLS certificate for the local IdP
+        run: |
+          mkdir -p .ci/keycloak
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout .ci/keycloak/tls.key -out .ci/keycloak/tls.crt \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 644 .ci/keycloak/tls.key .ci/keycloak/tls.crt
+      - name: Start ephemeral Keycloak OIDC provider
+        run: |
+          docker run --detach --name nexora-keycloak \
+            --publish 8443:8443 \
+            --volume "$PWD/.ci/keycloak:/certs:ro" \
+            --volume "$PWD/tests/fixtures/keycloak:/opt/keycloak/data/import:ro" \
+            --env KC_BOOTSTRAP_ADMIN_USERNAME=nexora-admin \
+            --env KC_BOOTSTRAP_ADMIN_PASSWORD=nexora-admin-test-only \
+            --env KC_HOSTNAME=https://localhost:8443 \
+            --env KC_HOSTNAME_STRICT=false \
+            quay.io/keycloak/keycloak:26.3.3 start-dev \
+            --https-certificate-file=/certs/tls.crt \
+            --https-certificate-key-file=/certs/tls.key \
+            --import-realm
+      - name: Wait for the imported Keycloak realm
+        run: |
+          issuer="https://localhost:8443/realms/nexora-integration"
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent --show-error --cacert .ci/keycloak/tls.crt \
+              "$issuer/.well-known/openid-configuration" >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs nexora-keycloak
+          exit 1
+      - name: Verify real Keycloak access token through HTTPS JWKS
+        env:
+          NEXORA_OIDC_TEST_ISSUER: https://localhost:8443/realms/nexora-integration
+          NEXORA_OIDC_TEST_CLIENT_ID: nexora-api
+          NEXORA_OIDC_TEST_CLIENT_SECRET: nexora-test-client-secret
+          NEXORA_OIDC_TEST_USERNAME: nexora-p2-integration-user
+          NEXORA_OIDC_TEST_PASSWORD: nexora-integration-password
+          SSL_CERT_FILE: ${{ github.workspace }}/.ci/keycloak/tls.crt
+        run: python -m pytest -vv -s -ra tests/test_oidc_live_provider.py
+      - name: Stop ephemeral Keycloak provider
+        if: always()
+        run: docker rm --force nexora-keycloak || true
