@@ -61,6 +61,22 @@
             "lightweight.claim": "true",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "nexora-not-before",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "nexora_nbf",
+            "claim.name": "nbf",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "lightweight.claim": "true",
+            "introspection.token.claim": "true"
+          }
         }
       ]
     }
@@ -80,8 +96,12 @@
       "email": "nexora-p2-integration-user@example.invalid",
       "firstName": "NEXORA",
       "lastName": "Integration",
-      "requiredActions": []
+      "requiredActions": [],
+      "attributes": {
+        "nexora_nbf": [
+          "1"
+        ]
+      }
     }
-  ],
-  "notBefore": 1
+  ]
 }
