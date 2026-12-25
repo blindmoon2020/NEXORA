@@ -247,7 +247,7 @@ class PostgresSessionRegistryMaintenanceStore:
         """Purge one bounded batch; returns the deleted row count.
 
         The signed service context is tenant-bound. A missing, disabled or
-        self-approved retention policy fails closed inside PostgreSQL.
+        unapproved retention policy fails closed inside PostgreSQL.
         """
         actor_subject = _required_text("actor_subject", actor_subject, maximum=255)
         try:
