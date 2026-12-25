@@ -209,6 +209,78 @@ class PostgresTokenRevocationStore:
 
 
 
+class PostgresSessionRegistryMaintenanceStore:
+    """Run bounded session cleanup only under an approved tenant retention policy.
+
+    This adapter cannot create or modify retention policy. The database refuses
+    cleanup until an independently approved, versioned policy exists for the
+    requested tenant. Revocation and membership audit evidence is never purged.
+    """
+
+    def __init__(
+        self,
+        *,
+        pool: Any,
+        tenant_context_signing_key: bytes,
+        tenant_context_key_id: str,
+        database_role: str = "nexora_operations_runtime",
+    ) -> None:
+        if not callable(getattr(pool, "connection", None)):
+            raise TypeError("pool must provide connection()")
+        if not isinstance(tenant_context_signing_key, bytes) or len(tenant_context_signing_key) < 32:
+            raise ValueError("tenant_context_signing_key must contain at least 32 bytes")
+        if not isinstance(tenant_context_key_id, str) or not tenant_context_key_id.strip():
+            raise ValueError("tenant_context_key_id is required")
+        if database_role != "nexora_operations_runtime":
+            raise ValueError("session registry maintenance must use nexora_operations_runtime")
+        self._pool = pool
+        self._signing_key = tenant_context_signing_key
+        self._key_id = tenant_context_key_id
+
+    def purge_expired_sessions(
+        self,
+        *,
+        tenant_id: str,
+        actor_subject: str,
+        batch_size: int = 250,
+    ) -> int:
+        """Purge one bounded batch; returns the deleted row count.
+
+        The signed service context is tenant-bound. A missing, disabled or
+        self-approved retention policy fails closed inside PostgreSQL.
+        """
+        actor_subject = _required_text("actor_subject", actor_subject, maximum=255)
+        try:
+            tenant_uuid = UUID(tenant_id)
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("tenant_id must be a UUID") from exc
+        if (
+            isinstance(batch_size, bool)
+            or not isinstance(batch_size, int)
+            or not 1 <= batch_size <= 1000
+        ):
+            raise ValueError("batch_size must be an integer between 1 and 1000")
+
+        with self._pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL ROLE nexora_operations_runtime")
+                establish_tenant_context(
+                    connection,
+                    tenant_id=str(tenant_uuid),
+                    subject_id=actor_subject,
+                    scopes=("identity:session:cleanup",),
+                    signing_key=self._signing_key,
+                    key_id=self._key_id,
+                )
+                row = connection.execute(
+                    "SELECT nexora_private.purge_expired_verified_token_sessions(%s)",
+                    (batch_size,),
+                ).fetchone()
+        if row is None or isinstance(row[0], bool) or not isinstance(row[0], int) or row[0] < 0:
+            raise RuntimeError("session registry cleanup returned an invalid result")
+        return row[0]
+
+
 def build_postgres_authentication_boundary(
     *,
     pool: Any,
