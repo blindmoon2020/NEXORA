@@ -844,6 +844,12 @@ def test_recovery_case_requires_independent_human_review_and_is_single_decision(
                WHERE tenant_id=%s AND case_id=%s""",
             (tenant_id, case_id),
         ).fetchone() == ("approved", "admin-2")
+        assert connection.execute(
+            """SELECT event_type FROM nexora_private.membership_lifecycle_audit
+               WHERE tenant_id=%s AND target_subject='target-user'
+                 AND evidence->>'case_id'=%s""",
+            (tenant_id, str(case_id)),
+        ).fetchone() == ("membership_appeal_decided",)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         store.review_recovery_case(
             _principal(tenant_id, "admin-2", now_ts=now),
