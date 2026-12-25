@@ -18,7 +18,8 @@
         "nexora-api-audience"
       ],
       "attributes": {
-        "access.token.lifespan": "300"
+        "access.token.lifespan": "300",
+        "use.lightweight.access.token": "false"
       },
       "redirectUris": [
         "https://localhost:8444/callback"
@@ -69,5 +70,6 @@
       "lastName": "Integration",
       "requiredActions": []
     }
-  ]
+  ],
+  "notBefore": 1
 }
