@@ -264,7 +264,7 @@ ADR-0035 defines the next implementation boundary. These gaps remain open until 
 
 Migration 0036 introduces a safe cleanup boundary for `verified_token_sessions`:
 
-- No default or active retention policy is inserted. An explicit per-tenant versioned policy must contain an approver distinct from the cleanup service, an approval evidence SHA-256 and a non-future approval timestamp.
+- No default or active retention policy is inserted. An explicit per-tenant versioned policy must contain an accountable approver identifier, an external approval evidence SHA-256 and a non-future approval timestamp. Policy provisioning is privileged governance-only; the operations runtime cannot read or insert policy rows.
 - Policy versions are monotonic and immutable. The latest disabled version blocks cleanup.
 - The cleanup function is callable only by `nexora_operations_runtime`, requires a signed tenant context plus `identity:session:cleanup`, and deletes only expired verified-session registry rows after the approved post-expiry retention interval.
 - Batch size is bounded to 1–1000; rows are locked with `SKIP LOCKED`; each run writes append-only audit evidence.
