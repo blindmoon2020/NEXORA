@@ -17,7 +17,7 @@ from .governance import (
     revoke_consent,
     select_policy,
 )
-from .contradictions import (
+from .review import (\n    ReviewCase,\n    ReviewDecision,\n    ReviewEvent,\n    ReviewOutcome,\n    ReviewState,\n    decide_review,\n    open_rereview,\n    open_review_case,\n    submit_appeal,\n)\nfrom .contradictions import (
     Contradiction,
     ContradictionReport,
     ContradictionStatus,
@@ -37,10 +37,10 @@ __all__ = [
     "PolicyApproval",
     "PolicyLifecycle",
     "PolicySelectionError",
-    "PolicyVersion",
+    "PolicyVersion",\n    "ReviewCase",\n    "ReviewDecision",\n    "ReviewEvent",\n    "ReviewOutcome",\n    "ReviewState",
     "consent_is_valid",
     "detect_contradictions",
     "evaluate_evidence",
-    "revoke_consent",
+    "revoke_consent",\n    "decide_review",\n    "open_rereview",\n    "open_review_case",\n    "submit_appeal",
     "select_policy",
 ]
