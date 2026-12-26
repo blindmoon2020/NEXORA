@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-26 (PR #361 merged at `4d329a386cb751d046c793543e71288a074f4504`; six of seven post-merge workflows verified green; PostgreSQL 16 recovery-instrumented job still running at last check; P2 operational acceptance remains open; P3 synthetic orchestration merged)  
+**Status date:** 2026-12-26 (PR #361 merged at `4d329a386cb751d046c793543e71288a074f4504`; all seven post-merge workflows passed; PostgreSQL 16 78/78 and recovery artifact hash verified; P2 operational acceptance remains open; P3 synthetic orchestration merged)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -12,7 +12,7 @@ This section supersedes the 2026-12-23 execution ordering below. Product owner h
 | Workstream | Verified status | Boundary / next work |
 |---|---|---|
 | P2 Identity and access | Code foundations merged through PR #349; P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION | Do not spend the current work cycle on operational P2 closeout. Production IdP trust, HSM/KMS custody, witnessed rotation/incident and lifecycle drills, approved retention, global revocation governance and independent Security/Legal approval remain external gates in Issue #337. |
-| CI / PostgreSQL 16 | On PR #361 merge commit `4d329a386cb751d046c793543e71288a074f4504`, six of seven observed post-merge workflows passed; PostgreSQL 16 Integration remains in progress (run `51946702170`, job `160609188791`) | The running job is executing PostgreSQL 16 outbox tests with live recovery instrumentation, followed by recovery-metrics/SHA-256 validation and artifact upload. Do not mark the merge CI gate complete until all steps finish successfully and the artifact is checked. Earlier PostgreSQL 16 pass evidence is historical and does not replace this exact-commit check. |
+| CI / PostgreSQL 16 | On PR #361 merge commit `4d329a386cb751d046c793543e71288a074f4504`, all 7/7 observed post-merge workflows passed, including PostgreSQL 16 Integration | Exact-commit PG16 run `51946702170`: 78/78 passed in 657.773903s; 1,192 successful benchmark events at 30.455503 events/sec; event claim-to-ACK P50/P95/P99 134.99228/1490.108073/1925.673297 ms; pool wait P50/P95/P99 0.010249/0.013776/0.033362 ms; 326,384 instrumented operations; 20 expected negative-path outcomes; zero test failures and zero unexpected operational errors; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7. Artifact ZIP SHA-256 `928e5af52b7272676e1def597aac09f57f3319fdf03bbb44416bcaf72f17d817`; metrics JSON SHA-256 `0986f0034b57a74778416062d01cbf7d748dc25da9b0255dd5be8e209cea7324`. ZIP digest and internal JSON digest were independently recomputed and matched. Synthetic CI evidence only, not production SLO/RPO/RTO certification. |
 | Infrastructure engineering | Ephemeral Worker Staging Smoke and Local R2 CI passed on PR #361 merge commit; no persistent production-like Staging or managed KMS/HSM has been evidenced | Engineering test infrastructure supports isolated synthetic P3 work. Operational completion remains open: persistent Staging, independently controlled KMS/HSM custody, external encrypted backup/restore with separate-target witness and measured RPO/RTO, production monitoring/alerting/on-call, incident/failover drills and independent assurance. Track deployed evidence under Issues #155 and #320; do not activate paid services or assume a free tier without verified account eligibility and owner approval. |
 | P3 suitability | PRs #350, #352, #353, #354, #358 and #361 are merged; #361 adds fail-closed assessment orchestration | Synthetic domain implementation is merged. Verify exact-commit post-merge CI, then close remaining synthetic integration/regression gaps (including review/appeal/audit chain end-to-end contracts and malformed/duplicate/replay cases). Automated success only opens human review; no recommendation, allocation or execution authority. No persistence/API/UI or real investor data. |
 | Data Gateway + Quant | Not yet accepted as a completed workstream | Resume after the P3 domain boundary is stable; verify source licensing/entitlements and independent quantitative review. |
@@ -465,7 +465,18 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 ## P3 synthetic orchestrator — merged checkpoint (2026-12-26)
 
 - PR #361 merged to `main` at `4d329a386cb751d046c793543e71288a074f4504` (head `4470acb28d60f07ccf50952e2fee16220d92138b`).
-- Exact-head and post-merge evidence must be recorded separately; at this checkpoint, six of seven observed post-merge workflows passed and PostgreSQL 16 Integration remained in progress (run `51946702170`).
+- Exact-head and post-merge evidence must be recorded separately; post-merge `main` CI passed 7/7 workflows, including PostgreSQL 16 Integration run `51946702170` (78/78 tests; recovery artifact hashes independently verified).
 - Implements exact-version policy selection, purpose/tenant/subject-bound consent, evidence completeness and provenance/freshness checks, contradiction routing, synthetic ReviewCase creation and tenant-scoped SHA-256 audit-chain append.
 - Outcomes are blocked or pending human review only. All three investment/allocation/execution authority flags are hard-false.
 - Tests use synthetic fixtures; no persistence, API/UI exposure, live identity integration or real investor data. Production integration remains blocked by P2 Issue #337.
+
+
+## 0C. PR #361 post-merge PostgreSQL 16 recovery evidence — 2026-12-26
+
+- Exact main commit: `4d329a386cb751d046c793543e71288a074f4504`.
+- Post-merge workflows: 7/7 successful (NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT, Local R2 and ephemeral Worker Staging Smoke).
+- PostgreSQL 16 run: [51946702170](https://github.com/blindmoon2020/NEXORA/actions/runs/51946702170), job `160609188791`; 78/78 tests passed in 657.773903 seconds.
+- Recovery/soak: 1,192 successful benchmark events; 30.455503 events/sec; claim-to-ACK P50/P95/P99 134.99228/1490.108073/1925.673297 ms; pool wait P50/P95/P99 0.010249/0.013776/0.033362 ms.
+- 326,384 instrumented operations; 20 expected negative-path outcomes; zero unexpected operational errors; zero test failures; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7.
+- Artifact [postgres16-worker-recovery-metrics](https://github.com/blindmoon2020/NEXORA/actions/runs/51946702170/artifacts/17912081861), ZIP SHA-256 `928e5af52b7272676e1def597aac09f57f3319fdf03bbb44416bcaf72f17d817`; metrics JSON SHA-256 `0986f0034b57a74778416062d01cbf7d748dc25da9b0255dd5be8e209cea7324`. Both were independently recomputed and matched.
+- Synthetic CI evidence only. This does not establish production throughput/availability, persistent Staging, off-site backup, independent restore, or production RPO/RTO.
