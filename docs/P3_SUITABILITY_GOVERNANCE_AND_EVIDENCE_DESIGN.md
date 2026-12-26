@@ -27,13 +27,13 @@ The independent Risk Gate remains authoritative for risk rejection. A P3 outcome
 
 ## 3. Versioned Suitability Policy contract
 
-Each policy version MUST include immutable policy ID, semantic version, jurisdiction and effective interval; policy owner and independent approver identities/timestamps; permitted purposes, required evidence classes and freshness rules; decision states and reason codes; human-review roles, escalation and appeal paths; change rationale, superseded version and content digest.
+Each policy version MUST include immutable policy ID, semantic version, jurisdiction and effective interval; policy owner and independent approver identities/timestamps; permitted purposes, required evidence classes and freshness rules; decision states and reason codes; human-review roles, escalation and appeal paths; change rationale, superseded version and a content digest verified against the policy document bytes.
 
 Policy versions are immutable after approval. Changes create a new version. No default, provisional or unapproved numeric thresholds may be applied. A policy without required independent approvals is DRAFT and cannot be selected for assessment.
 
 ## 4. Consent lifecycle
 
-Consent is explicit, purpose-specific, informed, attributable and bound to subject and tenant; purpose and data categories; notice/consent text version and locale; policy version where applicable; grant timestamp, source/channel and evidence reference; revocation timestamp and actor, if revoked.
+Consent is explicit, purpose-specific, informed, attributable and bound to subject and tenant; purpose and a non-empty, versioned set of data categories; notice/consent text version and locale; policy version where applicable; grant timestamp, source/channel and evidence reference; revocation timestamp and actor, if revoked.
 
 Consent is not inferred from account creation, silence, preselected controls or unrelated service use. Revocation blocks future processing for the revoked purpose, subject to legally approved retention obligations. Retention exceptions must be documented and approved; this design does not invent a retention period.
 
