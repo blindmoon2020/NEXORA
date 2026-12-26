@@ -21,7 +21,7 @@ P3 is a decision-support evidence workflow, not an allocation engine.
 4. **Assessment Orchestrator** — evaluates only against an explicitly selected approved policy version.
 5. **Contradiction Resolver** — detects incompatible, stale, incomplete or disputed evidence.
 6. **Human Review Queue** — requires an authorized reviewer independent of the automated assessment.
-7. **Decision Audit** — append-only record of evidence references, policy version, outcome, reviewer and state transitions.
+7. **Decision Audit** — append-only record of evidence references, policy version, outcome, reviewer and state transitions. A synthetic in-memory SHA-256 hash-linked event-chain primitive is implemented in `src/nexora/suitability/audit_chain.py`; it stores opaque actor references and payload digests, not raw investor data.
 
 The independent Risk Gate remains authoritative for risk rejection. A P3 outcome cannot override it.
 
@@ -104,3 +104,12 @@ The existing src/nexora/portfolio/profiles.py remains a mandate-constraint compa
 Isolated, deterministic domain implementation with synthetic fixtures may proceed before independent P2 acceptance under the 2026-12-26 product-owner direction. Database persistence of investor data, production API/UI exposure, live identity integration and client-facing suitability use remain blocked until independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
 
 **Current disposition (2026-12-26): P3 synthetic domain implementation authorized and underway; production integration and client-facing use remain BLOCKED by P2 acceptance.**
+
+
+## 12. Synthetic audit-chain implementation and limits
+
+The isolated implementation in `src/nexora/suitability/audit_chain.py` creates immutable event snapshots with a monotonically increasing sequence, tenant scope, timezone-aware event time, opaque actor reference, payload SHA-256 digest, previous-event hash and current-event hash. Verification checks sequence continuity, duplicate IDs, tenant consistency, timestamp ordering, previous-hash linkage and recomputed event digests. Appending is refused if the existing chain fails verification.
+
+This is a deterministic in-memory integrity primitive only. It is not durable or append-only storage enforcement, a digital signature, trusted timestamping, external anchoring, non-repudiation, or protection against an attacker who can rewrite the entire chain. Production audit integrity still requires independent key custody, durable database controls, append-only permissions, external evidence anchoring and independent Security review after the P2 gate.
+
+Property/metamorphic coverage exercises exact policy-version selection, consent scope and revocation monotonicity, evidence freshness and non-compensable invalidity, contradiction permutation invariance, no authority escalation through approve/reject/appeal/re-review, and audit-chain tamper/order/tenant checks. Tests use synthetic fixtures only.
