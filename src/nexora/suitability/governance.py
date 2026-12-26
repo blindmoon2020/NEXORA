@@ -8,7 +8,7 @@ integration is provided by this module.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from enum import Enum
 import re
 
@@ -125,6 +125,7 @@ class PolicyVersion:
         return (
             self.lifecycle is PolicyLifecycle.APPROVED
             and self.has_independent_approval_metadata
+            and all(item.approved_at <= as_of for item in self.approvals if item.approved)
             and purpose in self.allowed_purposes
             and self.effective_from <= as_of
             and (self.effective_until is None or as_of < self.effective_until)
