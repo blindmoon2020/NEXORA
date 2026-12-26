@@ -22,7 +22,7 @@ This section supersedes the 2026-12-23 execution ordering below. Product owner h
 
 ## 0. Historical execution sequence — 2026-12-23 (superseded by current status below)
 
-This ordered sequence is the active engineering plan. Each item requires exact-head CI, focused diff review, reproducible evidence and a recorded status update. No stage is declared complete merely because code or a test stub exists.
+This was the ordered engineering sequence as of 2026-12-23 and is retained for historical traceability. It is superseded by the verified 2026-12-26 status and execution boundaries in Section 0A.
 
 | Order | Workstream | Acceptance boundary | Current status |
 |---:|---|---|---|
