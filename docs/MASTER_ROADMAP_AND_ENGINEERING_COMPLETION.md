@@ -1,11 +1,23 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-26 (PR #361 merged at `4d329a386cb751d046c793543e71288a074f4504`; all seven post-merge workflows passed; PostgreSQL 16 78/78 and recovery artifact hash verified; P2 operational acceptance remains open; P3 synthetic orchestration merged)  
+**Status date:** 2026-12-26 (main `b31bbd401ba20302b8393a845f3cb83d095fd20a`; all 7/7 post-merge workflows passed; PostgreSQL 16 78/78 and recovery artifact verified; P3 Synthetic Engineering Acceptance recorded; P2 production acceptance remains open)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
-## 0A. Current verified status — 2026-12-26
+## 0A. Latest verified status — 2026-12-26
+
+This is the authoritative current checkpoint and supersedes earlier 2026-12-26 checkpoints retained below for historical traceability.
+
+| Workstream | Verified status | Boundary / next work |
+|---|---|---|
+| CI / PostgreSQL 16 | **PASS — 7/7 post-merge workflows** on main `b31bbd401ba20302b8393a845f3cb83d095fd20a` | PostgreSQL 16 run [51950356631](https://github.com/blindmoon2020/NEXORA/actions/runs/51950356631): 78/78 passed; 639.036263s; 1,256 successful benchmark events; 47.803444 events/sec; event claim-to-ACK P50/P95/P99 70.973473/903.558203/1209.272651 ms; pool wait P50/P95/P99 0.007064/0.009150/0.021822 ms; 605,980 instrumented operations; 20 expected negative-path outcomes; zero test failures and unexpected operational errors; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7. Artifact ZIP SHA-256 `893208d67db36a563277b1caf068f5707e07c038889bffa20172f05f4c8d5819`; metrics JSON SHA-256 `493ae6448f94942b53dd3798d07eb06945f5b60e29a5c70d35fb4d6bcbad2121`. Synthetic CI evidence only. |
+| P3 Suitability | **P3 Synthetic Engineering Acceptance RECORDED** in [P3_SYNTHETIC_ENGINEERING_ACCEPTANCE_2026-12-26.md](P3_SYNTHETIC_ENGINEERING_ACCEPTANCE_2026-12-26.md) | Accepted only for deterministic synthetic domain/orchestration and tested fail-closed boundaries. No real investor data, persistence, API/UI, expert-approved thresholds, legal validation, recommendation/allocation/execution authority or production approval. |
+| P2 Identity and access | **OPEN / NOT ACCEPTED FOR PRODUCTION** — Issue [#337](https://github.com/blindmoon2020/NEXORA/issues/337) | Independent Security, qualified Legal/Compliance and operational/restore evidence still required. No real investor identity or suitability data until independent P2 acceptance. |
+| Infrastructure engineering | CI and local contract foundations pass; **persistent operational deployment remains OPEN** | Continue no-cost Staging, Backup/Restore, KMS/HSM design/validation and Monitoring packages. No paid provider/account activation or production custody is claimed. Issues [#155](https://github.com/blindmoon2020/NEXORA/issues/155) and [#320](https://github.com/blindmoon2020/NEXORA/issues/320). |
+| Data Gateway → Quant → Portfolio | Not yet authorized for real-data/product integration | Begin after independent P2 acceptance and approved data-entitlement, Risk and Quant controls. |
+
+## 0A-old. Previous verified checkpoint — 2026-12-26 (superseded by latest status above)
 
 This section supersedes the 2026-12-23 execution ordering below. Product owner has paused P2 operational closeout at its current state and directed P3 engineering to proceed only in an isolated synthetic-data lane.
 
