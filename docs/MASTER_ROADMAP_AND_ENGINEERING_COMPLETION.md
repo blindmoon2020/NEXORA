@@ -1,11 +1,26 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-23 (PR #331 merged; R2 Data Plane adapter under isolated implementation and CI validation)  
+**Status date:** 2026-12-26 (PR #350 merged; seven post-merge workflows green; P2 operational acceptance paused; P3 synthetic domain implementation underway)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
-## 0. Active execution sequence — 2026-12-23
+## 0A. Current verified status — 2026-12-26
+
+This section supersedes the 2026-12-23 execution ordering below. Product owner has paused P2 operational closeout at its current state and directed P3 engineering to proceed only in an isolated synthetic-data lane.
+
+| Workstream | Verified status | Boundary / next work |
+|---|---|---|
+| P2 Identity and access | Code foundations merged through PR #349; P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION | Do not spend the current work cycle on operational P2 closeout. Production IdP trust, HSM/KMS custody, witnessed rotation/incident and lifecycle drills, approved retention, global revocation governance and independent Security/Legal approval remain external gates in Issue #337. |
+| CI / PostgreSQL 16 | PR #350 merged at `7238cac99691a553c06e020388ea864e45350139`; all 7 post-merge workflows passed | PostgreSQL 16: 78/78 tests passed in 10m37s; 1,256 benchmark events, 51.29759 events/sec; metrics SHA-256 verified; artifact recorded in Issue #337. This is CI evidence, not production certification. |
+| Infrastructure engineering | Core CI, PostgreSQL 16 integration, Local R2/S3-compatible contract, OIDC verification and ephemeral worker smoke are passing | Not fully operationally complete: persistent Staging, managed KMS/HSM, externally controlled encrypted backup/restore with witnessed RPO/RTO, production monitoring/on-call and independent security assurance remain open. |
+| P3 suitability | Governance/evidence design merged in PR #350; isolated synthetic domain work authorized | Build pure domain validation and synthetic tests first: versioned policy metadata/exact selection, consent grant/revocation, evidence provenance/freshness, then contradictions and human-review workflow. No real personal data, persistence/API/UI exposure, client-facing outcomes, allocation or execution. |
+| Data Gateway + Quant | Not yet accepted as a completed workstream | Resume after the P3 domain boundary is stable; verify source licensing/entitlements and independent quantitative review. |
+| Paper Execution / Accounting | Paper-only foundations exist | Continue after Data/Quant; Live remains disabled. |
+
+**P3 implementation boundary:** The 2026-12-26 product-owner instruction supersedes the earlier design-only sequencing only for isolated, deterministic, synthetic-data domain code and tests. PostgreSQL persistence of investor data, live identity integration, production APIs/UI, client-facing suitability decisions and downstream investment/execution integration remain blocked until independent P2 acceptance is recorded. No financial or liquidity thresholds, legal rules, psychometric validity or approval quorum may be invented.
+
+## 0. Historical execution sequence — 2026-12-23 (superseded by current status below)
 
 This ordered sequence is the active engineering plan. Each item requires exact-head CI, focused diff review, reproducible evidence and a recorded status update. No stage is declared complete merely because code or a test stub exists.
 
