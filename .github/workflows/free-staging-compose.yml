@@ -71,8 +71,6 @@ jobs:
             -f ops/staging/free/compose.yaml ps
 
       - name: Apply every migration, provision runtime roles, and audit as a separate non-superuser
-        env:
-          NEXORA_STAGING_DB_ADMIN_PASSWORD: ${{ env.NEXORA_STAGING_DB_ADMIN_PASSWORD }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -90,6 +88,7 @@ jobs:
               "@127.0.0.1:55432/nexora_staging"
           )
           audit_password = secrets.token_hex(32)
+          print(f"::add-mask::{audit_password}")
           migrations = sorted(Path("db/postgresql").glob("*.sql"))
           if not migrations:
               raise SystemExit("No PostgreSQL migrations were found")
