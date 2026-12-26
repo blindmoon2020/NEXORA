@@ -24,6 +24,7 @@ from .contradictions import (
     EvidenceAssertion,
     detect_contradictions,
 )
+from .audit_chain import AuditEvent, append_audit_event, verify_audit_chain
 from .review import (
     AppealEvent,
     ReviewCase,
@@ -36,6 +37,9 @@ from .review import (
 )
 
 __all__ = [
+    "AuditEvent",
+    "append_audit_event",
+    "verify_audit_chain",
     "ConsentRecord",
     "Contradiction",
     "ContradictionReport",
