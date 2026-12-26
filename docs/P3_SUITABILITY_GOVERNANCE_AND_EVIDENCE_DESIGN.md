@@ -101,6 +101,6 @@ The existing src/nexora/portfolio/profiles.py remains a mandate-constraint compa
 
 ## 12. Exit criteria
 
-P3 implementation may begin only after independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
+Isolated, deterministic domain implementation with synthetic fixtures may proceed before independent P2 acceptance under the 2026-12-26 product-owner direction. Database persistence of investor data, production API/UI exposure, live identity integration and client-facing suitability use remain blocked until independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
 
 **Current disposition (2026-12-26): P3 synthetic domain implementation authorized and underway; production integration and client-facing use remain BLOCKED by P2 acceptance.**
