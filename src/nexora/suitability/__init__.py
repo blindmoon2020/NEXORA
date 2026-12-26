@@ -39,7 +39,7 @@ __all__ = [
     "PolicySelectionError",
     "PolicyVersion",
     "consent_is_valid",
-    "detect_contradictions",
+    "detect_contradictions",\n    "AppealEvent",\n    "ReviewCase",\n    "ReviewCaseState",\n    "ReviewDecisionEvent",\n    "ReviewDecisionKind",\n    "create_re_review_case",\n    "decide_review",\n    "submit_appeal",
     "evaluate_evidence",
     "revoke_consent",
     "select_policy",
