@@ -207,5 +207,6 @@ def open_rereview(case: ReviewCase, *, new_case_id: str, event_id: str,
         evidence_ids=case.evidence_ids, opened_by=opened_by, opened_at=opened_at,
         evidence_correction_actors=case.evidence_correction_actors,
         prior_decision_id=case.decision_id, prior_reviewer_id=case.reviewer_id,
+        appellant_id=case.appellant_id,
         state=ReviewState.RE_REVIEW_PENDING, events=(event,),
     )
