@@ -1,6 +1,6 @@
 # ADR-0037 — OIDC Signing-Key Rotation and JWKS Overlap
 
-- Status: Proposed implementation; live Keycloak rotation test pending.
+- Status: Live Keycloak rotation/overlap CI verified and merged in PR #348; production key custody, trust configuration and operational acceptance remain open.
 - Date: 2026-12-25
 - Scope: OIDC access-token verification and issuer JWKS key lifecycle.
 

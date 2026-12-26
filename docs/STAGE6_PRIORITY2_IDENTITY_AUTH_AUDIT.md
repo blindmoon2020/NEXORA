@@ -320,3 +320,18 @@ See `docs/ADR-0036-SESSION-REGISTRY-RETENTION.md`.
 PR #346 is merged at `11c17465279b72862e7240dd3c456c21fd388e31`. Its exact PR head `72daba26a915c7941073985630923c9b325f387a` passed 9/9 required workflows, including PostgreSQL 16 Integration. The live OIDC workflow used Keycloak 26.3.3 over TLS, authorization-code + PKCE, state validation and real HTTPS JWKS verification. The access token satisfied `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, and `exp`; no NEXORA verifier rule was weakened.
 
 **Not yet proven:** live key rotation, JWKS cache refresh on unknown `kid`, and overlap acceptance of old/new tokens. PR #348 and ADR-0037 address this. Production key custody, HSM/KMS, approved overlap duration, compromise response and independent Security approval remain open.
+
+
+---
+
+## 2026-12-26 — PR #348 merged; live signing-key rotation CI evidence
+
+- PR #348 merged to `main` at `c9dfe640b671da964e46f8a0fa745c87651f0cd1` after all 9/9 required exact-head workflows passed on `81824b260a2445e18aadbb0ab9c5724cb7709c53`.
+- The live TLS Keycloak 26.3.3 OIDC workflow passed 2/2 tests: authorization-code + PKCE, ID/access-token signature verification, nonce/issuer/audience checks, signing-key rotation, JWKS cache refresh on new `kid`, and old/new key acceptance while both public keys are published.
+- PostgreSQL 16 Integration run [51899803843](https://github.com/blindmoon2020/NEXORA/actions/runs/51899803843) passed, including the 10-minute worker-pool soak and recovery-artifact validation. 78/78 tests passed; 1,208 successful benchmark events; 40.405645 events/sec; event claim-to-ACK P50/P95/P99 115.806847/888.846311/1345.867557 ms; pool wait P50/P95/P99 0.008091/0.011321/0.02354 ms; 442,831 instrumented operations; zero unexpected operational errors; zero test failures; 27 lease takeovers, 7 replays, 4 retries; duplicate suppression 1 Outbox / 7 Inbox. Artifact ZIP SHA-256 `6eda1d982f866f5080ab989933192565b86b479d99e40cc3de2e179b88d98711`; metrics JSON SHA-256 `19ef115c9b168cdbaa1efc37461be57a7a60efcd298816aa11ce2e736892e46c`.
+- These are ephemeral CI results only; they do not establish production throughput, availability, RPO/RTO, production HSM/KMS custody or legal/compliance approval.
+- Post-merge `main` workflows were triggered on the exact merge SHA. At this update they are still running; the post-merge gate remains PENDING until all required runs complete successfully.
+
+### Current P2 disposition
+
+**Engineering implementation materially advanced; P2 remains OPEN / NOT ACCEPTED for production.** Remaining external/operational gates are: approved production IdP issuer/audience/JWKS trust configuration; production key custody and HSM/KMS/operator governance; approved key-overlap and compromise-response runbook/drill; approved session retention duration and evidence (no cleanup scheduler or active policy until approval); witnessed independent-actor drills for suspension/offboarding/recovery/appeal/dual control; explicit global emergency-revocation authority decision; and independent Security plus qualified Legal/Compliance approval. CI fixtures do not satisfy these approvals. Issue #337 remains open. P3 implementation remains gated on independent P2 acceptance.
