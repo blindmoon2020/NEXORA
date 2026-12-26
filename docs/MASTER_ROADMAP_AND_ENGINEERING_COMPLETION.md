@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-26 (PR #350 merged; seven post-merge workflows green; P2 operational acceptance paused; P3 synthetic domain implementation underway)  
+**Status date:** 2026-12-26 (PR #358 merged; exact-head 9/9 and post-merge main 7/7 workflows green; P2 operational acceptance paused; P3 synthetic domain milestones advanced)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -13,7 +13,7 @@ This section supersedes the 2026-12-23 execution ordering below. Product owner h
 |---|---|---|
 | P2 Identity and access | Code foundations merged through PR #349; P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION | Do not spend the current work cycle on operational P2 closeout. Production IdP trust, HSM/KMS custody, witnessed rotation/incident and lifecycle drills, approved retention, global revocation governance and independent Security/Legal approval remain external gates in Issue #337. |
 | CI / PostgreSQL 16 | PR #350 merged at `7238cac99691a553c06e020388ea864e45350139`; all 7 post-merge workflows passed | PostgreSQL 16: 78/78 tests passed in 10m37s; 1,256 benchmark events, 51.29759 events/sec; metrics SHA-256 verified; artifact recorded in Issue #337. This is CI evidence, not production certification. |
-| Infrastructure engineering | Core CI, PostgreSQL 16 integration, Local R2/S3-compatible contract, OIDC verification and ephemeral worker smoke are passing | Not fully operationally complete: persistent Staging, managed KMS/HSM, externally controlled encrypted backup/restore with witnessed RPO/RTO, production monitoring/on-call and independent security assurance remain open. |
+| Infrastructure engineering | Main `c940121c8f40911b03c12686603b41eaa81cafe3`: post-merge CI 7/7 passed, including PostgreSQL 16 78/78 | Core engineering test infrastructure is green for isolated synthetic P3 work. Not fully operationally complete: persistent Staging, managed KMS/HSM, externally controlled encrypted backup/restore with witnessed RPO/RTO, production monitoring/on-call and independent security assurance remain open. |
 | P3 suitability | PR #350 design, PR #352 policy/consent/evidence, PR #353 contradiction resolver and PR #355 human-review/appeal workflow merged; property/metamorphic tests and synthetic hash-linked audit chain under CI in PR #358 | Next: fail-closed assessment orchestration and non-recommendation/non-execution contract tests. The audit chain is in-memory and synthetic only; no real investor data, persistence/API/UI exposure, client-facing outcomes, allocation or execution. |
 | Data Gateway + Quant | Not yet accepted as a completed workstream | Resume after the P3 domain boundary is stable; verify source licensing/entitlements and independent quantitative review. |
 | Paper Execution / Accounting | Paper-only foundations exist | Continue after Data/Quant; Live remains disabled. |
@@ -440,3 +440,23 @@ Production IdP trust anchors, private-key custody, HSM/KMS, rotation operator go
 - Merge commit: `c9dfe640b671da964e46f8a0fa745c87651f0cd1`. Post-merge main workflows are pending at the time of this entry and must be checked on the exact SHA.
 - P2 remains **OPEN / NOT ACCEPTED for production** pending production IdP/trust-anchor and HSM/KMS governance, key-compromise/rotation drill, approved session retention policy, independent operational lifecycle drills, global emergency revocation authority decision, and independent Security plus qualified Legal/Compliance approvals. Issue #337 remains open.
 - **P3 is gated:** do not implement suitability policy or collect/act on investor suitability data until independent P2 acceptance is recorded. P3 scope remains versioned policy, consent/revocation, evidence provenance/expiry, contradiction handling, human review and immutable decision audit; no invented financial thresholds.
+
+
+## 0B. P3 property/metamorphic and audit-chain milestone — 2026-12-26
+
+PR #358 merged to `main` at `c940121c8f40911b03c12686603b41eaa81cafe3`.
+
+- Exact-head PR CI: 9/9 workflows successful.
+- Post-merge `main` CI: 7/7 workflows successful.
+- Python suite: 1,222 passed, 186 skipped.
+- PostgreSQL 16: 78 passed, 0 failed in 655.59s.
+- Recovery soak: 1,216 successful events; 32.835879 events/sec; claim-to-ACK P50/P95/P99 = 125.243724 / 1310.731509 / 1747.561645 ms.
+- Pool wait P50/P95/P99 = 0.009624 / 0.018288 / 11.523668 ms.
+- 27 lease takeovers; Inbox duplicate suppression 7; Outbox idempotency 1.
+- Zero unexpected operational errors; zero test failures.
+- Recovery metrics SHA-256: `67148ad93aaf60812492fa49b1d35fb2ab13c934f23e7f754afd35b8e5803275`.
+- Artifact: [PostgreSQL 16 recovery metrics](https://github.com/blindmoon2020/NEXORA/actions/runs/51934541844/artifacts/17907522000), artifact digest `sha256:c9269add716de60cc4e8d15b70763fbb2d5eaf76cab89af0d3d7b0ae72bb3009`.
+
+The P3 property/metamorphic tests cover exact policy-version selection, consent scope and revocation monotonicity, evidence freshness/scope, contradiction permutation invariance, non-compensable invalid evidence, and no authority escalation across approval, rejection, appeal and re-review. The synthetic audit chain verifies sequence, tenant scope, monotonic timestamps, duplicate IDs, hash links, tampering and refusal to append to an invalid chain.
+
+These are CI and synthetic-domain results only. The audit chain is not a durable append-only store, signed record, trusted timestamp or external anchor. Production integration remains blocked by P2 acceptance and the open operational infrastructure gates above.
