@@ -325,6 +325,11 @@ def test_keycloak_signing_key_rotation_refreshes_jwks_and_retains_previous_key()
         now_ts=int(time.time()),
     )
 
+    # PyJWT rate-limits unknown-kid refreshes with a 30-second cooldown.
+    # Let that bounded refresh window elapse so this test exercises the real
+    # cache-refresh path instead of relying on a test-only cooldown override.
+    time.sleep(31)
+
     _rotate_keycloak_signing_key(issuer)
     new_issuer, new_token, _, _ = _live_token()
     assert new_issuer == issuer
