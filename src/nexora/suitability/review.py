@@ -115,14 +115,22 @@ class ReviewCase:
         elif self.state is ReviewCaseState.APPROVED:
             if self.decision_event is None or self.decision_event.decision is not ReviewDecisionKind.APPROVE or self.appeal_event is not None:
                 raise ValueError("approved case requires one approval event and no appeal")
+            if self.decision_event.occurred_at < self.created_at:
+                raise ValueError("review decision cannot precede case creation")
         elif self.state is ReviewCaseState.REJECTED:
             if self.decision_event is None or self.decision_event.decision is not ReviewDecisionKind.REJECT or self.appeal_event is not None:
                 raise ValueError("rejected case requires one rejection event and no appeal")
+            if self.decision_event.occurred_at < self.created_at:
+                raise ValueError("review decision cannot precede case creation")
         elif self.state is ReviewCaseState.APPEALED:
             if self.decision_event is None or self.appeal_event is None:
                 raise ValueError("appealed case must preserve its original decision and appeal event")
             if self.appeal_event.case_id != self.case_id:
                 raise ValueError("appeal event must reference this case")
+            if self.decision_event.occurred_at < self.created_at:
+                raise ValueError("review decision cannot precede case creation")
+            if self.appeal_event.occurred_at < self.decision_event.occurred_at:
+                raise ValueError("appeal cannot precede the review decision")
 
 
 def decide_review(
@@ -201,6 +209,9 @@ def create_re_review_case(
         raise ValueError("a matching recorded appeal is required for re-review")
     if case_id == previous_case.case_id:
         raise ValueError("re-review must use a new case_id")
+    _aware(created_at, "created_at")
+    if created_at < appeal.occurred_at:
+        raise ValueError("re-review case cannot precede its appeal")
     previous_reviewer = previous_case.decision_event.reviewer_id
     excluded = tuple(sorted(set(previous_case.excluded_reviewer_ids) | {previous_reviewer}))
     return ReviewCase(
