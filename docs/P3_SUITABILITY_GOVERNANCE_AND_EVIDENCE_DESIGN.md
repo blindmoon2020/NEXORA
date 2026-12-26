@@ -1,0 +1,106 @@
+# P3 — Suitability Governance and Evidence Design
+
+**Status:** DESIGN ONLY — implementation and client-facing use are blocked pending independent P2 acceptance.
+**Date:** 2026-12-26
+**Scope:** Versioned suitability policy, consent lifecycle, evidence provenance, contradiction handling, human review and immutable decision audit.
+**Non-goals:** No investment advice, automatic allocation, order creation, execution authorization, psychometric diagnosis, or invented financial thresholds.
+
+## 1. Entry gate and relationship to P2
+
+P3 design work may proceed, but production implementation, collection of live investor suitability data, and client-facing suitability decisions MUST remain disabled until Issue #337 records approved production IdP trust configuration, production signing-key custody and operator controls, witnessed key-rotation/compromise response and identity lifecycle drills, approved session retention policy and operational evidence, independent Security approval, and qualified Legal/Compliance approval.
+
+CI fixtures and synthetic tests are not substitutes for these approvals. P2 is OPEN / NOT ACCEPTED FOR PRODUCTION.
+
+## 2. Architectural boundaries
+
+P3 is a decision-support evidence workflow, not an allocation engine.
+
+1. **Policy Registry** — stores immutable, versioned policy documents and approval metadata.
+2. **Consent Registry** — records purpose-specific, informed, version-bound consent and revocation.
+3. **Evidence Registry** — stores minimized evidence references and provenance, not unnecessary raw personal data.
+4. **Assessment Orchestrator** — evaluates only against an explicitly selected approved policy version.
+5. **Contradiction Resolver** — detects incompatible, stale, incomplete or disputed evidence.
+6. **Human Review Queue** — requires an authorized reviewer independent of the automated assessment.
+7. **Decision Audit** — append-only record of evidence references, policy version, outcome, reviewer and state transitions.
+
+The independent Risk Gate remains authoritative for risk rejection. A P3 outcome cannot override it.
+
+## 3. Versioned Suitability Policy contract
+
+Each policy version MUST include immutable policy ID, semantic version, jurisdiction and effective interval; policy owner and independent approver identities/timestamps; permitted purposes, required evidence classes and freshness rules; decision states and reason codes; human-review roles, escalation and appeal paths; change rationale, superseded version and content digest.
+
+Policy versions are immutable after approval. Changes create a new version. No default, provisional or unapproved numeric thresholds may be applied. A policy without required independent approvals is DRAFT and cannot be selected for assessment.
+
+## 4. Consent lifecycle
+
+Consent is explicit, purpose-specific, informed, attributable and bound to subject and tenant; purpose and data categories; notice/consent text version and locale; policy version where applicable; grant timestamp, source/channel and evidence reference; revocation timestamp and actor, if revoked.
+
+Consent is not inferred from account creation, silence, preselected controls or unrelated service use. Revocation blocks future processing for the revoked purpose, subject to legally approved retention obligations. Retention exceptions must be documented and approved; this design does not invent a retention period.
+
+Missing, expired, ambiguous or revoked consent produces BLOCKED_NO_VALID_CONSENT. No assessment may proceed.
+
+## 5. Evidence provenance and freshness
+
+Every evidence item must carry opaque evidence ID and subject/tenant binding; evidence type and declared purpose; source identity/type and acquisition method; collected_at, observed_at, optional valid_from / expires_at; jurisdiction and locale where relevant; integrity digest and immutable audit reference; verification state and verifier identity, when applicable.
+
+Raw documents and sensitive attributes must be minimized and access-controlled. Untrusted client payloads are never treated as verified merely because they are present.
+
+Missing, unverified, expired, future-dated, mismatched-subject, mismatched-tenant or integrity-failed evidence is non-compensable and fails closed as UNASSESSED or BLOCKED, with a reason code.
+
+## 6. Contradictions and uncertainty
+
+The orchestrator MUST NOT silently choose the most favorable value, average conflicting facts, or infer missing facts.
+
+Contradictions produce CONFLICT_REQUIRES_REVIEW, preserve both provenance references, and prevent any positive eligibility state until an authorized reviewer resolves the conflict with recorded rationale. Uncertainty, low confidence, stale evidence and unsupported jurisdiction similarly remain unassessed.
+
+## 7. Human review and appeals
+
+Human review is mandatory before any suitability-related determination is treated as approved for downstream use. Reviewers must have explicit tenant-scoped permissions and cannot approve their own evidence corrections or privileged policy changes where separation of duties applies.
+
+Review records include reviewer identity, role, decision, rationale, evidence references, policy version, timestamp and appeal status. Appeals are separate, auditable events; the original decision is never overwritten. Re-review creates a new decision linked to the prior decision.
+
+## 8. Decision state model
+
+Allowed initial states:
+- UNASSESSED
+- BLOCKED_NO_VALID_CONSENT
+- BLOCKED_POLICY_NOT_APPROVED
+- BLOCKED_EVIDENCE_INVALID
+- CONFLICT_REQUIRES_REVIEW
+- PENDING_HUMAN_REVIEW
+- REVIEW_REJECTED
+- REVIEW_APPROVED_FOR_STATED_PURPOSE
+
+REVIEW_APPROVED_FOR_STATED_PURPOSE is limited to the exact purpose, policy version and evidence snapshot reviewed. It is not investment advice, a recommendation, allocation authorization or execution permission.
+
+Every API/UI payload must preserve is_investment_recommendation=false, allocation_authorized=false, and execution_authorized=false.
+
+## 9. Audit and data protection
+
+Audit events are append-only and tamper-evident. They record actor, tenant, subject reference, action, policy version, consent version, evidence references/digests, prior/new state, timestamp and correlation ID. Raw JWTs, secrets and unnecessary raw personal data must never be written to logs or audit payloads.
+
+Tenant isolation is enforced in application and PostgreSQL RLS boundaries. Direct table writes are denied to application roles; controlled functions enforce state transitions and append-only semantics. Access, export, correction and deletion requests follow approved legal/retention policy and are auditable.
+
+## 10. Required implementation and test plan (after P2 gate)
+
+- Policy immutability, approval quorum, version selection, effective-date boundaries and rollback to a prior approved version.
+- Consent grant/revoke races, purpose mismatch, locale/text version mismatch and revoked-consent replay.
+- Evidence provenance integrity, expiry/future timestamp, tenant/subject mismatch, tampering and stale evidence.
+- Contradictory facts, duplicate evidence, source disagreement and reviewer resolution.
+- Human reviewer authorization, separation of duties, appeal/re-review and immutable prior decisions.
+- PostgreSQL 16 transaction atomicity, RLS cross-tenant denial, direct ACL denial, concurrency, idempotency, crash/replay and audit-chain integrity.
+- API/UI contract tests proving no recommendation, allocation or execution authority can be inferred or granted.
+- Property tests for fail-closed behavior and metamorphic tests ensuring missing/stale/contradictory evidence never improves a result.
+- Independent Security, Risk, Suitability and Legal/Compliance review before enabling any client-facing workflow.
+
+All automated test data must be synthetic and clearly labeled. Test success does not establish legal compliance, psychometric validity or production suitability.
+
+## 11. Existing implementation disposition
+
+The existing src/nexora/portfolio/profiles.py remains a mandate-constraint comparator only. Preserve its fail-closed behavior and human-review metadata. Do not label its descriptive profiles as a validated behavioral instrument or suitability approval. The prior P3 audit finding concerning absent validated psychometrics and policy approval remains open; numeric liquidity thresholds must not be invented.
+
+## 12. Exit criteria
+
+P3 implementation may begin only after independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
+
+**Current disposition: P3 DESIGN STARTED; implementation and production use BLOCKED by P2 acceptance gate.**
