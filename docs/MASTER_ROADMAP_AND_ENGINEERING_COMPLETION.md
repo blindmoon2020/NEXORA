@@ -14,7 +14,7 @@ This section supersedes the 2026-12-23 execution ordering below. Product owner h
 | P2 Identity and access | Code foundations merged through PR #349; P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION | Do not spend the current work cycle on operational P2 closeout. Production IdP trust, HSM/KMS custody, witnessed rotation/incident and lifecycle drills, approved retention, global revocation governance and independent Security/Legal approval remain external gates in Issue #337. |
 | CI / PostgreSQL 16 | PR #350 merged at `7238cac99691a553c06e020388ea864e45350139`; all 7 post-merge workflows passed | PostgreSQL 16: 78/78 tests passed in 10m37s; 1,256 benchmark events, 51.29759 events/sec; metrics SHA-256 verified; artifact recorded in Issue #337. This is CI evidence, not production certification. |
 | Infrastructure engineering | Main `c940121c8f40911b03c12686603b41eaa81cafe3`: post-merge CI 7/7 passed, including PostgreSQL 16 78/78 | Core engineering test infrastructure is green for isolated synthetic P3 work. Not fully operationally complete: persistent Staging, managed KMS/HSM, externally controlled encrypted backup/restore with witnessed RPO/RTO, production monitoring/on-call and independent security assurance remain open. |
-| P3 suitability | PR #350 design, PR #352 policy/consent/evidence, PR #353 contradiction resolver and PR #355 human-review/appeal workflow merged; property/metamorphic tests and synthetic hash-linked audit chain under CI in PR #358 | Next: fail-closed assessment orchestration and non-recommendation/non-execution contract tests. The audit chain is in-memory and synthetic only; no real investor data, persistence/API/UI exposure, client-facing outcomes, allocation or execution. |
+| P3 suitability | PR #350 design, PR #352 policy/consent/evidence, PR #353 contradiction resolver, PR #354 human-review/appeals and PR #358 property/metamorphic + synthetic audit chain merged; PR #361 implements fail-closed orchestration on synthetic data | Validate exact-head unit/security CI and post-merge main CI before considering PR #361 complete. Automated success only opens human review; no recommendation, allocation or execution authority. No persistence/API/UI or real investor data. |
 | Data Gateway + Quant | Not yet accepted as a completed workstream | Resume after the P3 domain boundary is stable; verify source licensing/entitlements and independent quantitative review. |
 | Paper Execution / Accounting | Paper-only foundations exist | Continue after Data/Quant; Live remains disabled. |
 
@@ -460,3 +460,11 @@ PR #358 merged to `main` at `c940121c8f40911b03c12686603b41eaa81cafe3`.
 The P3 property/metamorphic tests cover exact policy-version selection, consent scope and revocation monotonicity, evidence freshness/scope, contradiction permutation invariance, non-compensable invalid evidence, and no authority escalation across approval, rejection, appeal and re-review. The synthetic audit chain verifies sequence, tenant scope, monotonic timestamps, duplicate IDs, hash links, tampering and refusal to append to an invalid chain.
 
 These are CI and synthetic-domain results only. The audit chain is not a durable append-only store, signed record, trusted timestamp or external anchor. Production integration remains blocked by P2 acceptance and the open operational infrastructure gates above.
+
+
+## P3 synthetic orchestrator — current implementation branch
+
+- Branch: `feat/p3-fail-closed-assessment-orchestrator-mainline-2026-12-26` (PR pending CI)
+- Implements exact-version policy selection, exact-scope consent, required evidence completeness and provenance/freshness checks, contradiction routing, review-case creation and hash-linked audit append.
+- Outcomes are blocked or pending human review only. All three investment/allocation/execution authority flags are hard-false.
+- Tests use synthetic fixtures; production integration remains blocked by P2 Issue #337.
