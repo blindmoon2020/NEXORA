@@ -1,15 +1,15 @@
 # P3 — Suitability Governance and Evidence Design
 
-**Status:** DESIGN ONLY — implementation and client-facing use are blocked pending independent P2 acceptance.
+**Status:** DESIGN + ISOLATED SYNTHETIC DOMAIN IMPLEMENTATION. Production integration, live investor data and client-facing use remain blocked pending independent P2 acceptance.
 **Date:** 2026-12-26
 **Scope:** Versioned suitability policy, consent lifecycle, evidence provenance, contradiction handling, human review and immutable decision audit.
 **Non-goals:** No investment advice, automatic allocation, order creation, execution authorization, psychometric diagnosis, or invented financial thresholds.
 
 ## 1. Entry gate and relationship to P2
 
-P3 design work may proceed, but production implementation, collection of live investor suitability data, and client-facing suitability decisions MUST remain disabled until Issue #337 records approved production IdP trust configuration, production signing-key custody and operator controls, witnessed key-rotation/compromise response and identity lifecycle drills, approved session retention policy and operational evidence, independent Security approval, and qualified Legal/Compliance approval.
+By product-owner direction recorded on 2026-12-26, P2 is paused at its current state while P3 engineering proceeds in a strictly isolated synthetic-data lane. This authorizes only pure domain logic, deterministic validation and synthetic tests. It does NOT authorize database persistence of personal data, API/UI exposure, live identity-provider integration, collection or processing of real investor data, client-facing suitability decisions, or downstream portfolio/execution integration.
 
-CI fixtures and synthetic tests are not substitutes for these approvals. P2 is OPEN / NOT ACCEPTED FOR PRODUCTION.
+Those restricted capabilities MUST remain disabled until Issue #337 records approved production IdP trust configuration, production signing-key custody and operator controls, witnessed key-rotation/compromise response and identity lifecycle drills, approved session retention policy and operational evidence, independent Security approval, and qualified Legal/Compliance approval. CI fixtures and synthetic tests are not substitutes for these approvals. P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION.
 
 ## 2. Architectural boundaries
 
@@ -81,17 +81,17 @@ Audit events are append-only and tamper-evident. They record actor, tenant, subj
 
 Tenant isolation is enforced in application and PostgreSQL RLS boundaries. Direct table writes are denied to application roles; controlled functions enforce state transitions and append-only semantics. Access, export, correction and deletion requests follow approved legal/retention policy and are auditable.
 
-## 10. Required implementation and test plan (after P2 gate)
+## 10. Isolated synthetic implementation and test plan (before P2); production integration after P2
 
-- Policy immutability, approval quorum, version selection, effective-date boundaries and rollback to a prior approved version.
-- Consent grant/revoke races, purpose mismatch, locale/text version mismatch and revoked-consent replay.
-- Evidence provenance integrity, expiry/future timestamp, tenant/subject mismatch, tampering and stale evidence.
+- Synthetic-only domain contracts for policy immutability, independent approval metadata, exact-version selection and effective-date boundaries; do not claim cryptographic or real-world approval.
+- Synthetic consent grant/revoke lifecycle, purpose/tenant/subject/policy binding and revoked-consent replay.
+- Synthetic evidence provenance, digest shape, expiry/future timestamp, tenant/subject mismatch and stale evidence.
 - Contradictory facts, duplicate evidence, source disagreement and reviewer resolution.
 - Human reviewer authorization, separation of duties, appeal/re-review and immutable prior decisions.
-- PostgreSQL 16 transaction atomicity, RLS cross-tenant denial, direct ACL denial, concurrency, idempotency, crash/replay and audit-chain integrity.
+- Keep PostgreSQL persistence, RLS, direct ACL, concurrency, idempotency, crash/replay and audit-chain implementation behind the P2 gate; use synthetic unit/property tests for domain rules only.
 - API/UI contract tests proving no recommendation, allocation or execution authority can be inferred or granted.
 - Property tests for fail-closed behavior and metamorphic tests ensuring missing/stale/contradictory evidence never improves a result.
-- Independent Security, Risk, Suitability and Legal/Compliance review before enabling any client-facing workflow.
+- Independent Security, Risk, Suitability and qualified Legal/Compliance review remains mandatory before production integration or client-facing enablement.
 
 All automated test data must be synthetic and clearly labeled. Test success does not establish legal compliance, psychometric validity or production suitability.
 
@@ -103,4 +103,4 @@ The existing src/nexora/portfolio/profiles.py remains a mandate-constraint compa
 
 P3 implementation may begin only after independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
 
-**Current disposition: P3 DESIGN STARTED; implementation and production use BLOCKED by P2 acceptance gate.**
+**Current disposition (2026-12-26): P3 synthetic domain implementation authorized and underway; production integration and client-facing use remain BLOCKED by P2 acceptance.**
