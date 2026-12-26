@@ -415,3 +415,13 @@ PR #346 merged at `11c17465279b72862e7240dd3c456c21fd388e31` after 9/9 exact-hea
 **Remaining P2 engineering gate:** live signing-key rotation with overlap and JWKS cache refresh is under implementation in PR #348. ADR-0037 defines the test contract. Do not mark key rotation complete until a new-key token verifies after cache refresh and a prior-key token remains valid while the old key is published.
 
 Production IdP trust anchors, private-key custody, HSM/KMS, rotation operator governance, key-compromise response, production overlap duration and independent Security review remain separate deployment gates.
+
+
+## 2026-12-26 — P2 live OIDC key rotation merged; production acceptance remains gated
+
+- PR #348 merged to `main` at `c9dfe640b671da964e46f8a0fa745c87651f0cd1`; exact PR head `81824b260a2445e18aadbb0ab9c5724cb7709c53` passed 9/9 required workflows.
+- Live Keycloak 26.3.3/TLS OIDC rotation test passed 2/2: new signing key, live JWKS refresh for unknown `kid`, and overlap acceptance of old/new tokens.
+- PostgreSQL 16 run [51899803843](https://github.com/blindmoon2020/NEXORA/actions/runs/51899803843) passed 78/78 tests and the configured 10-minute worker-pool soak. Artifact ZIP SHA-256: `6eda1d982f866f5080ab989933192565b86b479d99e40cc3de2e179b88d98711`; metrics JSON SHA-256: `19ef115c9b168cdbaa1efc37461be57a7a60efcd298816aa11ce2e736892e46c`. Synthetic CI evidence only; not production RPO/RTO or performance certification.
+- Merge commit: `c9dfe640b671da964e46f8a0fa745c87651f0cd1`. Post-merge main workflows are pending at the time of this entry and must be checked on the exact SHA.
+- P2 remains **OPEN / NOT ACCEPTED for production** pending production IdP/trust-anchor and HSM/KMS governance, key-compromise/rotation drill, approved session retention policy, independent operational lifecycle drills, global emergency revocation authority decision, and independent Security plus qualified Legal/Compliance approvals. Issue #337 remains open.
+- **P3 is gated:** do not implement suitability policy or collect/act on investor suitability data until independent P2 acceptance is recorded. P3 scope remains versioned policy, consent/revocation, evidence provenance/expiry, contradiction handling, human review and immutable decision audit; no invented financial thresholds.
