@@ -93,6 +93,10 @@ def append_audit_event(events: tuple[AuditEvent, ...], *, event_id: str,
         _text(value, field)
     _aware(occurred_at, "occurred_at")
     _digest(payload_sha256, "payload_sha256")
+    if events:
+        valid, reason = verify_audit_chain(events)
+        if not valid:
+            raise ValueError(f"cannot_append_to_invalid_audit_chain:{reason}")
     if any(item.event_id == event_id for item in events):
         raise ValueError("duplicate_audit_event_id")
     if events:
