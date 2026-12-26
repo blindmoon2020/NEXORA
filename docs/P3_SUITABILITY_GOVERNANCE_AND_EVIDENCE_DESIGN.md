@@ -103,7 +103,7 @@ The existing src/nexora/portfolio/profiles.py remains a mandate-constraint compa
 
 Isolated, deterministic domain implementation with synthetic fixtures may proceed before independent P2 acceptance under the 2026-12-26 product-owner direction. Database persistence of investor data, production API/UI exposure, live identity integration and client-facing suitability use remain blocked until independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
 
-**Current disposition (2026-12-26): P3 synthetic domain implementation authorized and underway; production integration and client-facing use remain BLOCKED by P2 acceptance.**
+**Current disposition (2026-12-26): P3 synthetic milestones through policy/consent/evidence, contradiction handling, human review/appeals, property/metamorphic tests and an in-memory hash-linked audit chain are merged on `main` (PR #358, commit `c940121c8f40911b03c12686603b41eaa81cafe3`). Production integration and client-facing use remain BLOCKED by P2 acceptance and operational infrastructure gaps.**
 
 
 ## 12. Synthetic audit-chain implementation and limits
