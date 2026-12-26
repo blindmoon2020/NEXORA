@@ -87,7 +87,7 @@ Tenant isolation is enforced in application and PostgreSQL RLS boundaries. Direc
 - Synthetic consent grant/revoke lifecycle, purpose/tenant/subject/policy binding and revoked-consent replay.
 - Synthetic evidence provenance, digest shape, expiry/future timestamp, tenant/subject mismatch and stale evidence.
 - Contradictory facts, duplicate evidence, source disagreement and reviewer resolution.
-- Human reviewer authorization, separation of duties, appeal/re-review and immutable prior decisions.
+- Human reviewer authorization, separation of duties, appeal/re-review and immutable prior decisions. The in-memory synthetic review state machine is implemented in `src/nexora/suitability/review.py`; it emits append-only event snapshots, binds decisions to the exact tenant/subject/purpose/policy/evidence snapshot, prevents self-review and evidence-editor review, and preserves original decisions on appeal.
 - Keep PostgreSQL persistence, RLS, direct ACL, concurrency, idempotency, crash/replay and audit-chain implementation behind the P2 gate; use synthetic unit/property tests for domain rules only.
 - API/UI contract tests proving no recommendation, allocation or execution authority can be inferred or granted.
 - Property tests for fail-closed behavior and metamorphic tests ensuring missing/stale/contradictory evidence never improves a result.
@@ -103,4 +103,4 @@ The existing src/nexora/portfolio/profiles.py remains a mandate-constraint compa
 
 Isolated, deterministic domain implementation with synthetic fixtures may proceed before independent P2 acceptance under the 2026-12-26 product-owner direction. Database persistence of investor data, production API/UI exposure, live identity integration and client-facing suitability use remain blocked until independent P2 acceptance is recorded. P3 may be accepted for a limited purpose only after policy approval, consent controls, evidence provenance, contradiction handling, human review, audit integrity, tenant isolation, independent Risk review and qualified Legal/Compliance approval.
 
-**Current disposition (2026-12-26): P3 synthetic domain implementation authorized and underway; production integration and client-facing use remain BLOCKED by P2 acceptance.**
+**Current disposition (2026-12-26): P3 synthetic domain implementation is underway. Policy/consent/evidence, contradiction detection, and the isolated human-review/appeal state machine are implemented in code; exact-head and post-merge CI evidence remain required for each PR. Production integration and client-facing use remain BLOCKED by P2 acceptance.**
