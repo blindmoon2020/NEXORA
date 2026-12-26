@@ -478,3 +478,25 @@ def test_re_review_requires_matching_appeal_and_new_case_id():
             appealed, appealed.appeal_event, case_id="review-1",
             created_by="synthetic-appellant", created_at=NOW + timedelta(minutes=2),
         )
+
+
+def test_review_and_re_review_timestamps_cannot_precede_their_parent_events():
+    with pytest.raises(ValueError, match="decision cannot precede"):
+        decide_review(
+            review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.APPROVE, rationale="synthetic",
+            decided_at=NOW - timedelta(hours=2),
+        )
+    first = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.REJECT, rationale="initial", decided_at=NOW,
+    )
+    appealed = submit_appeal(
+        first, appeal_id="appeal-1", appellant_id="synthetic-appellant",
+        rationale="appeal", submitted_at=NOW + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="cannot precede its appeal"):
+        create_re_review_case(
+            appealed, appealed.appeal_event, case_id="review-2",
+            created_by="synthetic-appellant", created_at=NOW,
+        )
