@@ -1,0 +1,193 @@
+name: Free Staging Compose Acceptance
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/free-staging-compose.yml"
+      - "ops/staging/free/**"
+      - "db/postgresql/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-staging-compose-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-postgres16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PostgreSQL test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "psycopg[binary]>=3.2,<4.0"
+
+      - name: Create disposable local-only Staging configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import os
+          import secrets
+          from pathlib import Path
+
+          path = Path("ops/staging/free/.env")
+          template = Path("ops/staging/free/.env.example").read_text(encoding="utf-8")
+          password = secrets.token_hex(32)
+          if "REPLACE_WITH_A_LONG_RANDOM_LOCAL_ONLY_PASSWORD" not in template:
+              raise SystemExit("Expected disposable password placeholder is missing")
+          path.write_text(
+              template.replace("REPLACE_WITH_A_LONG_RANDOM_LOCAL_ONLY_PASSWORD", password),
+              encoding="utf-8",
+          )
+          os.chmod(path, 0o600)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"NEXORA_STAGING_DB_ADMIN_PASSWORD={password}\n")
+          PY
+          docker compose version
+
+      - name: Start the exact free-profile PostgreSQL 16 Compose definition
+        run: |
+          set -euo pipefail
+          docker compose --env-file ops/staging/free/.env \
+            -f ops/staging/free/compose.yaml up -d --wait --wait-timeout 120
+          docker compose --env-file ops/staging/free/.env \
+            -f ops/staging/free/compose.yaml ps
+
+      - name: Apply every migration, provision runtime roles, and audit as a separate non-superuser
+        env:
+          NEXORA_STAGING_DB_ADMIN_PASSWORD: ${{ env.NEXORA_STAGING_DB_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import secrets
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import psycopg
+          from psycopg import sql
+
+          admin_password = os.environ["NEXORA_STAGING_DB_ADMIN_PASSWORD"]
+          admin_dsn = (
+              f"postgresql://nexora_staging_bootstrap:{admin_password}"
+              "@127.0.0.1:55432/nexora_staging"
+          )
+          audit_password = secrets.token_hex(32)
+          migrations = sorted(Path("db/postgresql").glob("*.sql"))
+          if not migrations:
+              raise SystemExit("No PostgreSQL migrations were found")
+
+          with psycopg.connect(admin_dsn, autocommit=True) as conn:
+              version = conn.execute("SELECT version()").fetchone()[0]
+              if "PostgreSQL 16" not in version:
+                  raise SystemExit(f"Expected PostgreSQL 16, got: {version}")
+
+              applied = []
+              for migration in migrations:
+                  conn.execute(migration.read_text(encoding="utf-8"))
+                  applied.append(migration.name)
+
+              conn.execute(
+                  Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8")
+              )
+              conn.execute(
+                  sql.SQL(
+                      "CREATE ROLE nexora_security_audit LOGIN NOSUPERUSER "
+                      "NOBYPASSRLS NOINHERIT NOCREATEROLE NOCREATEDB "
+                      "NOREPLICATION PASSWORD {}"
+                  ).format(sql.Literal(audit_password))
+              )
+              conn.execute(
+                  "GRANT CONNECT ON DATABASE nexora_staging TO nexora_security_audit"
+              )
+
+          audit_dsn = (
+              f"postgresql://nexora_security_audit:{audit_password}"
+              "@127.0.0.1:55432/nexora_staging"
+          )
+          with psycopg.connect(audit_dsn, autocommit=True) as auditor:
+              identity = auditor.execute(
+                  "SELECT current_user, rolsuper FROM pg_roles WHERE rolname=current_user"
+              ).fetchone()
+              if identity != ("nexora_security_audit", False):
+                  raise SystemExit(f"Audit identity is not isolated: {identity}")
+              auditor.execute("BEGIN TRANSACTION READ ONLY")
+              auditor.execute(
+                  Path("ops/staging/free/audit-runtime-security.sql").read_text(
+                      encoding="utf-8"
+                  )
+              )
+              auditor.execute("COMMIT")
+
+          Path("artifacts").mkdir(exist_ok=True)
+          Path("artifacts/free-staging-compose-acceptance.json").write_text(
+              json.dumps(
+                  {
+                      "schema_version": 1,
+                      "environment": "ephemeral-github-actions-compose",
+                      "postgresql_major": 16,
+                      "postgresql_version": version,
+                      "migration_count": len(applied),
+                      "last_migration": applied[-1],
+                      "runtime_role_provisioning": "passed",
+                      "security_audit": "passed",
+                      "audit_identity": "separate-non-superuser-login",
+                      "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                      "limitations": [
+                          "ephemeral CI only; not persistent Staging",
+                          "synthetic database only",
+                          "no production KMS/HSM or external backup",
+                          "no production credentials, investor data, alert routing, or on-call",
+                          "not an independent Security/Risk/Operations acceptance",
+                      ],
+                  },
+                  indent=2,
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          print(f"Applied {len(applied)} migrations; isolated catalog/ACL audit passed.")
+          PY
+
+      - name: Capture Compose diagnostics
+        if: always()
+        run: |
+          mkdir -p artifacts
+          docker compose --env-file ops/staging/free/.env \
+            -f ops/staging/free/compose.yaml ps > artifacts/compose-ps.txt 2>&1 || true
+          docker compose --env-file ops/staging/free/.env \
+            -f ops/staging/free/compose.yaml logs --no-color > artifacts/compose.log 2>&1 || true
+
+      - name: Stop and remove disposable Staging resources
+        if: always()
+        run: |
+          docker compose --env-file ops/staging/free/.env \
+            -f ops/staging/free/compose.yaml down --volumes --remove-orphans || true
+          rm -f ops/staging/free/.env
+
+      - name: Upload Staging acceptance evidence
+        if: always() && hashFiles('artifacts/**') != ''
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: free-staging-compose-acceptance-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
