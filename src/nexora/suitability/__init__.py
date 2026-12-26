@@ -24,6 +24,16 @@ from .contradictions import (
     EvidenceAssertion,
     detect_contradictions,
 )
+from .review import (
+    AppealEvent,
+    ReviewCase,
+    ReviewCaseState,
+    ReviewDecisionEvent,
+    ReviewDecisionKind,
+    create_re_review_case,
+    decide_review,
+    submit_appeal,
+)
 
 __all__ = [
     "ConsentRecord",
@@ -38,9 +48,17 @@ __all__ = [
     "PolicyLifecycle",
     "PolicySelectionError",
     "PolicyVersion",
+    "AppealEvent",
+    "ReviewCase",
+    "ReviewCaseState",
+    "ReviewDecisionEvent",
+    "ReviewDecisionKind",
     "consent_is_valid",
-    "detect_contradictions",\n    "AppealEvent",\n    "ReviewCase",\n    "ReviewCaseState",\n    "ReviewDecisionEvent",\n    "ReviewDecisionKind",\n    "create_re_review_case",\n    "decide_review",\n    "submit_appeal",
+    "create_re_review_case",
+    "decide_review",
+    "detect_contradictions",
     "evaluate_evidence",
     "revoke_consent",
     "select_policy",
+    "submit_appeal",
 ]
