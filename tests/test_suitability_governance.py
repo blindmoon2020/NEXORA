@@ -33,7 +33,8 @@ def approved_policy(**overrides):
         owner_id="policy-owner",
         allowed_purposes=("portfolio_profile_comparison",),
         required_evidence_types=("synthetic-income",),
-        document_sha256=DIGEST,
+        document_sha256=hashlib.sha256(b"synthetic policy document").hexdigest(),
+        document_content="synthetic policy document",
         lifecycle=PolicyLifecycle.APPROVED,
         approvals=(PolicyApproval("independent-reviewer", "reviewer", NOW - timedelta(hours=1)),),
     )
@@ -47,6 +48,7 @@ def consent(**overrides):
         tenant_id="tenant-a",
         subject_id="subject-synthetic-a",
         purpose="portfolio_profile_comparison",
+        data_categories=("synthetic-risk-facts",),
         notice_version="notice-1",
         locale="en",
         policy_id="synthetic-policy",
@@ -128,6 +130,8 @@ def test_policy_rejects_mutable_collections_duplicate_approvers_and_bad_digest()
         ))
     with pytest.raises(ValueError):
         approved_policy(document_sha256="not-a-digest")
+    with pytest.raises(ValueError, match="policy_document_digest_mismatch"):
+        approved_policy(document_sha256=DIGEST)
 
 
 def test_policy_is_immutable():
@@ -235,3 +239,12 @@ def test_policy_approval_metadata_must_not_be_future_dated():
             (policy,), policy_id=policy.policy_id, version=policy.version,
             jurisdiction="TEST", purpose="portfolio_profile_comparison", as_of=NOW,
         )
+
+
+def test_consent_data_categories_are_required_unique_and_immutable():
+    with pytest.raises(ValueError):
+        consent(data_categories=())
+    with pytest.raises(ValueError):
+        consent(data_categories=("synthetic-risk-facts", "synthetic-risk-facts"))
+    with pytest.raises(ValueError):
+        consent(data_categories=["synthetic-risk-facts"])
