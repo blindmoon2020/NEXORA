@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from nexora.suitability.assessment import AssessmentStatus, assess_suitability
 from nexora.suitability.review import (
     ReviewCase,
     ReviewCaseState,
