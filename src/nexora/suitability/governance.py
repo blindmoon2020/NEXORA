@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
+import hashlib
 import re
 
 
@@ -80,6 +81,7 @@ class PolicyVersion:
     allowed_purposes: tuple[str, ...]
     required_evidence_types: tuple[str, ...]
     document_sha256: str
+    document_content: str
     lifecycle: PolicyLifecycle = PolicyLifecycle.DRAFT
     approvals: tuple[PolicyApproval, ...] = ()
 
@@ -92,6 +94,10 @@ class PolicyVersion:
             if self.effective_until <= self.effective_from:
                 raise ValueError("effective_until must be later than effective_from")
         _require_digest(self.document_sha256, "document_sha256")
+        _require_text(self.document_content, "document_content")
+        actual_digest = hashlib.sha256(self.document_content.encode("utf-8")).hexdigest()
+        if actual_digest != self.document_sha256:
+            raise ValueError("policy_document_digest_mismatch")
         if not isinstance(self.lifecycle, PolicyLifecycle):
             raise ValueError("lifecycle must be a PolicyLifecycle")
         for field in ("allowed_purposes", "required_evidence_types", "approvals"):
@@ -172,6 +178,7 @@ class ConsentRecord:
     tenant_id: str
     subject_id: str
     purpose: str
+    data_categories: tuple[str, ...]
     notice_version: str
     locale: str
     policy_id: str
@@ -187,6 +194,12 @@ class ConsentRecord:
             "locale", "policy_id", "policy_version", "granted_by",
         ):
             _require_text(getattr(self, field), field)
+        if not isinstance(self.data_categories, tuple) or not self.data_categories:
+            raise ValueError("data_categories must be a non-empty immutable tuple")
+        if any(not isinstance(item, str) or not item.strip() for item in self.data_categories):
+            raise ValueError("data_categories must contain non-empty values")
+        if len(set(self.data_categories)) != len(self.data_categories):
+            raise ValueError("data_categories must be unique")
         _require_aware(self.granted_at, "granted_at")
         if self.revoked_at is None and self.revoked_by is not None:
             raise ValueError("revoked_by requires revoked_at")
