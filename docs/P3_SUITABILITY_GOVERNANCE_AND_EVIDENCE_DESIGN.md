@@ -57,7 +57,7 @@ Contradictions produce CONFLICT_REQUIRES_REVIEW, preserve all provenance referen
 
 Human review is mandatory before any suitability-related determination is treated as approved for downstream use. Reviewers must have explicit tenant-scoped permissions and cannot approve their own evidence corrections or privileged policy changes where separation of duties applies.
 
-Review records include reviewer identity, role, decision, rationale, evidence references, policy version, timestamp and appeal status. Appeals are separate, auditable events; the original decision is never overwritten. Re-review creates a new decision linked to the prior decision.
+Review records include reviewer identity, role, decision, rationale, evidence references, policy version, timestamp and appeal status. The isolated synthetic state machine enforces reviewer separation from the case creator and evidence-correction actors, preserves the first decision, and excludes the prior reviewer from linked re-review. Role and identity values remain metadata only; no real authentication or authorization is claimed. Appeals are separate events; the original decision is never overwritten. Re-review creates a new case and decision linked to the prior case.
 
 ## 8. Decision state model
 

@@ -332,3 +332,171 @@ def test_contradiction_input_must_be_an_immutable_tuple_of_assertions():
             tenant_id="tenant-a", subject_id="subject-synthetic-a",
             purpose="portfolio_profile_comparison", as_of=NOW,
         )
+
+
+from nexora.suitability.review import (
+    ReviewCase,
+    ReviewCaseState,
+    ReviewDecisionKind,
+    create_re_review_case,
+    decide_review,
+    submit_appeal,
+)
+
+
+def review_case(**overrides):
+    values = dict(
+        case_id="review-1",
+        tenant_id="tenant-a",
+        subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison",
+        policy_id="synthetic-policy",
+        policy_version="1.0.0",
+        evidence_ids=("evidence-1",),
+        created_by="synthetic-case-creator",
+        created_at=NOW - timedelta(hours=1),
+        evidence_correction_actor_ids=("synthetic-corrector",),
+    )
+    values.update(overrides)
+    return ReviewCase(**values)
+
+
+def test_human_review_requires_independent_reviewer_and_preserves_original_snapshot():
+    pending = review_case()
+    approved = decide_review(
+        pending, reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.APPROVE, rationale="synthetic review complete",
+        decided_at=NOW,
+    )
+    assert pending.state is ReviewCaseState.PENDING
+    assert pending.decision_event is None
+    assert approved.state is ReviewCaseState.APPROVED
+    assert approved.decision_event.reviewer_id == "synthetic-reviewer"
+
+
+def test_reviewer_cannot_review_own_case_or_own_evidence_correction():
+    with pytest.raises(ValueError, match="own_case"):
+        decide_review(
+            review_case(), reviewer_id="synthetic-case-creator", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.REJECT, rationale="synthetic", decided_at=NOW,
+        )
+    with pytest.raises(ValueError, match="own_evidence_correction"):
+        decide_review(
+            review_case(), reviewer_id="synthetic-corrector", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.REJECT, rationale="synthetic", decided_at=NOW,
+        )
+
+
+def test_review_decision_is_terminal_and_cannot_be_overwritten():
+    approved = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.APPROVE, rationale="synthetic", decided_at=NOW,
+    )
+    with pytest.raises(ValueError, match="not_pending"):
+        decide_review(
+            approved, reviewer_id="another-reviewer", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.REJECT, rationale="overwrite", decided_at=NOW,
+        )
+
+
+def test_appeal_is_a_separate_event_and_does_not_overwrite_original_decision():
+    approved = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.APPROVE, rationale="initial synthetic decision",
+        decided_at=NOW,
+    )
+    appealed = submit_appeal(
+        approved, appeal_id="appeal-1", appellant_id="synthetic-appellant",
+        rationale="request independent re-review", submitted_at=NOW + timedelta(minutes=1),
+    )
+    assert approved.state is ReviewCaseState.APPROVED
+    assert approved.appeal_event is None
+    assert appealed.state is ReviewCaseState.APPEALED
+    assert appealed.decision_event == approved.decision_event
+    assert appealed.appeal_event.case_id == approved.case_id
+
+
+def test_pending_review_cannot_be_appealed():
+    with pytest.raises(ValueError, match="final_review_decision"):
+        submit_appeal(
+            review_case(), appeal_id="appeal-1", appellant_id="synthetic-appellant",
+            rationale="synthetic", submitted_at=NOW,
+        )
+
+
+def test_re_review_is_a_new_case_and_excludes_previous_reviewer():
+    first = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.REJECT, rationale="initial synthetic decision",
+        decided_at=NOW,
+    )
+    appealed = submit_appeal(
+        first, appeal_id="appeal-1", appellant_id="synthetic-appellant",
+        rationale="request re-review", submitted_at=NOW + timedelta(minutes=1),
+    )
+    second = create_re_review_case(
+        appealed, appealed.appeal_event, case_id="review-2",
+        created_by="synthetic-appellant", created_at=NOW + timedelta(minutes=2),
+    )
+    assert second.case_id != first.case_id
+    assert second.prior_case_id == first.case_id
+    assert second.state is ReviewCaseState.PENDING
+    assert second.evidence_ids == first.evidence_ids
+    with pytest.raises(ValueError, match="not_independent"):
+        decide_review(
+            second, reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.APPROVE, rationale="same reviewer", decided_at=NOW,
+        )
+    approved_again = decide_review(
+        second, reviewer_id="synthetic-reviewer-2", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.APPROVE, rationale="independent synthetic re-review",
+        decided_at=NOW + timedelta(minutes=3),
+    )
+    assert approved_again.state is ReviewCaseState.APPROVED
+
+
+def test_re_review_requires_matching_appeal_and_new_case_id():
+    first = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.REJECT, rationale="initial", decided_at=NOW,
+    )
+    appealed = submit_appeal(
+        first, appeal_id="appeal-1", appellant_id="synthetic-appellant",
+        rationale="appeal", submitted_at=NOW + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="matching_recorded_appeal"):
+        create_re_review_case(
+            appealed, type(appealed.appeal_event)(
+                appeal_id="other", case_id="review-1", appellant_id="synthetic-appellant",
+                rationale="not matching", occurred_at=NOW + timedelta(minutes=1),
+            ),
+            case_id="review-2", created_by="synthetic-appellant",
+            created_at=NOW + timedelta(minutes=2),
+        )
+    with pytest.raises(ValueError, match="new case_id"):
+        create_re_review_case(
+            appealed, appealed.appeal_event, case_id="review-1",
+            created_by="synthetic-appellant", created_at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_review_and_re_review_timestamps_cannot_precede_their_parent_events():
+    with pytest.raises(ValueError, match="decision cannot precede"):
+        decide_review(
+            review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+            decision=ReviewDecisionKind.APPROVE, rationale="synthetic",
+            decided_at=NOW - timedelta(hours=2),
+        )
+    first = decide_review(
+        review_case(), reviewer_id="synthetic-reviewer", reviewer_role="reviewer",
+        decision=ReviewDecisionKind.REJECT, rationale="initial", decided_at=NOW,
+    )
+    appealed = submit_appeal(
+        first, appeal_id="appeal-1", appellant_id="synthetic-appellant",
+        rationale="appeal", submitted_at=NOW + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="cannot precede its appeal"):
+        create_re_review_case(
+            appealed, appealed.appeal_event, case_id="review-2",
+            created_by="synthetic-appellant", created_at=NOW,
+        )
