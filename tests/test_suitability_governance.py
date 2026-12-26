@@ -17,6 +17,11 @@ from nexora.suitability.governance import (
     revoke_consent,
     select_policy,
 )
+from nexora.suitability.contradictions import (
+    ContradictionStatus,
+    EvidenceAssertion,
+    detect_contradictions,
+)
 
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
@@ -248,3 +253,82 @@ def test_consent_data_categories_are_required_unique_and_immutable():
         consent(data_categories=("synthetic-risk-facts", "synthetic-risk-facts"))
     with pytest.raises(ValueError):
         consent(data_categories=["synthetic-risk-facts"])
+
+
+def test_contradiction_detection_uses_exact_values_and_requires_review():
+    first = EvidenceAssertion(evidence(), "risk_capacity", "moderate")
+    second = EvidenceAssertion(
+        evidence(evidence_id="evidence-2", source_id="synthetic-source-b"),
+        "risk_capacity", "high",
+    )
+    report = detect_contradictions(
+        (first, second), tenant_id="tenant-a", subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison", as_of=NOW,
+        max_age=timedelta(hours=1), jurisdiction="TEST",
+    )
+    assert report.status is ContradictionStatus.CONFLICT_REQUIRES_REVIEW
+    assert len(report.conflicts) == 1
+    assert report.conflicts[0].claim_key == "risk_capacity"
+    assert report.conflicts[0].evidence_ids == ("evidence-1", "evidence-2")
+    assert report.conflicts[0].distinct_value_count == 2
+
+
+def test_identical_claims_do_not_create_a_contradiction():
+    first = EvidenceAssertion(evidence(), "risk_capacity", "moderate")
+    second = EvidenceAssertion(
+        evidence(evidence_id="evidence-2", source_id="synthetic-source-b"),
+        "risk_capacity", "moderate",
+    )
+    report = detect_contradictions(
+        (first, second), tenant_id="tenant-a", subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison", as_of=NOW,
+    )
+    assert report.status is ContradictionStatus.CLEAR
+    assert report.conflicts == ()
+
+
+def test_invalid_evidence_blocks_contradiction_resolution_and_is_reported():
+    valid = EvidenceAssertion(evidence(), "risk_capacity", "moderate")
+    invalid = EvidenceAssertion(
+        evidence(evidence_id="evidence-2", tenant_id="tenant-b"),
+        "risk_capacity", "high",
+    )
+    report = detect_contradictions(
+        (valid, invalid), tenant_id="tenant-a", subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison", as_of=NOW,
+    )
+    assert report.status is ContradictionStatus.BLOCKED_INVALID_EVIDENCE
+    assert report.conflicts == ()
+    assert report.blocked_evidence == (("evidence-2", ("evidence_tenant_mismatch",)),)
+
+
+def test_empty_evidence_is_unassessed_not_clear():
+    report = detect_contradictions(
+        (), tenant_id="tenant-a", subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison", as_of=NOW,
+    )
+    assert report.status is ContradictionStatus.UNASSESSED_NO_EVIDENCE
+
+
+def test_duplicate_evidence_reference_with_conflicting_claims_is_not_silently_deduplicated():
+    record = evidence()
+    report = detect_contradictions(
+        (
+            EvidenceAssertion(record, "risk_capacity", "moderate"),
+            EvidenceAssertion(record, "risk_capacity", "high"),
+        ),
+        tenant_id="tenant-a", subject_id="subject-synthetic-a",
+        purpose="portfolio_profile_comparison", as_of=NOW,
+    )
+    assert report.status is ContradictionStatus.CONFLICT_REQUIRES_REVIEW
+    assert report.conflicts[0].evidence_ids == ("evidence-1",)
+    assert report.conflicts[0].distinct_value_count == 2
+
+
+def test_contradiction_input_must_be_an_immutable_tuple_of_assertions():
+    with pytest.raises(TypeError):
+        detect_contradictions(
+            [EvidenceAssertion(evidence(), "risk_capacity", "moderate")],
+            tenant_id="tenant-a", subject_id="subject-synthetic-a",
+            purpose="portfolio_profile_comparison", as_of=NOW,
+        )

@@ -51,7 +51,7 @@ Missing, unverified, expired, future-dated, mismatched-subject, mismatched-tenan
 
 The orchestrator MUST NOT silently choose the most favorable value, average conflicting facts, or infer missing facts.
 
-Contradictions produce CONFLICT_REQUIRES_REVIEW, preserve both provenance references, and prevent any positive eligibility state until an authorized reviewer resolves the conflict with recorded rationale. Uncertainty, low confidence, stale evidence and unsupported jurisdiction similarly remain unassessed.
+Contradictions produce CONFLICT_REQUIRES_REVIEW, preserve all provenance references, and prevent any positive eligibility state until an authorized reviewer resolves the conflict with recorded rationale. The isolated resolver uses exact equality over caller-supplied canonical values; it does not invent fuzzy tolerances or select a favorable value. Uncertainty, low confidence, stale evidence and unsupported jurisdiction similarly remain unassessed.
 
 ## 7. Human review and appeals
 

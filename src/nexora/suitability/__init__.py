@@ -17,9 +17,20 @@ from .governance import (
     revoke_consent,
     select_policy,
 )
+from .contradictions import (
+    Contradiction,
+    ContradictionReport,
+    ContradictionStatus,
+    EvidenceAssertion,
+    detect_contradictions,
+)
 
 __all__ = [
     "ConsentRecord",
+    "Contradiction",
+    "ContradictionReport",
+    "ContradictionStatus",
+    "EvidenceAssertion",
     "EvidenceRecord",
     "EvidenceState",
     "EvidenceStatus",
@@ -28,6 +39,7 @@ __all__ = [
     "PolicySelectionError",
     "PolicyVersion",
     "consent_is_valid",
+    "detect_contradictions",
     "evaluate_evidence",
     "revoke_consent",
     "select_policy",
