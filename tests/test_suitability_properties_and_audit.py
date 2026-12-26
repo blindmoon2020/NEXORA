@@ -312,6 +312,13 @@ def test_audit_chain_detects_payload_and_link_tampering():
     assert verify_audit_chain((chain[0], changed_link)) == (False, "audit_previous_hash_mismatch")
 
 
+def test_audit_chain_refuses_to_extend_a_tampered_prior_chain():
+    chain = append_event()
+    tampered = (replace(chain[0], payload_sha256=hashlib.sha256(b"tampered").hexdigest()),)
+    with pytest.raises(ValueError, match="cannot_append_to_invalid_audit_chain"):
+        append_event(tampered, event_id="event-2", minute=1)
+
+
 def test_audit_chain_rejects_duplicate_ids_cross_tenant_and_non_monotonic_time():
     first = append_event()
     with pytest.raises(ValueError, match="duplicate_audit_event_id"):
