@@ -4,7 +4,7 @@ import hashlib
 import pytest
 
 from nexora.suitability.governance import (
-    ConsentRecord,\n    ContradictionStatus,\n    EvidenceAssertion,
+    ConsentRecord,
     EvidenceRecord,
     EvidenceState,
     EvidenceStatus,
@@ -12,10 +12,15 @@ from nexora.suitability.governance import (
     PolicyLifecycle,
     PolicySelectionError,
     PolicyVersion,
-    consent_is_valid,\n    detect_contradictions,
+    consent_is_valid,
     evaluate_evidence,
     revoke_consent,
     select_policy,
+)
+from nexora.suitability.contradictions import (
+    ContradictionStatus,
+    EvidenceAssertion,
+    detect_contradictions,
 )
 
 
