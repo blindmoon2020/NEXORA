@@ -1,12 +1,13 @@
-"""Live OIDC contract test against an ephemeral, TLS-enabled Keycloak IdP.
+"""Live OIDC, HTTPS JWKS and signing-key rotation tests against Keycloak.
 
-The provider is a real Keycloak server started by the dedicated GitHub Actions
-workflow. Test credentials and signing keys are disposable and never reused.
+The provider is a real, ephemeral Keycloak server started by the dedicated
+GitHub Actions workflow. Credentials, keys and certificates are disposable.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+from http.cookiejar import CookieJar
 from html.parser import HTMLParser
 import json
 import os
@@ -23,7 +24,6 @@ from urllib.request import (
     build_opener,
     urlopen,
 )
-from http.cookiejar import CookieJar
 
 import pytest
 
@@ -71,14 +71,17 @@ class _CaptureCallbackRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _live_token() -> tuple[str, str]:
+def _tls_context() -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])
+
+
+def _live_token() -> tuple[str, str, str, str]:
     issuer = os.environ["NEXORA_OIDC_TEST_ISSUER"].rstrip("/")
     client_id = os.environ["NEXORA_OIDC_TEST_CLIENT_ID"]
     client_secret = os.environ["NEXORA_OIDC_TEST_CLIENT_SECRET"]
     username = os.environ["NEXORA_OIDC_TEST_USERNAME"]
     password = os.environ["NEXORA_OIDC_TEST_PASSWORD"]
     redirect_uri = "https://localhost:8444/callback"
-    ca_file = os.environ["SSL_CERT_FILE"]
 
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
@@ -98,12 +101,11 @@ def _live_token() -> tuple[str, str]:
         "code_challenge_method": "S256",
     })
     authorization_url = f"{issuer}/protocol/openid-connect/auth?{authorization_query}"
-    context = ssl.create_default_context(cafile=ca_file)
+    context = _tls_context()
     cookies = CookieJar()
     opener = build_opener(
         HTTPCookieProcessor(cookies),
         _CaptureCallbackRedirect(redirect_uri),
-        # Use the same test CA for the authorization and login pages.
         HTTPSHandler(context=context),
     )
 
@@ -162,15 +164,104 @@ def _live_token() -> tuple[str, str]:
             f"Keycloak authorization-code exchange failed: HTTP {exc.code}: {error_body}"
         ) from exc
     access_token = token_response.get("access_token")
+    id_token = token_response.get("id_token")
     assert isinstance(access_token, str) and access_token
-    assert isinstance(token_response.get("id_token"), str) and token_response["id_token"]
-    return issuer, access_token
+    assert isinstance(id_token, str) and id_token
+    return issuer, access_token, id_token, nonce
 
 
-def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
+def _fetch_jwks(issuer: str) -> dict:
+    request = Request(f"{issuer}/protocol/openid-connect/certs")
+    with urlopen(request, context=_tls_context(), timeout=10) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _rotate_keycloak_signing_key(issuer: str) -> set[str]:
+    base = issuer.split("/realms/", 1)[0]
+    admin_username = os.environ["NEXORA_OIDC_TEST_ADMIN_USERNAME"]
+    admin_password = os.environ["NEXORA_OIDC_TEST_ADMIN_PASSWORD"]
+    context = _tls_context()
+
+    admin_payload = urlencode({
+        "grant_type": "password",
+        "client_id": "admin-cli",
+        "username": admin_username,
+        "password": admin_password,
+    }).encode("ascii")
+    admin_request = Request(
+        f"{base}/realms/master/protocol/openid-connect/token",
+        data=admin_payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(admin_request, context=context, timeout=10) as response:
+            admin_token = json.loads(response.read().decode("utf-8"))["access_token"]
+    except (HTTPError, KeyError) as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1000] if isinstance(exc, HTTPError) else str(exc)
+        raise AssertionError(f"Unable to obtain ephemeral Keycloak admin token: {detail}") from exc
+
+    auth_headers = {"Authorization": f"Bearer {admin_token}"}
+    realm_request = Request(
+        f"{base}/admin/realms/nexora-integration",
+        headers=auth_headers,
+    )
+    with urlopen(realm_request, context=context, timeout=10) as response:
+        realm_id = json.loads(response.read().decode("utf-8"))["id"]
+
+    before = {key["kid"] for key in _fetch_jwks(issuer).get("keys", [])}
+    component = {
+        "name": "nexora-rotation-rsa",
+        "providerId": "rsa-generated",
+        "providerType": "org.keycloak.keys.KeyProvider",
+        "parentId": realm_id,
+        "config": {
+            "priority": ["1000"],
+            "enabled": ["true"],
+            "active": ["true"],
+            "algorithm": ["RS256"],
+            "keySize": ["2048"],
+        },
+    }
+    create_request = Request(
+        f"{base}/admin/realms/nexora-integration/components",
+        data=json.dumps(component).encode("utf-8"),
+        headers={**auth_headers, "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(create_request, context=context, timeout=10):
+            pass
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1500]
+        raise AssertionError(
+            f"Keycloak rejected the signing-key rotation component: HTTP {exc.code}: {detail}"
+        ) from exc
+
+    for _ in range(40):
+        after = {key["kid"] for key in _fetch_jwks(issuer).get("keys", [])}
+        new_kids = after - before
+        if new_kids:
+            return after
+        time.sleep(0.5)
+    raise AssertionError("New Keycloak signing key did not appear in the live JWKS")
+
+
+def test_real_keycloak_access_token_and_id_token_are_verified_through_live_https_jwks():
     import jwt
 
-    issuer, token = _live_token()
+    issuer, token, id_token, nonce = _live_token()
+    id_jwks = jwt.PyJWKClient(f"{issuer}/protocol/openid-connect/certs")
+    id_signing_key = id_jwks.get_signing_key_from_jwt(id_token)
+    id_claims = jwt.decode(
+        id_token,
+        id_signing_key.key,
+        algorithms=["RS256"],
+        issuer=issuer,
+        audience=os.environ["NEXORA_OIDC_TEST_CLIENT_ID"],
+    )
+    assert id_claims["nonce"] == nonce, "OIDC ID token nonce mismatch"
+
     raw_claims = jwt.decode(
         token,
         options={
@@ -192,6 +283,7 @@ def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
         f"missing={sorted(required_claims - set(raw_claims))}"
     )
     assert raw_claims["iss"] == issuer
+    assert id_claims["sub"] == raw_claims["sub"]
     assert "nexora-api" in (
         [raw_claims["aud"]] if isinstance(raw_claims["aud"], str) else raw_claims["aud"]
     )
@@ -199,7 +291,7 @@ def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
     verifier = PyJWTJWKSVerifier.from_jwks_url(
         f"{issuer}/protocol/openid-connect/certs",
         timeout_seconds=5,
-        cache_lifespan_seconds=30,
+        cache_lifespan_seconds=300,
         maximum_token_age_seconds=600,
     )
     claims = verifier.verify(
@@ -213,3 +305,55 @@ def test_real_keycloak_access_token_is_verified_through_live_https_jwks():
     assert "nexora-api" in claims.audiences
     assert claims.expires_at == raw_claims["exp"]
     assert claims.not_before == raw_claims["nbf"]
+
+
+def test_keycloak_signing_key_rotation_refreshes_jwks_and_retains_previous_key():
+    import jwt
+
+    issuer, old_token, _, _ = _live_token()
+    old_kid = jwt.get_unverified_header(old_token)["kid"]
+    verifier = PyJWTJWKSVerifier.from_jwks_url(
+        f"{issuer}/protocol/openid-connect/certs",
+        timeout_seconds=5,
+        cache_lifespan_seconds=300,
+        maximum_token_age_seconds=600,
+    )
+    old_claims = verifier.verify(
+        old_token,
+        issuer=issuer,
+        audience="nexora-api",
+        now_ts=int(time.time()),
+    )
+
+    # PyJWT rate-limits unknown-kid refreshes with a 30-second cooldown.
+    # Let that bounded refresh window elapse so this test exercises the real
+    # cache-refresh path instead of relying on a test-only cooldown override.
+    time.sleep(31)
+
+    _rotate_keycloak_signing_key(issuer)
+    new_issuer, new_token, _, _ = _live_token()
+    assert new_issuer == issuer
+    new_kid = jwt.get_unverified_header(new_token)["kid"]
+    assert new_kid != old_kid, "Keycloak did not sign the new token with the rotated key"
+
+    # The verifier still has a cached pre-rotation JWKS. An unknown kid must
+    # trigger a live refresh, while the old key remains published for overlap.
+    new_claims = verifier.verify(
+        new_token,
+        issuer=issuer,
+        audience="nexora-api",
+        now_ts=int(time.time()),
+    )
+    assert new_claims.subject == old_claims.subject
+    old_after_rotation = verifier.verify(
+        old_token,
+        issuer=issuer,
+        audience="nexora-api",
+        now_ts=int(time.time()),
+    )
+    assert old_after_rotation.subject == old_claims.subject
+
+    published_kids = {key["kid"] for key in _fetch_jwks(issuer).get("keys", [])}
+    assert old_kid in published_kids, "Previous signing key disappeared before overlap expiry"
+    assert new_kid in published_kids, "New signing key is not published by live JWKS"
+    print(f"Keycloak rotation overlap passed: old kid {old_kid}, new kid {new_kid}")

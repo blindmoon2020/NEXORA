@@ -406,3 +406,12 @@ Both artifacts were downloaded, their ZIP hashes matched the GitHub artifact dig
 Migration 0036 adds an immutable per-tenant versioned retention-policy ledger and a bounded cleanup function for expired verified OIDC session registry rows only. There is no default retention duration or active policy. Cleanup is fail-closed until an independently approved policy with an evidence digest exists; the latest disabled policy blocks cleanup. The operations runtime requires signed tenant context and `identity:session:cleanup`, and has function-only access. Each batch is append-audited. Revocation and membership audit ledgers and invitation records are not deleted. PostgreSQL 16 CI and security acceptance are pending; no policy is configured and no scheduled cleanup is enabled. See ADR-0036.
 
 P2 remains OPEN / NOT ACCEPTED. External legal/compliance and independent Security review must approve the actual duration before any tenant policy is activated.
+
+
+## 2026-12-25 — Live OIDC integration and key-rotation gate
+
+PR #346 merged at `11c17465279b72862e7240dd3c456c21fd388e31` after 9/9 exact-head workflows passed. The ephemeral TLS Keycloak 26.3.3 test performed authorization-code + PKCE, validated state, obtained a real access token, and verified its signature through live HTTPS JWKS with the existing NEXORA verifier. Required `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, and `exp` claims passed. The fixture uses an explicit Subject mapper and a per-run not-before claim; no verifier rule was relaxed.
+
+**Remaining P2 engineering gate:** live signing-key rotation with overlap and JWKS cache refresh is under implementation in PR #348. ADR-0037 defines the test contract. Do not mark key rotation complete until a new-key token verifies after cache refresh and a prior-key token remains valid while the old key is published.
+
+Production IdP trust anchors, private-key custody, HSM/KMS, rotation operator governance, key-compromise response, production overlap duration and independent Security review remain separate deployment gates.
