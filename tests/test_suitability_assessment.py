@@ -154,3 +154,119 @@ def test_no_assessment_outcome_grants_recommendation_allocation_or_execution_aut
 def test_duplicate_evidence_ids_are_rejected():
     with pytest.raises(ValueError, match="duplicate_evidence_id"):
         assess(evidence=(evidence(), evidence()))
+
+
+def test_full_assessment_review_appeal_rereview_lifecycle_is_hash_audited():
+    from nexora.suitability.audit_chain import append_audit_event
+    from nexora.suitability.review import (
+        ReviewCaseState, ReviewDecisionKind, create_re_review_case,
+        decide_review, submit_appeal,
+    )
+
+    assessed = assess()
+    assert assessed.status is AssessmentStatus.PENDING_HUMAN_REVIEW
+    assert assessed.review_case is not None
+    assert assessed.review_case.state is ReviewCaseState.PENDING
+
+    rejected = decide_review(
+        assessed.review_case,
+        reviewer_id="synthetic-reviewer-a",
+        reviewer_role="independent_reviewer",
+        decision=ReviewDecisionKind.REJECT,
+        rationale="Synthetic evidence requires clarification.",
+        decided_at=NOW + timedelta(minutes=1),
+    )
+    chain = append_audit_event(
+        assessed.audit_events,
+        event_id="assessment-1:review:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.review.rejected",
+        actor_ref="synthetic-reviewer-a",
+        occurred_at=NOW + timedelta(minutes=1),
+        payload_sha256=hashlib.sha256(b"synthetic-review-rejected").hexdigest(),
+    )
+
+    appealed = submit_appeal(
+        rejected,
+        appeal_id="synthetic-appeal-1",
+        appellant_id="subject-a",
+        rationale="Synthetic appeal requests reconsideration.",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    assert appealed.state is ReviewCaseState.APPEALED
+    assert appealed.decision_event == rejected.decision_event
+    chain = append_audit_event(
+        chain,
+        event_id="assessment-1:appeal:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.review.appealed",
+        actor_ref="subject-a",
+        occurred_at=NOW + timedelta(minutes=2),
+        payload_sha256=hashlib.sha256(b"synthetic-appeal-submitted").hexdigest(),
+    )
+
+    rereview = create_re_review_case(
+        appealed,
+        appealed.appeal_event,
+        case_id="review-2",
+        created_by="synthetic-review-coordinator",
+        created_at=NOW + timedelta(minutes=3),
+    )
+    assert rereview.prior_case_id == assessed.review_case.case_id
+    assert rereview.excluded_reviewer_ids == ("synthetic-reviewer-a",)
+    chain = append_audit_event(
+        chain,
+        event_id="assessment-1:rereview:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.review.rereview_opened",
+        actor_ref="synthetic-review-coordinator",
+        occurred_at=NOW + timedelta(minutes=3),
+        payload_sha256=hashlib.sha256(b"synthetic-rereview-opened").hexdigest(),
+    )
+
+    with pytest.raises(ValueError, match="reviewer_not_independent"):
+        decide_review(
+            rereview,
+            reviewer_id="synthetic-reviewer-a",
+            reviewer_role="independent_reviewer",
+            decision=ReviewDecisionKind.APPROVE,
+            rationale="Excluded reviewer must not decide again.",
+            decided_at=NOW + timedelta(minutes=4),
+        )
+
+    final_review = decide_review(
+        rereview,
+        reviewer_id="synthetic-reviewer-b",
+        reviewer_role="independent_reviewer",
+        decision=ReviewDecisionKind.REJECT,
+        rationale="Synthetic re-review remains unresolved.",
+        decided_at=NOW + timedelta(minutes=4),
+    )
+    chain = append_audit_event(
+        chain,
+        event_id="assessment-1:rereview-decision:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.review.rereview_rejected",
+        actor_ref="synthetic-reviewer-b",
+        occurred_at=NOW + timedelta(minutes=4),
+        payload_sha256=hashlib.sha256(b"synthetic-rereview-rejected").hexdigest(),
+    )
+
+    assert final_review.state is ReviewCaseState.REJECTED
+    assert rejected.decision_event == appealed.decision_event
+    assert assessed.review_case.state is ReviewCaseState.PENDING
+    assert assessed.is_investment_recommendation is False
+    assert assessed.allocation_authorized is False
+    assert assessed.execution_authorized is False
+    assert verify_audit_chain(chain) == (True, None)
+    assert [event.event_type for event in chain] == [
+        "suitability.assessment.pending_human_review",
+        "suitability.review.rejected",
+        "suitability.review.appealed",
+        "suitability.review.rereview_opened",
+        "suitability.review.rereview_rejected",
+    ]
