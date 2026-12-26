@@ -206,7 +206,7 @@ def create_re_review_case(
     if not isinstance(previous_case, ReviewCase) or not isinstance(appeal, AppealEvent):
         raise TypeError("previous_case and appeal must be review domain records")
     if previous_case.state is not ReviewCaseState.APPEALED or previous_case.appeal_event != appeal:
-        raise ValueError("a matching recorded appeal is required for re-review")
+        raise ValueError("matching_recorded_appeal_required_for_re_review")
     if case_id == previous_case.case_id:
         raise ValueError("re-review must use a new case_id")
     _aware(created_at, "created_at")
