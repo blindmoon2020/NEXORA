@@ -224,3 +224,14 @@ def test_evidence_rejects_invalid_timestamp_digest_and_missing_verifier():
         evidence(verification_state=EvidenceState.VERIFIED, verifier_id=None)
     with pytest.raises(ValueError):
         evidence(observed_at=datetime(2026, 12, 26, 12, 0))
+
+
+def test_policy_approval_metadata_must_not_be_future_dated():
+    policy = approved_policy(
+        approvals=(PolicyApproval("independent-reviewer", "reviewer", NOW + timedelta(seconds=1)),)
+    )
+    with pytest.raises(PolicySelectionError, match="policy_not_approved"):
+        select_policy(
+            (policy,), policy_id=policy.policy_id, version=policy.version,
+            jurisdiction="TEST", purpose="portfolio_profile_comparison", as_of=NOW,
+        )
