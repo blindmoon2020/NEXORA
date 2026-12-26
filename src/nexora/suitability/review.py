@@ -116,6 +116,8 @@ def _event(case: ReviewCase, event_id: str, actor_id: str, action: str,
     _aware(occurred_at, "occurred_at")
     if occurred_at < case.opened_at:
         raise ValueError("event_cannot_precede_case")
+    if case.events and occurred_at < case.events[-1].occurred_at:
+        raise ValueError("event_timestamps_must_be_monotonic")
     if any(item.event_id == event_id for item in case.events):
         raise ValueError("duplicate_event_id")
     return ReviewEvent(event_id, actor_id, action, occurred_at, case.state, new_state, rationale)
@@ -198,7 +200,7 @@ def open_rereview(case: ReviewCase, *, new_case_id: str, event_id: str,
     if new_case_id == case.case_id:
         raise ValueError("rereview_requires_new_case_id")
     event = _event(case, event_id, opened_by, "rereview_opened", opened_at,
-                   ReviewState.APPEALED, "appeal accepted for independent re-review")
+                   ReviewState.RE_REVIEW_PENDING, "appeal accepted for independent re-review")
     return ReviewCase(
         case_id=new_case_id, tenant_id=case.tenant_id, subject_id=case.subject_id,
         purpose=case.purpose, policy_id=case.policy_id, policy_version=case.policy_version,
