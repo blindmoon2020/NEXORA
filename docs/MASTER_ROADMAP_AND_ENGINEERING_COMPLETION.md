@@ -1,7 +1,7 @@
 # NEXORA Master Roadmap and Completion Register
 
 **Repository:** `blindmoon2020/NEXORA`  
-**Status date:** 2026-12-26 (PR #358 merged; exact-head 9/9 and post-merge main 7/7 workflows green; P2 operational acceptance paused; P3 synthetic domain milestones advanced)  
+**Status date:** 2026-12-26 (PR #361 merged at `4d329a386cb751d046c793543e71288a074f4504`; all seven post-merge workflows passed; PostgreSQL 16 78/78 and recovery artifact hash verified; P2 operational acceptance remains open; P3 synthetic orchestration merged)  
 **Product mode:** research and decision support; paper execution only  
 **Cost policy:** GitHub Free and zero-cost data access for current development; no paid subscription or paid API is assumed.
 
@@ -12,9 +12,9 @@ This section supersedes the 2026-12-23 execution ordering below. Product owner h
 | Workstream | Verified status | Boundary / next work |
 |---|---|---|
 | P2 Identity and access | Code foundations merged through PR #349; P2 remains OPEN / NOT ACCEPTED FOR PRODUCTION | Do not spend the current work cycle on operational P2 closeout. Production IdP trust, HSM/KMS custody, witnessed rotation/incident and lifecycle drills, approved retention, global revocation governance and independent Security/Legal approval remain external gates in Issue #337. |
-| CI / PostgreSQL 16 | PR #350 merged at `7238cac99691a553c06e020388ea864e45350139`; all 7 post-merge workflows passed | PostgreSQL 16: 78/78 tests passed in 10m37s; 1,256 benchmark events, 51.29759 events/sec; metrics SHA-256 verified; artifact recorded in Issue #337. This is CI evidence, not production certification. |
-| Infrastructure engineering | Main `c940121c8f40911b03c12686603b41eaa81cafe3`: post-merge CI 7/7 passed, including PostgreSQL 16 78/78 | Core engineering test infrastructure is green for isolated synthetic P3 work. Not fully operationally complete: persistent Staging, managed KMS/HSM, externally controlled encrypted backup/restore with witnessed RPO/RTO, production monitoring/on-call and independent security assurance remain open. |
-| P3 suitability | PR #350 design, PR #352 policy/consent/evidence, PR #353 contradiction resolver, PR #354 human-review/appeals and PR #358 property/metamorphic + synthetic audit chain merged; PR #361 implements fail-closed orchestration on synthetic data | Validate exact-head unit/security CI and post-merge main CI before considering PR #361 complete. Automated success only opens human review; no recommendation, allocation or execution authority. No persistence/API/UI or real investor data. |
+| CI / PostgreSQL 16 | On PR #361 merge commit `4d329a386cb751d046c793543e71288a074f4504`, all 7/7 observed post-merge workflows passed, including PostgreSQL 16 Integration | Exact-commit PG16 run `51946702170`: 78/78 passed in 657.773903s; 1,192 successful benchmark events at 30.455503 events/sec; event claim-to-ACK P50/P95/P99 134.99228/1490.108073/1925.673297 ms; pool wait P50/P95/P99 0.010249/0.013776/0.033362 ms; 326,384 instrumented operations; 20 expected negative-path outcomes; zero test failures and zero unexpected operational errors; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7. Artifact ZIP SHA-256 `928e5af52b7272676e1def597aac09f57f3319fdf03bbb44416bcaf72f17d817`; metrics JSON SHA-256 `0986f0034b57a74778416062d01cbf7d748dc25da9b0255dd5be8e209cea7324`. ZIP digest and internal JSON digest were independently recomputed and matched. Synthetic CI evidence only, not production SLO/RPO/RTO certification. |
+| Infrastructure engineering | Ephemeral Worker Staging Smoke and Local R2 CI passed on PR #361 merge commit; no persistent production-like Staging or managed KMS/HSM has been evidenced | Engineering test infrastructure supports isolated synthetic P3 work. Operational completion remains open: persistent Staging, independently controlled KMS/HSM custody, external encrypted backup/restore with separate-target witness and measured RPO/RTO, production monitoring/alerting/on-call, incident/failover drills and independent assurance. Track deployed evidence under Issues #155 and #320; do not activate paid services or assume a free tier without verified account eligibility and owner approval. |
+| P3 suitability | PRs #350, #352, #353, #354, #358 and #361 are merged; #361 adds fail-closed assessment orchestration | Synthetic domain implementation is merged. Verify exact-commit post-merge CI, then close remaining synthetic integration/regression gaps (including review/appeal/audit chain end-to-end contracts and malformed/duplicate/replay cases). Automated success only opens human review; no recommendation, allocation or execution authority. No persistence/API/UI or real investor data. |
 | Data Gateway + Quant | Not yet accepted as a completed workstream | Resume after the P3 domain boundary is stable; verify source licensing/entitlements and independent quantitative review. |
 | Paper Execution / Accounting | Paper-only foundations exist | Continue after Data/Quant; Live remains disabled. |
 
@@ -462,9 +462,21 @@ The P3 property/metamorphic tests cover exact policy-version selection, consent 
 These are CI and synthetic-domain results only. The audit chain is not a durable append-only store, signed record, trusted timestamp or external anchor. Production integration remains blocked by P2 acceptance and the open operational infrastructure gates above.
 
 
-## P3 synthetic orchestrator — current implementation branch
+## P3 synthetic orchestrator — merged checkpoint (2026-12-26)
 
-- Branch: `feat/p3-fail-closed-assessment-orchestrator-mainline-2026-12-26` (PR pending CI)
-- Implements exact-version policy selection, exact-scope consent, required evidence completeness and provenance/freshness checks, contradiction routing, review-case creation and hash-linked audit append.
+- PR #361 merged to `main` at `4d329a386cb751d046c793543e71288a074f4504` (head `4470acb28d60f07ccf50952e2fee16220d92138b`).
+- Exact-head and post-merge evidence must be recorded separately; post-merge `main` CI passed 7/7 workflows, including PostgreSQL 16 Integration run `51946702170` (78/78 tests; recovery artifact hashes independently verified).
+- Implements exact-version policy selection, purpose/tenant/subject-bound consent, evidence completeness and provenance/freshness checks, contradiction routing, synthetic ReviewCase creation and tenant-scoped SHA-256 audit-chain append.
 - Outcomes are blocked or pending human review only. All three investment/allocation/execution authority flags are hard-false.
-- Tests use synthetic fixtures; production integration remains blocked by P2 Issue #337.
+- Tests use synthetic fixtures; no persistence, API/UI exposure, live identity integration or real investor data. Production integration remains blocked by P2 Issue #337.
+
+
+## 0C. PR #361 post-merge PostgreSQL 16 recovery evidence — 2026-12-26
+
+- Exact main commit: `4d329a386cb751d046c793543e71288a074f4504`.
+- Post-merge workflows: 7/7 successful (NEXORA CI, Security, PostgreSQL Integration, PostgreSQL 16 Integration, OIDC/JWT, Local R2 and ephemeral Worker Staging Smoke).
+- PostgreSQL 16 run: [51946702170](https://github.com/blindmoon2020/NEXORA/actions/runs/51946702170), job `160609188791`; 78/78 tests passed in 657.773903 seconds.
+- Recovery/soak: 1,192 successful benchmark events; 30.455503 events/sec; claim-to-ACK P50/P95/P99 134.99228/1490.108073/1925.673297 ms; pool wait P50/P95/P99 0.010249/0.013776/0.033362 ms.
+- 326,384 instrumented operations; 20 expected negative-path outcomes; zero unexpected operational errors; zero test failures; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7.
+- Artifact [postgres16-worker-recovery-metrics](https://github.com/blindmoon2020/NEXORA/actions/runs/51946702170/artifacts/17912081861), ZIP SHA-256 `928e5af52b7272676e1def597aac09f57f3319fdf03bbb44416bcaf72f17d817`; metrics JSON SHA-256 `0986f0034b57a74778416062d01cbf7d748dc25da9b0255dd5be8e209cea7324`. Both were independently recomputed and matched.
+- Synthetic CI evidence only. This does not establish production throughput/availability, persistent Staging, off-site backup, independent restore, or production RPO/RTO.
