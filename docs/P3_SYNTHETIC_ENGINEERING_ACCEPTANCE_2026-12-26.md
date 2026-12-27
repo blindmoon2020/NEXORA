@@ -100,17 +100,9 @@ PR #372 exact-head validation: full Python suite 1,263 passed, 186 skipped, 2 wa
 
 ---
 
-## 2026-12-27 — P3 audit aggregate and status binding (validation pending)
+## 2026-12-27 — P3 audit aggregate and status binding (PR #373 merged)
 
-A follow-up source review found that a hash-valid, same-tenant audit chain could still be attached to a different assessment because the result boundary did not bind each event's `aggregate_id` to `assessment_id`. It also did not ensure that the first assessment event represented the result's exact status.
-
-The synthetic-only patch enforces:
-- every audit event belongs to the exact assessment aggregate;
-- the first event type equals `suitability.assessment.{status.value}`;
-- subsequent events are review-domain events only (`suitability.review.*`);
-- regression tests use valid hash chains with a foreign aggregate, mismatched initial status, and invalid follow-up event type.
-
-Validation is pending on the exact-head PR. No live investor data, persistence, API/UI, recommendation, allocation or execution capability is introduced. P2 Issue #337 remains OPEN / NOT ACCEPTED.
+PR #373 merged at `99a20f509c28aad12d3ccb31189d8b2252ffac5e`. Every audit event is bound to the exact `assessment_id`; the first event type must represent the result's exact status; and follow-up event types are restricted to the `suitability.review.*` domain. Synthetic regressions reject foreign aggregates, mismatched initial status and invalid follow-up types. PR #373 exact-head CI passed 9/9; full Python suite 1,263 passed, 186 skipped, 2 warnings. P2 Issue #337 remains OPEN / NOT ACCEPTED.
 
 
 ---
