@@ -1,3 +1,41 @@
+# P2 evidence status update — 2026-12-27
+
+**Decision:** P2 remains **OPEN / NOT ACCEPTED FOR PRODUCTION**.  
+**Main commit at review:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161` (post-merge CI: 7/7 workflows passed).  
+**Tracking:** [Issue #337](https://github.com/blindmoon2020/NEXORA/issues/337), [Issue #155](https://github.com/blindmoon2020/NEXORA/issues/155), [Issue #320](https://github.com/blindmoon2020/NEXORA/issues/320).
+
+## New repository evidence since the previous dossier checkpoint
+
+- PR #369 merged at `12c0889524da4228655c1582471fe0f781bdf7ca`; exact-head CI 12/12 and post-merge main workflows 7/7 passed. Its ephemeral Free Staging Compose workflow validated PostgreSQL 16.16, 36 migrations, runtime role provisioning and a separate non-superuser read-only catalog/ACL audit.
+- PR #370 merged at `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161` after 11/11 exact-head checks passed. It adds a PostgreSQL monitoring snapshot collector, ephemeral Compose monitoring smoke, and fail-closed KMS outage tests using test-only FakeKMS.
+- PR #370 PostgreSQL 16 artifact: run [52059991066](https://github.com/blindmoon2020/NEXORA/actions/runs/52059991066), artifact `17956541745`, GitHub digest `sha256:453f9ef847227b30bb5e62f9c3a1508daa730e5ae288555913b4783e9ce1746b`.
+- PR #369 merge-commit PostgreSQL 16 artifact: run [52059881091](https://github.com/blindmoon2020/NEXORA/actions/runs/52059881091), artifact `17955953871`, GitHub digest `sha256:bf9e082d2002a0c06ec0292ee113162df0bdefa8044863e52bdb77fd5bbfbcf5`.
+
+## What this evidence does not establish
+
+- The PR #370 KMS tests use FakeKMS. They do not prove production KMS/HSM custody or key-admin/workload separation.
+- KMS unwrap currently lacks an authenticated backup-purpose/backup-identity context. Passing purpose during DEK generation is not equivalent to enforcing purpose authorization during unwrap. This remains a security-critical open design and test gap.
+- The Compose workflow is ephemeral. It does not establish persistent Staging, continuous monitoring, alert delivery, paging, named on-call coverage or witnessed incident response.
+- Existing backup/PITR evidence is synthetic/local. It does not establish encrypted off-site backup, separate-target independent restore, production KMS/HSM or approved production RPO/RTO.
+- Post-merge main CI for the #370 merge commit completed successfully: all 7/7 workflows passed (runs: 52071742200, 52071742245, 52071742331, 52071742382, 52071742392, 52071742428 and 52071742441).
+
+## Independent review status
+
+No qualified independent Security reviewer, qualified Legal/Compliance reviewer, or independent Database/Operations witness has supplied a signed decision or findings in the repository as of this checkpoint. AI analysis, author self-review, green CI and synthetic test identities are not independent acceptance.
+
+All gates in Section 3 of this dossier remain OPEN unless and until the corresponding evidence and independent sign-off are recorded. In particular, production IdP trust, key custody and lifecycle, witnessed membership/recovery/dual-admin drills, revocation governance, approved session retention, emergency authority, persistent Staging, backup/restore, monitoring/on-call, independent Security review and Legal/Compliance review remain unresolved.
+
+## Decision and operating restrictions
+
+- Keep Issue #337 OPEN.
+- Keep production investor identity onboarding and real investor data disabled.
+- Keep P3 synthetic-only.
+- Do not activate retention cleanup without an approved policy.
+- Do not claim production KMS/HSM, external witnessed restore, operational monitoring or production RPO/RTO.
+- Keep broker dispatch and Live Trading disabled.
+
+---
+
 # P2 Independent Acceptance Evidence Dossier
 
 **Status:** PREPARED FOR INDEPENDENT REVIEW — NOT ACCEPTED  
