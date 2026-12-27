@@ -528,3 +528,15 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - 326,384 instrumented operations; 20 expected negative-path outcomes; zero unexpected operational errors; zero test failures; 27 lease takeovers, 7 replays, 4 retries; Outbox/Inbox duplicate suppression 1/7.
 - Artifact [postgres16-worker-recovery-metrics](https://github.com/blindmoon2020/NEXORA/actions/runs/51946702170/artifacts/17912081861), ZIP SHA-256 `928e5af52b7272676e1def597aac09f57f3319fdf03bbb44416bcaf72f17d817`; metrics JSON SHA-256 `0986f0034b57a74778416062d01cbf7d748dc25da9b0255dd5be8e209cea7324`. Both were independently recomputed and matched.
 - Synthetic CI evidence only. This does not establish production throughput/availability, persistent Staging, off-site backup, independent restore, or production RPO/RTO.
+
+
+---
+
+## 2026-12-27 — P3 synthetic regression hardening (validation pending)
+
+- PR #371 merged at `12ec7f5722c4282e2ab1b99bc94e0bdf2bb82c7b`; exact-head CI passed 9/9. Post-merge main workflows are tracked on that exact merge SHA.
+- Post-merge main CI: Security, PostgreSQL Integration/WAL-PITR, OIDC/JWT, NEXORA CI, Local R2 and ephemeral Worker Staging Smoke succeeded. PostgreSQL 16 Integration run `52077827430` remained in progress at this checkpoint; do not mark the 7/7 main gate complete until it succeeds and uploads its recovery evidence.
+- P3 source review identified missing defensive invariants in direct `AssessmentResult` construction: review-case scope was not bound back to the assessment, and supplied audit chains were not independently verified by the result object.
+- Branch `test/p3-assessment-result-integrity-2026-12-27` adds fail-closed checks and synthetic regression tests for tenant/subject/purpose/policy/evidence binding, audit-chain validity and audit tenant isolation. Exact-head CI is pending; no passing result is claimed.
+- Continue synthetic-only P3. No real investor data, persistent investor evidence, production API/UI, recommendation, allocation or execution authorization before independent P2 acceptance.
+- P2 remains OPEN / NOT ACCEPTED under Issue #337; independent Security, Risk, Legal/Compliance and operational approvals remain separate mandatory gates.
