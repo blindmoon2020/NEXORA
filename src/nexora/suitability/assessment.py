@@ -68,6 +68,11 @@ class AssessmentResult:
         expected_event_type = f"suitability.assessment.{self.status.value}"
         if self.audit_events[0].event_type != expected_event_type:
             raise ValueError("assessment_audit_chain_status_event_mismatch")
+        expected_payload_sha256 = _payload_digest(
+            self.status, self.policy_id, self.policy_version, self.evidence_ids, self.reason_codes
+        )
+        if self.audit_events[0].payload_sha256 != expected_payload_sha256:
+            raise ValueError("assessment_audit_chain_payload_digest_mismatch")
         if any(not event.event_type.startswith("suitability.review.") for event in self.audit_events[1:]):
             raise ValueError("assessment_audit_chain_followup_event_type_invalid")
         for field in ("is_investment_recommendation", "allocation_authorized", "execution_authorized"):
