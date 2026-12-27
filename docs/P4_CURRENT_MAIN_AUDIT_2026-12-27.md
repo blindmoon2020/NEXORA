@@ -1,0 +1,90 @@
+# P4 Data Gateway and Quant — Current Main Audit and Execution Plan
+
+**Audit date:** 2026-12-27  
+**Base commit:** `3669c79a84afb556e61e5a98fdb3897785e64f8f`  
+**Branch:** `audit/p4-data-quant-entry-2026-12-27`  
+**Status:** P4 engineering work initiated; no 99% or production acceptance claimed.  
+**Data boundary:** deterministic synthetic fixtures and explicitly rights-cleared public statistical series only. No customer/investor data, live broker, or execution authority.
+
+## 1. Source inspection performed
+
+The following current-main files were inspected:
+
+- Data: `src/nexora/data/gateway.py`, `providers.py`, `quality.py`, `entitlements.py`, `fx.py`.
+- Portfolio/Quant: `src/nexora/portfolio/multi_asset_risk.py`, `risk_gate.py`.
+- Independent reference: `tools/independent_quant/p4_reference_reproduction.py`.
+- Tests: `tests/test_data_gateway_security_probes.py`, `tests/test_p4_external_reference_reproduction.py`, plus repository test inventory for FX, entitlement, calendar, market-store, multi-asset, and stress coverage.
+- Governance: `docs/STAGE6_PRIORITY4_DATA_QUANT_AUDIT.md`, `docs/PRIORITY4_REAUDIT_2026-12-09.md`, `docs/PRIORITY4_STAGING_DATA_VALIDATION_PLAN.md`, `docs/PRIORITY4_QUANTITATIVE_KNOWN_ANSWER_BENCHMARK.md`, `docs/data/FREE_DATA_SOURCE_RIGHTS_REVIEW_2026-12-14.md`, and `docs/quant/independent-reference-validation.md`.
+
+## 2. Verified engineering strengths
+
+1. Candle ingestion rejects empty, out-of-range, stale/future, duplicate, out-of-order and structurally unacceptable observations; it preserves provider order rather than silently repairing rows.
+2. Provider routing uses an explicit adapter allowlist, checks returned provider and instrument identity, enforces event-time freshness, records failover attempts, and does not average conflicting provider quotes.
+3. Data-quality inspection is non-mutating and reports missing intervals, duplicates, ordering, zero-range bars and extreme returns.
+4. Entitlements are tenant/provider/instrument/purpose/time scoped, include separate storage/display/redistribution/external-AI flags, and fail closed before provider fetch when no matching entitlement resolves.
+5. FX conversion accepts explicitly configured direct pairs, checks provider identity, quote direction, event/receive timestamps, freshness and spread, and uses the ask rate for conservative risk conversion. It does not synthesize inverse/cross rates.
+6. Multi-asset risk requires exact timestamp alignment across asset and FX series, rejects stale/future data, and compounds local and FX returns into base currency.
+7. Portfolio Risk Gate is separate from optimizer logic, checks policy/evidence, and its decision model defaults to `execution_authorized=False`.
+8. A standalone Quant reproduction script imports no NEXORA package and checks two-asset covariance/volatility, three-asset/two-FX calculations and risk-contribution reconciliation.
+
+## 3. P4 findings to resolve
+
+### P4-01 — No approved commercial real-time price feed or deployed Staging feed
+**Severity: HIGH / external acceptance blocker.** The current rights review identifies ECB/ESCB and selected OECD public statistics as bounded research candidates after series-level checks; it does not approve a real-time/executable multi-asset feed. No provider activation or licensed Staging ingestion is evidenced. Free API access alone is not a commercial data licence.
+
+**Action:** keep real-time market prices disabled; prepare a series-level rights manifest for any public-statistics pilot; require source ownership, licence version, attribution, revision/vintage, territory, storage and downstream use approvals before activation.
+
+### P4-02 — Entitlement enforcement must be proven end-to-end
+**Severity: HIGH / security and rights blocker.** The current entitlement-aware gateway and candle-store wrappers are present, but repository review must trace every downstream read, derived-data export, display, backup and external-AI boundary. A caller-supplied tenant or purpose must never become authoritative without trusted authenticated context.
+
+**Action:** test cross-tenant resolution, expired/revoked rights, purpose escalation, storage/display/redistribution/external-AI denial, retention expiry, provider identity mismatch, and attempts to bypass the entitlement-aware wrappers. Verify database RLS and append/read boundaries on PostgreSQL 16.
+
+### P4-03 — Quant independent reproduction is internal, not external
+**Severity: HIGH / model governance blocker.** The standalone script is independently implemented relative to the NEXORA package, but it remains repository-authored evidence. It is not an external reviewer sign-off.
+
+**Action:** retain fixed known answers; add independently sourced cases for near-singular and indefinite covariance, missing observations, multiple FX currencies, factor/specific variance reconciliation, look-through and joint asset/FX stress. Require a separate reviewer environment and signed evidence before quantitative acceptance.
+
+### P4-04 — Instrument master, calendar, correction and point-in-time lineage
+**Severity: HIGH / data correctness blocker.** Current calendar alignment consumes a supplied valuation grid; it does not itself certify an authoritative exchange calendar. Production-grade instrument multipliers, tick/lot rules, expiry/settlement metadata, corporate actions and correction/revision history need approved sources and versioned lineage.
+
+**Action:** bind every observation to instrument-master version, venue/calendar version, source event time, receive time, valuation time, correction identifier and transformation digest. Reject unknown or ambiguous metadata.
+
+### P4-05 — Model scope must remain explicit
+**Severity: MEDIUM / model limitation.** Current covariance-based risk is historical and linear. It does not by itself establish nonlinear derivative repricing, liquidity horizons, market impact, funding/collateral stress, path dependence or regime robustness.
+
+**Action:** surface unsupported instruments and model limitations in every report; add model extensions only with independently validated pricing and Risk approval. No profitability or loss-bound claims.
+
+## 4. Ordered engineering work
+
+1. **P4-A Data contract hardening:** canonical provider observation envelope; source identity, event/receive/valuation timestamps, units, currency, instrument/calendar versions, correction lineage and content digest.
+2. **P4-B Entitlement boundary tests:** negative tests for cross-tenant, revoked/expired, purpose escalation, storage/display/export/AI and retention paths; PostgreSQL 16 RLS and concurrent entitlement-change tests.
+3. **P4-C Temporal and instrument integrity:** DST, leap day, session gaps, corrections, late arrivals, symbol collisions, effective dates, corporate actions and contract metadata.
+4. **P4-D FX correctness:** direct-pair orientation, bid/ask semantics, stale/wide/missing quotes, provider failover, multi-currency alignment and independent base-currency reconciliation. ECB reference rates remain research-only, never executable FX prices.
+5. **P4-E Quant regression:** independent covariance/factor/contribution/look-through/stress references; near-singular conditioning; PSD and indefinite rejection; deterministic tolerances and reproducible manifests.
+6. **P4-F PostgreSQL 16 persistence:** tenant RLS, immutable source lineage, idempotent ingest, correction versioning, keyset pagination and crash/replay behavior.
+7. **P4-G Acceptance dossier:** exact commit, commands, passed/failed/skipped counts, raw artifact hashes, independent Security and Quant findings, rights approvals and remaining limitations.
+
+## 5. Test commands and evidence policy
+
+Focused suites to run on the exact candidate commit:
+
+- `pytest -q tests/test_data_gateway_security_probes.py tests/test_data_entitlements.py tests/test_data_entitlement_rights_matrix.py`
+- `pytest -q tests/test_fx.py tests/test_fx_conversion_edge_cases.py tests/test_three_asset_multifx_benchmark.py`
+- `pytest -q tests/test_market_calendar_alignment.py tests/test_phase10_point_in_time.py tests/test_postgres_market_store.py`
+- `pytest -q tests/test_multi_asset_quant_benchmark.py tests/test_independent_quant_reference.py tests/test_p4_external_reference_reproduction.py tests/test_stress_engine.py tests/test_portfolio_risk_gate.py`
+- PostgreSQL 16 integration and security suites, including RLS, concurrency, migration and rollback cases.
+
+No test result is claimed by this planning/audit document. Only exact-commit CI or a recorded local run may be reported as executed. Skipped tests are not passes.
+
+## 6. Acceptance gates
+
+P4 remains **OPEN / NOT ACCEPTED** until:
+- source rights and data lineage are approved for each enabled series;
+- licensed/authorized data is validated in isolated Staging where available;
+- PostgreSQL 16 tenant and entitlement boundaries pass;
+- independent Quant reproduces the benchmark from a separate implementation/environment;
+- independent Security reviews the full ingestion-to-output path;
+- calendar/instrument provenance and model limitations are evidenced;
+- exact-head CI, regression, fault and negative tests pass.
+
+P2 remains OPEN pending its independent Security, Legal/Compliance and Database/Operations approvals and operational evidence. P3 remains synthetic-only. P4 work here does not authorize real investor data, client-facing suitability, investment allocation, broker connectivity or live trading.
