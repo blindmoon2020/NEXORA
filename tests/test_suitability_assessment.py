@@ -270,3 +270,46 @@ def test_full_assessment_review_appeal_rereview_lifecycle_is_hash_audited():
         "suitability.review.rereview_opened",
         "suitability.review.rereview_rejected",
     ]
+
+
+def test_assessment_result_rejects_review_case_scope_mismatch():
+    result = assess()
+    assert result.review_case is not None
+    mismatches = (
+        replace(result.review_case, tenant_id="other-tenant"),
+        replace(result.review_case, subject_id="other-subject"),
+        replace(result.review_case, purpose="other-purpose"),
+        replace(result.review_case, policy_id="other-policy"),
+        replace(result.review_case, policy_version="9.9.9"),
+        replace(result.review_case, evidence_ids=("other-evidence",)),
+    )
+    for case in mismatches:
+        with pytest.raises(ValueError, match="assessment_review_case_scope_mismatch"):
+            replace(result, review_case=case)
+
+
+def test_assessment_result_rejects_invalid_or_missing_audit_chain():
+    result = assess()
+    tampered = replace(result.audit_events[0], event_type="tampered")
+    with pytest.raises(ValueError, match="assessment_audit_chain_invalid"):
+        replace(result, audit_events=(tampered,))
+    with pytest.raises(ValueError, match="audit_events_must_be_non_empty"):
+        replace(result, audit_events=())
+
+
+def test_assessment_result_rejects_audit_chain_from_another_tenant():
+    from nexora.suitability.audit_chain import append_audit_event
+
+    result = assess()
+    foreign_chain = append_audit_event(
+        (),
+        event_id="foreign-event-1",
+        tenant_id="other-tenant",
+        aggregate_id="foreign-assessment",
+        event_type="suitability.assessment.pending_human_review",
+        actor_ref="synthetic-actor",
+        occurred_at=NOW,
+        payload_sha256=hashlib.sha256(b"synthetic foreign payload").hexdigest(),
+    )
+    with pytest.raises(ValueError, match="assessment_audit_chain_tenant_mismatch"):
+        replace(result, audit_events=foreign_chain)
