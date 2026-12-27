@@ -87,3 +87,18 @@ Independent Security review, qualified Legal/Compliance review and independent R
 **P3 Synthetic Engineering Acceptance: ACCEPTED within the exact scope above.**
 
 Continue only with synthetic P3 regression maintenance and the no-cost Staging/Backup/KMS/Monitoring engineering package. Prepare, but do not claim completion of, independent P2 review. Do not connect real investor data until P2 is independently accepted. After that gate, proceed to Data Gateway → Quant → Portfolio under the approved roadmap and data-entitlement controls.
+
+
+---
+
+## 2026-12-27 — P3 assessment-result invariant hardening (PR validation pending)
+
+A focused source/test review found that the frozen `AssessmentResult` value object validated authority flags and review-case presence, but did not independently verify:
+- that an attached `ReviewCase` matched the assessment's tenant, subject, purpose, exact policy version and evidence snapshot;
+- that its supplied audit chain was non-empty, hash/link/sequence valid, and tenant-scoped to the assessment.
+
+The synthetic-only patch on branch `test/p3-assessment-result-integrity-2026-12-27` adds these constructor invariants and regression tests for mismatched review scope, tampered/missing audit events and a valid chain belonging to another tenant.
+
+**Validation status:** source and tests committed on the branch; exact-head CI has not yet been run to completion. No test-pass claim is made here. The patch does not add persistence, API/UI, real investor data, recommendation, allocation or execution capability.
+
+P2 Issue #337 remains OPEN / NOT ACCEPTED for production. This engineering hardening does not constitute independent suitability, legal, risk or security approval.
