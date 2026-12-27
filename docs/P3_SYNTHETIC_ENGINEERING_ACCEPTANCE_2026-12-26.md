@@ -117,3 +117,14 @@ The synthetic-only patch enforces:
 - regression tests use valid hash chains with a foreign aggregate, mismatched initial status, and invalid follow-up event type.
 
 Validation is pending on the exact-head PR. No live investor data, persistence, API/UI, recommendation, allocation or execution capability is introduced. P2 Issue #337 remains OPEN / NOT ACCEPTED.
+
+
+---
+
+## 2026-12-27 — P3 canonical Assessment payload binding (validation pending)
+
+Source review confirmed that `AssessmentResult` verified the audit-chain link and event hash but did not compare the first event's `payload_sha256` with the canonical Assessment snapshot digest. A structurally valid chain could therefore carry a digest for unrelated content.
+
+The synthetic-only follow-up reuses the existing canonical `_payload_digest` serialization (status, policy ID/version, sorted evidence IDs and reason codes) at the `AssessmentResult` boundary. The first assessment event is rejected unless its payload digest exactly matches that snapshot. Regression coverage proves that a valid hash-linked chain with an unrelated payload digest is rejected.
+
+Validation is pending on the exact-head PR. This canonical digest is an integrity binding for the defined assessment payload fields, not a digital signature or durable audit store. P2 Issue #337 remains OPEN / NOT ACCEPTED; no real investor data, production API/UI, recommendation, allocation or execution capability is introduced.
