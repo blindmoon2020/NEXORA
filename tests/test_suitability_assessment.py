@@ -134,14 +134,62 @@ def test_assertions_must_reference_exact_evidence_snapshot():
         assess(assertions=(EvidenceAssertion(evidence(evidence_id="outside-snapshot"), "claim", "x"),))
 
 
-def test_audit_chain_is_extended_and_invalid_chain_cannot_be_extended():
-    first = assess()
-    second = assess(assessment_id="assessment-2", audit_events=first.audit_events, case_id="review-2")
-    assert len(second.audit_events) == 2
-    assert verify_audit_chain(second.audit_events) == (True, None)
-    altered = (replace(first.audit_events[0], event_type="tampered"),)
-    with pytest.raises(ValueError, match="invalid_audit_chain"):
-        assess(assessment_id="assessment-3", audit_events=altered, case_id="review-3")
+def test_assessment_result_requires_one_status_event_and_same_aggregate_chain():
+    from nexora.suitability.audit_chain import append_audit_event
+
+    result = assess()
+    review_chain = append_audit_event(
+        result.audit_events,
+        event_id="assessment-1:review:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.review.rejected",
+        actor_ref="synthetic-reviewer",
+        occurred_at=NOW + timedelta(minutes=1),
+        payload_sha256=hashlib.sha256(b"synthetic review event").hexdigest(),
+    )
+    extended = replace(result, audit_events=review_chain)
+    assert len(extended.audit_events) == 2
+    assert verify_audit_chain(extended.audit_events) == (True, None)
+
+    foreign_aggregate_chain = append_audit_event(
+        (),
+        event_id="other-assessment:1",
+        tenant_id="tenant-a",
+        aggregate_id="other-assessment",
+        event_type="suitability.assessment.pending_human_review",
+        actor_ref="synthetic-orchestrator",
+        occurred_at=NOW,
+        payload_sha256=hashlib.sha256(b"synthetic foreign aggregate").hexdigest(),
+    )
+    with pytest.raises(ValueError, match="assessment_audit_chain_aggregate_mismatch"):
+        replace(result, audit_events=foreign_aggregate_chain)
+
+    mismatched_status_chain = append_audit_event(
+        (),
+        event_id="assessment-1:wrong-status:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.assessment.blocked_policy_not_approved",
+        actor_ref="synthetic-orchestrator",
+        occurred_at=NOW,
+        payload_sha256=hashlib.sha256(b"synthetic wrong status").hexdigest(),
+    )
+    with pytest.raises(ValueError, match="assessment_audit_chain_status_event_mismatch"):
+        replace(result, audit_events=mismatched_status_chain)
+
+    invalid_followup_chain = append_audit_event(
+        result.audit_events,
+        event_id="assessment-1:wrong-followup:1",
+        tenant_id="tenant-a",
+        aggregate_id="assessment-1",
+        event_type="suitability.assessment.blocked_policy_not_approved",
+        actor_ref="synthetic-orchestrator",
+        occurred_at=NOW + timedelta(minutes=1),
+        payload_sha256=hashlib.sha256(b"synthetic wrong followup").hexdigest(),
+    )
+    with pytest.raises(ValueError, match="assessment_audit_chain_followup_event_type_invalid"):
+        replace(result, audit_events=invalid_followup_chain)
 
 
 def test_no_assessment_outcome_grants_recommendation_allocation_or_execution_authority():
