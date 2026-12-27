@@ -7,7 +7,7 @@ from enum import Enum
 import hashlib
 import json
 
-from .audit_chain import AuditEvent, append_audit_event
+from .audit_chain import AuditEvent, append_audit_event, verify_audit_chain
 from .contradictions import ContradictionStatus, EvidenceAssertion, detect_contradictions
 from .governance import (
     ConsentRecord, EvidenceRecord, EvidenceStatus, PolicySelectionError,
@@ -48,12 +48,21 @@ class AssessmentResult:
                 raise ValueError(f"{field}_must_be_non_empty")
         if not isinstance(self.status, AssessmentStatus):
             raise ValueError("status_must_be_AssessmentStatus")
-        if not isinstance(self.evidence_ids, tuple) or len(set(self.evidence_ids)) != len(self.evidence_ids):
-            raise ValueError("evidence_ids_must_be_unique_immutable_tuple")
-        if not isinstance(self.reason_codes, tuple) or any(not isinstance(x, str) or not x for x in self.reason_codes):
+        if (
+            not isinstance(self.evidence_ids, tuple)
+            or any(not isinstance(item, str) or not item.strip() for item in self.evidence_ids)
+            or len(set(self.evidence_ids)) != len(self.evidence_ids)
+        ):
+            raise ValueError("evidence_ids_must_be_unique_immutable_non_empty_strings")
+        if not isinstance(self.reason_codes, tuple) or any(not isinstance(x, str) or not x.strip() for x in self.reason_codes):
             raise ValueError("reason_codes_must_be_immutable_non_empty_strings")
-        if not isinstance(self.audit_events, tuple) or any(not isinstance(x, AuditEvent) for x in self.audit_events):
-            raise ValueError("audit_events_must_be_immutable_AuditEvent_tuple")
+        if not isinstance(self.audit_events, tuple) or not self.audit_events or any(not isinstance(x, AuditEvent) for x in self.audit_events):
+            raise ValueError("audit_events_must_be_non_empty_immutable_AuditEvent_tuple")
+        chain_valid, chain_error = verify_audit_chain(self.audit_events)
+        if not chain_valid:
+            raise ValueError(f"assessment_audit_chain_invalid:{chain_error}")
+        if any(event.tenant_id != self.tenant_id for event in self.audit_events):
+            raise ValueError("assessment_audit_chain_tenant_mismatch")
         for field in ("is_investment_recommendation", "allocation_authorized", "execution_authorized"):
             if type(getattr(self, field)) is not bool or getattr(self, field):
                 raise ValueError("assessment_cannot_grant_investment_or_execution_authority")
@@ -62,6 +71,17 @@ class AssessmentResult:
         )
         if review_required != (self.review_case is not None):
             raise ValueError("review_case_presence_must_match_assessment_status")
+        if self.review_case is not None:
+            expected = (
+                ("tenant_id", self.tenant_id),
+                ("subject_id", self.subject_id),
+                ("purpose", self.purpose),
+                ("policy_id", self.policy_id),
+                ("policy_version", self.policy_version),
+                ("evidence_ids", self.evidence_ids),
+            )
+            if any(getattr(self.review_case, field) != value for field, value in expected):
+                raise ValueError("assessment_review_case_scope_mismatch")
 
 
 def _text(value: str, field: str) -> None:
