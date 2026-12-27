@@ -4,8 +4,8 @@ import hashlib
 
 import pytest
 
-from nexora.suitability.assessment import AssessmentStatus, assess_suitability
-from nexora.suitability.audit_chain import verify_audit_chain
+from nexora.suitability.assessment import AssessmentStatus, _payload_digest, assess_suitability
+from nexora.suitability.audit_chain import append_audit_event, verify_audit_chain
 from nexora.suitability.contradictions import EvidenceAssertion
 from nexora.suitability.governance import (
     ConsentRecord, EvidenceRecord, EvidenceState, PolicyApproval, PolicyLifecycle, PolicyVersion,
@@ -343,6 +343,29 @@ def test_assessment_result_rejects_invalid_or_missing_audit_chain():
         replace(result, audit_events=(tampered,))
     with pytest.raises(ValueError, match="audit_events_must_be_non_empty"):
         replace(result, audit_events=())
+
+
+def test_assessment_result_binds_initial_audit_payload_digest_to_canonical_snapshot():
+    result = assess()
+    expected = _payload_digest(
+        result.status, result.policy_id, result.policy_version,
+        result.evidence_ids, result.reason_codes,
+    )
+    assert result.audit_events[0].payload_sha256 == expected
+
+    mismatched_chain = append_audit_event(
+        (),
+        event_id="assessment-1:wrong-payload:1",
+        tenant_id=result.tenant_id,
+        aggregate_id=result.assessment_id,
+        event_type=f"suitability.assessment.{result.status.value}",
+        actor_ref="synthetic-orchestrator",
+        occurred_at=NOW,
+        payload_sha256=hashlib.sha256(b"valid-chain-but-wrong-assessment-payload").hexdigest(),
+    )
+    assert verify_audit_chain(mismatched_chain) == (True, None)
+    with pytest.raises(ValueError, match="assessment_audit_chain_payload_digest_mismatch"):
+        replace(result, audit_events=mismatched_chain)
 
 
 def test_assessment_result_rejects_audit_chain_from_another_tenant():
