@@ -548,3 +548,11 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - Branch `test/p3-audit-aggregate-binding-2026-12-27` adds aggregate, status-event and follow-up-event-type checks plus synthetic regressions for a foreign assessment aggregate and event-type mismatches.
 - Run independent exact-head CI and merge only after every required workflow succeeds.
 - Continue synthetic-only P3. P2 Issue #337 remains OPEN / NOT ACCEPTED; no real investor data or production authorization.
+
+
+## 2026-12-27 — P3 canonical Assessment payload binding (validation pending)
+
+- Branch `test/p3-assessment-payload-digest-binding-2026-12-27` binds the first Assessment audit event's `payload_sha256` to the existing canonical digest of status, policy ID/version, evidence IDs and reason codes.
+- Adds a regression in which a valid hash-linked chain carries an unrelated payload digest and must be rejected at the `AssessmentResult` boundary.
+- Run exact-head CI and merge only after all required workflows succeed; then independently verify post-merge `main` CI.
+- Synthetic-only integrity check; it is not a signature, durable audit persistence or external anchoring. P2 Issue #337 remains OPEN / NOT ACCEPTED.
