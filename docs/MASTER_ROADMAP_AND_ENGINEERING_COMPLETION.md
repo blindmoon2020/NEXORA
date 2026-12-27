@@ -1,13 +1,13 @@
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
-**Status at documentation preparation:** PR #370 merged; post-merge main workflows are running and must be checked on this exact commit before this checkpoint is treated as fully green.
+**Post-merge verification:** all 7/7 workflows on this exact `main` commit completed successfully (run IDs: 52071742200, 52071742245, 52071742331, 52071742382, 52071742392, 52071742428, 52071742441).
 
 ## Verified changes
 
 - PR [#369](https://github.com/blindmoon2020/NEXORA/pull/369) merged to main at `12c0889524da4228655c1582471fe0f781bdf7ca`. Exact-head CI passed 12/12. The Free Staging Compose acceptance workflow applied 36 migrations on PostgreSQL 16.16, provisioned runtime roles, and passed a separate non-superuser read-only catalog/ACL audit. This was an ephemeral CI environment.
 - On the #369 merge commit, all seven post-merge workflows passed, including PostgreSQL 16 Integration. The PostgreSQL 16 recovery job completed its Outbox tests, recovery-metrics validation, SHA-256 evidence validation and artifact upload.
-- PR [#370](https://github.com/blindmoon2020/NEXORA/pull/370) merged by squash at `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`, from exact head `045c57c2713eb696187dd683cccb601bfdc1a830). All 11 exact-head checks passed: CI test and optimizer jobs, Local R2, Free Staging Compose, Browser E2E, S3 Object Lock, Security, Worker Smoke, PostgreSQL Integration, OIDC/JWT and PostgreSQL 16 Integration.
+- PR [#370](https://github.com/blindmoon2020/NEXORA/pull/370) merged by squash at `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`, from exact head `045c57c2713eb696187dd683cccb601bfdc1a830`. All 11 exact-head checks passed: CI test and optimizer jobs, Local R2, Free Staging Compose, Browser E2E, S3 Object Lock, Security, Worker Smoke, PostgreSQL Integration, OIDC/JWT and PostgreSQL 16 Integration.
 - PostgreSQL 16 recovery artifact for #369 merge commit: run [52059881091](https://github.com/blindmoon2020/NEXORA/actions/runs/52059881091), artifact `17955953871`, GitHub artifact digest `sha256:bf9e082d2002a0c06ec0292ee113162df0bdefa8044863e52bdb77fd5bbfbcf5`.
 - PostgreSQL 16 recovery artifact for PR #370 exact head: run [52059991066](https://github.com/blindmoon2020/NEXORA/actions/runs/52059991066), artifact `17956541745`, GitHub artifact digest `sha256:453f9ef847227b30bb5e62f9c3a1508daa730e5ae288555913b4783e9ce1746b`.
 - PR #370 adds a dependency-free, read-only PostgreSQL monitoring snapshot with bounded aggregate counters and a disposable local Compose smoke. Its output excludes tenant/user/query/DSN fields. It is not persistent monitoring, alert routing, paging or an on-call service.
@@ -15,7 +15,7 @@
 
 ## Important limits and outstanding work
 
-- **Post-merge CI on #370 merge commit:** pending at this checkpoint. The seven observed push workflows are PostgreSQL Integration, Worker Smoke, OIDC/JWT, Security, NEXORA CI, PostgreSQL 16 Integration and Local R2. Record their final results separately after all complete.
+- **Post-merge CI on #370 merge commit:** PASS — all 7/7 workflows succeeded: PostgreSQL Integration, Worker Smoke, OIDC/JWT, Security, NEXORA CI (both jobs), PostgreSQL 16 Integration and Local R2. Evidence runs: [52071742200](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742200), [52071742245](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742245), [52071742331](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742331), [52071742382](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742382), [52071742392](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742392), [52071742428](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742428), [52071742441](https://github.com/blindmoon2020/NEXORA/actions/runs/52071742441).
 - **KMS purpose-bound unwrap gap:** the current decrypt API does not pass backup purpose/identity context into the KMS unwrap operation. The tests do not prove purpose authorization on unwrap, managed KMS/HSM custody, key separation or production key governance. Track this security-critical API/ADR change and negative tests separately; do not silently infer acceptance from PR #370.
 - Backup/PITR evidence remains local and synthetic. It does not prove encrypted external backup, remote fetch, separate-target witnessed restore, production KMS/HSM, or approved production RPO/RTO.
 - Monitoring evidence is a one-off ephemeral smoke, not continuous production monitoring or incident-response readiness.
@@ -26,7 +26,7 @@
 
 ## Next ordered actions
 
-1. Verify all seven post-merge workflows on `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`; investigate and remediate any failure before declaring the main checkpoint green.
+1. Main CI checkpoint for `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161` is complete: 7/7 workflows passed.
 2. Review and approve a purpose-bound KMS unwrap contract change, including compatibility/migration and negative authorization tests.
 3. Complete separate-target encrypted backup/restore, production-grade key custody, approved RPO/RTO, persistent monitoring and incident drills.
 4. Obtain signed independent Security, Legal/Compliance and Database/Operations findings for P2.
