@@ -1,7 +1,7 @@
 # P2 evidence status update — 2026-12-27
 
 **Decision:** P2 remains **OPEN / NOT ACCEPTED FOR PRODUCTION**.  
-**Main commit at review:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161` (post-merge CI was still running when this addendum was prepared).  
+**Main commit at review:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161` (post-merge CI: 7/7 workflows passed).  
 **Tracking:** [Issue #337](https://github.com/blindmoon2020/NEXORA/issues/337), [Issue #155](https://github.com/blindmoon2020/NEXORA/issues/155), [Issue #320](https://github.com/blindmoon2020/NEXORA/issues/320).
 
 ## New repository evidence since the previous dossier checkpoint
@@ -17,7 +17,7 @@
 - KMS unwrap currently lacks an authenticated backup-purpose/backup-identity context. Passing purpose during DEK generation is not equivalent to enforcing purpose authorization during unwrap. This remains a security-critical open design and test gap.
 - The Compose workflow is ephemeral. It does not establish persistent Staging, continuous monitoring, alert delivery, paging, named on-call coverage or witnessed incident response.
 - Existing backup/PITR evidence is synthetic/local. It does not establish encrypted off-site backup, separate-target independent restore, production KMS/HSM or approved production RPO/RTO.
-- Post-merge main CI for the #370 merge commit was still pending at preparation time and must be appended only after each workflow completes.
+- Post-merge main CI for the #370 merge commit completed successfully: all 7/7 workflows passed (runs: 52071742200, 52071742245, 52071742331, 52071742382, 52071742392, 52071742428 and 52071742441).
 
 ## Independent review status
 
