@@ -309,3 +309,70 @@ def test_decryption_rejects_manifest_plaintext_mismatch_without_publishing(tmp_p
         )
     assert not restored.exists()
     assert not list(tmp_path.glob(".restored.dump.*.tmp"))
+
+
+def test_kms_generate_data_key_failure_fails_closed_without_artifact_or_temp(tmp_path: Path):
+    class UnavailableKMS(FakeKMS):
+        def generate_data_key(self, *, tenant_id: str, purpose: str):
+            raise ConnectionError("KMS unavailable")
+
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "kms-unavailable.enc"
+    source.write_bytes(b"synthetic backup")
+
+    with pytest.raises(ConnectionError, match="KMS unavailable"):
+        encrypt_backup_file(
+            source, encrypted, tenant_id="tenant-a",
+            backup_id="backup-kms-unavailable", kms=UnavailableKMS(),
+        )
+
+    assert not encrypted.exists()
+    assert not list(tmp_path.glob(".kms-unavailable.enc.*.tmp"))
+
+
+def test_kms_unwrap_failure_fails_closed_without_publishing_plaintext(tmp_path: Path):
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "source.enc"
+    restored = tmp_path / "restored.dump"
+    source.write_bytes(b"synthetic backup protected by KMS")
+    encrypt_backup_file(
+        source, encrypted, tenant_id="tenant-a", backup_id="backup-kms-outage",
+        kms=FakeKMS(),
+    )
+
+    class UnavailableUnwrapKMS(FakeKMS):
+        def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+            raise ConnectionError("KMS unwrap unavailable")
+
+    with pytest.raises(ConnectionError, match="KMS unwrap unavailable"):
+        decrypt_backup_file(
+            encrypted, restored, tenant_id="tenant-a", backup_id="backup-kms-outage",
+            expected_plaintext_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            expected_plaintext_bytes=source.stat().st_size, kms=UnavailableUnwrapKMS(),
+        )
+
+    assert not restored.exists()
+    assert not list(tmp_path.glob(".restored.dump.*.tmp"))
+
+
+def test_backup_encryption_requests_tenant_and_backup_purpose_scoped_dek(tmp_path: Path):
+    class RecordingKMS(FakeKMS):
+        def __init__(self):
+            super().__init__()
+            self.requests = []
+
+        def generate_data_key(self, *, tenant_id: str, purpose: str):
+            self.requests.append((tenant_id, purpose))
+            return super().generate_data_key(tenant_id=tenant_id, purpose=purpose)
+
+    kms = RecordingKMS()
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "purpose-bound.enc"
+    source.write_bytes(b"synthetic backup")
+    encrypt_backup_file(
+        source, encrypted, tenant_id="tenant-a",
+        backup_id="backup-purpose-bound", kms=kms,
+    )
+
+    assert kms.requests == [("tenant-a", "backup:backup-purpose-bound")]
+    assert encrypted.is_file()

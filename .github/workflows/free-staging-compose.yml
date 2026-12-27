@@ -45,20 +45,26 @@ jobs:
           python - <<'PY'
           import os
           import secrets
+          import socket
           from pathlib import Path
 
           path = Path("ops/staging/free/.env")
           template = Path("ops/staging/free/.env.example").read_text(encoding="utf-8")
           password = secrets.token_hex(32)
+          with socket.socket() as probe:
+              probe.bind(("127.0.0.1", 0))
+              postgres_port = probe.getsockname()[1]
           if "REPLACE_WITH_A_LONG_RANDOM_LOCAL_ONLY_PASSWORD" not in template:
               raise SystemExit("Expected disposable password placeholder is missing")
           path.write_text(
-              template.replace("REPLACE_WITH_A_LONG_RANDOM_LOCAL_ONLY_PASSWORD", password),
+              template.replace("REPLACE_WITH_A_LONG_RANDOM_LOCAL_ONLY_PASSWORD", password)
+              + f"\nNEXORA_STAGING_POSTGRES_PORT={postgres_port}\n",
               encoding="utf-8",
           )
           os.chmod(path, 0o600)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               env.write(f"NEXORA_STAGING_DB_ADMIN_PASSWORD={password}\n")
+              env.write(f"NEXORA_STAGING_POSTGRES_PORT={postgres_port}\n")
           PY
           docker compose version
 
@@ -83,9 +89,10 @@ jobs:
           from psycopg import sql
 
           admin_password = os.environ["NEXORA_STAGING_DB_ADMIN_PASSWORD"]
+          postgres_port = os.environ["NEXORA_STAGING_POSTGRES_PORT"]
           admin_dsn = (
               f"postgresql://nexora_staging_bootstrap:{admin_password}"
-              "@127.0.0.1:55432/nexora_staging"
+              f"@127.0.0.1:{postgres_port}/nexora_staging"
           )
           audit_password = secrets.token_hex(32)
           print(f"::add-mask::{audit_password}")
@@ -119,8 +126,10 @@ jobs:
 
           audit_dsn = (
               f"postgresql://nexora_security_audit:{audit_password}"
-              "@127.0.0.1:55432/nexora_staging"
+              f"@127.0.0.1:{postgres_port}/nexora_staging"
           )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"NEXORA_MONITORING_DSN={audit_dsn}\n")
           with psycopg.connect(audit_dsn, autocommit=True) as auditor:
               identity = auditor.execute(
                   "SELECT current_user, rolsuper FROM pg_roles WHERE rolname=current_user"
@@ -165,6 +174,12 @@ jobs:
           )
           print(f"Applied {len(applied)} migrations; isolated catalog/ACL audit passed.")
           PY
+
+      - name: Run privacy-safe PostgreSQL monitoring smoke
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          python ops/staging/free/monitoring-smoke.py > artifacts/postgres-monitoring-snapshot.json
 
       - name: Capture Compose diagnostics
         if: always()
