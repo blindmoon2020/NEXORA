@@ -102,3 +102,18 @@ The synthetic-only patch on branch `test/p3-assessment-result-integrity-2026-12-
 **Validation status:** source and tests committed on the branch; exact-head CI has not yet been run to completion. No test-pass claim is made here. The patch does not add persistence, API/UI, real investor data, recommendation, allocation or execution capability.
 
 P2 Issue #337 remains OPEN / NOT ACCEPTED for production. This engineering hardening does not constitute independent suitability, legal, risk or security approval.
+
+
+---
+
+## 2026-12-27 — P3 audit aggregate and status binding (validation pending)
+
+A follow-up source review found that a hash-valid, same-tenant audit chain could still be attached to a different assessment because the result boundary did not bind each event's `aggregate_id` to `assessment_id`. It also did not ensure that the first assessment event represented the result's exact status.
+
+The synthetic-only patch enforces:
+- every audit event belongs to the exact assessment aggregate;
+- the first event type equals `suitability.assessment.{status.value}`;
+- subsequent events are review-domain events only (`suitability.review.*`);
+- regression tests use valid hash chains with a foreign aggregate, mismatched initial status, and invalid follow-up event type.
+
+Validation is pending on the exact-head PR. No live investor data, persistence, API/UI, recommendation, allocation or execution capability is introduced. P2 Issue #337 remains OPEN / NOT ACCEPTED.

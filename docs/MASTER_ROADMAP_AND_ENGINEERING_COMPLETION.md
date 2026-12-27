@@ -540,3 +540,11 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - Branch `test/p3-assessment-result-integrity-2026-12-27` adds fail-closed checks and synthetic regression tests for tenant/subject/purpose/policy/evidence binding, audit-chain validity and audit tenant isolation. Exact-head CI is pending; no passing result is claimed.
 - Continue synthetic-only P3. No real investor data, persistent investor evidence, production API/UI, recommendation, allocation or execution authorization before independent P2 acceptance.
 - P2 remains OPEN / NOT ACCEPTED under Issue #337; independent Security, Risk, Legal/Compliance and operational approvals remain separate mandatory gates.
+
+
+## 2026-12-27 — P3 audit aggregate binding follow-up (validation pending)
+
+- Source review found a valid same-tenant hash chain could still cross assessment aggregates; the assessment result boundary also did not bind its first audit event to the exact assessment status.
+- Branch `test/p3-audit-aggregate-binding-2026-12-27` adds aggregate, status-event and follow-up-event-type checks plus synthetic regressions for a foreign assessment aggregate and event-type mismatches.
+- Run independent exact-head CI and merge only after every required workflow succeeds.
+- Continue synthetic-only P3. P2 Issue #337 remains OPEN / NOT ACCEPTED; no real investor data or production authorization.

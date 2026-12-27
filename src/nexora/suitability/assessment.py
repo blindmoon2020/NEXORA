@@ -63,6 +63,13 @@ class AssessmentResult:
             raise ValueError(f"assessment_audit_chain_invalid:{chain_error}")
         if any(event.tenant_id != self.tenant_id for event in self.audit_events):
             raise ValueError("assessment_audit_chain_tenant_mismatch")
+        if any(event.aggregate_id != self.assessment_id for event in self.audit_events):
+            raise ValueError("assessment_audit_chain_aggregate_mismatch")
+        expected_event_type = f"suitability.assessment.{self.status.value}"
+        if self.audit_events[0].event_type != expected_event_type:
+            raise ValueError("assessment_audit_chain_status_event_mismatch")
+        if any(not event.event_type.startswith("suitability.review.") for event in self.audit_events[1:]):
+            raise ValueError("assessment_audit_chain_followup_event_type_invalid")
         for field in ("is_investment_recommendation", "allocation_authorized", "execution_authorized"):
             if type(getattr(self, field)) is not bool or getattr(self, field):
                 raise ValueError("assessment_cannot_grant_investment_or_execution_authority")
