@@ -556,3 +556,14 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - Adds a regression in which a valid hash-linked chain carries an unrelated payload digest and must be rejected at the `AssessmentResult` boundary.
 - Run exact-head CI and merge only after all required workflows succeed; then independently verify post-merge `main` CI.
 - Synthetic-only integrity check; it is not a signature, durable audit persistence or external anchoring. P2 Issue #337 remains OPEN / NOT ACCEPTED.
+
+
+## 2026-12-27 — PR #374 post-merge PostgreSQL 16 and security-audit evidence
+
+- Exact main commit: `f6ec51efeb7a6d52d32147f25e40f7eb717bfbf6`; all 7/7 push workflows succeeded.
+- PostgreSQL 16 run [52093181349](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181349): 78 passed, 0 failed, 2 warnings; duration 638.942422 seconds. `NEXORA_SOAK_SECONDS=600`; the 600-second tenant-context/pool reuse soak and the separate 12-second producer/consumer soak both passed.
+- Artifact [postgres16-worker-recovery-metrics-52093181349](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181349/artifacts/17969943402), ID `17969943402`. ZIP SHA-256: `e5db09d86161d9025014b2f5f7ff5c4a8f66e2ef3d63b4bd6f2c666676a4320f`; JSON SHA-256: `8e7bca92abda972d129f708ac9f56f4ec8cdef99cc3ee50570be7eee60d7906a`. Independently recomputed from downloaded bytes and matched.
+- Metrics: 583,970 instrumented operations; 1,248 successful events; 48.537195 events/sec; claim-to-ACK P50/P95/P99 71.906093/879.290961/1212.770959 ms; pool wait P50/P95/P99 0.007465/0.009633/0.023112 ms; 27 lease takeovers, 7 replays, 4 retries, 8 duplicate suppressions; zero unexpected operational errors; 20 expected negative-path outcomes; zero test failures.
+- PostgreSQL Integration backup/WAL-PITR artifact [52093181305](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181305/artifacts/17969029241), ID `17969029241`. ZIP SHA-256: `657c7ccec34650bd68c72bb7c7fe0e462299eb4ce775c26f9d121cab8131e016`; JSON SHA-256: `22118cf0ca79a6a3b68f83ffa95b29e0604a753c1a9a035904431d83f8469048`. Logical restore passed; synthetic PITR restored A/B and excluded C. Not a production RPO/RTO measurement.
+- The PostgreSQL Integration log's runtime-security audit failure is an expected negative-path probe. The test first runs the audit cleanly, temporarily grants API UPDATE on `outbox_audit`, expects the audit to reject the ACL drift, then revokes the grant in `finally`. A later test verifies all forbidden API privileges and sequence USAGE are absent. The complete suite passed; this is not evidence of a persistent runtime grant.
+- P2 Issue #337 remains OPEN / NOT ACCEPTED; no production or real-investor-data authorization follows from synthetic CI.
