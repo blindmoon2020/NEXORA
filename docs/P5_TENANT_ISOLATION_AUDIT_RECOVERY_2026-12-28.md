@@ -163,23 +163,28 @@ Existing implementation already contains meaningful tenant-aware outbox and work
 No P5 acceptance is claimed by this source audit.
 
 
-## 12. Migration/RLS audit — verified source finding — 2026-12-28
+## 12. Migration/RLS audit — correction after migration-chain review — 2026-12-28
 
-A file-by-file scan of all 36 SQL migrations on the inspected `main` tree found a high-priority tenant-isolation gap:
+The earlier statement that existing tenant RLS policies remained bound to the caller-settable `nexora.tenant_id` GUC was incorrect and is withdrawn.
 
-- Legacy tenant policies still read the caller-settable `current_setting('nexora.tenant_id', ...)` value in migrations `0001_core.sql`, `0002_data_entitlements.sql`, `0005_tenant_rate_limits.sql`, `0006_operational_resilience.sql`, `0007_point_in_time_research.sql`, `0009_paper_accounting.sql`, `0012_risk_state_store.sql`, `0013_transactional_outbox.sql`, `0014_paper_lifecycle_reconciliation.sql`, and `0019_outbox_quarantine.sql`.
-- Migration `0023_stage5_tenant_context_hardening.sql` rewrites legacy GUC references in existing routines by scanning `pg_proc.prosrc`, and changes the `nexora.tenants` policy to `nexora_private.current_tenant_id()`. It does **not** rewrite the existing table policies in `pg_policy`.
-- Migration `0025_egress_audit_append_only.sql` already uses the verified tenant-context helper for its own policy, showing the intended pattern.
-- `ops/staging/free/worker-roles.sql` grants `SELECT` on `nexora.market_observations`, `data_entitlements`, `tenants` and `instruments` to `nexora_api_runtime`. The market-observation RLS policy is among the legacy GUC policies above.
+### Verified source correction
 
-**Assessment:** FORCE RLS is enabled, but FORCE RLS does not authenticate a mutable custom GUC. The database row filter therefore does not independently bind all these tables to the signed tenant context. This is a confirmed policy-design gap; the exact exploitability through the provisioned login/member roles must be reproduced under PostgreSQL 16 before severity is finalized. No cross-tenant exposure is claimed as observed in a deployed environment.
+- Migration `0021_authenticated_tenant_context.sql` explicitly iterates `pg_policy` for policies on schema `nexora` whose USING or WITH CHECK expression contains `current_setting`.
+- It replaces the known normalized forms of `current_setting('nexora.tenant_id', true)` with `nexora_private.current_tenant_id()`, preserving each policy's existing role and other predicates through `ALTER POLICY`.
+- The migration then checks the catalog again and raises an exception if any NEXORA policy still contains `current_setting`. A migration containing this postcondition cannot silently complete while such a policy remains.
+- Migration `0023_stage5_tenant_context_hardening.sql` adds signed transaction-bound context verification and hardens routines; it is not the migration responsible for the catalog-wide policy rewrite.
+- The staging role script grants read access to selected market-data tables, but that fact alone does not demonstrate a cross-tenant bypass once the verified-context RLS policies are applied.
 
-### Required remediation and tests
+### Revised assessment
 
-1. Add a new migration that installs a restrictive signed-context tenant guard on every tenant-owned relation in schema `nexora` (including partition access paths), using `nexora_private.current_tenant_id()`; preserve existing permissive policies and their additional predicates.
-2. Catalog-driven PostgreSQL 16 test: enumerate every relation with a `tenant_id` column and assert RLS + FORCE RLS + the restrictive verified-context policy.
-3. Negative integration test: as the least-privilege API/runtime role, set a forged `nexora.tenant_id` GUC without a signed context and prove that cross-tenant SELECT/INSERT/UPDATE/DELETE are denied or return no rows.
-4. Positive integration tests: authenticated signed context continues to permit only the matching tenant; transaction rollback and pooled-connection reuse do not leak context.
-5. Review SECURITY DEFINER owners, EXECUTE grants, policy evaluation and partition behavior before accepting the migration.
+The previous source-level claim of a confirmed mutable-GUC RLS gap is **not supported** by the inspected migration chain and must not be used as a P5 blocker or represented as an observed vulnerability. No cross-tenant exposure has been reproduced.
 
-The P5 branch remains draft and unmerged. This finding blocks P5 tenant-isolation acceptance until fixed and independently reviewed.
+P5 tenant-isolation acceptance nevertheless remains open because source inspection is not a substitute for deployed PostgreSQL evidence. The following checks remain required:
+
+1. On PostgreSQL 16, confirm migration 0021 is applied and its postcondition completed successfully; enumerate every tenant-owned relation and verify RLS and FORCE RLS.
+2. Capture actual role attributes, role memberships, ownership, BYPASSRLS status, table/column/sequence ACLs and SECURITY DEFINER ownership/search_path/EXECUTE grants from the target Staging catalog.
+3. As the least-privilege API/runtime roles, attempt forged-GUC reads and writes without signed context; verify denial or zero-row visibility.
+4. Verify a valid signed context permits access only to its tenant, including after rollback and pooled-connection reuse.
+5. Inspect partitioned relations and inherited/attached policies, and retain the SQL query output, PostgreSQL version, exact commit, test logs and artifact hashes.
+
+**Status:** source-level RLS rewrite is present; deployed ACL/catalog verification and independent Security/Database review remain outstanding. P5 is not accepted.
