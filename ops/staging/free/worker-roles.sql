@@ -112,12 +112,13 @@ GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation(
 -- dedicated NOLOGIN security owner; the market-data function owner is read-only.
 REVOKE ALL PRIVILEGES ON nexora.public_series_rights_approvals
     FROM PUBLIC,nexora_runtime,nexora_operations_runtime,
-         nexora_api_runtime,nexora_market_data_runtime;
+         nexora_api_runtime,nexora_market_data_runtime,nexora_market_data_owner;
 GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
 REVOKE ALL ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
     text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
-) FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+) FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime,
+    nexora_market_data_runtime;
 GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
     text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
