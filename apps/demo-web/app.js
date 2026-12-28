@@ -31,7 +31,12 @@ function showToast(message) {
 }
 function navigate(page) {
   const dict = translations[language];
-  $$(".nav-item[data-page]").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
+  $(".nav-item[data-page]").forEach((button) => {
+    const active = button.dataset.page === page;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
   const titleKey = pageTitles[page] || "overviewTitle";
   $("#pageTitle").textContent = dict[titleKey];
   $("#breadcrumb").textContent = dict[page] || dict.overview;
@@ -41,7 +46,10 @@ function navigate(page) {
 $$(".nav-item[data-page]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
 $$("[data-page-link]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.pageLink)));
 $("#languageToggle").addEventListener("click", () => { language = language === "fa" ? "en" : "fa"; applyLanguage(); });
-$("#menuToggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+$("#menuToggle").addEventListener("click", () => {
+  const isOpen = $("#sidebar").classList.toggle("open");
+  $("#menuToggle").setAttribute("aria-expanded", String(isOpen));
+});
 $("#dismissNotice").addEventListener("click", () => $(".notice-strip").remove());
 $("#exportButton").addEventListener("click", () => showToast(translations[language].exportToast));
 $("#periodSelect").addEventListener("change", (event) => {
