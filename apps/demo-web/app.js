@@ -42,6 +42,7 @@ function navigate(page) {
   $("#breadcrumb").textContent = dict[page] || dict.overview;
   if (page !== "overview") showToast(dict.pageHint);
   $("#sidebar").classList.remove("open");
+  $("#menuToggle").setAttribute("aria-expanded", "false");
 }
 $$(".nav-item[data-page]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
 $$("[data-page-link]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.pageLink)));
