@@ -157,3 +157,30 @@ def test_public_series_gateway_cannot_override_tenant_entitlement_territory():
     with pytest.raises(DataEntitlementError, match="territory_mismatch"):
         fetch(gateway, territory="US")
     assert provider.calls == 0
+
+
+def test_public_series_gateway_rejects_temporal_payload_digest_mismatch():
+    gateway, provider = make_gateway(rights_manifest())
+    original = provider.fetch_temporal_candles
+
+    def tampered(instrument, timeframe, start_ts, end_ts, *, series_id):
+        records = original(instrument, timeframe, start_ts, end_ts, series_id=series_id)
+        first = records[0]
+        bad = TemporalObservation(
+            source_id=first.observation.source_id,
+            series_id=first.observation.series_id,
+            instrument_id=first.observation.instrument_id,
+            event_ts=first.observation.event_ts,
+            published_ts=first.observation.published_ts,
+            revision_ts=first.observation.revision_ts,
+            received_ts=first.observation.received_ts,
+            ingested_ts=first.observation.ingested_ts,
+            valuation_ts=first.observation.valuation_ts,
+            revision_id=first.observation.revision_id,
+            payload_sha256="f" * 64,
+        )
+        return (TemporalCandleRecord(first.candle, bad), *records[1:])
+
+    provider.fetch_temporal_candles = tampered
+    with pytest.raises(ValueError, match="payload digest"):
+        fetch(gateway)
