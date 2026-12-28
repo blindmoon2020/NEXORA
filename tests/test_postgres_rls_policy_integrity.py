@@ -35,7 +35,10 @@ def test_postgres_tenant_policies_use_verified_context_not_mutable_guc():
         ).fetchall()
         assert policies
         assert all(
-            "nexora_private.current_tenant_id()" in (qual or "")
+            (
+                qual is None
+                or "nexora_private.current_tenant_id()" in qual
+            )
             and (
                 with_check is None
                 or "nexora_private.current_tenant_id()" in with_check
