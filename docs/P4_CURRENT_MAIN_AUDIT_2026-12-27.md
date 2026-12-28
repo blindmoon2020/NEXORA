@@ -54,7 +54,11 @@ The following current-main files were inspected:
 
 **Action:** surface unsupported instruments and model limitations in every report; add model extensions only with independently validated pricing and Risk approval. No profitability or loss-bound claims.
 
-## 4. Ordered engineering work
+## 4. P4 implementation started
+
+The branch now contains an immutable `PublicSeriesRightsManifest`, an exact provider/dataset/series authorization function, and gateway/storage wrappers that enforce the series rights decision before the existing tenant entitlement checks. Tenant entitlement territory is compared to the requested territory at both fetch and persistence boundaries. Deterministic tests cover unapproved/conditional rights, third-party uncertainty, exact series mismatch, territory mismatch, storage/display/redistribution/external-AI restrictions and mandatory revalidation. This is a fail-closed engineering primitive; it is not legal approval of any real series and does not activate a public API connection.
+
+## 5. Ordered engineering work
 
 1. **P4-A Data contract hardening:** canonical provider observation envelope; source identity, event/receive/valuation timestamps, units, currency, instrument/calendar versions, correction lineage and content digest.
 2. **P4-B Entitlement boundary tests:** negative tests for cross-tenant, revoked/expired, purpose escalation, storage/display/export/AI and retention paths; PostgreSQL 16 RLS and concurrent entitlement-change tests.
@@ -64,15 +68,15 @@ The following current-main files were inspected:
 6. **P4-F PostgreSQL 16 persistence:** tenant RLS, immutable source lineage, idempotent ingest, correction versioning, keyset pagination and crash/replay behavior.
 7. **P4-G Acceptance dossier:** exact commit, commands, passed/failed/skipped counts, raw artifact hashes, independent Security and Quant findings, rights approvals and remaining limitations.
 
-## 5. Public-data rights register
+## 6. Public-data rights register
 
 See [P4_PUBLIC_DATA_SOURCE_RIGHTS_REGISTER_2026-12-28.md](data/P4_PUBLIC_DATA_SOURCE_RIGHTS_REGISTER_2026-12-28.md). OECD and ECB/ESCB are conditional statistical research candidates only; no series is enabled until its exact source metadata, third-party rights, attribution, permitted purposes and retention terms are reviewed. Public access or a free API is not sufficient licence evidence.
 
-## 6. Test commands and evidence policy
+## 7. Test commands and evidence policy
 
 Focused suites to run on the exact candidate commit:
 
-- `pytest -q tests/test_data_gateway_security_probes.py tests/test_data_entitlements.py tests/test_data_entitlement_rights_matrix.py`
+- `pytest -q tests/test_data_gateway_security_probes.py tests/test_data_entitlements.py tests/test_data_entitlement_rights_matrix.py tests/test_public_series_rights.py tests/test_public_series_gateway.py tests/test_public_series_store.py`
 - `pytest -q tests/test_fx.py tests/test_fx_conversion_edge_cases.py tests/test_three_asset_multifx_benchmark.py`
 - `pytest -q tests/test_market_calendar_alignment.py tests/test_phase10_point_in_time.py tests/test_postgres_market_store.py`
 - `pytest -q tests/test_multi_asset_quant_benchmark.py tests/test_independent_quant_reference.py tests/test_p4_external_reference_reproduction.py tests/test_stress_engine.py tests/test_portfolio_risk_gate.py`
@@ -80,7 +84,7 @@ Focused suites to run on the exact candidate commit:
 
 No test result is claimed by this planning/audit document. Only exact-commit CI or a recorded local run may be reported as executed. Skipped tests are not passes.
 
-## 7. Acceptance gates
+## 8. Acceptance gates
 
 P4 remains **OPEN / NOT ACCEPTED** until:
 - source rights and data lineage are approved for each enabled series;
