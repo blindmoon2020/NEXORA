@@ -157,3 +157,20 @@ Candidate head: `574ed5f3eea82749cfbb096597fb1bf2812dafa5`.
 - Official ECB daily reference live smoke: run `52231373204` — success; read-only bounded fetch, no persistence or redistribution.
 
 The 186 skipped tests include PostgreSQL suites because the generic CI job did not configure `NEXORA_TEST_POSTGRES_DSN`. This is not PostgreSQL 16 acceptance. A dedicated P4-head PostgreSQL 16 run and a durable PostgreSQL adapter for `append_with_provenance` remain required. P4 remains OPEN / NOT ACCEPTED.
+
+
+## 13. Durable PostgreSQL temporal provenance — 2026-12-28 reconciliation checkpoint
+
+PR #380 has merged to main. It supplies temporal/FX/Quant validation and dedicated PostgreSQL 16 evidence (78/78 passed) but does not itself persist temporal provenance.
+
+PR #382 implements:
+- Migration 0037 with source-series/revision identity and an append-only temporal-provenance table.
+- Atomic candle + provenance persistence through a fixed SECURITY DEFINER function.
+- Tenant context, market-data write scope, storage entitlement, territory, validity and retention checks in the database.
+- Idempotent same-revision/same-content replay and conflict rejection for changed content.
+- A concrete `PostgresTemporalMarketObservationWriter` and no-fallback public-series PostgreSQL composition.
+- PostgreSQL 16 tests for persistence, replay, conflict, exact tenant boundary and the migration chain.
+
+The previous exact #382 candidate passed 85/85 PostgreSQL 16 tests in both push and PR workflows, with independently checked ZIP digests and metrics JSON manifests. The branch is now being reconciled with the latest main dependency/workflow updates; the reconciled head must pass fresh exact-head CI before merge.
+
+**Remaining controls:** database-backed series-rights approvals are implemented separately in PR #386. Provider signature/canonical payload authenticity, independent Quant/Security/Database review, licensing approval and authorized Staging remain open. SHA-256 proves payload identity, not source authenticity. No provider, investor data or live execution is activated.
