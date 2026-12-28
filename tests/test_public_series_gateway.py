@@ -128,3 +128,13 @@ def test_public_series_gateway_denies_wrong_series_territory_and_stale_rights():
     with pytest.raises(PublicSeriesRightsError, match="rights_revalidation_due"):
         fetch(gateway, now_ts=900)
     assert provider.calls == 0
+
+
+
+def test_public_series_gateway_cannot_override_tenant_entitlement_territory():
+    gateway, provider = make_gateway(rights_manifest(allowed_territories=frozenset({"US"})))
+    from nexora.data.entitlements import DataEntitlementError
+
+    with pytest.raises(DataEntitlementError, match="territory_mismatch"):
+        fetch(gateway, territory="US")
+    assert provider.calls == 0
