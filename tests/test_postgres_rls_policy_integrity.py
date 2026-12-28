@@ -75,3 +75,58 @@ def test_postgres_tenant_policies_use_verified_context_not_mutable_guc():
             and not createrole and not createdb and not canlogin
             for _,superuser,bypassrls,inherit,createrole,createdb,canlogin in roles
         )
+
+
+@pytest.mark.skipif(
+    not os.getenv("NEXORA_TEST_POSTGRES_DSN"),
+    reason="NEXORA_TEST_POSTGRES_DSN is not configured",
+)
+def test_security_definer_routines_have_pinned_search_path_and_non_bypass_owners():
+    import psycopg
+
+    with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"]) as connection:
+        routines = connection.execute(
+            """SELECT n.nspname,p.oid::regprocedure::text,owner.rolname,
+                      owner.rolcanlogin,owner.rolsuper,owner.rolbypassrls,
+                      owner.rolinherit,p.proconfig,
+                      EXISTS (
+                        SELECT 1
+                          FROM aclexplode(COALESCE(
+                               p.proacl,acldefault('f',p.proowner)
+                          )) acl
+                         WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'
+                      ) AS public_execute
+                 FROM pg_proc p
+                 JOIN pg_namespace n ON n.oid=p.pronamespace
+                 JOIN pg_roles owner ON owner.oid=p.proowner
+                WHERE n.nspname IN ('nexora','nexora_private')
+                  AND p.prosecdef
+                ORDER BY n.nspname,p.oid"""
+        ).fetchall()
+        assert routines, "expected reviewed NEXORA SECURITY DEFINER routines"
+        failures = []
+        for schema, signature, owner, can_login, superuser, bypass_rls, inherit, config, public_execute in routines:
+            settings = config or []
+            search_paths = [
+                setting.split("=", 1)[1]
+                for setting in settings
+                if setting.startswith("search_path=")
+            ]
+            if (
+                can_login or superuser or bypass_rls or inherit
+                or len(search_paths) != 1
+                or "public" in search_paths[0].split(",")
+                or public_execute
+            ):
+                failures.append({
+                    "schema": schema,
+                    "routine": signature,
+                    "owner": owner,
+                    "can_login": can_login,
+                    "superuser": superuser,
+                    "bypass_rls": bypass_rls,
+                    "inherit": inherit,
+                    "config": settings,
+                    "public_execute": public_execute,
+                })
+        assert failures == [], f"unsafe SECURITY DEFINER catalog entries: {failures}"
