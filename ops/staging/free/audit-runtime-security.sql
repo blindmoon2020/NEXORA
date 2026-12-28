@@ -250,6 +250,25 @@ BEGIN
                 v_violations := array_append(v_violations,format('%s has direct access to public-series rights registry',v_role));
             END IF;
         END LOOP;
+        FOREACH v_table IN ARRAY ARRAY[
+            'market_observations','market_observation_temporal_provenance',
+            'data_entitlements','tenants','instruments'
+        ] LOOP
+            SELECT relation.oid INTO v_relation_oid
+              FROM pg_class relation
+              JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+             WHERE namespace.nspname='nexora' AND relation.relname=v_table;
+            IF v_relation_oid IS NOT NULL AND (
+                has_table_privilege('nexora_market_data_runtime',v_relation_oid,'SELECT')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'INSERT')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'UPDATE')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'DELETE')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'TRUNCATE')
+            ) THEN
+                v_violations := array_append(v_violations,format('market-data runtime has direct access to nexora.%s',v_table));
+            END IF;
+        END LOOP;
+
         IF NOT EXISTS (
             SELECT 1 FROM pg_trigger
              WHERE tgrelid=v_relation_oid AND NOT tgisinternal
