@@ -303,18 +303,22 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         def __init__(self):
             self.keys = {}
 
-        def generate_data_key(self, *, tenant_id, purpose):
+        def generate_data_key(self, *, tenant_id, purpose, resource_id):
+            if not tenant_id or not purpose or not resource_id:
+                raise ValueError("tenant, purpose and resource context are required")
             key = os.urandom(32)
             key_id = "ephemeral-test-key"
-            self.keys[(tenant_id, key_id)] = key
+            self.keys[(tenant_id, key_id, purpose, resource_id)] = key
             return DataKey(
                 key_id=key_id, plaintext_key=key, wrapped_key=b"test-wrapped-key",
                 algorithm="AES-256-GCM",
             )
 
-        def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
+        def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key, purpose, resource_id):
+            if not tenant_id or not purpose or not resource_id:
+                raise PermissionError("tenant, purpose and resource context are required")
             assert wrapped_key == b"test-wrapped-key"
-            return self.keys[(tenant_id, key_id)]
+            return self.keys[(tenant_id, key_id, purpose, resource_id)]
 
         def rotate_key(self, *, tenant_id, key_id):
             raise NotImplementedError("test KMS does not rotate keys")
