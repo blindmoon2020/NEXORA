@@ -567,3 +567,37 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - PostgreSQL Integration backup/WAL-PITR artifact [52093181305](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181305/artifacts/17969029241), ID `17969029241`. ZIP SHA-256: `657c7ccec34650bd68c72bb7c7fe0e462299eb4ce775c26f9d121cab8131e016`; JSON SHA-256: `22118cf0ca79a6a3b68f83ffa95b29e0604a753c1a9a035904431d83f8469048`. Logical restore passed; synthetic PITR restored A/B and excluded C. Not a production RPO/RTO measurement.
 - The PostgreSQL Integration log's runtime-security audit failure is an expected negative-path probe. The test first runs the audit cleanly, temporarily grants API UPDATE on `outbox_audit`, expects the audit to reject the ACL drift, then revokes the grant in `finally`. A later test verifies all forbidden API privileges and sequence USAGE are absent. The complete suite passed; this is not evidence of a persistent runtime grant.
 - P2 Issue #337 remains OPEN / NOT ACCEPTED; no production or real-investor-data authorization follows from synthetic CI.
+
+
+---
+
+# Verified checkpoint — 2026-12-28 (P2/P3/P4/P5)
+
+**Current main base for this P5 review branch:** `3669c79a84afb556e61e5a98fdb3897785e64f8f`.  
+**Decision boundary:** this checkpoint records engineering evidence, not production acceptance.
+
+| Priority | Verified state | Remaining gate |
+|---|---|---|
+| P2 — Identity, membership, recovery, tenant revocation | Engineering changes and prior synthetic PG16 CI evidence exist. Purpose/resource-bound KMS unwrap is proposed in PR #379; exact-head 10/10 workflows were reported successful. | OPEN / NOT ACCEPTED FOR PRODUCTION. Independent Security, qualified Legal/Compliance, Database/Operations witness, persistent Staging, production IdP/KMS, approved governance, witnessed external restore and incident/alert evidence remain outstanding. |
+| P3 — Suitability and behavioral governance | ACCEPTED for synthetic engineering only. PRs #372–#374 and #377 record aggregate/event/digest integrity and acceptance evidence. | Production P3 remains blocked by P2 and independent Risk/Legal/Compliance review. No real investor data, client-facing suitability, recommendation, allocation or execution. |
+| P4 — Data Gateway and Quant | PR #378 rights gate and PR #380 temporal/FX/Quant work remain open. PR #380 adds temporal provenance to the public-series gateway/storage contract, Decimal multi-FX reference, joint FX stress and covariance conditioning diagnostics. Exact-head generic CI at `ac0b50010f967ae42345f52c648199dce609e340`: 1,308 passed, 186 skipped, 0 failed; focused suite 49 passed. Artifact ID 18024591258; ZIP SHA-256 `1d029d6a7d580ed63e3df798d26f4298fbc9c2b51b082e82e9f6022abd94f867`. | OPEN / NOT ACCEPTED. Dedicated PostgreSQL 16 runs for P4 are pending; no durable PostgreSQL `append_with_provenance` adapter yet; external Quant/Security review and series-specific rights approval remain. |
+| P5 — Tenant isolation, audit integrity and recovery | Started in draft PR #381. Initial source audit covers signed tenant context, PostgreSQL boundary, in-memory P3 audit chain, transactional outbox, lease fencing, worker runtime and least-privilege role provisioning. | File-by-file migration/RLS/ACL review, independent crash/replay and audit/restore verification, exact-head PostgreSQL 16 and independent Security/Database review. No P5 acceptance claimed. |
+
+## Latest P4 test evidence
+
+- NEXORA CI push run: `52231715209`; test and optimizer jobs passed.
+- Full suite: 1,308 passed, 186 skipped, 0 failed, 2 warnings (8.02s).
+- Focused temporal/FX/Quant suite: 49 passed, 0 skipped, 0 failed (0.315s).
+- Evidence artifact: `p4-temporal-fx-quant-evidence`, ID `18024591258`.
+- GitHub artifact digest and independently recomputed ZIP SHA-256: `1d029d6a7d580ed63e3df798d26f4298fbc9c2b51b082e82e9f6022abd94f867`.
+- Artifact manifest exact tested head: `ac0b50010f967ae42345f52c648199dce609e340`.
+- The 186 skipped tests include PostgreSQL suites in generic CI because `NEXORA_TEST_POSTGRES_DSN` is not configured. This is not a PostgreSQL 16 pass.
+
+## Current PRs
+
+- [PR #378 — P4 public-series rights gates](https://github.com/blindmoon2020/NEXORA/pull/378) — open/draft; CI passed on previously recorded exact head.
+- [PR #379 — purpose/resource-bound KMS unwrap](https://github.com/blindmoon2020/NEXORA/pull/379) — open/draft; exact-head CI success does not replace independent Security or production key-custody evidence.
+- [PR #380 — P4 temporal, FX and Quant validation](https://github.com/blindmoon2020/NEXORA/pull/380) — open/draft; PostgreSQL 16 and durable provenance persistence pending.
+- [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
+
+No PR is merged by this checkpoint. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
