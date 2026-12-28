@@ -5,6 +5,7 @@ on:
     branches: ["main"]
     paths:
       - "apps/demo-web/**"
+      - "apps/demo-mobile/**"
       - "tests/web_demo/**"
       - ".github/workflows/web-demo-validation.yml"
       - "docs/architecture/NEXORA_WEB_DESIGN_SYSTEM_V1.md"
@@ -12,6 +13,7 @@ on:
     branches: ["main"]
     paths:
       - "apps/demo-web/**"
+      - "apps/demo-mobile/**"
       - "tests/web_demo/**"
       - ".github/workflows/web-demo-validation.yml"
       - "docs/architecture/NEXORA_WEB_DESIGN_SYSTEM_V1.md"
@@ -34,9 +36,12 @@ jobs:
         with:
           node-version: "22"
       - name: Validate JavaScript syntax
-        run: node --check apps/demo-web/app.js && node --check apps/demo-web/pages.js
+        run: |
+          node --check apps/demo-web/app.js
+          node --check apps/demo-web/pages.js
+          node --check apps/demo-mobile/app.js
       - name: Run offline frontend contract tests
-        run: python -m unittest discover -s tests/web_demo -p "test_demo_contract.py" -v
+        run: python -m unittest discover -s tests/web_demo -p "test_*contract.py" -v
 
   chromium-browser:
     runs-on: ubuntu-24.04
@@ -52,7 +57,7 @@ jobs:
         run: python -m pip install playwright==1.58.0
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
-      - name: Run real browser tests
+      - name: Run real desktop and mobile browser tests
         env:
           NEXORA_RUN_BROWSER_TESTS: "1"
-        run: python -m unittest discover -s tests/web_demo -p "test_browser.py" -v
+        run: python -m unittest discover -s tests/web_demo -p "test_*browser.py" -v
