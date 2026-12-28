@@ -172,6 +172,8 @@ class EntitlementAwareDataGateway:
         now_ts: int,
         expected_interval_seconds: int,
         territory: str | None = None,
+        series_id: str | None = None,
+        require_temporal_provenance: bool = False,
     ) -> GatewayResult:
         if territory is not None and (
             not isinstance(territory, str) or not re.fullmatch(r"[A-Z]{2}", territory)
@@ -204,6 +206,8 @@ class EntitlementAwareDataGateway:
         return self.gateway.fetch(
             instrument, timeframe, start_ts, end_ts,
             now_ts=now_ts, expected_interval_seconds=expected_interval_seconds,
+            series_id=series_id,
+            require_temporal_provenance=require_temporal_provenance,
         )
 
 
@@ -235,6 +239,7 @@ class EntitlementAwareCandleStore:
         tenant_id: str,
         now_ts: int,
         territory: str | None = None,
+        temporal_observations: tuple[object, ...] | None = None,
     ) -> int:
         if territory is not None and (
             not isinstance(territory, str) or not re.fullmatch(r"[A-Z]{2}", territory)
@@ -283,6 +288,16 @@ class EntitlementAwareCandleStore:
         )
         if not decision.allowed:
             raise DataEntitlementError(decision.reason)
+        if temporal_observations is not None:
+            if not isinstance(temporal_observations, tuple) or len(temporal_observations) != len(candles):
+                raise ValueError("temporal_observations must be a tuple aligned with candles")
+            append_with_provenance = getattr(self.store, "append_with_provenance", None)
+            if not callable(append_with_provenance):
+                raise TypeError("storage delegate must implement append_with_provenance")
+            return append_with_provenance(
+                instrument, timeframe, candles, source=source, fetched_at=fetched_at,
+                tenant_id=tenant_id, temporal_observations=temporal_observations,
+            )
         return self.store.append(
             instrument, timeframe, candles, source=source, fetched_at=fetched_at,
             tenant_id=tenant_id,

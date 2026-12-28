@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from nexora.data.entitlements import DataUsePurpose, EntitlementAwareCandleStore
+from nexora.data.temporal_integrity import TemporalCandleRecord, validate_temporal_candle_records
 from nexora.data.public_series_rights import (
     PublicSeriesRightsError,
     PublicSeriesRightsManifest,
@@ -38,6 +39,7 @@ class PublicSeriesCandleStore:
         bearer_token: str,
         tenant_id: str,
         now_ts: int,
+        temporal_observations: tuple,
     ) -> int:
         decision = authorize_public_series_use(
             self.manifest,
@@ -51,6 +53,16 @@ class PublicSeriesCandleStore:
         )
         if not decision.allowed:
             raise PublicSeriesRightsError(decision.reason)
+        if not isinstance(temporal_observations, tuple):
+            raise TypeError("temporal_observations must be an immutable tuple")
+        records = tuple(
+            TemporalCandleRecord(candle, observation)
+            for candle, observation in zip(candles, temporal_observations, strict=True)
+        )
+        validate_temporal_candle_records(
+            records, source_id=source, series_id=f"{dataset_id}:{series_key}",
+            instrument_id=instrument, as_of_ts=now_ts,
+        )
         return self.store.append(
             instrument, timeframe, candles,
             source=source,
@@ -59,4 +71,5 @@ class PublicSeriesCandleStore:
             tenant_id=tenant_id,
             now_ts=now_ts,
             territory=territory,
+            temporal_observations=temporal_observations,
         )

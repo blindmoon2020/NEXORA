@@ -2,9 +2,9 @@ name: PostgreSQL 16 Integration
 
 on:
   push:
-    branches: ["main", "phase5/**", "phase7/**"]
+    branches: ["main", "phase5/**", "phase7/**", "p4/**"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "audit/**"]
 
 permissions:
   contents: read

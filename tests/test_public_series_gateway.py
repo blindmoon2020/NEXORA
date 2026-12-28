@@ -12,6 +12,7 @@ from nexora.data.entitlements import (
 )
 from nexora.data.gateway import DataGateway
 from nexora.data.models import Candle
+from nexora.data.temporal_integrity import TemporalCandleRecord, TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_gateway import PublicSeriesDataGateway
 from nexora.data.public_series_rights import PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision
 
@@ -25,6 +26,24 @@ class Provider:
         return (
             Candle(100, 100, 101, 99, 100),
             Candle(160, 100, 101, 99, 100),
+        )
+
+    def fetch_temporal_candles(self, instrument, timeframe, start_ts, end_ts, *, series_id):
+        self.calls += 1
+        candles = (Candle(100, 100, 101, 99, 100), Candle(160, 100, 101, 99, 100))
+        return tuple(
+            TemporalCandleRecord(
+                candle,
+                TemporalObservation(
+                    source_id="oecd-statistics", series_id=series_id,
+                    instrument_id=instrument, event_ts=candle.timestamp,
+                    published_ts=candle.timestamp, revision_ts=candle.timestamp,
+                    received_ts=161, ingested_ts=162, valuation_ts=candle.timestamp,
+                    revision_id=f"revision-{candle.timestamp}",
+                    payload_sha256=candle_payload_sha256(candle),
+                ),
+            )
+            for candle in candles
         )
 
 
@@ -102,6 +121,8 @@ def test_public_series_gateway_checks_rights_before_tenant_entitlement_and_provi
     gateway, provider = make_gateway(rights_manifest())
     result = fetch(gateway)
     assert result.source == "oecd-statistics"
+    assert len(result.temporal_observations) == 2
+    assert result.temporal_observations[0].series_id == "MEI_CLI:DEU.LI...AA...H"
     assert provider.calls == 1
 
 
@@ -138,3 +159,30 @@ def test_public_series_gateway_cannot_override_tenant_entitlement_territory():
     with pytest.raises(DataEntitlementError, match="territory_mismatch"):
         fetch(gateway, territory="US")
     assert provider.calls == 0
+
+
+def test_public_series_gateway_rejects_temporal_payload_digest_mismatch():
+    gateway, provider = make_gateway(rights_manifest())
+    original = provider.fetch_temporal_candles
+
+    def tampered(instrument, timeframe, start_ts, end_ts, *, series_id):
+        records = original(instrument, timeframe, start_ts, end_ts, series_id=series_id)
+        first = records[0]
+        bad = TemporalObservation(
+            source_id=first.observation.source_id,
+            series_id=first.observation.series_id,
+            instrument_id=first.observation.instrument_id,
+            event_ts=first.observation.event_ts,
+            published_ts=first.observation.published_ts,
+            revision_ts=first.observation.revision_ts,
+            received_ts=first.observation.received_ts,
+            ingested_ts=first.observation.ingested_ts,
+            valuation_ts=first.observation.valuation_ts,
+            revision_id=first.observation.revision_id,
+            payload_sha256="f" * 64,
+        )
+        return (TemporalCandleRecord(first.candle, bad), *records[1:])
+
+    provider.fetch_temporal_candles = tampered
+    with pytest.raises(ValueError, match="payload digest"):
+        fetch(gateway)

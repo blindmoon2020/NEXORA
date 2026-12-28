@@ -96,3 +96,64 @@ P4 remains **OPEN / NOT ACCEPTED** until:
 - exact-head CI, regression, fault and negative tests pass.
 
 P2 remains OPEN pending its independent Security, Legal/Compliance and Database/Operations approvals and operational evidence. P3 remains synthetic-only. P4 work here does not authorize real investor data, client-facing suitability, investment allocation, broker connectivity or live trading.
+
+
+## 9. P4 temporal, FX and independent Quant validation increment — 2026-12-28
+
+A new branch-level increment adds `src/nexora/data/temporal_integrity.py`:
+- immutable source/series/instrument provenance envelope;
+- event, publication, revision, receive and ingestion chronology validation;
+- mandatory SHA-256 payload digest syntax;
+- deterministic point-in-time selection of the latest visible revision per source/series/event;
+- fail-closed rejection of duplicate revision identities and malformed timestamps.
+
+New tests:
+- `tests/test_temporal_integrity.py`: chronology, digest, future visibility, revision selection and duplicate identity.
+- `tests/test_p4_fx_temporal_independent_reference.py`: Decimal-based independent reproduction of three-asset/two-FX compounding, covariance, volatility and risk contributions.
+
+These are synthetic-only tests. A SHA-256 digest proves only content identity, not source authenticity. The new temporal envelope is not yet wired into every ingestion/storage/export path; that end-to-end integration, instrument/calendar version binding, FX stress/failover and PostgreSQL persistence remain follow-up work. The Decimal test is an independent in-repository implementation, not external Quant approval.
+
+Focused validation commands for the candidate branch:
+- `pytest -q tests/test_temporal_integrity.py tests/test_phase10_point_in_time.py`
+- `pytest -q tests/test_p4_fx_temporal_independent_reference.py tests/test_three_asset_multifx_benchmark.py tests/test_fx.py tests/test_fx_conversion_edge_cases.py`
+- `pytest -q tests/test_multi_asset_quant_benchmark.py tests/test_independent_quant_reference.py tests/test_p4_external_reference_reproduction.py`
+
+No test result is claimed until exact-head CI completes.
+
+
+## 10. Temporal provenance wired into the public-series gateway/storage contract — 2026-12-28
+
+The P4 branch now extends the public-series ingestion path:
+- A trusted provider adapter must implement `fetch_temporal_candles` when the public-series gateway is used. It returns each Candle with a `TemporalObservation`; the generic provider path remains backward compatible but does not claim temporal provenance.
+- The gateway validates exact provider, dataset/series, instrument and event-time identity, monotonic unique candle timestamps, and a canonical SHA-256 digest of OHLCV content before returning the batch.
+- `GatewayResult.temporal_observations` carries the validated immutable provenance alongside candles.
+- The public-series storage wrapper revalidates the metadata and passes it through the tenant entitlement boundary only to a delegate implementing `append_with_provenance`. A legacy delegate without this method is rejected; it cannot silently discard provenance.
+- Synthetic tests cover valid propagation, digest mismatch and rejection of storage delegates that cannot persist provenance.
+
+**Important remaining gap:** no production PostgreSQL candle-store adapter implementing `append_with_provenance` has yet been evidenced. This increment wires and tests the provider-to-tenant-storage contract, but does not claim durable PostgreSQL lineage persistence. A future adapter must atomically persist candle, provenance and audit evidence under authenticated tenant RLS, with idempotent correction/revision handling and PostgreSQL 16 integration tests.
+
+## 11. FX stress and covariance conditioning diagnostics — 2026-12-28
+
+Added `src/nexora/portfolio/quant_diagnostics.py`:
+- symmetric Jacobi eigenvalue diagnostic for validated covariance matrices;
+- explicit near-singular relative tolerance and ill-conditioning threshold;
+- no eigenvalue clipping, shrinkage, silent regularization or matrix repair;
+- joint local-asset/FX shock compounding using `(1+r_local)(1+r_fx)-1`;
+- tests for near-singular, finite ill-conditioned, indefinite/asymmetric matrices and combined currency shocks.
+
+Thresholds are diagnostic inputs, not approved portfolio risk limits. The module does not claim model calibration or independent external Quant approval.
+
+
+## 12. Exact-head regression evidence — 2026-12-28
+
+Candidate head: `574ed5f3eea82749cfbb096597fb1bf2812dafa5`.
+
+- NEXORA CI push run: `52231373243` — test and portfolio-optimizer jobs succeeded.
+- Full Python suite: **1,308 passed, 186 skipped, 0 failures, 2 warnings**, 6.45 seconds.
+- Focused temporal/FX/Quant suite: **49 passed, 0 skipped, 0 failures**, 0.20 seconds.
+- Artifact: `p4-temporal-fx-quant-evidence`, ID `18022899740`.
+- Artifact ZIP SHA-256, independently recomputed after download: `edc46e9170eab8c0db4ac32ad4fa1c20f1616c885a4aba46aa4c30900820e743`.
+- Artifact manifest records exact tested head `574ed5f3eea82749cfbb096597fb1bf2812dafa5` and internal JUnit SHA-256 values.
+- Official ECB daily reference live smoke: run `52231373204` — success; read-only bounded fetch, no persistence or redistribution.
+
+The 186 skipped tests include PostgreSQL suites because the generic CI job did not configure `NEXORA_TEST_POSTGRES_DSN`. This is not PostgreSQL 16 acceptance. A dedicated P4-head PostgreSQL 16 run and a durable PostgreSQL adapter for `append_with_provenance` remain required. P4 remains OPEN / NOT ACCEPTED.

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol, Sequence
 
 from .models import Candle
+from .temporal_integrity import TemporalObservation, validate_temporal_candle_records
 from .quality import DataQualityReport, inspect_candles
 
 
@@ -21,6 +22,7 @@ class GatewayResult:
     quality: DataQualityReport
     fetched_at: int
     source: str
+    temporal_observations: tuple[TemporalObservation, ...] = ()
 
 
 def _require_timestamp(name: str, value: int) -> None:
@@ -41,7 +43,9 @@ class DataGateway:
         self.provider, self.source, self.max_age_seconds = provider, source.strip(), max_age_seconds
 
     def fetch(self, instrument: str, timeframe: str, start_ts: int, end_ts: int, *,
-              now_ts: int, expected_interval_seconds: int) -> GatewayResult:
+              now_ts: int, expected_interval_seconds: int,
+              series_id: str | None = None,
+              require_temporal_provenance: bool = False) -> GatewayResult:
         if not isinstance(instrument, str) or not instrument.strip():
             raise ValueError("instrument is required")
         if not isinstance(timeframe, str) or not timeframe.strip():
@@ -55,9 +59,27 @@ class DataGateway:
                 or expected_interval_seconds <= 0):
             raise ValueError("expected_interval_seconds must be a positive integer")
 
-        rows = tuple(self.provider.fetch_candles(
-            instrument.strip(), timeframe.strip(), start_ts, end_ts
-        ))
+        if type(require_temporal_provenance) is not bool:
+            raise TypeError("require_temporal_provenance must be a strict boolean")
+        temporal_observations: tuple[TemporalObservation, ...] = ()
+        if require_temporal_provenance:
+            if not isinstance(series_id, str) or not series_id.strip():
+                raise ValueError("series_id is required when temporal provenance is mandatory")
+            temporal_fetch = getattr(self.provider, "fetch_temporal_candles", None)
+            if not callable(temporal_fetch):
+                raise TypeError("provider does not implement fetch_temporal_candles")
+            records = tuple(temporal_fetch(
+                instrument.strip(), timeframe.strip(), start_ts, end_ts,
+                series_id=series_id,
+            ))
+            rows, temporal_observations = validate_temporal_candle_records(
+                records, source_id=self.source, series_id=series_id,
+                instrument_id=instrument.strip(), as_of_ts=now_ts,
+            )
+        else:
+            rows = tuple(self.provider.fetch_candles(
+                instrument.strip(), timeframe.strip(), start_ts, end_ts
+            ))
         if not rows:
             raise ValueError("provider returned no observations")
         if any(not isinstance(candle, Candle) for candle in rows):
@@ -70,5 +92,6 @@ class DataGateway:
         report = inspect_candles(rows, expected_interval_seconds=expected_interval_seconds)
         report.require_acceptable()
         return GatewayResult(
-            instrument.strip(), timeframe.strip(), rows, report, now_ts, self.source
+            instrument.strip(), timeframe.strip(), rows, report, now_ts, self.source,
+            temporal_observations,
         )
