@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import re
 from uuid import uuid4
 
 from nexora.data.models import Candle
@@ -43,6 +44,8 @@ class PostgresTemporalMarketObservationWriter:
         bearer_token: str,
         now_ts: int,
         temporal_observations: tuple[TemporalObservation, ...],
+        rights_terms_sha256: str,
+        rights_metadata_sha256: str,
     ) -> int:
         for name, value in (
             ("instrument", instrument), ("timeframe", timeframe),
@@ -56,6 +59,10 @@ class PostgresTemporalMarketObservationWriter:
                 raise ValueError(f"{name} must be a non-negative Unix timestamp")
         if fetched_at > now_ts:
             raise ValueError("fetched_at cannot be later than authorization time")
+        for name, value in (("rights_terms_sha256", rights_terms_sha256),
+                            ("rights_metadata_sha256", rights_metadata_sha256)):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
         if not isinstance(candles, tuple) or not candles:
             raise ValueError("candles must be a non-empty immutable tuple")
         if len(candles) > 1000:
@@ -111,6 +118,8 @@ class PostgresTemporalMarketObservationWriter:
                         Decimal(str(candle.close)),
                         Decimal(str(candle.volume)),
                         metadata.series_id,
+                        rights_terms_sha256,
+                        rights_metadata_sha256,
                         metadata.event_ts,
                         metadata.published_ts,
                         metadata.revision_ts,
