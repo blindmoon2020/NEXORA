@@ -96,3 +96,26 @@ P4 remains **OPEN / NOT ACCEPTED** until:
 - exact-head CI, regression, fault and negative tests pass.
 
 P2 remains OPEN pending its independent Security, Legal/Compliance and Database/Operations approvals and operational evidence. P3 remains synthetic-only. P4 work here does not authorize real investor data, client-facing suitability, investment allocation, broker connectivity or live trading.
+
+
+## 9. P4 temporal, FX and independent Quant validation increment — 2026-12-28
+
+A new branch-level increment adds `src/nexora/data/temporal_integrity.py`:
+- immutable source/series/instrument provenance envelope;
+- event, publication, revision, receive and ingestion chronology validation;
+- mandatory SHA-256 payload digest syntax;
+- deterministic point-in-time selection of the latest visible revision per source/series/event;
+- fail-closed rejection of duplicate revision identities and malformed timestamps.
+
+New tests:
+- `tests/test_temporal_integrity.py`: chronology, digest, future visibility, revision selection and duplicate identity.
+- `tests/test_p4_fx_temporal_independent_reference.py`: Decimal-based independent reproduction of three-asset/two-FX compounding, covariance, volatility and risk contributions.
+
+These are synthetic-only tests. A SHA-256 digest proves only content identity, not source authenticity. The new temporal envelope is not yet wired into every ingestion/storage/export path; that end-to-end integration, instrument/calendar version binding, FX stress/failover and PostgreSQL persistence remain follow-up work. The Decimal test is an independent in-repository implementation, not external Quant approval.
+
+Focused validation commands for the candidate branch:
+- `pytest -q tests/test_temporal_integrity.py tests/test_phase10_point_in_time.py`
+- `pytest -q tests/test_p4_fx_temporal_independent_reference.py tests/test_three_asset_multifx_benchmark.py tests/test_fx.py tests/test_fx_conversion_edge_cases.py`
+- `pytest -q tests/test_multi_asset_quant_benchmark.py tests/test_independent_quant_reference.py tests/test_p4_external_reference_reproduction.py`
+
+No test result is claimed until exact-head CI completes.
