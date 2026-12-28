@@ -139,6 +139,8 @@ def append(writer, candles, metadata, *, tenant_id=None, **overrides):
         bearer_token="valid",
         now_ts=200,
         temporal_observations=metadata,
+        rights_terms_sha256="a" * 64,
+        rights_metadata_sha256="b" * 64,
     )
     args.update(overrides)
     return writer.append_with_provenance(
@@ -159,11 +161,11 @@ def test_temporal_writer_uses_atomic_database_function_and_persists_revision_fie
     assert len(connection.function_calls) == 2
     query, params = connection.function_calls[0]
     assert "nexora.ingest_market_observation_with_temporal_provenance" in query
-    assert len(params) == 20
+    assert len(params) == 22
     assert params[2:5] == ("D.USD.EUR.SP00.A", "1m", "licensed-feed")
-    assert params[11:13] == ("dataset-a:series-a", 100)
-    assert params[18] == "revision-1"
-    assert params[19] == first[1].payload_sha256
+    assert params[11:15] == ("dataset-a:series-a", "a" * 64, "b" * 64, 100)
+    assert params[20] == "revision-1"
+    assert params[21] == first[1].payload_sha256
 
 
 def test_temporal_writer_rolls_back_entire_batch_when_later_entitlement_is_missing():
@@ -372,6 +374,23 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             (
                 tenant_a, instrument, now_ts - 60, now_ts + 3600,
                 now_ts + 3600, agreement_hash,
+            ),
+        )
+
+        conn.execute(
+            """INSERT INTO nexora.public_series_rights_approvals(
+                 provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                 allowed_territories,purpose_scope,third_party_rights_verified,
+                 decision,allow_storage,valid_from,valid_until,revalidate_at,
+                 retention_until,approval_evidence_sha256,approved_by
+               ) VALUES (
+                 'licensed-feed','dataset-a:series-a',1,%s,%s,ARRAY['DE'],
+                 ARRAY['research'],true,'approved',true,to_timestamp(%s),
+                 to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'independent-reviewer'
+               )""",
+            (
+                "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                now_ts + 1800, now_ts + 3600, "d" * 64,
             ),
         )
 
