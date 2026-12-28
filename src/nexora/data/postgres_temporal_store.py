@@ -132,3 +132,19 @@ class PostgresTemporalMarketObservationWriter:
                 elif row[0] is not False:
                     raise RuntimeError("temporal ingestion function returned an invalid result")
         return inserted
+
+
+
+def build_public_series_postgres_store(*, database, resolver, rights_manifest):
+    """Wire the full public-series rights -> entitlement -> PostgreSQL path.
+
+    The factory intentionally exposes no non-temporal fallback. Public-series
+    persistence always passes through the exact-series rights gate, the
+    tenant entitlement resolver and the atomic PostgreSQL provenance writer.
+    """
+    from nexora.data.entitlements import EntitlementAwareCandleStore
+    from nexora.data.public_series_store import PublicSeriesCandleStore
+
+    writer = PostgresTemporalMarketObservationWriter(database)
+    entitlement_store = EntitlementAwareCandleStore(writer, resolver)
+    return PublicSeriesCandleStore(entitlement_store, rights_manifest)
