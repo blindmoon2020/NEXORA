@@ -20,7 +20,7 @@ class PostgresTemporalMarketObservationWriter:
 
     _INSERT = """SELECT nexora.ingest_market_observation_with_temporal_provenance(
         %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-        %s,%s,%s,%s,%s,%s,%s,%s,%s
+        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
     )"""
 
     def __init__(self, database: PostgresTenantDatabase):
