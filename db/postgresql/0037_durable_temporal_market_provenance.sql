@@ -131,6 +131,19 @@ REVOKE ALL ON nexora.public_series_rights_approvals FROM PUBLIC;
 GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
 GRANT INSERT ON nexora.public_series_rights_approvals TO nexora_security_owner;
 
+CREATE OR REPLACE FUNCTION nexora.lock_public_series_rights_version()
+RETURNS trigger LANGUAGE plpgsql AS $function$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.provider_id || ':' || NEW.series_id,0));
+    RETURN NEW;
+END
+$function$;
+REVOKE ALL ON FUNCTION nexora.lock_public_series_rights_version() FROM PUBLIC;
+DROP TRIGGER IF EXISTS public_series_rights_version_lock ON nexora.public_series_rights_approvals;
+CREATE TRIGGER public_series_rights_version_lock
+    BEFORE INSERT ON nexora.public_series_rights_approvals
+    FOR EACH ROW EXECUTE FUNCTION nexora.lock_public_series_rights_version();
+
 CREATE OR REPLACE FUNCTION nexora.reject_public_series_rights_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $function$
 BEGIN
@@ -268,6 +281,10 @@ BEGIN
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;
+
+    -- Serialize approval reads against concurrent approval/revocation inserts.
+    -- The INSERT trigger takes this same transaction-scoped lock.
+    PERFORM pg_advisory_xact_lock(hashtextextended(p_source_id || ':' || p_series_id,0));
 
     -- Latest database approval is authoritative. A newer revocation/rejection
     -- supersedes earlier approval; caller hashes must match reviewed snapshots.
