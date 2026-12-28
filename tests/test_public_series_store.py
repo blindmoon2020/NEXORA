@@ -41,7 +41,8 @@ class Store:
         return len(candles)
 
     def append_with_provenance(self, instrument, timeframe, candles, *, source, fetched_at,
-                               tenant_id, bearer_token, now_ts, temporal_observations):
+                               tenant_id, bearer_token, now_ts, temporal_observations,
+                               rights_terms_sha256, rights_metadata_sha256):
         self.calls += 1
         self.persisted_temporal_observations = temporal_observations
         return len(candles)
