@@ -429,7 +429,7 @@ def test_legacy_unbound_backup_envelope_is_rejected(tmp_path: Path):
     source = tmp_path / "legacy-v1.nxenc"
     restored = tmp_path / "legacy-restored.dump"
     # Legacy v1 marker is deliberately not accepted by the v2 purpose-bound reader.
-    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x01" + b"\\x00\\x00\\x00\\x01" + b"{}")
+    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\x00\x01" + b"\x00\x00\x00\x01" + b"{}")
     with pytest.raises(BackupEncryptionError, match="unknown encrypted backup format"):
         decrypt_backup_file(
             source, restored, tenant_id="tenant-a", backup_id="legacy",
