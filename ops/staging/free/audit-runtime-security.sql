@@ -12,6 +12,7 @@ DECLARE
     v_table text;
     v_sequence text;
     v_relation_oid oid;
+    v_rights_relation_oid oid;
     v_sequence_oid oid;
     v_function_oid oid;
     v_violations text[] := ARRAY[]::text[];
@@ -227,33 +228,33 @@ BEGIN
     -- owner receives SELECT only, and all runtime roles have no direct table access.
     -- Resolve catalogue objects through pg_catalog rather than to_regclass(),
     -- which requires the low-privilege auditor to hold USAGE on the application schema.
-    SELECT relation.oid INTO v_relation_oid
+    SELECT relation.oid INTO v_rights_relation_oid
       FROM pg_class relation
       JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
      WHERE namespace.nspname='nexora'
        AND relation.relname='public_series_rights_approvals'
        AND relation.relkind IN ('r','p');
-    IF v_relation_oid IS NOT NULL THEN
+    IF v_rights_relation_oid IS NOT NULL THEN
         IF NOT EXISTS (
             SELECT 1
               FROM pg_class relation
               JOIN pg_roles owner_role ON owner_role.oid=relation.relowner
-             WHERE relation.oid=v_relation_oid
+             WHERE relation.oid=v_rights_relation_oid
                AND owner_role.rolname='nexora_security_owner'
         ) THEN
             v_violations := array_append(v_violations,'public-series rights registry has an unexpected owner');
         END IF;
-        IF NOT has_table_privilege('nexora_market_data_owner',v_relation_oid,'SELECT')
-           OR has_table_privilege('nexora_market_data_owner',v_relation_oid,'INSERT')
-           OR NOT has_table_privilege('nexora_security_owner',v_relation_oid,'INSERT') THEN
+        IF NOT has_table_privilege('nexora_market_data_owner',v_rights_relation_oid,'SELECT')
+           OR has_table_privilege('nexora_market_data_owner',v_rights_relation_oid,'INSERT')
+           OR NOT has_table_privilege('nexora_security_owner',v_rights_relation_oid,'INSERT') THEN
             v_violations := array_append(v_violations,'public-series rights registry owner/reader ACL drifted');
         END IF;
         FOREACH v_role IN ARRAY v_runtime_roles LOOP
-            IF has_table_privilege(v_role,v_relation_oid,'SELECT')
-               OR has_table_privilege(v_role,v_relation_oid,'INSERT')
-               OR has_table_privilege(v_role,v_relation_oid,'UPDATE')
-               OR has_table_privilege(v_role,v_relation_oid,'DELETE')
-               OR has_table_privilege(v_role,v_relation_oid,'TRUNCATE') THEN
+            IF has_table_privilege(v_role,v_rights_relation_oid,'SELECT')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'TRUNCATE') THEN
                 v_violations := array_append(v_violations,format('%s has direct access to public-series rights registry',v_role));
             END IF;
         END LOOP;
@@ -278,17 +279,17 @@ BEGIN
 
         IF NOT EXISTS (
             SELECT 1 FROM pg_trigger
-             WHERE tgrelid=v_relation_oid AND NOT tgisinternal
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
                AND tgname='public_series_rights_version_lock'
                AND tgenabled IN ('O','A')
         ) OR NOT EXISTS (
             SELECT 1 FROM pg_trigger
-             WHERE tgrelid=v_relation_oid AND NOT tgisinternal
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
                AND tgname='public_series_rights_immutable'
                AND tgenabled IN ('O','A')
         ) OR NOT EXISTS (
             SELECT 1 FROM pg_trigger
-             WHERE tgrelid=v_relation_oid AND NOT tgisinternal
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
                AND tgname='public_series_rights_no_truncate'
                AND tgenabled IN ('O','A')
         ) THEN
