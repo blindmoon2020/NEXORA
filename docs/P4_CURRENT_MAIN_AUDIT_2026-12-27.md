@@ -142,3 +142,18 @@ Added `src/nexora/portfolio/quant_diagnostics.py`:
 - tests for near-singular, finite ill-conditioned, indefinite/asymmetric matrices and combined currency shocks.
 
 Thresholds are diagnostic inputs, not approved portfolio risk limits. The module does not claim model calibration or independent external Quant approval.
+
+
+## 12. Exact-head regression evidence — 2026-12-28
+
+Candidate head: `574ed5f3eea82749cfbb096597fb1bf2812dafa5`.
+
+- NEXORA CI push run: `52231373243` — test and portfolio-optimizer jobs succeeded.
+- Full Python suite: **1,308 passed, 186 skipped, 0 failures, 2 warnings**, 6.45 seconds.
+- Focused temporal/FX/Quant suite: **49 passed, 0 skipped, 0 failures**, 0.20 seconds.
+- Artifact: `p4-temporal-fx-quant-evidence`, ID `18022899740`.
+- Artifact ZIP SHA-256, independently recomputed after download: `edc46e9170eab8c0db4ac32ad4fa1c20f1616c885a4aba46aa4c30900820e743`.
+- Artifact manifest records exact tested head `574ed5f3eea82749cfbb096597fb1bf2812dafa5` and internal JUnit SHA-256 values.
+- Official ECB daily reference live smoke: run `52231373204` — success; read-only bounded fetch, no persistence or redistribution.
+
+The 186 skipped tests include PostgreSQL suites because the generic CI job did not configure `NEXORA_TEST_POSTGRES_DSN`. This is not PostgreSQL 16 acceptance. A dedicated P4-head PostgreSQL 16 run and a durable PostgreSQL adapter for `append_with_provenance` remain required. P4 remains OPEN / NOT ACCEPTED.
