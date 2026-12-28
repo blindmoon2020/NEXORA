@@ -12,6 +12,7 @@ from nexora.data.entitlements import (
 )
 from nexora.data.gateway import DataGateway
 from nexora.data.models import Candle
+from nexora.data.temporal_integrity import TemporalCandleRecord, TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_gateway import PublicSeriesDataGateway
 from nexora.data.public_series_rights import PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision
 
@@ -25,6 +26,24 @@ class Provider:
         return (
             Candle(100, 100, 101, 99, 100),
             Candle(160, 100, 101, 99, 100),
+        )
+
+    def fetch_temporal_candles(self, instrument, timeframe, start_ts, end_ts, *, series_id):
+        self.calls += 1
+        candles = (Candle(100, 100, 101, 99, 100), Candle(160, 100, 101, 99, 100))
+        return tuple(
+            TemporalCandleRecord(
+                candle,
+                TemporalObservation(
+                    source_id="oecd-statistics", series_id=series_id,
+                    instrument_id=instrument, event_ts=candle.timestamp,
+                    published_ts=candle.timestamp, revision_ts=candle.timestamp,
+                    received_ts=161, ingested_ts=162, valuation_ts=candle.timestamp,
+                    revision_id=f"revision-{candle.timestamp}",
+                    payload_sha256=candle_payload_sha256(candle),
+                ),
+            )
+            for candle in candles
         )
 
 
