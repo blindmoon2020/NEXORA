@@ -26,11 +26,16 @@ class DataKey:
 
 
 class KeyManagementProvider(Protocol):
-    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
-        """Generate a data key and wrap it under a tenant-authorized KMS key."""
+    def generate_data_key(
+        self, *, tenant_id: str, purpose: str, resource_id: str
+    ) -> DataKey:
+        """Wrap a DEK with mandatory tenant, purpose and resource authorization context."""
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
-        """Unwrap a data key only after tenant and key-policy authorization."""
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+        purpose: str, resource_id: str,
+    ) -> bytes:
+        """Unwrap only when tenant, purpose and resource exactly match the wrap context."""
 
     def rotate_key(self, *, tenant_id: str, key_id: str) -> str:
         """Rotate key material and return the new managed key identifier."""
