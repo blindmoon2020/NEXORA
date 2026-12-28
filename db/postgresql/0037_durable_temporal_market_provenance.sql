@@ -3,7 +3,15 @@
 -- SECURITY DEFINER function. The runtime role receives EXECUTE only.
 
 ALTER TABLE nexora.market_observations
+    ADD COLUMN IF NOT EXISTS series_id text NOT NULL DEFAULT 'legacy';
+ALTER TABLE nexora.market_observations
     ADD COLUMN IF NOT EXISTS revision_id text NOT NULL DEFAULT 'legacy';
+
+ALTER TABLE nexora.market_observations
+    DROP CONSTRAINT IF EXISTS market_observations_series_id_check;
+ALTER TABLE nexora.market_observations
+    ADD CONSTRAINT market_observations_series_id_check
+    CHECK (series_id=btrim(series_id) AND length(series_id) BETWEEN 1 AND 240);
 
 ALTER TABLE nexora.market_observations
     DROP CONSTRAINT IF EXISTS market_observations_revision_id_check;
@@ -29,7 +37,7 @@ $drop_old_unique$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_market_observations_source_revision
     ON nexora.market_observations
-       (tenant_id,instrument_id,interval_code,observed_at,source_id,revision_id);
+       (tenant_id,instrument_id,interval_code,observed_at,source_id,series_id,revision_id);
 
 CREATE TABLE IF NOT EXISTS nexora.market_observation_temporal_provenance (
     tenant_id uuid NOT NULL REFERENCES nexora.tenants(tenant_id),
@@ -218,7 +226,7 @@ BEGIN
       FROM nexora.market_observations
      WHERE tenant_id=v_tenant_id AND instrument_id=v_instrument_id
        AND interval_code=p_interval_code AND observed_at=p_observed_at
-       AND source_id=p_source_id AND revision_id=p_revision_id
+       AND source_id=p_source_id AND series_id=p_series_id AND revision_id=p_revision_id
      FOR UPDATE;
     IF FOUND THEN
         SELECT * INTO v_existing_provenance
@@ -227,9 +235,9 @@ BEGIN
            AND observation_id=v_existing.observation_id;
         IF NOT FOUND
            OR ROW(v_existing.open,v_existing.high,v_existing.low,v_existing.close,
-                  v_existing.volume,v_existing.revision_id)
+                  v_existing.volume,v_existing.series_id,v_existing.revision_id)
               IS DISTINCT FROM
-              ROW(p_open,p_high,p_low,p_close,p_volume,p_revision_id)
+              ROW(p_open,p_high,p_low,p_close,p_volume,p_series_id,p_revision_id)
            OR ROW(v_existing_provenance.source_id,v_existing_provenance.series_id,
                   v_existing_provenance.instrument_id,v_existing_provenance.event_ts,
                   v_existing_provenance.published_ts,v_existing_provenance.revision_ts,
@@ -249,14 +257,14 @@ BEGIN
     INSERT INTO nexora.market_observations(
         tenant_id,observed_at,observation_id,instrument_id,interval_code,
         source_id,fetched_at,open,high,low,close,volume,quality_status,
-        provenance,revision_id
+        provenance,series_id,revision_id
     ) VALUES (
         v_tenant_id,p_observed_at,p_observation_id,v_instrument_id,p_interval_code,
         p_source_id,p_fetched_at,p_open,p_high,p_low,p_close,p_volume,'accepted',
         jsonb_build_object('entitlement_id',v_entitlement_id::text,
           'agreement_hash',v_agreement_hash::text,'rights_checked_at',v_now,
           'purpose','research','series_id',p_series_id,'revision_id',p_revision_id),
-        p_revision_id
+        p_series_id,p_revision_id
     )
     ON CONFLICT DO NOTHING
     RETURNING observation_id INTO v_inserted_id;
