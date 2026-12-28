@@ -44,7 +44,7 @@ function navigate(page) {
   $("#sidebar").classList.remove("open");
   $("#menuToggle").setAttribute("aria-expanded", "false");
 }
-$$$(".nav-item[data-page]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
+$( ".nav-item[data-page]" ).forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
 $$("[data-page-link]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.pageLink)));
 $("#languageToggle").addEventListener("click", () => { language = language === "fa" ? "en" : "fa"; applyLanguage(); });
 $("#menuToggle").addEventListener("click", () => {
