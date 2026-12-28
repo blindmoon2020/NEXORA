@@ -50,8 +50,10 @@ The signed-context verifier is transaction/backend-bound and resolves the authen
 tests/test_postgres_rls_policy_integrity.py checks:
 - no tenant RLS policy still references current_setting('nexora.tenant_id', ...);
 - tenant policy expressions use nexora_private.current_tenant_id();
+- a deliberate SET LOCAL nexora.tenant_id spoof to another tenant cannot change the visible tenant_memberships rows under nexora_api_runtime;
 - every tenant-owned relation in schema nexora both enables and forces RLS;
-- runtime roles remain NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT, NOCREATEROLE and NOCREATEDB.
+- runtime roles remain NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT, NOCREATEROLE and NOCREATEDB;
+- every SECURITY DEFINER routine has a pinned non-public search_path, a non-login/non-superuser/non-BYPASSRLS/non-inheriting owner, and no PUBLIC EXECUTE grant.
 
 The PostgreSQL 16 workflow now runs this test after the migration/outbox suite so the migration is applied before catalog assertions.
 
