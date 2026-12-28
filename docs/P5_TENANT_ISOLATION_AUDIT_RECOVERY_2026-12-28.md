@@ -1,0 +1,90 @@
+# P5 — Tenant Isolation, Audit Integrity and Recovery Kickoff
+
+**Date:** 2026-12-28  
+**Base:** `main` (current main reference at branch creation)  
+**Status:** P5 kickoff / source audit required; no acceptance claimed  
+**Safety boundary:** synthetic fixtures and isolated test tenants only. No production tenant data or live execution.
+
+## 1. Entry decision and dependency status
+
+P5 is opened as an engineering workstream. P2 and P3 are not represented as fully production-accepted:
+- **P2:** Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. Tenant-bound session revocation and membership lifecycle code has meaningful CI coverage, but qualified independent Security, Legal/Compliance and Database/Operations approvals, persistent Staging, production IdP/KMS, approved retention/emergency governance, witnessed external restore and incident/alert evidence remain outstanding.
+- **P3:** synthetic engineering scope is implemented and documented through PRs #372–#377, including assessment/review aggregate binding, event-type binding, canonical evidence digest integrity and P3 synthetic acceptance documentation. Production P3 remains blocked by P2 and qualified Risk/Legal review. No real investor data, production suitability determination, allocation or execution.
+- **P4:** PRs #378–#380 are engineering branches/PRs. PR #380's current CI run passed the repository Python suite, but 186 tests were skipped; PostgreSQL DSN was not configured in that generic CI job. P4 remains OPEN / NOT ACCEPTED.
+
+P5 may proceed in an isolated engineering branch without waiving any upstream acceptance gate.
+
+## 2. Scope
+
+P5 focuses on four independently testable properties:
+
+1. **Tenant isolation:** authenticated tenant context is transaction-bound, signed, and independently verified by PostgreSQL RLS; no caller-controlled tenant identifier is trusted as authorization.
+2. **Audit integrity:** critical identity, suitability, portfolio, execution and worker events are append-only, tenant-scoped, ordered, replay-resistant and tamper-evident.
+3. **Concurrency correctness:** compare-and-swap state transitions, idempotency, lease fencing and unique durable effects remain correct under independent concurrent connections/processes.
+4. **Crash/recovery:** crash at claim/commit/acknowledgement boundaries produces either a committed effect with durable evidence or a safe retry; stale workers cannot commit after lease takeover.
+
+## 3. Source-audit checklist before code changes
+
+Inspect actual `main` source and migrations for:
+- tenant-context signing, transaction ID/backend PID binding, context expiry and pool reuse;
+- RLS policies and FORCE RLS on every tenant-owned table;
+- table ownership, role membership, BYPASSRLS, SECURITY DEFINER search_path and function EXECUTE grants;
+- append-only audit tables, sequence permissions, direct UPDATE/DELETE denial and hash-chain verification;
+- Outbox/Inbox claim, lease expiry, fencing token monotonicity, renewal, stale-owner rejection, retry/DLQ/quarantine and deduplication;
+- transaction boundaries for domain state + audit + outbox event;
+- idempotency key scope and replay semantics across tenant, operation and payload digest;
+- backup/restore and audit-chain continuity after recovery.
+
+Do not infer coverage from filenames or green unit tests. Record exact paths, migration versions, test names and missing cases.
+
+## 4. Required test matrix
+
+### Tenant isolation and privilege boundaries
+- Tenant A read/write against Tenant B rows: zero leakage and zero mutation.
+- Missing, malformed, expired, forged, cross-transaction and stale tenant context: deny.
+- Connection-pool reuse after commit/rollback: no context bleed.
+- Runtime roles: NOSUPERUSER, NOBYPASSRLS, least privilege, no ownership or inherited elevated role.
+- FORCE RLS and direct-table ACL checks for each tenant-owned relation.
+
+### Audit integrity
+- Append-only enforcement for API/worker roles.
+- Hash-chain tamper, deletion, reorder, duplicate sequence and cross-tenant splice detection.
+- Concurrent append serialization and deterministic head advancement.
+- Audit and business state atomicity; rollback leaves neither partial event nor advanced head.
+- Backup/restore preserves chain continuity and verifies independently.
+
+### Worker leases and recovery
+- Claim → commit → ACK, crash before/after each durable boundary.
+- Lease expiry, takeover, renewal, stale fencing token and delayed old worker.
+- Concurrent claimers and duplicate event delivery.
+- Idempotent handler effects and Outbox/Inbox duplicate suppression.
+- Retry budget, DLQ/quarantine and operator replay with audit evidence.
+- Pool saturation, disconnect recovery and no connection/context leaks.
+
+### Evidence
+For each run, retain exact commit SHA, PostgreSQL version, test command, passed/failed/skipped counts, duration, raw logs, artifact IDs, SHA-256, environment identity, and unresolved limitations. Separate expected negative-path denials from unexpected operational errors.
+
+## 5. Acceptance gates
+
+P5 engineering acceptance requires:
+- source audit completed against an exact commit;
+- PostgreSQL 16 multi-connection tests on an isolated database;
+- concurrency, lease-fencing, replay and crash/recovery suites pass;
+- RLS and role/ACL checks pass under non-superuser runtime roles;
+- audit integrity and restore/replay evidence is reproducible;
+- full exact-head CI succeeds with skips explicitly justified;
+- independent Security and Database/Operations review findings are recorded.
+
+Production acceptance additionally requires persistent Staging, operational monitoring/alerting, backup/restore witness and independent sign-off. CI alone is insufficient.
+
+## 6. Immediate work sequence
+
+1. Build a file-by-file inventory of tenant-owned tables, RLS policies, runtime roles, audit tables and Outbox/Inbox implementations.
+2. Map each durable transition to its transaction and idempotency boundary.
+3. Add missing negative/concurrency tests only after source-level gaps are demonstrated.
+4. Run PostgreSQL 16 integration with an explicit configured DSN; do not allow generic CI skips to count as passes.
+5. Produce a P5 evidence dossier and review PR before merge.
+
+## 7. Non-goals
+
+No production tenant onboarding, customer-data migration, broker connectivity, live order dispatch, policy weakening, automatic data repair, or bypass of P2/P3/P4 gates is authorized by this kickoff.
