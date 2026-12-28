@@ -5,11 +5,15 @@ import subprocess
 import sys
 import threading
 import unittest
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP = ROOT / "apps" / "demo-web"
 
+@unittest.skipIf(sync_playwright is None, "Playwright is installed only in the dedicated browser workflow")
 class NEXORAInstitutionalBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
