@@ -47,13 +47,13 @@ jobs:
           container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
-      - name: Run PostgreSQL 16 outbox tests with live recovery instrumentation
+      - name: Run PostgreSQL 16 outbox, temporal provenance and recovery tests
         env:
           NEXORA_SOAK_SECONDS: "600"
         run: |
           mkdir -p artifacts
           # Stream each test name for diagnosis and cap a stuck suite below the job timeout.
-          timeout --signal=INT --kill-after=30s 20m python -u -m pytest -p nexora.testing.recovery_metrics -vv -s -ra --tb=short tests/test_postgres_outbox.py tests/test_recovery_metrics.py
+          timeout --signal=INT --kill-after=30s 20m python -u -m pytest -p nexora.testing.recovery_metrics -vv -s -ra --tb=short tests/test_postgres_outbox.py tests/test_postgres_temporal_store.py tests/test_recovery_metrics.py
       - name: Validate recovery metrics and SHA-256 evidence
         if: always()
         run: |
