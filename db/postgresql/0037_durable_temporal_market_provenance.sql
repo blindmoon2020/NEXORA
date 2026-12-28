@@ -274,7 +274,7 @@ BEGIN
           FROM nexora.market_observations
          WHERE tenant_id=v_tenant_id AND instrument_id=v_instrument_id
            AND interval_code=p_interval_code AND observed_at=p_observed_at
-           AND source_id=p_source_id AND revision_id=p_revision_id
+           AND source_id=p_source_id AND series_id=p_series_id AND revision_id=p_revision_id
          FOR UPDATE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'market observation identity conflicts with another unique key'
@@ -286,9 +286,9 @@ BEGIN
            AND observation_id=v_existing.observation_id;
         IF NOT FOUND
            OR ROW(v_existing.open,v_existing.high,v_existing.low,v_existing.close,
-                  v_existing.volume,v_existing.revision_id)
+                  v_existing.volume,v_existing.series_id,v_existing.revision_id)
               IS DISTINCT FROM
-              ROW(p_open,p_high,p_low,p_close,p_volume,p_revision_id)
+              ROW(p_open,p_high,p_low,p_close,p_volume,p_series_id,p_revision_id)
            OR ROW(v_existing_provenance.source_id,v_existing_provenance.series_id,
                   v_existing_provenance.instrument_id,v_existing_provenance.event_ts,
                   v_existing_provenance.published_ts,v_existing_provenance.revision_ts,
