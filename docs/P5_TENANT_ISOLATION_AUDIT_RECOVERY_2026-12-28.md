@@ -182,4 +182,4 @@ A file-by-file scan of all 36 SQL migrations on the inspected `main` tree found 
 4. Positive integration tests: authenticated signed context continues to permit only the matching tenant; transaction rollback and pooled-connection reuse do not leak context.
 5. Review SECURITY DEFINER owners, EXECUTE grants, policy evaluation and partition behavior before accepting the migration.
 
-The P5 branch remains draft and unmerged. This finding blocks P5 tenant-isolation acceptance until fixed and independently reviewed.
+PR #381's documentation-only audit checkpoint has been merged to `main`. That merge does not accept P5 or implement the remediation. The signed-context RLS migration and PostgreSQL 16 forged-GUC tests must be delivered in a separate implementation PR before P5 tenant-isolation acceptance.
