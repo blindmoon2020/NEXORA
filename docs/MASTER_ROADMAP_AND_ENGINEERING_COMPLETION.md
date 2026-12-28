@@ -578,7 +578,7 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - PR #382 adds migration 0037, the append-only PostgreSQL temporal provenance table, the atomic SECURITY DEFINER writer, the composition factory and PostgreSQL 16 write/replay/conflict/cross-tenant integration coverage. Exact candidate head 514fe79f0afe6ecde76719920d9b0c83ca544b0e generic CI: 1,313 passed, 188 skipped, 0 failed; focused suite 49/49. Artifact 18028538217 ZIP SHA-256 29f0f1cec7dab3e559ea27860566e516f602d7342134f3ecda2d2bede65f3ccf; manifest SHA-256 bf9fb584e73466bed0233f76321d0672fa37b76ca33ed765bdf50a7c96360bca. Dedicated PostgreSQL 16 run 52244790451 is pending.
 - P4 remains OPEN / NOT ACCEPTED. The database checks tenant/provider/instrument/purpose/territory/storage/retention entitlement, but exact series rights are not yet independently persisted/re-evaluated in PostgreSQL; the SQL function also persists an adapter-verified digest without provider signature verification.
 - P2 remains OPEN / NOT ACCEPTED. P3 synthetic engineering acceptance remains separate from production suitability; no real investor data, allocation or execution authority.
-- P5 source audit is continuing in PR #383. No P5 production acceptance is implied by P4 work.
+- P5 source audit remediation is tracked in PR #384. No P5 production acceptance is implied by P4 work.
 
 
 ## 2026-12-28 — P5 signed-tenant RLS remediation candidate
@@ -587,5 +587,5 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - Migration 0038 rewrites those policies to the transaction/backend-bound signed-context verifier and fails closed if any mutable tenant-GUC policy remains or any tenant-owned nexora relation lacks ENABLE + FORCE RLS.
 - Added PostgreSQL 16 catalog checks for tenant policies, forced RLS, runtime role attributes and SECURITY DEFINER ownership/search_path/PUBLIC EXECUTE.
 - Added a negative PostgreSQL 16 test that signs tenant A's context, deliberately changes the legacy GUC to tenant B, and requires nexora_api_runtime to see only tenant A's membership row.
-- Candidate branch p5/signed-tenant-rls-hardening-v2-2026-12-28 is stacked on P4 provenance branch p4/postgres-temporal-provenance-2026-12-28. Exact-head CI is pending.
-- P5 remains OPEN / NOT ACCEPTED pending PG16 evidence, complete function/ACL review, independent Security and Database/Operations review, cross-tenant recovery verification and persistent Staging evidence. PR #381 remains an unmerged kickoff; this candidate is the active remediation.
+- Candidate branch p5/signed-tenant-rls-hardening-v2-2026-12-28 (PR #384, head a99167ded0702c30945e26eb992317c2690408c5) is stacked on P4 provenance branch p4/postgres-temporal-provenance-2026-12-28. Exact-head CI is pending.
+- P5 remains OPEN / NOT ACCEPTED pending PG16 evidence, complete function/ACL review, independent Security and Database/Operations review, cross-tenant recovery verification and persistent Staging evidence. PR #381 remains an unmerged kickoff; PR #384 is the active remediation.
