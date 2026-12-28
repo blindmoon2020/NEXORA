@@ -121,6 +121,8 @@ def test_public_series_gateway_checks_rights_before_tenant_entitlement_and_provi
     gateway, provider = make_gateway(rights_manifest())
     result = fetch(gateway)
     assert result.source == "oecd-statistics"
+    assert len(result.temporal_observations) == 2
+    assert result.temporal_observations[0].series_id == "MEI_CLI:DEU.LI...AA...H"
     assert provider.calls == 1
 
 
