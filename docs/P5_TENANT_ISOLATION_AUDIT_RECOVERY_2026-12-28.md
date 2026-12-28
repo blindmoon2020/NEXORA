@@ -163,23 +163,31 @@ Existing implementation already contains meaningful tenant-aware outbox and work
 No P5 acceptance is claimed by this source audit.
 
 
-## 12. Migration/RLS audit — verified source finding — 2026-12-28
+## 12. Migration/RLS audit — corrected source finding — 2026-12-28
 
-A file-by-file scan of all 36 SQL migrations on the inspected `main` tree found a high-priority tenant-isolation gap:
+The initial source scan found that migrations 0001, 0002, 0005, 0006, 0007, 0009, 0012, 0013, 0014 and 0019 initially define tenant policies using the caller-settable `nexora.tenant_id` GUC. The first audit incorrectly treated those initial definitions as the final installed policy state and missed the subsequent hardening migration.
 
-- Legacy tenant policies still read the caller-settable `current_setting('nexora.tenant_id', ...)` value in migrations `0001_core.sql`, `0002_data_entitlements.sql`, `0005_tenant_rate_limits.sql`, `0006_operational_resilience.sql`, `0007_point_in_time_research.sql`, `0009_paper_accounting.sql`, `0012_risk_state_store.sql`, `0013_transactional_outbox.sql`, `0014_paper_lifecycle_reconciliation.sql`, and `0019_outbox_quarantine.sql`.
-- Migration `0023_stage5_tenant_context_hardening.sql` rewrites legacy GUC references in existing routines by scanning `pg_proc.prosrc`, and changes the `nexora.tenants` policy to `nexora_private.current_tenant_id()`. It does **not** rewrite the existing table policies in `pg_policy`.
-- Migration `0025_egress_audit_append_only.sql` already uses the verified tenant-context helper for its own policy, showing the intended pattern.
-- `ops/staging/free/worker-roles.sql` grants `SELECT` on `nexora.market_observations`, `data_entitlements`, `tenants` and `instruments` to `nexora_api_runtime`. The market-observation RLS policy is among the legacy GUC policies above.
+**Migration 0021 — `0021_authenticated_tenant_context.sql`, lines 341–405 — explicitly rewrites every existing policy in schema `nexora` whose USING or WITH CHECK expression contains `current_setting`:**
+- It replaces both supported SQL renderings of `current_setting('nexora.tenant_id', true)` with `nexora_private.current_tenant_id()`.
+- It uses `ALTER POLICY`, preserving policy names, roles and additional predicates.
+- It performs a postcondition scan of `pg_policy` and raises an exception if any NEXORA policy still trusts the mutable setting.
 
-**Assessment:** FORCE RLS is enabled, but FORCE RLS does not authenticate a mutable custom GUC. The database row filter therefore does not independently bind all these tables to the signed tenant context. This is a confirmed policy-design gap; the exact exploitability through the provisioned login/member roles must be reproduced under PostgreSQL 16 before severity is finalized. No cross-tenant exposure is claimed as observed in a deployed environment.
+Migration 0023 separately rewrites legacy GUC references in database routine bodies, verifies none remain in those routines, and replaces the tenant-registry policy with the verified helper. Migration 0025 uses the same signed-context helper for the egress-audit policy.
 
-### Required remediation and tests
+The independent database audit and tests also enforce this boundary:
+- `ops/staging/free/audit-runtime-security.sql` checks every tenant-owned relation for RLS + FORCE RLS, checks every permissive policy's USING/WITH CHECK expressions for `nexora_private.current_tenant_id()`, and rejects policy expressions containing `current_setting`.
+- `tests/test_phase11_runtime_role.py` includes a catalog-driven policy check and `test_runtime_rls_guc_spoof_does_not_change_authenticated_tenant`.
+- `tests/test_postgres_api_rate_limit.py` includes a real API-login boundary and forged-GUC tests.
+- Exact-head full PostgreSQL integration push run `52253546281` and PR run `52253552610` both passed after the 0037 migration inventory correction.
 
-1. Add a new migration that installs a restrictive signed-context tenant guard on every tenant-owned relation in schema `nexora` (including partition access paths), using `nexora_private.current_tenant_id()`; preserve existing permissive policies and their additional predicates.
-2. Catalog-driven PostgreSQL 16 test: enumerate every relation with a `tenant_id` column and assert RLS + FORCE RLS + the restrictive verified-context policy.
-3. Negative integration test: as the least-privilege API/runtime role, set a forged `nexora.tenant_id` GUC without a signed context and prove that cross-tenant SELECT/INSERT/UPDATE/DELETE are denied or return no rows.
-4. Positive integration tests: authenticated signed context continues to permit only the matching tenant; transaction rollback and pooled-connection reuse do not leak context.
-5. Review SECURITY DEFINER owners, EXECUTE grants, policy evaluation and partition behavior before accepting the migration.
+**Corrected assessment:** no unresolved legacy-GUC RLS policy gap is established by this source audit. The earlier finding omitted migration 0021 and is withdrawn. No deployed cross-tenant exposure was observed or is claimed.
 
-PR #381's documentation-only audit checkpoint has been merged to `main`. That merge does not accept P5 or implement the remediation. The signed-context RLS migration and PostgreSQL 16 forged-GUC tests must be delivered in a separate implementation PR before P5 tenant-isolation acceptance.
+### Remaining P5 verification
+
+1. Preserve the existing migration 0021 rewrite and its fail-closed postcondition; do not replace it with a permissive policy or remove its verification.
+2. Capture a read-only PostgreSQL catalog/ACL snapshot from an independently provisioned staging database and compare it with the migration-defined state.
+3. Independently review SECURITY DEFINER ownership/search_path/EXECUTE grants, runtime role memberships, table/sequence/column ACLs, RLS policy roles, and partition access paths.
+4. Re-run the signed-context/forged-GUC negative tests against the actual least-privilege API and worker login identities, including pooled-connection reuse and rollback.
+5. Complete independent Security/Database review, audit-chain continuity, backup/restore and crash/replay evidence.
+
+PR #381's documentation-only checkpoint is merged to `main`. That merge and the successful CI tests do not constitute independent P5 acceptance or production approval.
