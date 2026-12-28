@@ -229,3 +229,15 @@ Source-level observations:
 Review note: `approve_membership_governance_request(uuid,text)` validates that the caller-supplied digest parameter has length 64, then independently recomputes and validates the stored request digest; the supplied parameter is not compared with that recomputed digest. This is an API-contract/defense-in-depth issue to clarify with a focused test or signature cleanup, not evidence by itself of a privilege bypass.
 
 **Unresolved P5 evidence:** no live Staging PostgreSQL catalog snapshot has been supplied or inspected. Actual deployed role membership, ownership, BYPASSRLS, table/column/sequence ACLs, migration history, partition policies, and external restore witness remain unverified. These gates keep P5 open; source review and CI drills are not independent production acceptance.
+
+
+## 15. Current-main PostgreSQL 16 recovery and ACL CI checkpoint — 2026-12-28
+
+- PR #387 exact head at this checkpoint: `7d7fe20f7c7f24b38c761643336e48576f7320e2`.
+- PostgreSQL 16 workflow run `52259608371` completed successfully. Artifact `18036745179` was downloaded; ZIP SHA-256 `d80b78e9fecea3a5a871145fedd54ca62c071827e3e87f328804a7a1fa165612` matches the GitHub artifact digest. The extracted metrics JSON SHA-256 `27b4009a439bceb89e8c6c5bb4dd85302b24c778079b8279e0d10110b1e49f24` matches its adjacent `.sha256` file.
+- PostgreSQL 16.16 recovery metrics: 78 passed, 0 failed; 1,240 successful benchmark events; 49.582843 events/sec; 593,639 instrumented operations; 20 expected negative-path outcomes; zero unexpected operational errors; zero test failures.
+- Event claim-to-ACK P50/P95/P99: 70.518441 / 802.054221 / 1213.017799 ms. Pool wait P50/P95/P99: 0.007246 / 0.009375 / 0.023522 ms. Lease takeovers: 27; replays: 7; retries: 4; duplicate suppression: 1 Outbox enqueue + 7 Inbox consumer suppressions.
+- PostgreSQL integration, NEXORA CI, Security Checks, OIDC/JWT, Browser E2E, Local R2, S3-compatible backup integration and ephemeral worker staging smoke workflows also completed successfully on this PR head.
+- The PostgreSQL 16 recovery job is synthetic CI evidence. The event-rate and latency figures are not production performance claims; the test does not establish production RPO/RTO, remote backup durability, KMS key recovery or an independent restore witness.
+
+**P5 decision:** CI source-level evidence is green for this documentation correction. P5 remains OPEN / NOT ACCEPTED because no deployed Staging catalog/ACL snapshot or independent Security/Database/Operations witness has been reviewed.
