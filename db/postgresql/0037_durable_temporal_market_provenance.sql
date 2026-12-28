@@ -222,12 +222,25 @@ BEGIN
         RETURN NULL;
     END IF;
 
+    -- Serialize retries for the exact tenant/source/series/revision identity.
+    -- This keeps the SECURITY DEFINER owner INSERT/SELECT-only on market rows:
+    -- SELECT FOR UPDATE would require UPDATE privilege on the market table.
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(
+            jsonb_build_array(
+                v_tenant_id, v_instrument_id, p_interval_code, p_observed_at,
+                p_source_id, p_series_id, p_revision_id
+            )::text,
+            0
+        )
+    );
+
     SELECT * INTO v_existing
       FROM nexora.market_observations
      WHERE tenant_id=v_tenant_id AND instrument_id=v_instrument_id
        AND interval_code=p_interval_code AND observed_at=p_observed_at
        AND source_id=p_source_id AND series_id=p_series_id AND revision_id=p_revision_id
-     FOR UPDATE;
+;
     IF FOUND THEN
         SELECT * INTO v_existing_provenance
           FROM nexora.market_observation_temporal_provenance
@@ -275,7 +288,7 @@ BEGIN
          WHERE tenant_id=v_tenant_id AND instrument_id=v_instrument_id
            AND interval_code=p_interval_code AND observed_at=p_observed_at
            AND source_id=p_source_id AND series_id=p_series_id AND revision_id=p_revision_id
-         FOR UPDATE;
+    ;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'market observation identity conflicts with another unique key'
                 USING ERRCODE='23505';
