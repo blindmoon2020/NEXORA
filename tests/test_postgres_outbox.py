@@ -3031,13 +3031,13 @@ def test_connection_pool_exhaustion_times_out_and_recovers_cleanly():
 
 
 def test_worker_pool_tenant_context_soak_under_repeated_checkout():
-    """Sustained real pool reuse must not leak authenticated tenant context."""
+    """Measure sustained real pool reuse and tenant-context isolation."""
     from threading import Barrier, Lock
     from psycopg_pool import ConnectionPool
     from nexora.security.tenant_context import current_tenant_id
 
     tenant_ids = (tenant(), tenant())
-    duration_seconds = max(60, min(600, int(os.getenv("NEXORA_SOAK_SECONDS", "300"))))
+    duration_seconds = max(60, min(7200, int(os.getenv("NEXORA_SOAK_SECONDS", "300"))))
 
     def configure(connection):
         connection.execute("SET ROLE nexora_runtime")
@@ -3049,39 +3049,80 @@ def test_worker_pool_tenant_context_soak_under_repeated_checkout():
     )
     barrier = Barrier(16)
     lock = Lock()
-    iterations = 0
+    latencies_ms = []
+    successful = 0
+    errors = 0
     observed_pids = set()
-    failures = []
 
     def soak_worker(index):
-        nonlocal iterations
+        nonlocal successful, errors
         tenant_id = tenant_ids[index % 2]
-        local_iterations = 0
+        local_latencies = []
         local_pids = set()
+        local_success = 0
+        local_errors = 0
         barrier.wait(timeout=20)
         deadline = time.monotonic() + duration_seconds
         while time.monotonic() < deadline:
-            with pool.connection(timeout=10) as connection:
-                with connection.transaction():
-                    assert current_tenant_id(connection) is None
-                    set_tenant(connection, tenant_id)
-                    assert current_tenant_id(connection) == tenant_id
-                    assert connection.execute("SELECT 1").fetchone() == (1,)
-                    local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
-                local_iterations += 1
+            started = time.perf_counter()
+            try:
+                with pool.connection(timeout=10) as connection:
+                    with connection.transaction():
+                        assert current_tenant_id(connection) is None
+                        set_tenant(connection, tenant_id)
+                        assert current_tenant_id(connection) == tenant_id
+                        assert connection.execute("SELECT 1").fetchone() == (1,)
+                        local_pids.add(connection.execute("SELECT pg_backend_pid()").fetchone()[0])
+                local_success += 1
+            except Exception:
+                local_errors += 1
+            finally:
+                local_latencies.append((time.perf_counter() - started) * 1000)
         with lock:
-            iterations += local_iterations
+            successful += local_success
+            errors += local_errors
+            latencies_ms.extend(local_latencies)
             observed_pids.update(local_pids)
 
     try:
         pool.open(wait=True, timeout=25)
         with ThreadPoolExecutor(max_workers=16) as executor:
             list(executor.map(soak_worker, range(16)))
-        assert iterations >= 16
-        assert len(observed_pids) >= 4
         stats = pool.get_stats()
+        ordered = sorted(latencies_ms)
+        def percentile(p):
+            if not ordered:
+                return None
+            return round(ordered[min(len(ordered) - 1, max(0, int((len(ordered) - 1) * p)))], 3)
+        total = successful + errors
+        metrics = {
+            "duration_seconds": duration_seconds,
+            "workers": 16,
+            "pool_min_size": 8,
+            "pool_max_size": 16,
+            "successful_operations": successful,
+            "failed_operations": errors,
+            "error_rate": (errors / total) if total else 1.0,
+            "throughput_ops_per_second": round(successful / duration_seconds, 3),
+            "latency_ms_p95": percentile(0.95),
+            "latency_ms_p99": percentile(0.99),
+            "latency_ms_max": round(max(ordered), 3) if ordered else None,
+            "unique_backend_pids": len(observed_pids),
+            "pool_stats": stats,
+        }
+        print("NEXORA_WORKER_SOAK_METRICS=" + json.dumps(metrics, sort_keys=True))
+        artifact_dir = Path("artifacts")
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / "worker-soak-metrics.json").write_text(
+            json.dumps(metrics, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        assert successful >= 16
+        assert errors == 0
+        assert len(observed_pids) >= 4
         assert stats.get("pool_size", 0) <= 16
         assert stats.get("connections_errors", 0) == 0
+        assert stats.get("requests_waiting", 0) == 0
+        assert stats.get("pool_available", 0) == stats.get("pool_size", -1)
     finally:
         pool.close()
 
