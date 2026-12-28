@@ -130,3 +130,67 @@ def test_security_definer_routines_have_pinned_search_path_and_non_bypass_owners
                     "public_execute": public_execute,
                 })
         assert failures == [], f"unsafe SECURITY DEFINER catalog entries: {failures}"
+
+
+@pytest.mark.skipif(
+    not os.getenv("NEXORA_TEST_POSTGRES_DSN"),
+    reason="NEXORA_TEST_POSTGRES_DSN is not configured",
+)
+def test_postgres_runtime_cannot_spoof_tenant_membership_rls_with_legacy_guc():
+    import hashlib
+    import uuid
+    import psycopg
+
+    from nexora.security.tenant_context import establish_tenant_context
+
+    tenant_a, tenant_b = str(uuid.uuid4()), str(uuid.uuid4())
+    master_key = bytes.fromhex("77" * 32)
+    key_id = "rls-guc-spoof-test-v1"
+    with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as setup:
+        for tenant_id in (tenant_a, tenant_b):
+            setup.execute(
+                """INSERT INTO nexora.tenants
+                   (tenant_id,tenant_key,display_name,territory_code)
+                   VALUES (%s,%s,%s,'DE')""",
+                (tenant_id, "rls-spoof-" + tenant_id, "RLS Spoof Test Tenant"),
+            )
+            setup.execute(
+                """INSERT INTO nexora.tenant_memberships
+                   (tenant_id,subject_id,role_code,status,scopes)
+                   VALUES (%s,'rls-test-user','analyst','active',ARRAY['membership:read'])""",
+                (tenant_id,),
+            )
+        setup.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (
+                key_id,
+                tenant_a,
+                hashlib.sha256(master_key + tenant_a.encode("utf-8")).digest(),
+            ),
+        )
+
+    with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"]) as connection:
+        with connection.transaction():
+            establish_tenant_context(
+                connection,
+                tenant_id=tenant_a,
+                subject_id="rls-test-user",
+                scopes=("membership:read",),
+                signing_key=hashlib.sha256(master_key + tenant_a.encode("utf-8")).digest(),
+                key_id=key_id,
+            )
+            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            connection.execute(
+                "SELECT set_config('nexora.tenant_id', %s, true)",
+                (tenant_b,),
+            )
+            verified = connection.execute(
+                "SELECT nexora_private.current_tenant_id()"
+            ).fetchone()
+            visible = connection.execute(
+                "SELECT tenant_id FROM nexora.tenant_memberships"
+            ).fetchall()
+            assert verified == (tenant_a,)
+            assert visible == [(tenant_a,)]
