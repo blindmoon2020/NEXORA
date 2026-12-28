@@ -40,6 +40,8 @@ class TemporalObservation:
         if not (self.event_ts <= self.published_ts <= self.revision_ts
                 <= self.received_ts <= self.ingested_ts):
             raise ValueError("source chronology must satisfy event <= published <= revision <= received <= ingested")
+        if not self.event_ts <= self.valuation_ts <= self.ingested_ts:
+            raise ValueError("valuation_ts must lie between event and ingestion timestamps")
         if not isinstance(self.payload_sha256, str) or not _SHA256.fullmatch(self.payload_sha256):
             raise ValueError("payload_sha256 must be a lowercase SHA-256 digest")
 
@@ -73,11 +75,15 @@ def select_latest_visible_revisions(
             continue
         previous = latest.get(key)
         if previous is None or (
-            row.revision_ts, row.received_ts, row.revision_id
+            row.revision_ts, row.received_ts
         ) > (
-            previous.revision_ts, previous.received_ts, previous.revision_id
+            previous.revision_ts, previous.received_ts
         ):
             latest[key] = row
+        elif (row.revision_ts, row.received_ts) == (
+            previous.revision_ts, previous.received_ts
+        ) and row.revision_id != previous.revision_id:
+            raise ValueError("ambiguous temporal revision ordering")
     return tuple(sorted(latest.values(), key=lambda row: (
         row.source_id, row.series_id, row.event_ts
     )))
@@ -116,8 +122,11 @@ def validate_temporal_candle_records(
     source_id: str,
     series_id: str,
     instrument_id: str,
+    as_of_ts: int,
 ) -> tuple[tuple[object, ...], tuple[TemporalObservation, ...]]:
     """Validate exact row/metadata identity and content before returning a batch."""
+    if isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int) or as_of_ts < 0:
+        raise ValueError("as_of_ts must be a non-negative integer")
     rows = tuple(records)
     if not rows:
         raise ValueError("temporal provider returned no observations")
@@ -138,6 +147,9 @@ def validate_temporal_candle_records(
             raise ValueError("temporal provenance identity does not match provider request")
         if meta.event_ts != item.candle.timestamp:
             raise ValueError("temporal event timestamp does not match candle timestamp")
+        if max(meta.event_ts, meta.published_ts, meta.revision_ts,
+               meta.received_ts, meta.ingested_ts) > as_of_ts:
+            raise ValueError("temporal observation was not visible at the ingestion cutoff")
         if meta.payload_sha256 != candle_payload_sha256(item.candle):
             raise ValueError("temporal payload digest does not match candle content")
         candles.append(item.candle)
