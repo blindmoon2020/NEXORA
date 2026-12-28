@@ -663,6 +663,25 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
                 psycopg.errors.InsufficientPrivilege,
                 match="rights approvals are append-only",
             ):
+                conn.execute(
+                    """UPDATE nexora.public_series_rights_approvals
+                          SET decision='approved'
+                        WHERE provider_id='licensed-feed'
+                          AND series_id='dataset-a:series-a' AND rights_version=2"""
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
+                conn.execute(
+                    """DELETE FROM nexora.public_series_rights_approvals
+                        WHERE provider_id='licensed-feed'
+                          AND series_id='dataset-a:series-a' AND rights_version=2"""
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
                 conn.execute("TRUNCATE TABLE nexora.public_series_rights_approvals")
 
             # The market-data runtime can invoke the ingestion API, but cannot read the global registry.
