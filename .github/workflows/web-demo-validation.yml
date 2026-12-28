@@ -53,4 +53,6 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Run real browser tests
+        env:
+          NEXORA_RUN_BROWSER_TESTS: "1"
         run: python -m unittest discover -s tests/web_demo -p "test_browser.py" -v
