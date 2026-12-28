@@ -1,0 +1,62 @@
+"""Rights-manifest gate for persistence of licensed public statistical series."""
+from __future__ import annotations
+
+from nexora.data.entitlements import EntitlementAwareCandleStore
+from nexora.data.public_series_rights import (
+    PublicSeriesRightsError,
+    PublicSeriesRightsManifest,
+    authorize_public_series_use,
+)
+
+
+class PublicSeriesCandleStore:
+    """Require exact series rights before the tenant-entitlement storage boundary."""
+
+    def __init__(
+        self,
+        store: EntitlementAwareCandleStore,
+        manifest: PublicSeriesRightsManifest,
+    ) -> None:
+        if not isinstance(store, EntitlementAwareCandleStore):
+            raise TypeError("EntitlementAwareCandleStore is required")
+        if not isinstance(manifest, PublicSeriesRightsManifest):
+            raise TypeError("PublicSeriesRightsManifest is required")
+        self.store = store
+        self.manifest = manifest
+
+    def append(
+        self,
+        instrument: str,
+        timeframe: str,
+        candles: tuple,
+        *,
+        dataset_id: str,
+        series_key: str,
+        territory: str,
+        source: str,
+        fetched_at: int,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+    ) -> int:
+        decision = authorize_public_series_use(
+            self.manifest,
+            provider_id=source,
+            dataset_id=dataset_id,
+            series_key=series_key,
+            territory=territory,
+            purpose=__import__("nexora.data.entitlements", fromlist=["DataUsePurpose"]).DataUsePurpose.RESEARCH,
+            will_store=True,
+            now_ts=now_ts,
+        )
+        if not decision.allowed:
+            raise PublicSeriesRightsError(decision.reason)
+        return self.store.append(
+            instrument, timeframe, candles,
+            source=source,
+            fetched_at=fetched_at,
+            bearer_token=bearer_token,
+            tenant_id=tenant_id,
+            now_ts=now_ts,
+            territory=territory,
+        )
