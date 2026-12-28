@@ -1,7 +1,7 @@
 """Rights-manifest gate for persistence of licensed public statistical series."""
 from __future__ import annotations
 
-from nexora.data.entitlements import EntitlementAwareCandleStore
+from nexora.data.entitlements import DataUsePurpose, EntitlementAwareCandleStore
 from nexora.data.public_series_rights import (
     PublicSeriesRightsError,
     PublicSeriesRightsManifest,
@@ -45,7 +45,7 @@ class PublicSeriesCandleStore:
             dataset_id=dataset_id,
             series_key=series_key,
             territory=territory,
-            purpose=__import__("nexora.data.entitlements", fromlist=["DataUsePurpose"]).DataUsePurpose.RESEARCH,
+            purpose=DataUsePurpose.RESEARCH,
             will_store=True,
             now_ts=now_ts,
         )
