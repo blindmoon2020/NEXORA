@@ -113,3 +113,30 @@ The demo implements static illustrative tables and state labels for Portfolio, R
 
 - Chromium browser tests cover each module, Persian RTL / English LTR, responsive mobile navigation, table overflow and the no-network synthetic-data boundary.
 - Static contract tests remain complementary; they do not substitute for visual review, accessibility audit, cross-browser testing or production security testing.
+
+ 
+## 12. Mobile application experience v1
+
+The mobile UX prototype lives in `apps/demo-mobile/` and is a separate mobile-first surface rather than only a responsive shrink of the desktop web layout.
+
+- Persistent bottom navigation: Overview, Portfolio, Risk, Suitability and Research.
+- Compact portfolio snapshot, key holdings, liquidity indicators and concentration review.
+- Risk summary, clearly illustrative stress scenarios, and visibly blocked / human-required Risk Gate states.
+- Suitability policy version, consent and evidence status, with human review ownership shown as unresolved until a real workflow exists.
+- Research source lineage, freshness and rights state; unverified rights must not be interpreted as permission to use data.
+- Persian RTL / English LTR, safe-area padding, touch targets, keyboard focus and reduced-motion support.
+- Synthetic-only data; no authentication, local persistence, API, market feed, broker, order or transaction action.
+
+### Mobile acceptance boundary
+
+Chromium tests cover the 390×844 mobile viewport, all five tabs, locale switching, active-tab semantics, page overflow, runtime errors and external requests. This does not constitute native Android/iOS acceptance. Native packaging, device matrix testing, offline/session behavior, biometric integration, push notifications, secure storage, accessibility audit and app-store release remain separate work requiring security and privacy design approval.
+
+## 13. Design phase exit criteria
+
+The web and mobile UX prototype design scope is considered implemented when:
+1. Desktop and mobile prototypes are available as distinct surfaces.
+2. All five core investment intelligence modules are navigable.
+3. Persian RTL and English LTR work on both surfaces.
+4. Synthetic-only / no-live-execution boundary is visible and tested.
+5. Static contract and real Chromium browser tests pass on the exact PR head.
+6. Visual review on actual desktop and mobile devices, accessibility audit, and independent UX / Security / Risk / Data / Compliance sign-off are recorded before production integration or merge approval.
