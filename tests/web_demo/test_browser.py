@@ -84,6 +84,7 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
         self.assertEqual(menu.get_attribute("aria-expanded"), "false")
         self.assertTrue(self.page.locator("#moduleRoot").is_visible())
         self.assertGreater(self.page.locator(".table-scroll").evaluate("(e) => e.scrollWidth"), self.page.locator(".table-scroll").evaluate("(e) => e.clientWidth"))
+        self.assertEqual(self.page_errors, [])
 
     def test_keyboard_navigation_and_current_page_semantics(self):
         nav = self.page.locator('button[data-page="portfolio"]')
@@ -92,6 +93,7 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
         self.assertEqual(nav.get_attribute("aria-current"), "page")
         self.assertIsNone(self.page.locator('button[data-page="overview"]').get_attribute("aria-current"))
         self.assertEqual(self.page.locator("#pageTitle").inner_text(), "پورتفولیو و دارایی‌ها")
+        self.assertEqual(self.page_errors, [])
 
     def test_no_external_requests_or_runtime_errors(self):
         self.assertEqual(self.external_requests, [])
