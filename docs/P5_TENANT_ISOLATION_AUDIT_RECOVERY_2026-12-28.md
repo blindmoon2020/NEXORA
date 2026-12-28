@@ -188,3 +188,44 @@ P5 tenant-isolation acceptance nevertheless remains open because source inspecti
 5. Inspect partitioned relations and inherited/attached policies, and retain the SQL query output, PostgreSQL version, exact commit, test logs and artifact hashes.
 
 **Status:** source-level RLS rewrite is present; deployed ACL/catalog verification and independent Security/Database review remain outstanding. P5 is not accepted.
+
+
+## 13. PostgreSQL 16 recovery artifact verification — 2026-12-28
+
+Two recovery artifacts produced by the same P4 database-backed-series-rights branch head `57510291bc009967d9e47760f3d429d0c999af7f` were downloaded and independently inspected as ZIP/JSON files.
+
+| Workflow run | Artifact ID | ZIP SHA-256 | Metrics JSON SHA-256 |
+|---|---:|---|---|
+| `52257885488` (push) | `18033994127` | `f35473863562fab7fa33b013a2dcb49d591d32a864fc0920a866f61b2a6b0b9b` | `0285fd1069f590a97ea22cf7d7196fd5c0a13238ae3398914d95486cf6583a47` |
+| `52257919404` (pull request) | `18034571647` | `829c49727898475f108010e5643d3763f512cbd5e34b887473424d466977c4fd` | `09828be7b4fdcada5943ef4d1ab2813c13997ba6b5cab7578718bfaa052a320d` |
+
+Both artifacts contain `postgres16-recovery-metrics.json`. Both report PostgreSQL `16.16`, successful logical custom-archive restore validation, and successful physical base-backup/WAL PITR promotion and query validation.
+
+| Metric | Run `52257885488` | Run `52257919404` |
+|---|---:|---:|
+| Logical restore duration | 0.059658 s | 0.095645 s |
+| Logical restored rows | 1 | 1 |
+| Base backup size | 40,401,472 bytes | 40,401,472 bytes |
+| Archived WAL segments | 4 | 4 |
+| Base backup manifest verified | yes | yes |
+| PITR data-loss window (synthetic target) | 0.198832 s | 0.274268 s |
+| Recovery start to queryable DB | 0.875663 s | 1.129584 s |
+| Restored markers | A, B | A, B |
+| Excluded marker at target | C | C |
+
+**Evidence boundary:** these are ephemeral synthetic CI drills. The JSON explicitly states that the logical backup test does not measure RPO; the PITR RPO window is a synthetic point-in-time target, not a production SLA; the RTO excludes remote backup retrieval and production KMS. The artifacts do not establish external backup durability, key recovery, production RPO/RTO, or an independent restore witness.
+
+## 14. ACL and membership-recovery source review — interim
+
+The following migrations were inspected directly on `main`: `0020_stage5_security_definer_acl.sql`, `0021_authenticated_tenant_context.sql`, `0022_validated_outbox_audit_transitions.sql`, `0023_stage5_tenant_context_hardening.sql`, `0034_governed_membership_lifecycle.sql`, `0035_governed_membership_changes_recovery_appeal.sql`, and `0036_identity_session_retention_guard.sql`.
+
+Source-level observations:
+- The inspected SECURITY DEFINER routines use fixed `search_path` settings and explicit PUBLIC EXECUTE revocation; application-facing membership/recovery functions grant EXECUTE to the scoped API runtime role, while the session cleanup routine is granted to the operations runtime role.
+- Outbox transition/audit and membership lifecycle evidence have database-enforced append-only or guarded-transition mechanisms.
+- Membership role changes use a versioned request, expiry, an active role-policy version, canonical decision digest verification, and a distinct active administrator as approver. Self-approval and stale membership versions are rejected.
+- Recovery/appeal submission stores evidence digests. Human review requires an eligible administrator distinct from the requester. A positive recovery review does not itself reinstate membership; reinstatement uses the separate dual-control governance request path.
+- Session cleanup is bounded, tenant-scoped, requires an enabled approved versioned retention policy, and writes cleanup audit evidence. No default retention duration is invented.
+
+Review note: `approve_membership_governance_request(uuid,text)` validates that the caller-supplied digest parameter has length 64, then independently recomputes and validates the stored request digest; the supplied parameter is not compared with that recomputed digest. This is an API-contract/defense-in-depth issue to clarify with a focused test or signature cleanup, not evidence by itself of a privilege bypass.
+
+**Unresolved P5 evidence:** no live Staging PostgreSQL catalog snapshot has been supplied or inspected. Actual deployed role membership, ownership, BYPASSRLS, table/column/sequence ACLs, migration history, partition policies, and external restore witness remain unverified. These gates keep P5 open; source review and CI drills are not independent production acceptance.
