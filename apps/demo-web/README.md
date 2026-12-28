@@ -38,3 +38,7 @@ This is a UX prototype, not a production client portal or a validated suitabilit
 5. At a mobile viewport, open and close the navigation drawer.
 6. Confirm all displayed content is marked synthetic / illustrative.
 7. Confirm there is no login, external API, account connection or trading action.
+
+## Mobile app UX prototype
+
+A separate mobile-first interface is available in `../demo-mobile/`. It provides a persistent bottom navigation for Overview, Portfolio, Risk, Suitability and Research, with Persian RTL / English LTR support. It is a web-based interaction prototype, not a native Android or iOS build. See `apps/demo-mobile/README.md` for its safety boundary and local run instructions.
