@@ -119,3 +119,45 @@ The following current-`main` source files were inspected directly:
 ## 9. Remaining source inventory blockers
 
 The first source pass has not yet verified the full migration tree, every tenant-owned table/policy, runtime-role grants, SECURITY DEFINER function configuration, durable audit storage, or exact Outbox/Inbox worker source paths. These must be found and inspected before code changes. No claim is made that P5 RLS/ACL/lease-fencing acceptance is complete.
+
+
+## 10. Outbox / worker / role source audit findings — 2026-12-28
+
+Further inspection of current-`main` source:
+
+### `src/nexora/execution/postgres_outbox.py`
+- The module documents at-least-once delivery and requires idempotent consumers; it explicitly does not dispatch to brokers.
+- `enqueue` canonicalizes JSON and binds tenant/event identity to a payload SHA-256; same-content replay is idempotent, different-content replay raises `OutboxConflict`.
+- `claim` selects tenant-scoped pending/expired leases with `FOR UPDATE SKIP LOCKED`, issues a fresh UUID lease token and increments attempts.
+- `renew`, `acknowledge` and reject paths require tenant, event, worker, lease token and an unexpired lease; stale ownership raises `LeaseLost`.
+- `reject` wraps state transition and quarantine insertion in a transaction.
+- `consume_once` is explicitly constrained to DB-local writes on the same connection; external side effects require another outbox and idempotent API.
+- Source comments state that database triggers validate transitions and append tenant audit entries. The actual SQL trigger definitions, function owners, search paths and ACLs still need migration-by-migration review.
+
+### `src/nexora/runtime/paper_execution.py`
+- The composition root is paper-only and does not create broker/live adapters.
+- `PostgresOutboxWorker` is composed with an injected connection factory and DB-local handlers; the connection factory is expected to use a least-privilege NOBYPASSRLS worker role.
+- This is a safe design boundary, but deployed identity and runtime configuration remain outside repository-only proof.
+
+### `ops/staging/free/worker-roles.sql`
+- Declares separate runtime, operations, API and market-data roles as NOLOGIN, NOSUPERUSER, NOBYPASSRLS and NOINHERIT.
+- Assigns outbox audit ownership to the dedicated paper-execution owner; revokes broad table/sequence and column privileges from application roles; grants scoped worker/API/operations permissions.
+- Market-data runtime is EXECUTE-only for the ingestion function rather than direct market-table DML.
+- These are staging provisioning instructions; a deployed role/catalog snapshot and independent ACL audit are still required.
+
+### `tests/test_postgres_outbox.py`
+- The integration suite provisions separate worker and operations login roles and asserts they cannot assume the security-owner identity.
+- It exercises atomic/idempotent enqueue, independent-connection claims, expired lease reclaim after process crash, new fencing token issuance and rejection of the old worker's ACK.
+- The module skips unless `NEXORA_TEST_POSTGRES_DSN` is configured; generic CI without that DSN is not evidence that these integration tests ran.
+
+## 11. P5 source-audit interim assessment
+
+Existing implementation already contains meaningful tenant-aware outbox and worker fencing primitives. P5 should therefore focus on independent verification and demonstrated gaps, not duplicate implementations:
+- inspect all SQL migrations defining outbox/audit triggers, RLS, constraints and SECURITY DEFINER functions;
+- verify all four runtime roles and their actual memberships/ownership/ACLs under PostgreSQL 16;
+- map every worker state transition and audit append to transaction boundaries;
+- verify old lease tokens cannot mutate after reclaim under independent connections and process crashes;
+- verify audit chain continuity and tenant isolation after backup/restore;
+- distinguish CI-synthetic proof from deployed Staging evidence.
+
+No P5 acceptance is claimed by this source audit.
