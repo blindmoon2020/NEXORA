@@ -599,6 +599,6 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #379 — purpose/resource-bound KMS unwrap](https://github.com/blindmoon2020/NEXORA/pull/379) — open/draft; exact-head CI success does not replace independent Security or production key-custody evidence.
 - [PR #380 — P4 temporal, FX and Quant validation](https://github.com/blindmoon2020/NEXORA/pull/380) — open/draft; dedicated PostgreSQL 16 passed, external review/rights gates remain.
 - [PR #382 — P4 durable PostgreSQL temporal provenance storage](https://github.com/blindmoon2020/NEXORA/pull/382) — open/draft, stacked on #380; first PG16 attempts exposed a least-privilege locking defect; corrected head CI pending.
-- [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
+- [PR #381 — P5 tenant isolation/audit/recovery audit checkpoint](https://github.com/blindmoon2020/NEXORA/pull/381) — merged; documentation only, P5 remains blocked by the RLS remediation.
 
-PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+PRs #378 and #381 are merged; PRs #379, #380 and #382 remain open/unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
