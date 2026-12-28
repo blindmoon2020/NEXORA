@@ -251,7 +251,7 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  has_function_privilege('nexora_market_data_runtime',
                    'nexora.ingest_market_observation_with_temporal_provenance(
                      timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,
-                     numeric,numeric,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+                     numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
                    )','EXECUTE'),
                  has_table_privilege('nexora_market_data_owner',
                    'nexora.market_observations','SELECT'),
@@ -260,9 +260,20 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  has_table_privilege('nexora_market_data_owner',
                    'nexora.market_observations','UPDATE'),
                  has_table_privilege('nexora_market_data_owner',
-                   'nexora.market_observations','DELETE')"""
+                   'nexora.market_observations','DELETE'),
+                 has_table_privilege('nexora_market_data_runtime',
+                   'nexora.public_series_rights_approvals','SELECT'),
+                 has_table_privilege('nexora_market_data_runtime',
+                   'nexora.public_series_rights_approvals','INSERT'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.public_series_rights_approvals','SELECT'),
+                 has_table_privilege('nexora_security_owner',
+                   'nexora.public_series_rights_approvals','INSERT')"""
         ).fetchone()
-        assert grants == (False, False, False, False, True, True, True, False, False)
+        assert grants == (
+            False, False, False, False, True, True, True, False, False,
+            False, False, True, True,
+        )
 
 
 
