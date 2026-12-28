@@ -81,3 +81,67 @@ def select_latest_visible_revisions(
     return tuple(sorted(latest.values(), key=lambda row: (
         row.source_id, row.series_id, row.event_ts
     )))
+
+
+@dataclass(frozen=True, slots=True)
+class TemporalCandleRecord:
+    """One candle plus provider-origin temporal metadata for a trusted adapter."""
+    candle: object
+    observation: TemporalObservation
+
+
+def candle_payload_sha256(candle: object) -> str:
+    """Hash canonical validated OHLCV content; does not authenticate its provider."""
+    from .models import Candle
+    import hashlib
+    import json
+
+    if not isinstance(candle, Candle):
+        raise TypeError("candle must be a validated Candle")
+    payload = {
+        "timestamp": candle.timestamp,
+        "open": float(candle.open),
+        "high": float(candle.high),
+        "low": float(candle.low),
+        "close": float(candle.close),
+        "volume": float(candle.volume),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def validate_temporal_candle_records(
+    records: Iterable[TemporalCandleRecord],
+    *,
+    source_id: str,
+    series_id: str,
+    instrument_id: str,
+) -> tuple[tuple[object, ...], tuple[TemporalObservation, ...]]:
+    """Validate exact row/metadata identity and content before returning a batch."""
+    rows = tuple(records)
+    if not rows:
+        raise ValueError("temporal provider returned no observations")
+    if any(not isinstance(item, TemporalCandleRecord) for item in rows):
+        raise TypeError("provider must return TemporalCandleRecord values")
+    from .models import Candle
+    candles: list[Candle] = []
+    observations: list[TemporalObservation] = []
+    for item in rows:
+        if not isinstance(item.candle, Candle):
+            raise TypeError("temporal record candle must be validated Candle")
+        meta = item.observation
+        if not isinstance(meta, TemporalObservation):
+            raise TypeError("temporal record observation must be TemporalObservation")
+        if (meta.source_id, meta.series_id, meta.instrument_id) != (
+            source_id, series_id, instrument_id
+        ):
+            raise ValueError("temporal provenance identity does not match provider request")
+        if meta.event_ts != item.candle.timestamp:
+            raise ValueError("temporal event timestamp does not match candle timestamp")
+        if meta.payload_sha256 != candle_payload_sha256(item.candle):
+            raise ValueError("temporal payload digest does not match candle content")
+        candles.append(item.candle)
+        observations.append(meta)
+    if tuple(item.timestamp for item in candles) != tuple(sorted(set(item.timestamp for item in candles))):
+        raise ValueError("temporal candle batch must be strictly increasing and unique")
+    return tuple(candles), tuple(observations)
