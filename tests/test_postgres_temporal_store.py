@@ -697,9 +697,24 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
                      has_table_privilege('nexora_market_data_runtime',
                        'nexora.public_series_rights_approvals','INSERT'),
                      has_table_privilege('nexora_api_runtime',
-                       'nexora.public_series_rights_approvals','SELECT')"""
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.market_observations','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.market_observation_temporal_provenance','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.data_entitlements','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.tenants','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.instruments','SELECT'),
+                     has_function_privilege('nexora_market_data_runtime',
+                       'nexora.ingest_market_observation_with_temporal_provenance(timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE'),
+                     has_function_privilege('nexora_api_runtime',
+                       'nexora.ingest_market_observation_with_temporal_provenance(timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE')"""
             ).fetchone()
-            assert privileges == (True, True, False, False, False, False)
+            assert privileges == (True, True, False, False, False, False,
+                                  False, False, False, False, False, True, False)
 
             # The market-data runtime can invoke the ingestion API, but cannot read the global registry.
             conn.execute("SET ROLE nexora_market_data_runtime")
