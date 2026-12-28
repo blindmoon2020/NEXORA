@@ -44,6 +44,13 @@ class WebDemoContractTests(unittest.TestCase):
         for forbidden in ('fetch(', 'XMLHttpRequest', 'WebSocket(', 'localStorage', 'sessionStorage'):
             self.assertNotIn(forbidden, self.js)
 
+    def test_no_external_runtime_dependencies(self):
+        for path in (APP / "index.html", APP / "styles.css", APP / "app.js", APP / "pages.js"):
+            source = path.read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"https?://")
+            self.assertNotRegex(source, r"\b(fetch|XMLHttpRequest|WebSocket)\s*\(")
+            self.assertNotRegex(source, r"@import\s+url")
+
     def test_demo_interactions_are_wired(self):
         for token in ('languageToggle', 'menuToggle', 'periodSelect', 'dismissNotice', 'exportButton'):
             self.assertIn(token, self.html)
