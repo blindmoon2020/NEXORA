@@ -119,3 +119,26 @@ Focused validation commands for the candidate branch:
 - `pytest -q tests/test_multi_asset_quant_benchmark.py tests/test_independent_quant_reference.py tests/test_p4_external_reference_reproduction.py`
 
 No test result is claimed until exact-head CI completes.
+
+
+## 10. Temporal provenance wired into the public-series gateway/storage contract — 2026-12-28
+
+The P4 branch now extends the public-series ingestion path:
+- A trusted provider adapter must implement `fetch_temporal_candles` when the public-series gateway is used. It returns each Candle with a `TemporalObservation`; the generic provider path remains backward compatible but does not claim temporal provenance.
+- The gateway validates exact provider, dataset/series, instrument and event-time identity, monotonic unique candle timestamps, and a canonical SHA-256 digest of OHLCV content before returning the batch.
+- `GatewayResult.temporal_observations` carries the validated immutable provenance alongside candles.
+- The public-series storage wrapper revalidates the metadata and passes it through the tenant entitlement boundary only to a delegate implementing `append_with_provenance`. A legacy delegate without this method is rejected; it cannot silently discard provenance.
+- Synthetic tests cover valid propagation, digest mismatch and rejection of storage delegates that cannot persist provenance.
+
+**Important remaining gap:** no production PostgreSQL candle-store adapter implementing `append_with_provenance` has yet been evidenced. This increment wires and tests the provider-to-tenant-storage contract, but does not claim durable PostgreSQL lineage persistence. A future adapter must atomically persist candle, provenance and audit evidence under authenticated tenant RLS, with idempotent correction/revision handling and PostgreSQL 16 integration tests.
+
+## 11. FX stress and covariance conditioning diagnostics — 2026-12-28
+
+Added `src/nexora/portfolio/quant_diagnostics.py`:
+- symmetric Jacobi eigenvalue diagnostic for validated covariance matrices;
+- explicit near-singular relative tolerance and ill-conditioning threshold;
+- no eigenvalue clipping, shrinkage, silent regularization or matrix repair;
+- joint local-asset/FX shock compounding using `(1+r_local)(1+r_fx)-1`;
+- tests for near-singular, finite ill-conditioned, indefinite/asymmetric matrices and combined currency shocks.
+
+Thresholds are diagnostic inputs, not approved portfolio risk limits. The module does not claim model calibration or independent external Quant approval.
