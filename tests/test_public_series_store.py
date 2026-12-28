@@ -132,3 +132,14 @@ def test_public_series_storage_cannot_override_tenant_territory():
     with pytest.raises(DataEntitlementError, match="territory_mismatch"):
         append(store, territory="US")
     assert delegate.calls == 0
+
+
+def test_public_series_storage_fails_closed_when_delegate_cannot_persist_provenance():
+    class LegacyStore:
+        def append(self, instrument, timeframe, candles, *, source, fetched_at, tenant_id):
+            raise AssertionError("legacy append must not be called for provenance-bound series")
+
+    tenant_store = EntitlementAwareCandleStore(LegacyStore(), Resolver())
+    store = PublicSeriesCandleStore(tenant_store, rights_manifest())
+    with pytest.raises(TypeError, match="append_with_provenance"):
+        append(store)
