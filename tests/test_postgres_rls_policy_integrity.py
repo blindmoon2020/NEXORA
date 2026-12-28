@@ -18,8 +18,7 @@ def test_postgres_tenant_policies_use_verified_context_not_mutable_guc():
                  FROM pg_policies
                 WHERE schemaname='nexora'
                   AND (
-                    COALESCE(qual,'') ILIKE '%current_setting% n exora%'
-                    OR COALESCE(qual,'') ILIKE '%current_setting%nexora.tenant_id%'
+                    COALESCE(qual,'') ILIKE '%current_setting%nexora.tenant_id%'
                     OR COALESCE(with_check,'') ILIKE '%current_setting%nexora.tenant_id%'
                   )"""
         ).fetchall()
