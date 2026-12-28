@@ -253,3 +253,47 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                    )','EXECUTE')"""
         ).fetchone()
         assert grants == (False, False, False, False, True)
+
+
+
+def test_factory_wires_public_series_rights_entitlement_and_postgres_provenance():
+    from nexora.data.entitlements import DataUsePurpose, EntitlementAwareCandleStore
+    from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision
+    from nexora.data.public_series_store import PublicSeriesCandleStore
+    from nexora.data.postgres_temporal_store import build_public_series_postgres_store
+
+    writer, _ = make_writer(function_results=[])
+
+    class Resolver:
+        def resolve(self, **kwargs):
+            return None
+
+    manifest = PublicSeriesRightsManifest(
+        provider_id="licensed-feed",
+        dataset_id="dataset-a",
+        series_key="series-a",
+        source_owner="Official Statistical Publisher",
+        source_url="https://data.example/series-a",
+        terms_url="https://data.example/terms",
+        licence_id="test-licence",
+        licence_version="1",
+        terms_sha256="a" * 64,
+        metadata_sha256="b" * 64,
+        attribution_text="Source: Official Statistical Publisher",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=1,
+        valid_until_ts=1000,
+        revalidate_at_ts=900,
+        third_party_rights_verified=True,
+        decision=RightsDecision.APPROVED,
+        allow_storage=True,
+    )
+    store = build_public_series_postgres_store(
+        database=writer._database,
+        resolver=Resolver(),
+        rights_manifest=manifest,
+    )
+    assert isinstance(store, PublicSeriesCandleStore)
+    assert isinstance(store.store, EntitlementAwareCandleStore)
+    assert isinstance(store.store.store, PostgresTemporalMarketObservationWriter)
