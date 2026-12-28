@@ -63,4 +63,6 @@ class PublicSeriesDataGateway:
             now_ts=now_ts,
             expected_interval_seconds=expected_interval_seconds,
             territory=territory,
+            series_id=f"{dataset_id}:{series_key}",
+            require_temporal_provenance=True,
         )
