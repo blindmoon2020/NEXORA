@@ -602,3 +602,12 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 2026-12-28 — P4 temporal provenance integration after main reconciliation
+
+- PR #380 merged to main with merge commit `3bf164c261826f0203f5f7e7b437d170748a244d`; exact tested head `66cd3ede7dad00ad800f861ffffc4d3c0a973e64`.
+- PR #380 exact-head generic CI, Security, PostgreSQL Integration, OIDC/JWT, Browser E2E, S3-compatible backup and Stage 7 ephemeral worker smoke succeeded. Dedicated PostgreSQL 16 run `52264092557`: 78 passed, 0 failed. Artifact `18037787458`; ZIP SHA-256 `6cb57f0111c020c6d75af31dd79bec2b78a3e85216c34028b29851f791536548`; metrics JSON SHA-256 `c826e543bd73a37f62c2d252865710a5f99eaeef2b0efa212fbf66f7c40973c0` matched the embedded manifest. Synthetic measurements: 1,256 successful events, 47.454977 events/sec, 27 lease takeovers, 7 replays, 4 retries, 8 duplicate suppressions; 0 test failures and 0 unexpected operational errors.
+- PR #382 adds Migration 0037, append-only PostgreSQL temporal provenance, a SECURITY DEFINER atomic writer, and tests for persistence, replay, conflicting revisions and tenant isolation. Before rebasing on current main, exact-head PostgreSQL 16 push/PR runs `52263851971` and `52263857764` both succeeded with 85/85 tests. Their ZIP SHA-256 values were independently recomputed and matched GitHub digests; internal metrics JSON SHA-256 matched each embedded manifest.
+- PR #382 is being reconciled with current main after PR #380 merge, preserving the new action pins and workflow updates while retaining the temporal-provenance test. Fresh exact-head CI is required after reconciliation.
+- P4 remains OPEN / NOT ACCEPTED. The database-backed series-rights registry is implemented in PR #386 but not yet merged. Independent Quant/Security/Database and licensing review, canonical provider-signature verification and approved real-data Staging remain required. No real investor data, live feed or trading authority is enabled.
