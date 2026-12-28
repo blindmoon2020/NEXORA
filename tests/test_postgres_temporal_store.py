@@ -684,6 +684,23 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             ):
                 conn.execute("TRUNCATE TABLE nexora.public_series_rights_approvals")
 
+            privileges = conn.execute(
+                """SELECT
+                     has_table_privilege('nexora_security_owner',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_market_data_owner',
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_owner',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_api_runtime',
+                       'nexora.public_series_rights_approvals','SELECT')"""
+            ).fetchone()
+            assert privileges == (True, True, False, False, False, False)
+
             # The market-data runtime can invoke the ingestion API, but cannot read the global registry.
             conn.execute("SET ROLE nexora_market_data_runtime")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
