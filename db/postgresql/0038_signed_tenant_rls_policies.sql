@@ -17,15 +17,15 @@ BEGIN
           FROM pg_policies
          WHERE schemaname='nexora'
            AND (
-               COALESCE(qual,'') ~* 'current_setting\\s*\\(\\s*''nexora\\.tenant_id'''
-               OR COALESCE(with_check,'') ~* 'current_setting\\s*\\(\\s*''nexora\\.tenant_id'''
+               COALESCE(qual,'') ~* 'current_setting\s*\(\s*''nexora\.tenant_id'''
+               OR COALESCE(with_check,'') ~* 'current_setting\s*\(\s*''nexora\.tenant_id'''
            )
          ORDER BY tablename,policyname
     LOOP
         v_qual := CASE WHEN policy_row.qual IS NULL THEN NULL ELSE
             regexp_replace(
                 policy_row.qual,
-                'current_setting\\s*\\(\\s*''nexora\\.tenant_id''(::text)?\\s*,\\s*true\\s*\\)',
+                'current_setting\s*\(\s*''nexora\.tenant_id''(::text)?\s*,\s*true\s*\)',
                 'nexora_private.current_tenant_id()',
                 'gi'
             )
@@ -33,7 +33,7 @@ BEGIN
         v_check := CASE WHEN policy_row.with_check IS NULL THEN NULL ELSE
             regexp_replace(
                 policy_row.with_check,
-                'current_setting\\s*\\(\\s*''nexora\\.tenant_id''(::text)?\\s*,\\s*true\\s*\\)',
+                'current_setting\s*\(\s*''nexora\.tenant_id''(::text)?\s*,\s*true\s*\)',
                 'nexora_private.current_tenant_id()',
                 'gi'
             )
@@ -61,8 +61,8 @@ BEGIN
         SELECT 1 FROM pg_policies
          WHERE schemaname='nexora'
            AND (
-               COALESCE(qual,'') ~* 'current_setting\\s*\\(\\s*''nexora\\.tenant_id'''
-               OR COALESCE(with_check,'') ~* 'current_setting\\s*\\(\\s*''nexora\\.tenant_id'''
+               COALESCE(qual,'') ~* 'current_setting\s*\(\s*''nexora\.tenant_id'''
+               OR COALESCE(with_check,'') ~* 'current_setting\s*\(\s*''nexora\.tenant_id'''
            )
     ) THEN
         RAISE EXCEPTION 'one or more NEXORA RLS policies still trust the mutable tenant GUC';
