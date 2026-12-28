@@ -86,7 +86,7 @@ class PublicSeriesRightsManifest:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer")
-        if not self.valid_from_ts < self.revalidate_at_ts <= self.valid_until_ts:
+        if not self.valid_from_ts < self.revalidate_at_ts < self.valid_until_ts:
             raise ValueError("revalidate_at_ts must be after start and no later than validity end")
         if self.valid_until_ts <= self.valid_from_ts:
             raise ValueError("valid_until_ts must be later than valid_from_ts")
