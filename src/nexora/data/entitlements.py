@@ -296,7 +296,8 @@ class EntitlementAwareCandleStore:
                 raise TypeError("storage delegate must implement append_with_provenance")
             return append_with_provenance(
                 instrument, timeframe, candles, source=source, fetched_at=fetched_at,
-                tenant_id=tenant_id, temporal_observations=temporal_observations,
+                tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts,
+                temporal_observations=temporal_observations,
             )
         return self.store.append(
             instrument, timeframe, candles, source=source, fetched_at=fetched_at,
