@@ -240,6 +240,8 @@ class EntitlementAwareCandleStore:
         now_ts: int,
         territory: str | None = None,
         temporal_observations: tuple[object, ...] | None = None,
+        rights_terms_sha256: str | None = None,
+        rights_metadata_sha256: str | None = None,
     ) -> int:
         if territory is not None and (
             not isinstance(territory, str) or not re.fullmatch(r"[A-Z]{2}", territory)
@@ -294,10 +296,14 @@ class EntitlementAwareCandleStore:
             append_with_provenance = getattr(self.store, "append_with_provenance", None)
             if not callable(append_with_provenance):
                 raise TypeError("storage delegate must implement append_with_provenance")
+            if rights_terms_sha256 is None or rights_metadata_sha256 is None:
+                raise DataEntitlementError("database-backed public-series rights digests are required")
             return append_with_provenance(
                 instrument, timeframe, candles, source=source, fetched_at=fetched_at,
                 tenant_id=tenant_id, bearer_token=bearer_token, now_ts=now_ts,
                 temporal_observations=temporal_observations,
+                rights_terms_sha256=rights_terms_sha256,
+                rights_metadata_sha256=rights_metadata_sha256,
             )
         return self.store.append(
             instrument, timeframe, candles, source=source, fetched_at=fetched_at,
