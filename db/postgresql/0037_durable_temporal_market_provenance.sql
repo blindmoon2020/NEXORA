@@ -102,61 +102,6 @@ CREATE TRIGGER market_temporal_provenance_immutable
 GRANT SELECT,INSERT ON nexora.market_observations TO nexora_market_data_owner;
 GRANT SELECT,INSERT ON nexora.market_observation_temporal_provenance TO nexora_market_data_owner;
 
--- Database-backed, versioned approval registry for exact public data series.
--- Global rights catalogue; tenant-specific data_entitlements remain a separate gate.
-CREATE TABLE IF NOT EXISTS nexora.public_series_rights_approvals (
-    provider_id text NOT NULL CHECK (provider_id=btrim(provider_id) AND length(provider_id) BETWEEN 1 AND 160),
-    series_id text NOT NULL CHECK (series_id=btrim(series_id) AND length(series_id) BETWEEN 3 AND 240),
-    rights_version integer NOT NULL CHECK (rights_version > 0),
-    terms_sha256 char(64) NOT NULL CHECK (terms_sha256 ~ '^[0-9a-f]{64}$'),
-    metadata_sha256 char(64) NOT NULL CHECK (metadata_sha256 ~ '^[0-9a-f]{64}$'),
-    allowed_territories text[] NOT NULL CHECK (cardinality(allowed_territories) > 0),
-    purpose_scope text[] NOT NULL CHECK (cardinality(purpose_scope) > 0),
-    third_party_rights_verified boolean NOT NULL,
-    decision text NOT NULL CHECK (decision IN ('approved','conditional','rejected','revoked')),
-    allow_storage boolean NOT NULL DEFAULT false,
-    valid_from timestamptz NOT NULL,
-    valid_until timestamptz NOT NULL,
-    revalidate_at timestamptz NOT NULL,
-    retention_until timestamptz NOT NULL,
-    approval_evidence_sha256 char(64) NOT NULL CHECK (approval_evidence_sha256 ~ '^[0-9a-f]{64}$'),
-    approved_by text NOT NULL CHECK (approved_by=btrim(approved_by) AND length(approved_by) BETWEEN 1 AND 160),
-    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (provider_id,series_id,rights_version),
-    CHECK (valid_from < revalidate_at AND revalidate_at < valid_until),
-    CHECK (retention_until > valid_from AND retention_until <= valid_until)
-);
-ALTER TABLE nexora.public_series_rights_approvals OWNER TO nexora_security_owner;
-REVOKE ALL ON nexora.public_series_rights_approvals FROM PUBLIC;
-GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
-GRANT INSERT ON nexora.public_series_rights_approvals TO nexora_security_owner;
-
-CREATE OR REPLACE FUNCTION nexora.lock_public_series_rights_version()
-RETURNS trigger LANGUAGE plpgsql AS $function$
-BEGIN
-    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.provider_id || ':' || NEW.series_id,0));
-    RETURN NEW;
-END
-$function$;
-REVOKE ALL ON FUNCTION nexora.lock_public_series_rights_version() FROM PUBLIC;
-DROP TRIGGER IF EXISTS public_series_rights_version_lock ON nexora.public_series_rights_approvals;
-CREATE TRIGGER public_series_rights_version_lock
-    BEFORE INSERT ON nexora.public_series_rights_approvals
-    FOR EACH ROW EXECUTE FUNCTION nexora.lock_public_series_rights_version();
-
-CREATE OR REPLACE FUNCTION nexora.reject_public_series_rights_mutation()
-RETURNS trigger LANGUAGE plpgsql AS $function$
-BEGIN
-    RAISE EXCEPTION 'public series rights approvals are append-only; publish a new version'
-        USING ERRCODE='42501';
-END
-$function$;
-REVOKE ALL ON FUNCTION nexora.reject_public_series_rights_mutation() FROM PUBLIC;
-DROP TRIGGER IF EXISTS public_series_rights_immutable ON nexora.public_series_rights_approvals;
-CREATE TRIGGER public_series_rights_immutable
-    BEFORE UPDATE OR DELETE ON nexora.public_series_rights_approvals
-    FOR EACH ROW EXECUTE FUNCTION nexora.reject_public_series_rights_mutation();
-
 CREATE OR REPLACE FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     p_observed_at timestamptz,
     p_observation_id uuid,
@@ -170,8 +115,6 @@ CREATE OR REPLACE FUNCTION nexora.ingest_market_observation_with_temporal_proven
     p_close numeric,
     p_volume numeric,
     p_series_id text,
-    p_rights_terms_sha256 text,
-    p_rights_metadata_sha256 text,
     p_event_ts bigint,
     p_published_ts bigint,
     p_revision_ts bigint,
@@ -194,7 +137,6 @@ DECLARE
     v_instrument_id uuid;
     v_entitlement_id uuid;
     v_agreement_hash char(64);
-    v_rights nexora.public_series_rights_approvals%ROWTYPE;
     v_existing nexora.market_observations%ROWTYPE;
     v_existing_provenance nexora.market_observation_temporal_provenance%ROWTYPE;
     v_inserted_id uuid;
@@ -226,8 +168,6 @@ BEGIN
        OR p_revision_id IS NULL OR p_revision_id<>btrim(p_revision_id)
        OR length(p_revision_id) NOT BETWEEN 1 AND 200
        OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
-       OR p_rights_terms_sha256 IS NULL OR p_rights_terms_sha256 !~ '^[0-9a-f]{64}$'
-       OR p_rights_metadata_sha256 IS NULL OR p_rights_metadata_sha256 !~ '^[0-9a-f]{64}$'
        OR p_event_ts<>floor(extract(epoch FROM p_observed_at))::bigint
        OR p_event_ts<0 OR p_published_ts<p_event_ts
        OR p_revision_ts<p_published_ts OR p_received_ts<p_revision_ts
@@ -280,35 +220,6 @@ BEGIN
      FOR SHARE OF e;
     IF NOT FOUND THEN
         RETURN NULL;
-    END IF;
-
-    -- Serialize approval reads against concurrent approval/revocation inserts.
-    -- The INSERT trigger takes this same transaction-scoped lock.
-    PERFORM pg_advisory_xact_lock(hashtextextended(p_source_id || ':' || p_series_id,0));
-
-    -- Latest database approval is authoritative. A newer revocation/rejection
-    -- supersedes earlier approval; caller hashes must match reviewed snapshots.
-    SELECT * INTO v_rights
-      FROM nexora.public_series_rights_approvals
-     WHERE provider_id=p_source_id AND series_id=p_series_id
-     ORDER BY rights_version DESC
-     LIMIT 1;
-    IF NOT FOUND
-       OR v_rights.terms_sha256<>p_rights_terms_sha256
-       OR v_rights.metadata_sha256<>p_rights_metadata_sha256
-       OR NOT (v_rights.allowed_territories @> ARRAY[(
-            SELECT t.territory_code FROM nexora.tenants t WHERE t.tenant_id=v_tenant_id
-       )]::text[])
-       OR NOT (v_rights.purpose_scope @> ARRAY['research']::text[])
-       OR NOT v_rights.third_party_rights_verified
-       OR v_rights.decision<>'approved'
-       OR NOT v_rights.allow_storage
-       OR v_rights.valid_from>v_now OR v_rights.valid_until<=v_now
-       OR v_rights.revalidate_at<=v_now
-       OR v_rights.retention_until<=v_now
-       OR v_rights.retention_until<=p_fetched_at THEN
-        RAISE EXCEPTION 'no current database-approved rights for exact public series'
-            USING ERRCODE='42501';
     END IF;
 
     -- Serialize retries for the exact tenant/source/series/revision identity.
@@ -427,19 +338,19 @@ $function$;
 GRANT CREATE ON SCHEMA nexora TO nexora_market_data_owner;
 ALTER FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
-    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+    text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
 ) OWNER TO nexora_market_data_owner;
 REVOKE CREATE ON SCHEMA nexora FROM nexora_market_data_owner;
 REVOKE ALL ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
-    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+    text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
 ) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
-    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+    text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
 ) TO nexora_market_data_runtime;
 
 COMMENT ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
-    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+    text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
 ) IS 'Atomic tenant-scoped market observation and append-only temporal provenance insert; runtime role has EXECUTE only.';
