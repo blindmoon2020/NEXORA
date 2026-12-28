@@ -74,7 +74,7 @@ class DataGateway:
             ))
             rows, temporal_observations = validate_temporal_candle_records(
                 records, source_id=self.source, series_id=series_id,
-                instrument_id=instrument.strip(),
+                instrument_id=instrument.strip(), as_of_ts=now_ts,
             )
         else:
             rows = tuple(self.provider.fetch_candles(
