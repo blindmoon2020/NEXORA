@@ -409,6 +409,12 @@ def test_kms_unwrap_rejects_wrong_purpose_and_resource_context():
                 tenant_id="tenant-a", key_id=generated.key_id,
                 wrapped_key=generated.wrapped_key, purpose=purpose, resource_id=resource_id,
             )
+    with pytest.raises(PermissionError, match="not authorized for tenant"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-b", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-bound",
+            resource_id="backup-bound",
+        )
 
 
 def test_kms_unwrap_requires_nonempty_context():
@@ -418,11 +424,12 @@ def test_kms_unwrap_requires_nonempty_context():
     )
     with pytest.raises(ValueError, match="required"):
         kms.generate_data_key(tenant_id="tenant-a", purpose="", resource_id="backup-bound")
-    with pytest.raises(PermissionError, match="required"):
-        kms.decrypt_data_key(
-            tenant_id="tenant-a", key_id=generated.key_id,
-            wrapped_key=generated.wrapped_key, purpose="", resource_id="backup-bound",
-        )
+    for purpose, resource_id in (("", "backup-bound"), ("backup:backup-bound", "")):
+        with pytest.raises(PermissionError, match="required"):
+            kms.decrypt_data_key(
+                tenant_id="tenant-a", key_id=generated.key_id,
+                wrapped_key=generated.wrapped_key, purpose=purpose, resource_id=resource_id,
+            )
 
 
 def test_legacy_unbound_backup_envelope_is_rejected(tmp_path: Path):
