@@ -8,6 +8,7 @@
   <title>NEXORA — Institutional Portfolio Intelligence</title>
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
+  <script defer src="./pages.js"></script>
 </head>
 <body>
   <div class="demo-banner"><span class="pulse"></span><span data-i18n="demoBanner">محیط نمایشی — تمام داده‌ها ساختگی هستند</span><span class="banner-tag">SYNTHETIC DATA</span></div>
@@ -49,6 +50,7 @@
           <div class="heading-actions"><span class="date-chip">◷ <span data-i18n="sampleDate">۲۸ دسامبر ۲۰۲۶ · نمونه</span></span><button class="primary-button" id="exportButton">↓ <span data-i18n="exportReport">خروجی گزارش</span></button></div>
         </div>
 
+        <div id="overviewRoot">
         <div class="notice-strip"><span class="notice-icon">ⓘ</span><span data-i18n="syntheticNotice">این داشبورد فقط برای ارزیابی طراحی است. ارقام، دارایی‌ها و رخدادها کاملاً ساختگی‌اند و به بازار یا حساب واقعی متصل نیستند.</span><button aria-label="Dismiss notice" id="dismissNotice">×</button></div>
 
         <div class="metric-grid">
@@ -87,6 +89,8 @@
             <div class="activity-row"><span class="activity-dot blue-dot"></span><div><strong data-i18n="activity3">اجرای سناریوی تنش فرضی</strong><small>RISK ENGINE · 08:55</small></div><span class="activity-state" data-i18n="completed">تکمیل شد</span></div>
           </section>
         </div>
+        </div>
+        <div id="moduleRoot" hidden></div>
         <footer class="footer"><span>© NEXORA · INSTITUTIONAL PORTFOLIO INTELLIGENCE</span><span data-i18n="footerNote">نسخه نمایشی · بدون اتصال به سرویس بیرونی · بدون توصیه سرمایه‌گذاری</span></footer>
       </section>
     </main>
