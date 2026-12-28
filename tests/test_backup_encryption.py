@@ -5,6 +5,7 @@ from pathlib import Path
 import hashlib
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from nexora.security.backup_encryption import (
@@ -403,7 +404,7 @@ def test_kms_unwrap_rejects_wrong_purpose_and_resource_context():
         ("backup:backup-bound", "another-backup"),
         ("session:backup-bound", "backup-bound"),
     ):
-        with pytest.raises(Exception):
+        with pytest.raises(InvalidTag):
             kms.decrypt_data_key(
                 tenant_id="tenant-a", key_id=generated.key_id,
                 wrapped_key=generated.wrapped_key, purpose=purpose, resource_id=resource_id,
