@@ -12,7 +12,9 @@ DECLARE
     v_table text;
     v_sequence text;
     v_relation_oid oid;
+    v_rights_relation_oid oid;
     v_sequence_oid oid;
+    v_function_oid oid;
     v_violations text[] := ARRAY[]::text[];
     v_actual_columns text[];
     v_expected_worker_columns text[] := ARRAY[
@@ -23,13 +25,15 @@ DECLARE
         'release_evidence_sha256','released_at','released_by'
     ];
     v_runtime_roles text[] := ARRAY[
-        'nexora_runtime','nexora_operations_runtime','nexora_api_runtime'
+        'nexora_runtime','nexora_operations_runtime','nexora_api_runtime',
+        'nexora_market_data_runtime'
     ];
     v_append_only_tables text[] := ARRAY[
         'audit_events','model_decisions','paper_fills','paper_accounting_fills',
         'paper_accounting_audit','outbox_audit','backup_restore_evidence',
         'dataset_snapshots','point_in_time_universe','corporate_action_revisions',
-        'research_experiment_registrations','research_experiment_evaluations'
+        'research_experiment_registrations','research_experiment_evaluations',
+        'public_series_rights_approvals'
     ];
 BEGIN
     -- Runtime and security-owner roles must be inert NOLOGIN capability roles.
@@ -219,6 +223,109 @@ BEGIN
         v_violations := array_append(v_violations,'SECURITY DEFINER routine is executable by PUBLIC');
     END IF;
 
+    -- The public-series rights catalogue is a global licence register, not a tenant table.
+    -- Only the NOLOGIN security owner may append approvals; the ingestion function
+    -- owner receives SELECT only, and all runtime roles have no direct table access.
+    -- Resolve catalogue objects through pg_catalog rather than to_regclass(),
+    -- which requires the low-privilege auditor to hold USAGE on the application schema.
+    SELECT relation.oid INTO v_rights_relation_oid
+      FROM pg_class relation
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora'
+       AND relation.relname='public_series_rights_approvals'
+       AND relation.relkind IN ('r','p');
+    IF v_rights_relation_oid IS NOT NULL THEN
+        IF NOT EXISTS (
+            SELECT 1
+              FROM pg_class relation
+              JOIN pg_roles owner_role ON owner_role.oid=relation.relowner
+             WHERE relation.oid=v_rights_relation_oid
+               AND owner_role.rolname='nexora_security_owner'
+        ) THEN
+            v_violations := array_append(v_violations,'public-series rights registry has an unexpected owner');
+        END IF;
+        IF NOT has_table_privilege('nexora_market_data_owner',v_rights_relation_oid,'SELECT')
+           OR has_table_privilege('nexora_market_data_owner',v_rights_relation_oid,'INSERT')
+           OR NOT has_table_privilege('nexora_security_owner',v_rights_relation_oid,'INSERT') THEN
+            v_violations := array_append(v_violations,'public-series rights registry owner/reader ACL drifted');
+        END IF;
+        FOREACH v_role IN ARRAY v_runtime_roles LOOP
+            IF has_table_privilege(v_role,v_rights_relation_oid,'SELECT')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'INSERT')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'UPDATE')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'DELETE')
+               OR has_table_privilege(v_role,v_rights_relation_oid,'TRUNCATE') THEN
+                v_violations := array_append(v_violations,format('%s has direct access to public-series rights registry',v_role));
+            END IF;
+        END LOOP;
+        FOREACH v_table IN ARRAY ARRAY[
+            'market_observations','market_observation_temporal_provenance',
+            'data_entitlements','tenants','instruments'
+        ] LOOP
+            SELECT relation.oid INTO v_relation_oid
+              FROM pg_class relation
+              JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+             WHERE namespace.nspname='nexora' AND relation.relname=v_table;
+            IF v_relation_oid IS NOT NULL AND (
+                has_table_privilege('nexora_market_data_runtime',v_relation_oid,'SELECT')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'INSERT')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'UPDATE')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'DELETE')
+                OR has_table_privilege('nexora_market_data_runtime',v_relation_oid,'TRUNCATE')
+            ) THEN
+                v_violations := array_append(v_violations,format('market-data runtime has direct access to nexora.%s',v_table));
+            END IF;
+        END LOOP;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
+               AND tgname='public_series_rights_version_lock'
+               AND tgenabled IN ('O','A')
+        ) OR NOT EXISTS (
+            SELECT 1 FROM pg_trigger
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
+               AND tgname='public_series_rights_immutable'
+               AND tgenabled IN ('O','A')
+        ) OR NOT EXISTS (
+            SELECT 1 FROM pg_trigger
+             WHERE tgrelid=v_rights_relation_oid AND NOT tgisinternal
+               AND tgname='public_series_rights_no_truncate'
+               AND tgenabled IN ('O','A')
+        ) THEN
+            v_violations := array_append(v_violations,'public-series rights registry is missing version or append-only triggers');
+        END IF;
+
+        SELECT procedure.oid INTO v_function_oid
+          FROM pg_proc procedure
+          JOIN pg_namespace namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.proname='ingest_market_observation_with_temporal_provenance'
+           AND procedure.pronargs=22;
+        IF v_function_oid IS NULL THEN
+            v_violations := array_append(v_violations,'missing database-backed public-series ingestion function');
+        ELSE
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_proc procedure
+                JOIN pg_roles owner_role ON owner_role.oid=procedure.proowner
+                 WHERE procedure.oid=v_function_oid
+                   AND procedure.prosecdef
+                   AND owner_role.rolname='nexora_market_data_owner'
+                   AND NOT owner_role.rolcanlogin
+                   AND NOT owner_role.rolsuper
+                   AND NOT owner_role.rolbypassrls
+            ) THEN
+                v_violations := array_append(v_violations,'public-series ingestion function has an unsafe owner or is not SECURITY DEFINER');
+            END IF;
+            IF NOT has_function_privilege('nexora_market_data_runtime',v_function_oid,'EXECUTE')
+               OR has_function_privilege('nexora_api_runtime',v_function_oid,'EXECUTE')
+               OR has_function_privilege('nexora_runtime',v_function_oid,'EXECUTE')
+               OR has_function_privilege('nexora_operations_runtime',v_function_oid,'EXECUTE') THEN
+                v_violations := array_append(v_violations,'public-series ingestion function EXECUTE ACL drifted');
+            END IF;
+        END IF;
+    END IF;
+
     -- Context keys and signed assertions are private to the security owner.
     SELECT relation.oid INTO v_relation_oid
       FROM pg_class relation
@@ -376,6 +483,8 @@ BEGIN
                OR has_sequence_privilege('nexora_operations_runtime',seq.oid,'UPDATE')
                OR has_sequence_privilege('nexora_api_runtime',seq.oid,'USAGE')
                OR has_sequence_privilege('nexora_api_runtime',seq.oid,'UPDATE')
+               OR has_sequence_privilege('nexora_market_data_runtime',seq.oid,'USAGE')
+               OR has_sequence_privilege('nexora_market_data_runtime',seq.oid,'UPDATE')
            )
     ) THEN
         v_violations := array_append(v_violations,'runtime role can advance an append-only evidence sequence');
