@@ -567,3 +567,15 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - PostgreSQL Integration backup/WAL-PITR artifact [52093181305](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181305/artifacts/17969029241), ID `17969029241`. ZIP SHA-256: `657c7ccec34650bd68c72bb7c7fe0e462299eb4ce775c26f9d121cab8131e016`; JSON SHA-256: `22118cf0ca79a6a3b68f83ffa95b29e0604a753c1a9a035904431d83f8469048`. Logical restore passed; synthetic PITR restored A/B and excluded C. Not a production RPO/RTO measurement.
 - The PostgreSQL Integration log's runtime-security audit failure is an expected negative-path probe. The test first runs the audit cleanly, temporarily grants API UPDATE on `outbox_audit`, expects the audit to reject the ACL drift, then revokes the grant in `finally`. A later test verifies all forbidden API privileges and sequence USAGE are absent. The complete suite passed; this is not evidence of a persistent runtime grant.
 - P2 Issue #337 remains OPEN / NOT ACCEPTED; no production or real-investor-data authorization follows from synthetic CI.
+
+
+---
+
+## 2026-12-28 — P4/P5 stacked implementation checkpoint
+
+- PR #378 merged to main at commit eeae730cbd52089e4c3a7a97d89b4ea1db18e48f. It contributes only a fail-closed exact-series rights-manifest and tenant-entitlement gate; no provider was activated and no legal/production approval was granted.
+- PR #380 is retargeted to main. Its exact-head temporal/FX/Quant evidence on ac0b50010f967ae42345f52c648199dce609e340 includes 1,308 passed, 186 skipped, 0 failed in the full generic suite; 49/49 focused tests; and 78/78 tests in each dedicated PostgreSQL 16 recovery run.
+- PR #382 adds migration 0037 and the durable PostgreSQL temporal provenance writer. Exact candidate head 514fe79f0afe6ecde76719920d9b0c83ca544b0e generic CI: 1,313 passed, 188 skipped, 0 failed; focused suite 49/49; artifact ZIP SHA-256 29f0f1cec7dab3e559ea27860566e516f602d7342134f3ecda2d2bede65f3ccf. Dedicated PostgreSQL 16 run 52244790451 remains pending.
+- P5 source audit found HIGH severity mutable tenant-GUC RLS policies left behind by migration 0023. Migration 0038 in PR #383 rewrites those policies to the signed tenant-context verifier and adds fail-closed catalog and deliberate GUC-spoof regression tests. Latest P5 candidate head 98cc5f7b17e6d8f34db7eed3a4736ef7d2d2d4cc is awaiting exact-head generic and PostgreSQL 16 CI.
+- P4 and P5 remain OPEN / NOT ACCEPTED. Exact-series rights are not yet database-backed; P4 SQL does not independently verify provider signatures. P5 still needs complete SECURITY DEFINER/ACL review, independent Security and Database/Operations review, cross-tenant recovery verification and persistent Staging evidence.
+- PR #381 remains an unmerged audit kickoff; PR #383 carries the active P5 remediation. P2 remains OPEN / NOT ACCEPTED; P3 is synthetic-only for production purposes. No real investor data, live trading or production authorization.
