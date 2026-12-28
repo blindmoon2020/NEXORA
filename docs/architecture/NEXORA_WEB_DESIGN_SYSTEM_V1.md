@@ -76,3 +76,40 @@ Initial implemented locales: Persian (`fa-IR`) and English (`en`). Translation k
 - No API or transaction network request is implemented.
 - All financial figures are marked as synthetic/illustrative.
 - Production-readiness is explicitly not claimed.
+
+## 9. Institutional module information architecture
+
+### Portfolio
+- Mandate and portfolio-level summary, holdings table, asset-class exposure, cash and liquidity indicators.
+- Each holding should expose instrument identity, currency, valuation timestamp, source, data-quality state and reconciliation status.
+- Concentration and liquidity controls must be visible beside the position data.
+
+### Risk Center
+- Separate market, credit, liquidity, concentration, counterparty and operational risk views.
+- VaR and Expected Shortfall are model outputs only when methodology, horizon, confidence level, data vintage and validation status are disclosed.
+- Stress tests must state scenario assumptions, shocks, valuation methodology, limitations and reviewer status.
+- Independent Risk Gate remains separate from portfolio recommendations and execution authority.
+
+### Investor Profile & Suitability
+- Versioned policy, purpose-limited consent, evidence provenance, review history and human decision ownership.
+- Behavioral profiling must use validated, legally reviewed instruments and must not be presented as clinical or psychological diagnosis.
+- No suitability result may be inferred from this synthetic interface.
+
+### Research & Data Provenance
+- Every analytical output should link to source identifiers, license/rights, observation time, ingestion time, transformations, quality checks and lineage.
+- Distinguish stale, missing, delayed, synthetic, unverified and licensed data states.
+- A source name alone is not proof of data rights or permission for storage/use.
+
+### Reports, Audit & Access
+- Audit events need immutable identifiers, actor/tenant context, UTC timestamps, event type, policy/version references and verifiable integrity evidence.
+- Reports need scope, as-of time, source coverage, methodology and generation status.
+- User administration needs least-privilege roles, tenant-scoped permissions, access reviews, revocation and human approval for privileged changes.
+
+## 10. Current prototype implementation boundary
+
+The demo implements static illustrative tables and state labels for Portfolio, Risk, Investor Suitability, Research, Reports/Audit and sample role views. It does not calculate portfolio risk, run stress models, assess investor suitability, verify source licenses, generate audit evidence, authenticate users, enforce permissions or create downloadable reports. All such production capabilities require backend contracts, independently validated services, authorization controls and reproducible evidence.
+
+## 11. Browser acceptance
+
+- Chromium browser tests cover each module, Persian RTL / English LTR, responsive mobile navigation, table overflow and the no-network synthetic-data boundary.
+- Static contract tests remain complementary; they do not substitute for visual review, accessibility audit, cross-browser testing or production security testing.
