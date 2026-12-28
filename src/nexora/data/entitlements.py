@@ -171,7 +171,12 @@ class EntitlementAwareDataGateway:
         will_store: bool,
         now_ts: int,
         expected_interval_seconds: int,
+        territory: str | None = None,
     ) -> GatewayResult:
+        if territory is not None and (
+            not isinstance(territory, str) or not re.fullmatch(r"[A-Z]{2}", territory)
+        ):
+            raise ValueError("territory must be an uppercase ISO alpha-2 code")
         entitlement = self.resolver.resolve(
             bearer_token=bearer_token,
             tenant_id=tenant_id,
@@ -183,6 +188,8 @@ class EntitlementAwareDataGateway:
         )
         if entitlement is None:
             raise DataEntitlementError("no matching data entitlement")
+        if territory is not None and entitlement.territory_code != territory:
+            raise DataEntitlementError("territory_mismatch")
         decision = evaluate_data_entitlement(
             entitlement,
             tenant_id=tenant_id,
