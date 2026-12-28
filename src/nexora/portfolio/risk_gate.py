@@ -166,13 +166,17 @@ class PortfolioRiskGate:
                     raise ValueError("risk metrics contain invalid values")
             if (isinstance(risk.volatility, (int, float))
                     and not isinstance(risk.volatility, bool)
-                    and math.isfinite(float(risk.volatility))
-                    and risk.volatility > 0
-                    and not math.isclose(
-                        sum(float(value) for value in risk.risk_contribution.values()),
-                        1.0, rel_tol=1e-8, abs_tol=1e-8
-                    )):
-                raise ValueError("portfolio risk contributions do not reconcile to one")
+                    and math.isfinite(float(risk.volatility))):
+                contribution_values = tuple(float(value) for value in risk.risk_contribution.values())
+                marginal_values = tuple(float(value) for value in risk.marginal_risk.values())
+                if risk.volatility > 0:
+                    if not math.isclose(
+                        sum(contribution_values), 1.0, rel_tol=1e-8, abs_tol=1e-8
+                    ):
+                        raise ValueError("portfolio risk contributions do not reconcile to one")
+                elif (any(abs(value) > 1e-12 for value in contribution_values)
+                      or any(abs(value) > 1e-12 for value in marginal_values)):
+                    raise ValueError("zero-volatility portfolio must have zero marginal risk and contributions")
             if not isinstance(risk.covariance, Mapping) or not covariance_assets:
                 raise ValueError("covariance matrix is empty")
         except (TypeError, ValueError, KeyError):
@@ -274,9 +278,25 @@ class PortfolioRiskGate:
                         rel_tol=1e-8, abs_tol=variance_tolerance,
                     ):
                         raise ValueError("factor and specific variance do not reconcile to total variance")
+                    volatility_components = (
+                        ("factor_volatility", factor_risk.factor_volatility, factor_risk.factor_variance),
+                        ("specific_volatility", factor_risk.specific_volatility, factor_risk.specific_variance),
+                        ("total_volatility", factor_risk.total_volatility, factor_risk.total_variance),
+                    )
+                    for component_name, component_volatility, component_variance in volatility_components:
+                        if (isinstance(component_volatility, bool)
+                                or not isinstance(component_volatility, (int, float))
+                                or not math.isfinite(float(component_volatility))
+                                or component_volatility < 0
+                                or not math.isclose(
+                                    float(component_volatility) ** 2,
+                                    float(component_variance),
+                                    rel_tol=1e-8, abs_tol=variance_tolerance,
+                                )):
+                            raise ValueError(f"{component_name} does not reconcile to its variance")
+                    factor_share = sum(float(v) for v in factor_risk.factor_risk_contribution.values())
+                    specific_share = sum(float(v) for v in factor_risk.specific_risk_contribution.values())
                     if factor_risk.total_variance > 0:
-                        factor_share = sum(float(v) for v in factor_risk.factor_risk_contribution.values())
-                        specific_share = sum(float(v) for v in factor_risk.specific_risk_contribution.values())
                         expected_factor_share = float(factor_risk.factor_variance) / float(factor_risk.total_variance)
                         expected_specific_share = float(factor_risk.specific_variance) / float(factor_risk.total_variance)
                         if (not math.isclose(factor_share, expected_factor_share, rel_tol=1e-8, abs_tol=1e-8)
@@ -285,6 +305,11 @@ class PortfolioRiskGate:
                                 or not math.isclose(factor_share + specific_share, 1.0,
                                                     rel_tol=1e-8, abs_tol=1e-8)):
                             raise ValueError("factor and specific risk contributions do not reconcile")
+                    elif (any(abs(float(value)) > 1e-12 for value in (
+                              *factor_risk.factor_risk_contribution.values(),
+                              *factor_risk.specific_risk_contribution.values()
+                          ))):
+                        raise ValueError("zero-variance factor model must have zero risk contributions")
                     factor_exposure = dict(factor_risk.factor_exposure)
                 except (TypeError, ValueError, KeyError):
                     reasons.append("factor_risk_evidence_integrity_invalid")
