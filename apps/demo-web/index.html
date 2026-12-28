@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="description" content="NEXORA institutional portfolio intelligence — synthetic-data interface demo">
+  <title>NEXORA — Institutional Portfolio Intelligence</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <div class="demo-banner"><span class="pulse"></span><span data-i18n="demoBanner">محیط نمایشی — تمام داده‌ها ساختگی هستند</span><span class="banner-tag">SYNTHETIC DATA</span></div>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#" aria-label="NEXORA home">
+        <span class="brand-mark">N</span><span><strong>NEXORA</strong><small>INSTITUTIONAL INTELLIGENCE</small></span>
+      </a>
+      <div class="workspace-label" data-i18n="workspace">فضای کاری</div>
+      <nav class="nav-list">
+        <button class="nav-item active" data-page="overview"><span class="nav-icon">◫</span><span data-i18n="overview">نمای کلی</span><kbd>01</kbd></button>
+        <button class="nav-item" data-page="portfolio"><span class="nav-icon">▤</span><span data-i18n="portfolio">پورتفولیو</span><kbd>02</kbd></button>
+        <button class="nav-item" data-page="risk"><span class="nav-icon">⬡</span><span data-i18n="risk">مرکز ریسک</span><kbd>03</kbd></button>
+        <button class="nav-item" data-page="research"><span class="nav-icon">⌁</span><span data-i18n="research">تحقیقات</span><kbd>04</kbd></button>
+        <button class="nav-item" data-page="investor"><span class="nav-icon">◎</span><span data-i18n="investor">پروفایل سرمایه‌گذار</span><kbd>05</kbd></button>
+        <button class="nav-item" data-page="reports"><span class="nav-icon">▧</span><span data-i18n="reports">گزارش‌ها</span><kbd>06</kbd></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="system-status"><span class="status-dot"></span><span data-i18n="paperMode">حالت Paper / بدون معامله واقعی</span></div>
+        <button class="nav-item muted" data-page="settings"><span class="nav-icon">⚙</span><span data-i18n="settings">تنظیمات و امنیت</span></button>
+        <div class="user-mini"><div class="avatar">NX</div><div><strong data-i18n="demoUser">کاربر نمایشی</strong><small>demo@nexora.local</small></div><span class="more">•••</span></div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <button class="mobile-menu icon-button" id="menuToggle" aria-label="Toggle navigation">☰</button>
+        <div class="breadcrumbs"><span>NEXORA</span><i>/</i><strong id="breadcrumb" data-i18n="overview">نمای کلی</strong></div>
+        <div class="top-actions">
+          <span class="market-state"><span class="status-dot"></span><span data-i18n="simulation">شبیه‌سازی فعال</span></span>
+          <button class="icon-button notification" aria-label="Notifications">♧<b></b></button>
+          <button class="language-switch" id="languageToggle" aria-label="Switch language">EN</button>
+        </div>
+      </header>
+
+      <section class="page-wrap">
+        <div class="page-heading">
+          <div><div class="eyebrow" data-i18n="institutionalWorkspace">INSTITUTIONAL WORKSPACE</div><h1 id="pageTitle" data-i18n="overviewTitle">نمای کلی پورتفولیو</h1><p data-i18n="overviewSubtitle">تصویر یکپارچه دارایی، ریسک و تصمیم‌های در انتظار بررسی</p></div>
+          <div class="heading-actions"><span class="date-chip">◷ <span data-i18n="sampleDate">۲۸ دسامبر ۲۰۲۶ · نمونه</span></span><button class="primary-button" id="exportButton">↓ <span data-i18n="exportReport">خروجی گزارش</span></button></div>
+        </div>
+
+        <div class="notice-strip"><span class="notice-icon">ⓘ</span><span data-i18n="syntheticNotice">این داشبورد فقط برای ارزیابی طراحی است. ارقام، دارایی‌ها و رخدادها کاملاً ساختگی‌اند و به بازار یا حساب واقعی متصل نیستند.</span><button aria-label="Dismiss notice" id="dismissNotice">×</button></div>
+
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span data-i18n="aum">ارزش فرضی دارایی‌ها</span><span class="metric-icon teal">◈</span></div><div class="metric-value">€2,450,000</div><div class="metric-foot"><span class="neutral-chip" data-i18n="synthetic">داده ساختگی</span><span data-i18n="acrossMandates">در ۴ سبد نمونه</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span data-i18n="riskLevel">سطح ریسک پورتفولیو</span><span class="metric-icon amber">⬡</span></div><div class="metric-value" data-i18n="moderate">متوسط</div><div class="metric-foot"><span class="amber-text" data-i18n="withinDemoLimits">در محدوده فرضی</span><span data-i18n="riskProfile">پروفایل متوازن</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span data-i18n="assets">ابزارهای مالی</span><span class="metric-icon blue">▤</span></div><div class="metric-value">۱۲</div><div class="metric-foot"><span class="neutral-chip" data-i18n="synthetic">داده ساختگی</span><span data-i18n="assetClasses">۵ طبقه دارایی</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span data-i18n="pendingReviews">بررسی‌های در انتظار</span><span class="metric-icon rose">⌁</span></div><div class="metric-value">۳</div><div class="metric-foot"><span class="rose-text" data-i18n="humanReview">نیازمند بازبینی انسانی</span><span data-i18n="noAutoApproval">بدون تأیید خودکار</span></div></article>
+        </div>
+
+        <div class="content-grid">
+          <section class="panel performance-panel">
+            <div class="panel-header"><div><h2 data-i18n="portfolioTrend">روند ارزش فرضی پورتفولیو</h2><p data-i18n="illustrativeSeries">سری نمایشی — نه بازده سرمایه‌گذاری</p></div><select id="periodSelect" aria-label="Chart period"><option value="1m">۱ ماه</option><option value="3m">۳ ماه</option><option value="1y">۱ سال</option></select></div>
+            <div class="chart-summary"><strong id="chartValue">€2.45M</strong><span class="neutral-chip" data-i18n="illustrative">نمایشی</span></div>
+            <div class="chart-wrap"><div class="chart-y-labels"><span>2.5M</span><span>2.3M</span><span>2.1M</span><span>1.9M</span></div><svg class="chart" viewBox="0 0 760 230" role="img" aria-label="Illustrative portfolio value chart"><defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4cc9b0" stop-opacity=".25"/><stop offset="1" stop-color="#4cc9b0" stop-opacity="0"/></linearGradient></defs><path class="grid-line" d="M0 25H760 M0 82H760 M0 139H760 M0 196H760"/><path id="chartArea" class="chart-area" d="M0 185 C55 170 65 155 115 162 S190 130 230 142 S305 96 350 112 S420 75 465 93 S530 62 575 72 S650 35 700 48 S735 28 760 30 L760 220 L0 220Z"/><path id="chartLine" class="chart-line" d="M0 185 C55 170 65 155 115 162 S190 130 230 142 S305 96 350 112 S420 75 465 93 S530 62 575 72 S650 35 700 48 S735 28 760 30"/><circle cx="760" cy="30" r="5" class="chart-point"/></svg></div>
+            <div class="chart-x-labels"><span data-i18n="chartStart">ابتدای دوره</span><span data-i18n="chartMid">میانه</span><span data-i18n="chartEnd">پایان دوره</span></div>
+          </section>
+
+          <section class="panel allocation-panel">
+            <div class="panel-header"><div><h2 data-i18n="allocation">توزیع فرضی دارایی</h2><p data-i18n="targetMix">ترکیب نمایشی سبد</p></div><button class="text-button" data-page-link="portfolio" data-i18n="details">جزئیات ←</button></div>
+            <div class="allocation-body"><div class="donut" role="img" aria-label="Synthetic asset allocation"><div><strong>100%</strong><small data-i18n="sampleMix">ترکیب نمونه</small></div></div><div class="legend"><div><i class="legend-dot c1"></i><span data-i18n="equities">سهام</span><b>۴۰٪</b></div><div><i class="legend-dot c2"></i><span data-i18n="fixedIncome">درآمد ثابت</span><b>۳۰٪</b></div><div><i class="legend-dot c3"></i><span data-i18n="cash">نقد</span><b>۱۵٪</b></div><div><i class="legend-dot c4"></i><span data-i18n="alternatives">جایگزین</span><b>۱۰٪</b></div><div><i class="legend-dot c5"></i><span data-i18n="commodities">کالا</span><b>۵٪</b></div></div></div>
+          </section>
+        </div>
+
+        <div class="content-grid lower-grid">
+          <section class="panel risk-panel">
+            <div class="panel-header"><div><h2 data-i18n="riskControls">کنترل‌های ریسک مستقل</h2><p data-i18n="riskControlsSub">وضعیت نمونه کنترل‌های حاکمیتی</p></div><span class="status-pill status-review" data-i18n="demoStatus">وضعیت نمایشی</span></div>
+            <div class="control-row"><div class="control-symbol">✓</div><div><strong data-i18n="exposureLimit">محدودیت مواجهه</strong><small data-i18n="exposureDesc">بررسی حدود فرضی هر طبقه دارایی</small></div><span class="status-pill status-ok" data-i18n="passedDemo">قبول در نمونه</span></div>
+            <div class="control-row"><div class="control-symbol">!</div><div><strong data-i18n="suitabilityGate">دروازه تناسب سرمایه‌گذار</strong><small data-i18n="suitabilityDesc">۳ مورد در صف بازبینی انسانی</small></div><span class="status-pill status-review" data-i18n="pending">در انتظار</span></div>
+            <div class="control-row"><div class="control-symbol">⊘</div><div><strong data-i18n="executionGate">مجوز اجرای معامله</strong><small data-i18n="executionDesc">معاملات واقعی در این نمونه غیرفعال‌اند</small></div><span class="status-pill status-blocked" data-i18n="disabled">غیرفعال</span></div>
+          </section>
+
+          <section class="panel activity-panel">
+            <div class="panel-header"><div><h2 data-i18n="recentActivity">رویدادهای اخیر</h2><p data-i18n="auditTrail">ردپای تصمیم و بررسی — داده نمونه</p></div><button class="text-button" data-page-link="reports" data-i18n="viewAll">مشاهده همه</button></div>
+            <div class="activity-row"><span class="activity-dot teal-dot"></span><div><strong data-i18n="activity1">به‌روزرسانی داده بازار نمونه</strong><small>DATA-GW · 09:42</small></div><span class="activity-state" data-i18n="recorded">ثبت شد</span></div>
+            <div class="activity-row"><span class="activity-dot amber-dot"></span><div><strong data-i18n="activity2">ارجاع پرونده به بازبین انسانی</strong><small>SUITABILITY · 09:18</small></div><span class="activity-state amber-text" data-i18n="inReview">در بررسی</span></div>
+            <div class="activity-row"><span class="activity-dot blue-dot"></span><div><strong data-i18n="activity3">اجرای سناریوی تنش فرضی</strong><small>RISK ENGINE · 08:55</small></div><span class="activity-state" data-i18n="completed">تکمیل شد</span></div>
+          </section>
+        </div>
+        <footer class="footer"><span>© NEXORA · INSTITUTIONAL PORTFOLIO INTELLIGENCE</span><span data-i18n="footerNote">نسخه نمایشی · بدون اتصال به سرویس بیرونی · بدون توصیه سرمایه‌گذاری</span></footer>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
