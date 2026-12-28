@@ -1,0 +1,78 @@
+# NEXORA Institutional Web Design System v1
+
+**Status:** Frontend prototype specification  
+**Implementation:** `apps/demo-web/`  
+**Data class:** Synthetic only  
+**Production approval:** Not granted
+
+## 1. Product experience principles
+
+1. Evidence before opinion: show source, freshness, quality and uncertainty next to analytical outputs.
+2. Risk before return: risk state and blocked actions must be visible, not hidden in settings.
+3. Human accountability: pending reviews, approvals and decision ownership must be explicit.
+4. Calm institutional clarity: dense information is grouped, not decorated; avoid gamification and trading-terminal noise.
+5. Honest state communication: distinguish live, delayed, synthetic, stale, unavailable and unverified data.
+6. Accessible by default: keyboard operation, semantic controls, visible focus, contrast and reduced-motion support.
+7. Global-ready: all user-facing copy is keyed for localization; support RTL and LTR without duplicating page layouts.
+
+## 2. Visual foundations
+
+- **Primary canvas:** deep navy `#0B1220`.
+- **Navigation surface:** `#0D1727`.
+- **Cards:** `#111E30`; elevated surfaces `#15243A`.
+- **Primary accent:** evidence/active state teal `#56D2BB`.
+- **Caution:** amber `#E6BB72`.
+- **Blocked / critical:** muted rose `#E28B9B`.
+- **Informational:** blue `#8EB8EF`.
+- **Typography:** Vazirmatn for Persian with DM Sans for Latin; robust system fallbacks.
+- **Shape:** 8–16px radii, thin low-contrast borders, restrained shadows.
+- **Density:** 4/8px spacing rhythm; desktop 12-column intent, tablet 8, mobile 4.
+
+## 3. Core components
+
+- App shell: sidebar, topbar, breadcrumb, language control.
+- Metric card: label, value, semantic status and context.
+- Notice strip: synthetic/data-quality/legal boundary.
+- Chart panel: title, period control, explicit illustrative label and accessible text.
+- Allocation panel: legend plus percentage values; color is never the only encoding.
+- Risk control row: control, explanation, state and review ownership.
+- Activity row: event, source/domain, timestamp and state.
+- Status pill: success, pending review, blocked; never use color alone.
+- Toast: local feedback only; no false claim of remote action.
+
+## 4. Interaction rules
+
+- Navigation is local demo state; it does not route to protected production services.
+- Language toggle switches Persian RTL and English LTR.
+- Chart period changes a static synthetic series.
+- Export button is intentionally non-functional beyond a local demo message.
+- No login, identity verification, investor onboarding, real suitability assessment, portfolio recommendation, broker, order, or live execution action exists in this prototype.
+
+## 5. Responsive behavior
+
+- Desktop: fixed left/right-aware sidebar, top navigation and two-column analytical panels.
+- Tablet: compact sidebar and two-column metrics.
+- Mobile: off-canvas navigation, stacked panels, touch-sized controls and reduced visual density.
+- Layout direction is controlled by the document `dir` attribute; spacing uses logical CSS properties.
+
+## 6. Localization
+
+Initial implemented locales: Persian (`fa-IR`) and English (`en`). Translation keys are centralized in `apps/demo-web/app.js`. Future locale additions must include translated labels, date/number formatting, currency conventions, plural rules, accessibility names and layout review. Arabic must be separately tested for RTL shaping; do not assume Persian coverage proves Arabic readiness.
+
+## 7. Security and privacy constraints
+
+- Static assets only; no third-party JS, cookies, analytics, local storage, backend calls or credentials.
+- No customer or personal data; all values are synthetic and explicitly labelled.
+- No secrets or environment configuration.
+- No real investor suitability or behavioral profiling in the demo.
+- Production integration requires independent security review, authentication/authorization, tenant isolation, CSP/security headers, API contract validation, audit controls, privacy review and approved operational deployment.
+
+## 8. Acceptance criteria for this prototype
+
+- Static files load without a build tool or dependency installation.
+- Persian RTL and English LTR are both usable.
+- Responsive layouts cover desktop/tablet/mobile.
+- Navigation, period switch, notice dismissal and local demo feedback work.
+- No API or transaction network request is implemented.
+- All financial figures are marked as synthetic/illustrative.
+- Production-readiness is explicitly not claimed.
