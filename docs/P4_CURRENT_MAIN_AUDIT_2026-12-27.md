@@ -64,7 +64,11 @@ The following current-main files were inspected:
 6. **P4-F PostgreSQL 16 persistence:** tenant RLS, immutable source lineage, idempotent ingest, correction versioning, keyset pagination and crash/replay behavior.
 7. **P4-G Acceptance dossier:** exact commit, commands, passed/failed/skipped counts, raw artifact hashes, independent Security and Quant findings, rights approvals and remaining limitations.
 
-## 5. Test commands and evidence policy
+## 5. Public-data rights register
+
+See [P4_PUBLIC_DATA_SOURCE_RIGHTS_REGISTER_2026-12-28.md](data/P4_PUBLIC_DATA_SOURCE_RIGHTS_REGISTER_2026-12-28.md). OECD and ECB/ESCB are conditional statistical research candidates only; no series is enabled until its exact source metadata, third-party rights, attribution, permitted purposes and retention terms are reviewed. Public access or a free API is not sufficient licence evidence.
+
+## 6. Test commands and evidence policy
 
 Focused suites to run on the exact candidate commit:
 
@@ -76,7 +80,7 @@ Focused suites to run on the exact candidate commit:
 
 No test result is claimed by this planning/audit document. Only exact-commit CI or a recorded local run may be reported as executed. Skipped tests are not passes.
 
-## 6. Acceptance gates
+## 7. Acceptance gates
 
 P4 remains **OPEN / NOT ACCEPTED** until:
 - source rights and data lineage are approved for each enabled series;
