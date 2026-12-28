@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS nexora.public_series_rights_approvals (
     CHECK (retention_until > valid_from AND retention_until <= valid_until)
 );
 ALTER TABLE nexora.public_series_rights_approvals OWNER TO nexora_security_owner;
-REVOKE ALL ON nexora.public_series_rights_approvals FROM PUBLIC;
+REVOKE ALL ON nexora.public_series_rights_approvals FROM PUBLIC,
+    nexora_runtime,nexora_operations_runtime,nexora_api_runtime,nexora_market_data_runtime;
 GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
 GRANT INSERT ON nexora.public_series_rights_approvals TO nexora_security_owner;
 
