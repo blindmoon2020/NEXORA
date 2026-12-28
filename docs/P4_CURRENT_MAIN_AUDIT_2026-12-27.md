@@ -174,3 +174,12 @@ PR #389 implements:
 The previous #382 candidate passed 85/85 PostgreSQL 16 tests in both push and PR workflows, with independently checked ZIP digests and metrics JSON manifests. The new current-main PR requires fresh exact-head CI.
 
 **Remaining controls:** database-backed series-rights approvals are tracked in PR #390. Provider signature/canonical payload authenticity, independent Quant/Security/Database review, licensing approval and authorized Staging remain open. SHA-256 proves payload identity, not source authenticity. No provider, investor data or live execution is activated.
+
+
+## 14. Database-backed public-series rights — 2026-12-28
+
+PR #392 adds Migration 0038 and a versioned database rights registry keyed by exact provider and series. The atomic PostgreSQL ingestion function now binds the approved terms/metadata SHA-256 digests and checks approval, purpose, territory, third-party rights verification, storage permission, validity, revalidation and retention. The registry is append-only, sequentially versioned and inaccessible directly to runtime roles; the market-data ingestion role has EXECUTE-only access to the narrow SECURITY DEFINER function.
+
+PostgreSQL 16 regression tests cover exact-rights acceptance, missing/stale/revoked/mismatched approvals, version gaps, UPDATE/DELETE/TRUNCATE denial, direct function invocation and runtime ACL boundaries. The previous #386 candidate passed 85/85 PG16 tests in both push and PR workflows; fresh exact-head validation is required for this current-main branch.
+
+Independent licensing, Database, Security and Quant review, provider signature/canonical payload assurance and approved Staging remain required. No real data or provider activation is authorized.
