@@ -636,5 +636,39 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
                 rights_terms_sha256="b" * 64,
                 rights_metadata_sha256="c" * 64,
             )
+
+        # Registry versions are strictly sequential; gaps cannot silently supersede rights.
+        with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+            with pytest.raises(
+                psycopg.errors.CheckViolation,
+                match="rights version must increase by exactly one",
+            ):
+                conn.execute(
+                    """INSERT INTO nexora.public_series_rights_approvals(
+                         provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                         allowed_territories,purpose_scope,third_party_rights_verified,
+                         decision,allow_storage,valid_from,valid_until,revalidate_at,
+                         retention_until,approval_evidence_sha256,approved_by
+                       ) VALUES (
+                         'licensed-feed','dataset-a:series-a',4,%s,%s,ARRAY['DE'],
+                         ARRAY['research'],true,'revoked',false,to_timestamp(%s),
+                         to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'rights-steward'
+                       )""",
+                    (
+                        "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                        now_ts + 1800, now_ts + 3600, "f" * 64,
+                    ),
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
+                conn.execute("TRUNCATE TABLE nexora.public_series_rights_approvals")
+
+            # The market-data runtime can invoke the ingestion API, but cannot read the global registry.
+            conn.execute("SET ROLE nexora_market_data_runtime")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT count(*) FROM nexora.public_series_rights_approvals")
+            conn.execute("RESET ROLE")
     finally:
         database.close()
