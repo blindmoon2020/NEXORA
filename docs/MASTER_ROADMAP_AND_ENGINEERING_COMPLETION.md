@@ -567,3 +567,15 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - PostgreSQL Integration backup/WAL-PITR artifact [52093181305](https://github.com/blindmoon2020/NEXORA/actions/runs/52093181305/artifacts/17969029241), ID `17969029241`. ZIP SHA-256: `657c7ccec34650bd68c72bb7c7fe0e462299eb4ce775c26f9d121cab8131e016`; JSON SHA-256: `22118cf0ca79a6a3b68f83ffa95b29e0604a753c1a9a035904431d83f8469048`. Logical restore passed; synthetic PITR restored A/B and excluded C. Not a production RPO/RTO measurement.
 - The PostgreSQL Integration log's runtime-security audit failure is an expected negative-path probe. The test first runs the audit cleanly, temporarily grants API UPDATE on `outbox_audit`, expects the audit to reject the ACL drift, then revokes the grant in `finally`. A later test verifies all forbidden API privileges and sequence USAGE are absent. The complete suite passed; this is not evidence of a persistent runtime grant.
 - P2 Issue #337 remains OPEN / NOT ACCEPTED; no production or real-investor-data authorization follows from synthetic CI.
+
+
+---
+
+## 2026-12-28 — P4 temporal provenance and rights-gate checkpoint
+
+- PR #378 merged to main at commit eeae730cbd52089e4c3a7a97d89b4ea1db18e48f. It contributes only a fail-closed exact-series rights-manifest and tenant-entitlement gate; no provider was activated and no legal/production approval was granted.
+- PR #380 is retargeted to main. Its exact-head temporal/FX/Quant evidence on ac0b50010f967ae42345f52c648199dce609e340 includes 1,308 passed, 186 skipped, 0 failed in the full generic suite; 49/49 focused tests; and 78/78 tests in each dedicated PostgreSQL 16 recovery run. This does not yet include durable provenance storage.
+- PR #382 adds migration 0037, the append-only PostgreSQL temporal provenance table, the atomic SECURITY DEFINER writer, the composition factory and PostgreSQL 16 write/replay/conflict/cross-tenant integration coverage. Exact candidate head 514fe79f0afe6ecde76719920d9b0c83ca544b0e generic CI: 1,313 passed, 188 skipped, 0 failed; focused suite 49/49. Artifact 18028538217 ZIP SHA-256 29f0f1cec7dab3e559ea27860566e516f602d7342134f3ecda2d2bede65f3ccf; manifest SHA-256 bf9fb584e73466bed0233f76321d0672fa37b76ca33ed765bdf50a7c96360bca. Dedicated PostgreSQL 16 run 52244790451 is pending.
+- P4 remains OPEN / NOT ACCEPTED. The database checks tenant/provider/instrument/purpose/territory/storage/retention entitlement, but exact series rights are not yet independently persisted/re-evaluated in PostgreSQL; the SQL function also persists an adapter-verified digest without provider signature verification.
+- P2 remains OPEN / NOT ACCEPTED. P3 synthetic engineering acceptance remains separate from production suitability; no real investor data, allocation or execution authority.
+- P5 source audit is continuing in PR #383. No P5 production acceptance is implied by P4 work.
