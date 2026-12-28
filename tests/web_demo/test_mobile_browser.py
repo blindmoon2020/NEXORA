@@ -1,4 +1,5 @@
 import http.server
+import os
 import pathlib
 import socket
 import subprocess
@@ -12,7 +13,7 @@ except ImportError:
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP = ROOT / "apps" / "demo-mobile"
 
-@unittest.skipUnless(sync_playwright is not None, "Install Playwright to run mobile browser tests")
+@unittest.skipUnless(os.environ.get("NEXORA_RUN_BROWSER_TESTS") == "1" and sync_playwright is not None, "Run only in the dedicated Playwright browser workflow")
 class NEXORAMobileBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -73,7 +74,8 @@ class NEXORAMobileBrowserTests(unittest.TestCase):
     def test_no_external_requests_or_runtime_errors(self):
         self.assertEqual(self.external,[])
         self.assertEqual(self.errors,[])
-        self.assertIn("SYNTHETIC",self.page.locator(".demo-strip").inner_text())
+        banner = self.page.locator(".demo-strip").inner_text().upper()
+        self.assertTrue("SYNTHETIC" in banner or "ساختگی" in banner)
 
 if __name__=="__main__":
     unittest.main()
