@@ -297,3 +297,234 @@ def test_factory_wires_public_series_rights_entitlement_and_postgres_provenance(
     assert isinstance(store, PublicSeriesCandleStore)
     assert isinstance(store.store, EntitlementAwareCandleStore)
     assert isinstance(store.store.store, PostgresTemporalMarketObservationWriter)
+
+
+@pytest.mark.skipif(
+    not os.getenv("NEXORA_TEST_POSTGRES_DSN"),
+    reason="NEXORA_TEST_POSTGRES_DSN is not configured",
+)
+def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_scoped():
+    import hashlib
+    import time
+    import psycopg
+    from psycopg_pool import ConnectionPool
+
+    from nexora.data.entitlements import (
+        DataEntitlement, DataUsePurpose, EntitlementStatus,
+    )
+    from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision
+    from nexora.data.postgres_temporal_store import build_public_series_postgres_store
+
+    now_ts = int(time.time())
+    tenant_a, tenant_b = str(uuid4()), str(uuid4())
+    instrument = "NEXORA.TEMPORAL." + uuid4().hex.upper()
+    key_id = "temporal-pg16-v1"
+    agreement_hash = "a" * 64
+    tenant_ids = (tenant_a, tenant_b)
+
+    with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+        for index, tenant_id in enumerate(tenant_ids):
+            conn.execute(
+                """INSERT INTO nexora.tenants
+                   (tenant_id,tenant_key,display_name,territory_code)
+                   VALUES (%s,%s,%s,'DE')""",
+                (tenant_id, "temporal-" + tenant_id, "Temporal Integration Tenant"),
+            )
+            conn.execute(
+                """INSERT INTO nexora.tenant_memberships
+                   (tenant_id,subject_id,role_code,status,scopes)
+                   VALUES (%s,'user-1','analyst','active',ARRAY['market_data:write'])""",
+                (tenant_id,),
+            )
+            conn.execute(
+                """INSERT INTO nexora_private.tenant_context_keys
+                   (key_id,tenant_id,secret,active,revoked_at)
+                   VALUES (%s,%s,%s,true,NULL)""",
+                (
+                    key_id,
+                    tenant_id,
+                    hashlib.sha256(TEST_CONTEXT_KEY + tenant_id.encode("utf-8")).digest(),
+                ),
+            )
+        instrument_id = conn.execute(
+            """INSERT INTO nexora.instruments
+               (canonical_symbol,asset_class,quote_currency,active)
+               VALUES (%s,'fx','EUR',true)
+               RETURNING instrument_id""",
+            (instrument,),
+        ).fetchone()[0]
+        conn.execute(
+            """INSERT INTO nexora.data_entitlements(
+                 tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+                 territory_code,valid_from,valid_until,retention_until,agreement_hash,status
+               ) VALUES (
+                 %s,'licensed-feed',ARRAY[%s],ARRAY['research'],true,'DE',
+                 to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'active'
+               )""",
+            (
+                tenant_a, instrument, now_ts - 60, now_ts + 3600,
+                now_ts + 3600, agreement_hash,
+            ),
+        )
+
+    class IntegrationVerifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "valid"
+            return VerifiedTokenClaims(
+                subject="user-1", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="temporal-pg16-token",
+            )
+
+    class IntegrationMemberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "user-1" or tenant_id not in tenant_ids:
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"analyst"}),
+                frozenset({"market_data:write"}), True,
+            )
+
+    authentication = AuthenticationBoundary(
+        verifier=IntegrationVerifier(),
+        memberships=IntegrationMemberships(),
+        issuer="https://issuer.example",
+        audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
+    pool = ConnectionPool(
+        conninfo=os.environ["NEXORA_TEST_POSTGRES_DSN"],
+        min_size=1,
+        max_size=3,
+        open=True,
+    )
+    database = PostgresTenantDatabase(
+        pool=pool,
+        authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=key_id,
+    )
+
+    class IntegrationResolver:
+        def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, will_store, now_ts):
+            if bearer_token != "valid":
+                return None
+            return DataEntitlement(
+                tenant_id=tenant_id,
+                provider_id=provider_id,
+                territory_code="DE",
+                instrument_scope=frozenset({instrument}),
+                purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+                valid_from_ts=now_ts - 60,
+                valid_until_ts=now_ts + 3600,
+                agreement_hash=agreement_hash,
+                status=EntitlementStatus.ACTIVE,
+                allow_storage=True,
+                retention_until_ts=now_ts + 3600,
+            )
+
+    manifest = PublicSeriesRightsManifest(
+        provider_id="licensed-feed",
+        dataset_id="dataset-a",
+        series_key="series-a",
+        source_owner="Synthetic PG16 Test Publisher",
+        source_url="https://data.example/series-a",
+        terms_url="https://data.example/terms",
+        licence_id="synthetic-test-licence",
+        licence_version="1",
+        terms_sha256="b" * 64,
+        metadata_sha256="c" * 64,
+        attribution_text="Synthetic PG16 integration fixture",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=now_ts - 60,
+        valid_until_ts=now_ts + 3600,
+        revalidate_at_ts=now_ts + 1800,
+        third_party_rights_verified=True,
+        decision=RightsDecision.APPROVED,
+        allow_storage=True,
+    )
+    store = build_public_series_postgres_store(
+        database=database,
+        resolver=IntegrationResolver(),
+        rights_manifest=manifest,
+    )
+
+    timestamp = now_ts - 30
+    candle = Candle(timestamp, 100.0, 101.0, 99.0, 100.5, 12.0)
+    metadata = TemporalObservation(
+        source_id="licensed-feed",
+        series_id="dataset-a:series-a",
+        instrument_id=instrument,
+        event_ts=timestamp,
+        published_ts=timestamp + 5,
+        revision_ts=timestamp + 10,
+        received_ts=timestamp + 15,
+        ingested_ts=timestamp + 20,
+        valuation_ts=timestamp,
+        revision_id="revision-pg16-1",
+        payload_sha256=candle_payload_sha256(candle),
+    )
+    args = dict(
+        dataset_id="dataset-a",
+        series_key="series-a",
+        territory="DE",
+        source="licensed-feed",
+        fetched_at=now_ts - 1,
+        bearer_token="valid",
+        now_ts=now_ts,
+        temporal_observations=(metadata,),
+    )
+    try:
+        assert store.append(
+            instrument, "1m", (candle,), tenant_id=tenant_a, **args
+        ) == 1
+        assert store.append(
+            instrument, "1m", (candle,), tenant_id=tenant_a, **args
+        ) == 0
+
+        with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"]) as conn:
+            persisted = conn.execute(
+                """SELECT m.series_id,m.revision_id,p.payload_sha256,
+                          p.event_ts,p.published_ts,p.revision_ts,p.received_ts,
+                          p.ingested_ts,p.valuation_ts
+                     FROM nexora.market_observations m
+                     JOIN nexora.market_observation_temporal_provenance p
+                       ON p.tenant_id=m.tenant_id
+                      AND p.observed_at=m.observed_at
+                      AND p.observation_id=m.observation_id
+                    WHERE m.tenant_id=%s AND m.instrument_id=%s
+                      AND m.observed_at=to_timestamp(%s)
+                      AND m.source_id='licensed-feed'""",
+                (tenant_a, instrument_id, timestamp),
+            ).fetchall()
+        assert persisted == [(
+            "dataset-a:series-a", "revision-pg16-1", metadata.payload_sha256,
+            timestamp, timestamp + 5, timestamp + 10, timestamp + 15,
+            timestamp + 20, timestamp,
+        )]
+
+        changed = Candle(timestamp, 100.0, 101.0, 99.0, 100.6, 12.0)
+        changed_metadata = TemporalObservation(
+            source_id=metadata.source_id,
+            series_id=metadata.series_id,
+            instrument_id=metadata.instrument_id,
+            event_ts=metadata.event_ts,
+            published_ts=metadata.published_ts,
+            revision_ts=metadata.revision_ts,
+            received_ts=metadata.received_ts,
+            ingested_ts=metadata.ingested_ts,
+            valuation_ts=metadata.valuation_ts,
+            revision_id=metadata.revision_id,
+            payload_sha256=candle_payload_sha256(changed),
+        )
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            store.append(
+                instrument, "1m", (changed,), tenant_id=tenant_a,
+                **{**args, "temporal_observations": (changed_metadata,)},
+            )
+
+        with pytest.raises(PermissionError, match="no active storage entitlement"):
+            store.append(instrument, "1m", (candle,), tenant_id=tenant_b, **args)
+    finally:
+        database.close()
