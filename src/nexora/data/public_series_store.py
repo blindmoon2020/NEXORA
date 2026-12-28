@@ -61,7 +61,7 @@ class PublicSeriesCandleStore:
         )
         validate_temporal_candle_records(
             records, source_id=source, series_id=f"{dataset_id}:{series_key}",
-            instrument_id=instrument,
+            instrument_id=instrument, as_of_ts=now_ts,
         )
         return self.store.append(
             instrument, timeframe, candles,
