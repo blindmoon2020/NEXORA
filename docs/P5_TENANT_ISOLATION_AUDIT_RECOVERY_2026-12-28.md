@@ -163,23 +163,81 @@ Existing implementation already contains meaningful tenant-aware outbox and work
 No P5 acceptance is claimed by this source audit.
 
 
-## 12. Migration/RLS audit — verified source finding — 2026-12-28
+## 12. Migration/RLS audit — correction after migration-chain review — 2026-12-28
 
-A file-by-file scan of all 36 SQL migrations on the inspected `main` tree found a high-priority tenant-isolation gap:
+The earlier statement that existing tenant RLS policies remained bound to the caller-settable `nexora.tenant_id` GUC was incorrect and is withdrawn.
 
-- Legacy tenant policies still read the caller-settable `current_setting('nexora.tenant_id', ...)` value in migrations `0001_core.sql`, `0002_data_entitlements.sql`, `0005_tenant_rate_limits.sql`, `0006_operational_resilience.sql`, `0007_point_in_time_research.sql`, `0009_paper_accounting.sql`, `0012_risk_state_store.sql`, `0013_transactional_outbox.sql`, `0014_paper_lifecycle_reconciliation.sql`, and `0019_outbox_quarantine.sql`.
-- Migration `0023_stage5_tenant_context_hardening.sql` rewrites legacy GUC references in existing routines by scanning `pg_proc.prosrc`, and changes the `nexora.tenants` policy to `nexora_private.current_tenant_id()`. It does **not** rewrite the existing table policies in `pg_policy`.
-- Migration `0025_egress_audit_append_only.sql` already uses the verified tenant-context helper for its own policy, showing the intended pattern.
-- `ops/staging/free/worker-roles.sql` grants `SELECT` on `nexora.market_observations`, `data_entitlements`, `tenants` and `instruments` to `nexora_api_runtime`. The market-observation RLS policy is among the legacy GUC policies above.
+### Verified source correction
 
-**Assessment:** FORCE RLS is enabled, but FORCE RLS does not authenticate a mutable custom GUC. The database row filter therefore does not independently bind all these tables to the signed tenant context. This is a confirmed policy-design gap; the exact exploitability through the provisioned login/member roles must be reproduced under PostgreSQL 16 before severity is finalized. No cross-tenant exposure is claimed as observed in a deployed environment.
+- Migration `0021_authenticated_tenant_context.sql` explicitly iterates `pg_policy` for policies on schema `nexora` whose USING or WITH CHECK expression contains `current_setting`.
+- It replaces the known normalized forms of `current_setting('nexora.tenant_id', true)` with `nexora_private.current_tenant_id()`, preserving each policy's existing role and other predicates through `ALTER POLICY`.
+- The migration then checks the catalog again and raises an exception if any NEXORA policy still contains `current_setting`. A migration containing this postcondition cannot silently complete while such a policy remains.
+- Migration `0023_stage5_tenant_context_hardening.sql` adds signed transaction-bound context verification and hardens routines; it is not the migration responsible for the catalog-wide policy rewrite.
+- The staging role script grants read access to selected market-data tables, but that fact alone does not demonstrate a cross-tenant bypass once the verified-context RLS policies are applied.
 
-### Required remediation and tests
+### Revised assessment
 
-1. Add a new migration that installs a restrictive signed-context tenant guard on every tenant-owned relation in schema `nexora` (including partition access paths), using `nexora_private.current_tenant_id()`; preserve existing permissive policies and their additional predicates.
-2. Catalog-driven PostgreSQL 16 test: enumerate every relation with a `tenant_id` column and assert RLS + FORCE RLS + the restrictive verified-context policy.
-3. Negative integration test: as the least-privilege API/runtime role, set a forged `nexora.tenant_id` GUC without a signed context and prove that cross-tenant SELECT/INSERT/UPDATE/DELETE are denied or return no rows.
-4. Positive integration tests: authenticated signed context continues to permit only the matching tenant; transaction rollback and pooled-connection reuse do not leak context.
-5. Review SECURITY DEFINER owners, EXECUTE grants, policy evaluation and partition behavior before accepting the migration.
+The previous source-level claim of a confirmed mutable-GUC RLS gap is **not supported** by the inspected migration chain and must not be used as a P5 blocker or represented as an observed vulnerability. No cross-tenant exposure has been reproduced.
 
-The P5 branch remains draft and unmerged. This finding blocks P5 tenant-isolation acceptance until fixed and independently reviewed.
+P5 tenant-isolation acceptance nevertheless remains open because source inspection is not a substitute for deployed PostgreSQL evidence. The following checks remain required:
+
+1. On PostgreSQL 16, confirm migration 0021 is applied and its postcondition completed successfully; enumerate every tenant-owned relation and verify RLS and FORCE RLS.
+2. Capture actual role attributes, role memberships, ownership, BYPASSRLS status, table/column/sequence ACLs and SECURITY DEFINER ownership/search_path/EXECUTE grants from the target Staging catalog.
+3. As the least-privilege API/runtime roles, attempt forged-GUC reads and writes without signed context; verify denial or zero-row visibility.
+4. Verify a valid signed context permits access only to its tenant, including after rollback and pooled-connection reuse.
+5. Inspect partitioned relations and inherited/attached policies, and retain the SQL query output, PostgreSQL version, exact commit, test logs and artifact hashes.
+
+**Status:** source-level RLS rewrite is present; deployed ACL/catalog verification and independent Security/Database review remain outstanding. P5 is not accepted.
+
+
+## 13. PostgreSQL 16 recovery artifact verification — 2026-12-28
+
+Two recovery artifacts produced by the same P4 database-backed-series-rights branch head `57510291bc009967d9e47760f3d429d0c999af7f` were downloaded and independently inspected as ZIP/JSON files.
+
+| Workflow run | Artifact ID | ZIP SHA-256 | Metrics JSON SHA-256 |
+|---|---:|---|---|
+| `52257885488` (push) | `18033994127` | `f35473863562fab7fa33b013a2dcb49d591d32a864fc0920a866f61b2a6b0b9b` | `0285fd1069f590a97ea22cf7d7196fd5c0a13238ae3398914d95486cf6583a47` |
+| `52257919404` (pull request) | `18034571647` | `829c49727898475f108010e5643d3763f512cbd5e34b887473424d466977c4fd` | `09828be7b4fdcada5943ef4d1ab2813c13997ba6b5cab7578718bfaa052a320d` |
+
+Both artifacts contain `postgres16-recovery-metrics.json`. Both report PostgreSQL `16.16`, successful logical custom-archive restore validation, and successful physical base-backup/WAL PITR promotion and query validation.
+
+| Metric | Run `52257885488` | Run `52257919404` |
+|---|---:|---:|
+| Logical restore duration | 0.059658 s | 0.095645 s |
+| Logical restored rows | 1 | 1 |
+| Base backup size | 40,401,472 bytes | 40,401,472 bytes |
+| Archived WAL segments | 4 | 4 |
+| Base backup manifest verified | yes | yes |
+| PITR data-loss window (synthetic target) | 0.198832 s | 0.274268 s |
+| Recovery start to queryable DB | 0.875663 s | 1.129584 s |
+| Restored markers | A, B | A, B |
+| Excluded marker at target | C | C |
+
+**Evidence boundary:** these are ephemeral synthetic CI drills. The JSON explicitly states that the logical backup test does not measure RPO; the PITR RPO window is a synthetic point-in-time target, not a production SLA; the RTO excludes remote backup retrieval and production KMS. The artifacts do not establish external backup durability, key recovery, production RPO/RTO, or an independent restore witness.
+
+## 14. ACL and membership-recovery source review — interim
+
+The following migrations were inspected directly on `main`: `0020_stage5_security_definer_acl.sql`, `0021_authenticated_tenant_context.sql`, `0022_validated_outbox_audit_transitions.sql`, `0023_stage5_tenant_context_hardening.sql`, `0034_governed_membership_lifecycle.sql`, `0035_governed_membership_changes_recovery_appeal.sql`, and `0036_identity_session_retention_guard.sql`.
+
+Source-level observations:
+- The inspected SECURITY DEFINER routines use fixed `search_path` settings and explicit PUBLIC EXECUTE revocation; application-facing membership/recovery functions grant EXECUTE to the scoped API runtime role, while the session cleanup routine is granted to the operations runtime role.
+- Outbox transition/audit and membership lifecycle evidence have database-enforced append-only or guarded-transition mechanisms.
+- Membership role changes use a versioned request, expiry, an active role-policy version, canonical decision digest verification, and a distinct active administrator as approver. Self-approval and stale membership versions are rejected.
+- Recovery/appeal submission stores evidence digests. Human review requires an eligible administrator distinct from the requester. A positive recovery review does not itself reinstate membership; reinstatement uses the separate dual-control governance request path.
+- Session cleanup is bounded, tenant-scoped, requires an enabled approved versioned retention policy, and writes cleanup audit evidence. No default retention duration is invented.
+
+Review note: `approve_membership_governance_request(uuid,text)` validates that the caller-supplied digest parameter has length 64, then independently recomputes and validates the stored request digest; the supplied parameter is not compared with that recomputed digest. This is an API-contract/defense-in-depth issue to clarify with a focused test or signature cleanup, not evidence by itself of a privilege bypass.
+
+**Unresolved P5 evidence:** no live Staging PostgreSQL catalog snapshot has been supplied or inspected. Actual deployed role membership, ownership, BYPASSRLS, table/column/sequence ACLs, migration history, partition policies, and external restore witness remain unverified. These gates keep P5 open; source review and CI drills are not independent production acceptance.
+
+
+## 15. Current-main PostgreSQL 16 recovery and ACL CI checkpoint — 2026-12-28
+
+- PR #387 exact head at this checkpoint: `7d7fe20f7c7f24b38c761643336e48576f7320e2`.
+- PostgreSQL 16 workflow run `52259608371` completed successfully. Artifact `18036745179` was downloaded; ZIP SHA-256 `d80b78e9fecea3a5a871145fedd54ca62c071827e3e87f328804a7a1fa165612` matches the GitHub artifact digest. The extracted metrics JSON SHA-256 `27b4009a439bceb89e8c6c5bb4dd85302b24c778079b8279e0d10110b1e49f24` matches its adjacent `.sha256` file.
+- PostgreSQL 16.16 recovery metrics: 78 passed, 0 failed; 1,240 successful benchmark events; 49.582843 events/sec; 593,639 instrumented operations; 20 expected negative-path outcomes; zero unexpected operational errors; zero test failures.
+- Event claim-to-ACK P50/P95/P99: 70.518441 / 802.054221 / 1213.017799 ms. Pool wait P50/P95/P99: 0.007246 / 0.009375 / 0.023522 ms. Lease takeovers: 27; replays: 7; retries: 4; duplicate suppression: 1 Outbox enqueue + 7 Inbox consumer suppressions.
+- PostgreSQL integration, NEXORA CI, Security Checks, OIDC/JWT, Browser E2E, Local R2, S3-compatible backup integration and ephemeral worker staging smoke workflows also completed successfully on this PR head.
+- The PostgreSQL 16 recovery job is synthetic CI evidence. The event-rate and latency figures are not production performance claims; the test does not establish production RPO/RTO, remote backup durability, KMS key recovery or an independent restore witness.
+
+**P5 decision:** CI source-level evidence is green for this documentation correction. P5 remains OPEN / NOT ACCEPTED because no deployed Staging catalog/ACL snapshot or independent Security/Database/Operations witness has been reviewed.
