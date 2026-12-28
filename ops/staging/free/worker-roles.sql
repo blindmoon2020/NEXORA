@@ -96,7 +96,11 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.tenant_rate_limits TO nexora_api_run
 GRANT SELECT ON nexora.market_observations,nexora.data_entitlements,nexora.tenants,
     nexora.instruments TO nexora_api_runtime;
 
--- Dedicated ingestion identity: EXECUTE-only, no direct market-table DML.
+-- Dedicated ingestion identity: EXECUTE-only, no direct market-table or entitlement reads.
+REVOKE ALL PRIVILEGES ON nexora.market_observations,
+    nexora.market_observation_temporal_provenance,nexora.data_entitlements,
+    nexora.tenants,nexora.instruments
+    FROM PUBLIC,nexora_market_data_runtime;
 GRANT USAGE ON SCHEMA nexora,nexora_private TO nexora_market_data_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
     text,text,text[],integer,xid8,bigint,uuid,text,text
