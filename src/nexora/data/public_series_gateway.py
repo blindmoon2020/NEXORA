@@ -62,4 +62,5 @@ class PublicSeriesDataGateway:
             will_store=will_store,
             now_ts=now_ts,
             expected_interval_seconds=expected_interval_seconds,
+            territory=territory,
         )
