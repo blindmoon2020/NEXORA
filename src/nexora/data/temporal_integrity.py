@@ -53,7 +53,7 @@ def select_latest_visible_revisions(
 ) -> tuple[TemporalObservation, ...]:
     """Select one latest revision per source/series/event known by as_of_ts.
 
-    Future-published, future-revised, or not-yet-received rows are excluded.
+    Future-published, future-revised, not-yet-received, or not-yet-ingested rows are excluded.
     Duplicate revision identity within a stream is rejected rather than guessed.
     """
     if isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int) or as_of_ts < 0:
@@ -69,7 +69,7 @@ def select_latest_visible_revisions(
         if revision_identity in identities:
             raise ValueError("duplicate temporal revision identity")
         identities.add(revision_identity)
-        if max(row.event_ts, row.published_ts, row.revision_ts, row.received_ts) > as_of_ts:
+        if max(row.event_ts, row.published_ts, row.revision_ts, row.received_ts, row.ingested_ts) > as_of_ts:
             continue
         previous = latest.get(key)
         if previous is None or (
