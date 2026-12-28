@@ -75,7 +75,7 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
         self.page.locator('button[data-page="portfolio"]').click()
         self.assertNotIn("open", self.page.locator("#sidebar").get_attribute("class"))
         self.assertTrue(self.page.locator("#moduleRoot").is_visible())
-        self.assertGreater(self.page.locator(".table-scroll").evaluate("(e) => e.scrollWidth"), 0)
+        self.assertGreater(self.page.locator(".table-scroll").evaluate("(e) => e.scrollWidth"), self.page.locator(".table-scroll").evaluate("(e) => e.clientWidth"))
 
     def test_no_external_requests_or_runtime_errors(self):
         self.assertEqual(self.external_requests, [])
