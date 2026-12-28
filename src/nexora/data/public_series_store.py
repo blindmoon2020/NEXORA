@@ -72,4 +72,6 @@ class PublicSeriesCandleStore:
             now_ts=now_ts,
             territory=territory,
             temporal_observations=temporal_observations,
+            rights_terms_sha256=self.manifest.terms_sha256,
+            rights_metadata_sha256=self.manifest.metadata_sha256,
         )
