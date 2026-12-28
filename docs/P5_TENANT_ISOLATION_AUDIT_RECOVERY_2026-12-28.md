@@ -88,3 +88,34 @@ Production acceptance additionally requires persistent Staging, operational moni
 ## 7. Non-goals
 
 No production tenant onboarding, customer-data migration, broker connectivity, live order dispatch, policy weakening, automatic data repair, or bypass of P2/P3/P4 gates is authorized by this kickoff.
+
+
+## 8. First source-audit findings — 2026-12-28
+
+The following current-`main` source files were inspected directly:
+
+### `src/nexora/security/tenant_context.py`
+- HMAC-SHA256 signed tenant context binds tenant, subject, normalized scopes, PostgreSQL backend PID, transaction ID, issue time, nonce and key ID.
+- `establish_tenant_context` obtains backend PID and current transaction ID from the active connection before asking the database function to establish context.
+- The legacy `nexora.tenant_id` GUC is explicitly a compatibility hint; comments state that RLS and database routines do not trust it as identity.
+- This is a useful transaction-bound application primitive; it does not alone prove every table has correct FORCE RLS or runtime ACLs.
+
+### `src/nexora/storage/postgres.py`
+- `PostgresTenantDatabase.tenant_transaction` authenticates the bearer token before opening the tenant transaction and establishes signed context inside that transaction.
+- Statement, lock and idle-transaction timeouts are set transaction-locally.
+- `from_dsn` requires `sslmode=verify-full` when `require_tls=True`, validates constructor invariants before opening the pool, and closes the pool if later initialization fails.
+- Source-level controls do not replace inspection of deployed PostgreSQL role attributes, grants, ownership, policies and connection-pool reset behavior.
+
+### `src/nexora/suitability/audit_chain.py`
+- The P3 audit chain is explicitly documented as synthetic-only and in-memory.
+- It verifies sequence, tenant scope, previous-hash linkage, event hash and monotonic event time.
+- It is not durable storage, a digital signature, trusted timestamping or external anchoring; a full-chain rewrite is outside its assurance boundary.
+- P5 must not present this primitive as durable institutional audit integrity.
+
+### `docs/ARCHITECTURE.md`
+- Target architecture calls for append-only decision ledger, tenant isolation, independent Risk Gate, paper-only execution and monitoring.
+- The document describes target controls, not evidence that every target control is deployed.
+
+## 9. Remaining source inventory blockers
+
+The first source pass has not yet verified the full migration tree, every tenant-owned table/policy, runtime-role grants, SECURITY DEFINER function configuration, durable audit storage, or exact Outbox/Inbox worker source paths. These must be found and inspected before code changes. No claim is made that P5 RLS/ACL/lease-fencing acceptance is complete.
