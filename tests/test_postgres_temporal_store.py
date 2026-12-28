@@ -575,6 +575,17 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             concurrent_results = list(executor.map(concurrent_append, range(2)))
         assert sorted(concurrent_results) == [0, 1]
 
+        # Direct EXECUTE cannot bypass the exact series-rights approval stored in DB.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="database-approved rights"):
+            store.store.store.append_with_provenance(
+                instrument, "1m", (candle,),
+                source="licensed-feed", fetched_at=now_ts - 1,
+                tenant_id=tenant_a, bearer_token="valid", now_ts=now_ts,
+                temporal_observations=(metadata,),
+                rights_terms_sha256="e" * 64,
+                rights_metadata_sha256="c" * 64,
+            )
+
         changed = Candle(timestamp, 100.0, 101.0, 99.0, 100.6, 12.0)
         changed_metadata = TemporalObservation(
             source_id=metadata.source_id,
@@ -597,5 +608,33 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
 
         with pytest.raises(PermissionError, match="no active storage entitlement"):
             store.append(instrument, "1m", (candle,), tenant_id=tenant_b, **args)
+
+        # A newer append-only revocation supersedes the older approved version.
+        with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+            conn.execute(
+                """INSERT INTO nexora.public_series_rights_approvals(
+                     provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                     allowed_territories,purpose_scope,third_party_rights_verified,
+                     decision,allow_storage,valid_from,valid_until,revalidate_at,
+                     retention_until,approval_evidence_sha256,approved_by
+                   ) VALUES (
+                     'licensed-feed','dataset-a:series-a',2,%s,%s,ARRAY['DE'],
+                     ARRAY['research'],true,'revoked',false,to_timestamp(%s),
+                     to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'rights-steward'
+                   )""",
+                (
+                    "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                    now_ts + 1800, now_ts + 3600, "e" * 64,
+                ),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="database-approved rights"):
+            store.store.store.append_with_provenance(
+                instrument, "1m", (candle,),
+                source="licensed-feed", fetched_at=now_ts - 1,
+                tenant_id=tenant_a, bearer_token="valid", now_ts=now_ts,
+                temporal_observations=(metadata,),
+                rights_terms_sha256="b" * 64,
+                rights_metadata_sha256="c" * 64,
+            )
     finally:
         database.close()
