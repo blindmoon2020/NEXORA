@@ -108,6 +108,21 @@ GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation(
     timestamptz,uuid,uuid,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric
 ) TO nexora_market_data_runtime;
 
+-- The versioned public-series rights registry is writable only by the
+-- dedicated NOLOGIN security owner; the market-data function owner is read-only.
+REVOKE ALL PRIVILEGES ON nexora.public_series_rights_approvals
+    FROM PUBLIC,nexora_runtime,nexora_operations_runtime,
+         nexora_api_runtime,nexora_market_data_runtime;
+GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
+REVOKE ALL ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
+    timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
+    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+) FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
+    timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
+    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+) TO nexora_market_data_runtime;
+
 -- Deliberately do not grant role membership to a login here. A separately
 -- provisioned service identity may SET ROLE only to its own runtime role.
 -- Add narrowly scoped grants for each DB-local handler after reviewing its
