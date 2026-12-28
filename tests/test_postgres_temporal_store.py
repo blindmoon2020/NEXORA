@@ -139,6 +139,8 @@ def append(writer, candles, metadata, *, tenant_id=None, **overrides):
         bearer_token="valid",
         now_ts=200,
         temporal_observations=metadata,
+        rights_terms_sha256="a" * 64,
+        rights_metadata_sha256="b" * 64,
     )
     args.update(overrides)
     return writer.append_with_provenance(
@@ -159,11 +161,11 @@ def test_temporal_writer_uses_atomic_database_function_and_persists_revision_fie
     assert len(connection.function_calls) == 2
     query, params = connection.function_calls[0]
     assert "nexora.ingest_market_observation_with_temporal_provenance" in query
-    assert len(params) == 20
+    assert len(params) == 22
     assert params[2:5] == ("D.USD.EUR.SP00.A", "1m", "licensed-feed")
-    assert params[11:13] == ("dataset-a:series-a", 100)
-    assert params[18] == "revision-1"
-    assert params[19] == first[1].payload_sha256
+    assert params[11:15] == ("dataset-a:series-a", "a" * 64, "b" * 64, 100)
+    assert params[20] == "revision-1"
+    assert params[21] == first[1].payload_sha256
 
 
 def test_temporal_writer_rolls_back_entire_batch_when_later_entitlement_is_missing():
@@ -232,7 +234,7 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  JOIN pg_roles owner ON owner.oid=p.proowner
                 WHERE p.oid='nexora.ingest_market_observation_with_temporal_provenance(
                     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,
-                    numeric,numeric,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+                    numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
                 )'::regprocedure"""
         ).fetchone()
         assert function == (True, "nexora_market_data_owner")
@@ -249,7 +251,7 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  has_function_privilege('nexora_market_data_runtime',
                    'nexora.ingest_market_observation_with_temporal_provenance(
                      timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,
-                     numeric,numeric,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+                     numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
                    )','EXECUTE'),
                  has_table_privilege('nexora_market_data_owner',
                    'nexora.market_observations','SELECT'),
@@ -258,9 +260,20 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  has_table_privilege('nexora_market_data_owner',
                    'nexora.market_observations','UPDATE'),
                  has_table_privilege('nexora_market_data_owner',
-                   'nexora.market_observations','DELETE')"""
+                   'nexora.market_observations','DELETE'),
+                 has_table_privilege('nexora_market_data_runtime',
+                   'nexora.public_series_rights_approvals','SELECT'),
+                 has_table_privilege('nexora_market_data_runtime',
+                   'nexora.public_series_rights_approvals','INSERT'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.public_series_rights_approvals','SELECT'),
+                 has_table_privilege('nexora_security_owner',
+                   'nexora.public_series_rights_approvals','INSERT')"""
         ).fetchone()
-        assert grants == (False, False, False, False, True, True, True, False, False)
+        assert grants == (
+            False, False, False, False, True, True, True, False, False,
+            False, False, True, True,
+        )
 
 
 
@@ -372,6 +385,23 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             (
                 tenant_a, instrument, now_ts - 60, now_ts + 3600,
                 now_ts + 3600, agreement_hash,
+            ),
+        )
+
+        conn.execute(
+            """INSERT INTO nexora.public_series_rights_approvals(
+                 provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                 allowed_territories,purpose_scope,third_party_rights_verified,
+                 decision,allow_storage,valid_from,valid_until,revalidate_at,
+                 retention_until,approval_evidence_sha256,approved_by
+               ) VALUES (
+                 'licensed-feed','dataset-a:series-a',1,%s,%s,ARRAY['DE'],
+                 ARRAY['research'],true,'approved',true,to_timestamp(%s),
+                 to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'independent-reviewer'
+               )""",
+            (
+                "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                now_ts + 1800, now_ts + 3600, "d" * 64,
             ),
         )
 
@@ -545,6 +575,17 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             concurrent_results = list(executor.map(concurrent_append, range(2)))
         assert sorted(concurrent_results) == [0, 1]
 
+        # Direct EXECUTE cannot bypass the exact series-rights approval stored in DB.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="database-approved rights"):
+            store.store.store.append_with_provenance(
+                instrument, "1m", (candle,),
+                source="licensed-feed", fetched_at=now_ts - 1,
+                tenant_id=tenant_a, bearer_token="valid", now_ts=now_ts,
+                temporal_observations=(metadata,),
+                rights_terms_sha256="e" * 64,
+                rights_metadata_sha256="c" * 64,
+            )
+
         changed = Candle(timestamp, 100.0, 101.0, 99.0, 100.6, 12.0)
         changed_metadata = TemporalObservation(
             source_id=metadata.source_id,
@@ -567,5 +608,118 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
 
         with pytest.raises(PermissionError, match="no active storage entitlement"):
             store.append(instrument, "1m", (candle,), tenant_id=tenant_b, **args)
+
+        # A newer append-only revocation supersedes the older approved version.
+        with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+            conn.execute(
+                """INSERT INTO nexora.public_series_rights_approvals(
+                     provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                     allowed_territories,purpose_scope,third_party_rights_verified,
+                     decision,allow_storage,valid_from,valid_until,revalidate_at,
+                     retention_until,approval_evidence_sha256,approved_by
+                   ) VALUES (
+                     'licensed-feed','dataset-a:series-a',2,%s,%s,ARRAY['DE'],
+                     ARRAY['research'],true,'revoked',false,to_timestamp(%s),
+                     to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'rights-steward'
+                   )""",
+                (
+                    "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                    now_ts + 1800, now_ts + 3600, "e" * 64,
+                ),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="database-approved rights"):
+            store.store.store.append_with_provenance(
+                instrument, "1m", (candle,),
+                source="licensed-feed", fetched_at=now_ts - 1,
+                tenant_id=tenant_a, bearer_token="valid", now_ts=now_ts,
+                temporal_observations=(metadata,),
+                rights_terms_sha256="b" * 64,
+                rights_metadata_sha256="c" * 64,
+            )
+
+        # Registry versions are strictly sequential; gaps cannot silently supersede rights.
+        with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+            with pytest.raises(
+                psycopg.errors.CheckViolation,
+                match="rights version must increase by exactly one",
+            ):
+                conn.execute(
+                    """INSERT INTO nexora.public_series_rights_approvals(
+                         provider_id,series_id,rights_version,terms_sha256,metadata_sha256,
+                         allowed_territories,purpose_scope,third_party_rights_verified,
+                         decision,allow_storage,valid_from,valid_until,revalidate_at,
+                         retention_until,approval_evidence_sha256,approved_by
+                       ) VALUES (
+                         'licensed-feed','dataset-a:series-a',4,%s,%s,ARRAY['DE'],
+                         ARRAY['research'],true,'revoked',false,to_timestamp(%s),
+                         to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s,'rights-steward'
+                       )""",
+                    (
+                        "b" * 64, "c" * 64, now_ts - 60, now_ts + 3600,
+                        now_ts + 1800, now_ts + 3600, "f" * 64,
+                    ),
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
+                conn.execute(
+                    """UPDATE nexora.public_series_rights_approvals
+                          SET decision='approved'
+                        WHERE provider_id='licensed-feed'
+                          AND series_id='dataset-a:series-a' AND rights_version=2"""
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
+                conn.execute(
+                    """DELETE FROM nexora.public_series_rights_approvals
+                        WHERE provider_id='licensed-feed'
+                          AND series_id='dataset-a:series-a' AND rights_version=2"""
+                )
+            with pytest.raises(
+                psycopg.errors.InsufficientPrivilege,
+                match="rights approvals are append-only",
+            ):
+                conn.execute("TRUNCATE TABLE nexora.public_series_rights_approvals")
+
+            privileges = conn.execute(
+                """SELECT
+                     has_table_privilege('nexora_security_owner',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_market_data_owner',
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_owner',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.public_series_rights_approvals','INSERT'),
+                     has_table_privilege('nexora_api_runtime',
+                       'nexora.public_series_rights_approvals','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.market_observations','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.market_observation_temporal_provenance','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.data_entitlements','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.tenants','SELECT'),
+                     has_table_privilege('nexora_market_data_runtime',
+                       'nexora.instruments','SELECT'),
+                     has_function_privilege('nexora_market_data_runtime',
+                       'nexora.ingest_market_observation_with_temporal_provenance(timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE'),
+                     has_function_privilege('nexora_api_runtime',
+                       'nexora.ingest_market_observation_with_temporal_provenance(timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE')"""
+            ).fetchone()
+            assert privileges == (True, True, False, False, False, False,
+                                  False, False, False, False, False, True, False)
+
+            # The market-data runtime can invoke the ingestion API, but cannot read the global registry.
+            conn.execute("SET ROLE nexora_market_data_runtime")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT count(*) FROM nexora.public_series_rights_approvals")
+            conn.execute("RESET ROLE")
     finally:
         database.close()
