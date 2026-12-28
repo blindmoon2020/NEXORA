@@ -1,4 +1,5 @@
 import http.server
+import os
 import pathlib
 import socket
 import subprocess
@@ -13,7 +14,7 @@ except ImportError:
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP = ROOT / "apps" / "demo-web"
 
-@unittest.skipIf(sync_playwright is None, "Playwright is installed only in the dedicated browser workflow")
+@unittest.skipUnless(os.environ.get("NEXORA_RUN_BROWSER_TESTS") == "1" and sync_playwright is not None, "Run only in the dedicated Playwright browser workflow")
 class NEXORAInstitutionalBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
