@@ -225,7 +225,14 @@ BEGIN
     -- The public-series rights catalogue is a global licence register, not a tenant table.
     -- Only the NOLOGIN security owner may append approvals; the ingestion function
     -- owner receives SELECT only, and all runtime roles have no direct table access.
-    v_relation_oid := to_regclass('nexora.public_series_rights_approvals');
+    -- Resolve catalogue objects through pg_catalog rather than to_regclass(),
+    -- which requires the low-privilege auditor to hold USAGE on the application schema.
+    SELECT relation.oid INTO v_relation_oid
+      FROM pg_class relation
+      JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+     WHERE namespace.nspname='nexora'
+       AND relation.relname='public_series_rights_approvals'
+       AND relation.relkind IN ('r','p');
     IF v_relation_oid IS NOT NULL THEN
         IF NOT EXISTS (
             SELECT 1
@@ -288,9 +295,12 @@ BEGIN
             v_violations := array_append(v_violations,'public-series rights registry is missing version or append-only triggers');
         END IF;
 
-        v_function_oid := to_regprocedure(
-            'nexora.ingest_market_observation_with_temporal_provenance(timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text)'
-        );
+        SELECT procedure.oid INTO v_function_oid
+          FROM pg_proc procedure
+          JOIN pg_namespace namespace ON namespace.oid=procedure.pronamespace
+         WHERE namespace.nspname='nexora'
+           AND procedure.proname='ingest_market_observation_with_temporal_provenance'
+           AND procedure.pronargs=22;
         IF v_function_oid IS NULL THEN
             v_violations := array_append(v_violations,'missing database-backed public-series ingestion function');
         ELSE
