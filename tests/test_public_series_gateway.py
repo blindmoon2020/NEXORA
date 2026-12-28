@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+
+import pytest
+
+from nexora.data.entitlements import (
+    DataEntitlement,
+    DataUsePurpose,
+    EntitlementAwareDataGateway,
+    EntitlementStatus,
+)
+from nexora.data.gateway import DataGateway
+from nexora.data.models import Candle
+from nexora.data.public_series_gateway import PublicSeriesDataGateway
+from nexora.data.public_series_rights import PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision
+
+
+class Provider:
+    def __init__(self):
+        self.calls = 0
+
+    def fetch_candles(self, instrument, timeframe, start_ts, end_ts):
+        self.calls += 1
+        return (
+            Candle(100, 100, 101, 99, 100),
+            Candle(160, 100, 101, 99, 100),
+        )
+
+
+class Resolver:
+    def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, will_store, now_ts):
+        return DataEntitlement(
+            tenant_id=tenant_id,
+            provider_id=provider_id,
+            territory_code="DE",
+            instrument_scope=frozenset({instrument}),
+            purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+            valid_from_ts=0,
+            valid_until_ts=1000,
+            retention_until_ts=900,
+            agreement_hash="c" * 64,
+            status=EntitlementStatus.ACTIVE,
+            allow_storage=True,
+        )
+
+
+def rights_manifest(**overrides):
+    values = dict(
+        provider_id="oecd-statistics",
+        dataset_id="MEI_CLI",
+        series_key="DEU.LI...AA...H",
+        source_owner="OECD",
+        source_url="https://sdmx.oecd.org/public/rest/v1/data/MEI_CLI",
+        terms_url="https://www.oecd.org/en/about/terms-conditions.html",
+        licence_id="OECD-Data-Terms",
+        licence_version="2026-12-28",
+        terms_sha256="a" * 64,
+        metadata_sha256="b" * 64,
+        attribution_text="Source: OECD, dataset MEI_CLI.",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=0,
+        valid_until_ts=1000,
+        revalidate_at_ts=900,
+        third_party_rights_verified=True,
+        decision=RightsDecision.APPROVED,
+        allow_storage=True,
+    )
+    values.update(overrides)
+    return PublicSeriesRightsManifest(**values)
+
+
+def make_gateway(manifest):
+    provider = Provider()
+    raw = DataGateway(provider, source="oecd-statistics", max_age_seconds=120)
+    entitled = EntitlementAwareDataGateway(raw, Resolver())
+    return PublicSeriesDataGateway(entitled, manifest), provider
+
+
+def fetch(gateway, **overrides):
+    args = dict(
+        instrument="D.USD.EUR.SP00.A",
+        timeframe="1d",
+        start_ts=100,
+        end_ts=160,
+        dataset_id="MEI_CLI",
+        series_key="DEU.LI...AA...H",
+        territory="DE",
+        bearer_token="synthetic-token",
+        tenant_id="tenant-1",
+        purpose=DataUsePurpose.RESEARCH,
+        will_store=True,
+        now_ts=170,
+        expected_interval_seconds=60,
+    )
+    args.update(overrides)
+    return gateway.fetch(**args)
+
+
+def test_public_series_gateway_checks_rights_before_tenant_entitlement_and_provider():
+    gateway, provider = make_gateway(rights_manifest())
+    result = fetch(gateway)
+    assert result.source == "oecd-statistics"
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("manifest", "reason"),
+    [
+        (rights_manifest(decision=RightsDecision.CONDITIONAL), "rights_review_not_approved"),
+        (rights_manifest(third_party_rights_verified=False), "third_party_rights_unverified"),
+    ],
+)
+def test_public_series_gateway_denies_unapproved_rights_before_provider(manifest, reason):
+    gateway, provider = make_gateway(manifest)
+    with pytest.raises(PublicSeriesRightsError, match=reason):
+        fetch(gateway)
+    assert provider.calls == 0
+
+
+def test_public_series_gateway_denies_wrong_series_territory_and_stale_rights():
+    gateway, provider = make_gateway(rights_manifest())
+    with pytest.raises(PublicSeriesRightsError, match="series_identity_mismatch"):
+        fetch(gateway, series_key="OTHER.SERIES")
+    with pytest.raises(PublicSeriesRightsError, match="territory_not_licensed"):
+        fetch(gateway, territory="US")
+    with pytest.raises(PublicSeriesRightsError, match="rights_revalidation_due"):
+        fetch(gateway, now_ts=900)
+    assert provider.calls == 0
