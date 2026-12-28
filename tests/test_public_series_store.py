@@ -10,6 +10,7 @@ from nexora.data.entitlements import (
     EntitlementStatus,
 )
 from nexora.data.models import Candle
+from nexora.data.temporal_integrity import TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision, PublicSeriesRightsError
 from nexora.data.public_series_store import PublicSeriesCandleStore
 
@@ -37,6 +38,12 @@ class Store:
 
     def append(self, instrument, timeframe, candles, *, source, fetched_at, tenant_id):
         self.calls += 1
+        return len(candles)
+
+    def append_with_provenance(self, instrument, timeframe, candles, *, source, fetched_at,
+                               tenant_id, temporal_observations):
+        self.calls += 1
+        self.persisted_temporal_observations = temporal_observations
         return len(candles)
 
 
@@ -73,10 +80,17 @@ def make_store(manifest):
 
 
 def append(store, **overrides):
+    candle = Candle(100, 100, 101, 99, 100)
+    observation = TemporalObservation(
+        source_id="oecd-statistics", series_id="MEI_CLI:DEU.LI...AA...H",
+        instrument_id="D.USD.EUR.SP00.A", event_ts=100, published_ts=100,
+        revision_ts=100, received_ts=151, ingested_ts=152, valuation_ts=100,
+        revision_id="synthetic-revision-100", payload_sha256=candle_payload_sha256(candle),
+    )
     args = dict(
         instrument="D.USD.EUR.SP00.A",
         timeframe="1d",
-        candles=(Candle(100, 100, 101, 99, 100),),
+        candles=(candle,),
         dataset_id="MEI_CLI",
         series_key="DEU.LI...AA...H",
         territory="DE",
@@ -85,6 +99,7 @@ def append(store, **overrides):
         bearer_token="synthetic-token",
         tenant_id="tenant-1",
         now_ts=200,
+        temporal_observations=(observation,),
     )
     args.update(overrides)
     return store.append(**args)
@@ -94,6 +109,7 @@ def test_public_series_storage_requires_rights_and_tenant_entitlement():
     store, delegate = make_store(rights_manifest())
     assert append(store) == 1
     assert delegate.calls == 1
+    assert len(delegate.persisted_temporal_observations) == 1
 
 
 @pytest.mark.parametrize(
