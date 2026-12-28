@@ -571,11 +571,43 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 
 ---
 
-## 2026-12-28 — P4 temporal provenance and rights-gate checkpoint
+# Verified checkpoint — 2026-12-28 (P2/P3/P4/P5)
 
-- PR #378 merged to main at commit eeae730cbd52089e4c3a7a97d89b4ea1db18e48f. It contributes only a fail-closed exact-series rights-manifest and tenant-entitlement gate; no provider was activated and no legal/production approval was granted.
-- PR #380 is retargeted to main. Its exact-head temporal/FX/Quant evidence on ac0b50010f967ae42345f52c648199dce609e340 includes 1,308 passed, 186 skipped, 0 failed in the full generic suite; 49/49 focused tests; and 78/78 tests in each dedicated PostgreSQL 16 recovery run. This does not yet include durable provenance storage.
-- PR #382 adds migration 0037, the append-only PostgreSQL temporal provenance table, the atomic SECURITY DEFINER writer, the composition factory and PostgreSQL 16 write/replay/conflict/cross-tenant integration coverage. Exact candidate head 514fe79f0afe6ecde76719920d9b0c83ca544b0e generic CI: 1,313 passed, 188 skipped, 0 failed; focused suite 49/49. Artifact 18028538217 ZIP SHA-256 29f0f1cec7dab3e559ea27860566e516f602d7342134f3ecda2d2bede65f3ccf; manifest SHA-256 bf9fb584e73466bed0233f76321d0672fa37b76ca33ed765bdf50a7c96360bca. Dedicated PostgreSQL 16 run 52244790451 is pending.
-- P4 remains OPEN / NOT ACCEPTED. The database checks tenant/provider/instrument/purpose/territory/storage/retention entitlement, but exact series rights are not yet independently persisted/re-evaluated in PostgreSQL; the SQL function also persists an adapter-verified digest without provider signature verification.
-- P2 remains OPEN / NOT ACCEPTED. P3 synthetic engineering acceptance remains separate from production suitability; no real investor data, allocation or execution authority.
-- P5 source audit remediation is tracked in PR #384. No P5 production acceptance is implied by P4 work.
+**Current main base for this P5 review branch:** `3669c79a84afb556e61e5a98fdb3897785e64f8f`.  
+**Decision boundary:** this checkpoint records engineering evidence, not production acceptance.
+
+| Priority | Verified state | Remaining gate |
+|---|---|---|
+| P2 — Identity, membership, recovery, tenant revocation | Engineering changes and prior synthetic PG16 CI evidence exist. Purpose/resource-bound KMS unwrap is proposed in PR #379; exact-head 10/10 workflows were reported successful. | OPEN / NOT ACCEPTED FOR PRODUCTION. Independent Security, qualified Legal/Compliance, Database/Operations witness, persistent Staging, production IdP/KMS, approved governance, witnessed external restore and incident/alert evidence remain outstanding. |
+| P3 — Suitability and behavioral governance | ACCEPTED for synthetic engineering only. PRs #372–#374 and #377 record aggregate/event/digest integrity and acceptance evidence. | Production P3 remains blocked by P2 and independent Risk/Legal/Compliance review. No real investor data, client-facing suitability, recommendation, allocation or execution. |
+| P4 — Data Gateway and Quant | PR #378 public-series rights gates are merged. PR #380 adds temporal provenance to the gateway/storage contract, Decimal multi-FX reference, joint FX stress and covariance conditioning diagnostics. Exact-head PostgreSQL 16 push/PR runs `52231715214` and `52231720655`: each 78/78 passed, 0 failures; recovery artifact JSON SHA-256 values independently matched their embedded manifests. PR #382 adds Migration 0037 and `PostgresTemporalMarketObservationWriter`; its first three PostgreSQL 16 attempts failed at `SELECT ... FOR UPDATE` because the least-privilege owner has no market-table UPDATE grant. Latest branch commit `4cbd129acc120b619279d73076ee8d68b46f4659` replaces row locking with transaction-scoped advisory serialization and adds a concurrent replay test; exact-head CI is pending. | OPEN / NOT ACCEPTED. Database-backed series-rights approval is still missing; PostgreSQL 16 must pass on the corrected #382 head; external Quant/Security review and exact series-rights approval remain. |
+| P5 — Tenant isolation, audit integrity and recovery | Draft PR #381 records the source audit. PostgreSQL 16 on exact P5 head `6a28c6a5c758d860416de8c0028eff56f7f6b00f`: 78/78 tests passed, 0 test failures and 0 unexpected operational errors; artifact JSON SHA-256 `6acaf994c13c8d23bfed6faa30b9bd29f5eb7c9afedcd31215cb30cea37bb95c` matched its embedded digest. A scan of all 36 migrations found legacy GUC-based RLS policies in 10 migrations; migration 0023 hardens routines but does not replace those table policies. | OPEN / BLOCKED. Add restrictive signed-context RLS guards and catalog-driven PG16 negative tests for forged `nexora.tenant_id`; complete ACL/SECURITY DEFINER/partition review and audit/restore verification. No P5 acceptance claimed. |
+
+## Latest P4 test evidence
+
+- NEXORA CI push run: `52231715209`; test and optimizer jobs passed.
+- Full suite: 1,308 passed, 186 skipped, 0 failed, 2 warnings (8.02s).
+- Focused temporal/FX/Quant suite: 49 passed, 0 skipped, 0 failed (0.315s).
+- Evidence artifact: `p4-temporal-fx-quant-evidence`, ID `18024591258`.
+- GitHub artifact digest and independently recomputed ZIP SHA-256: `1d029d6a7d580ed63e3df798d26f4298fbc9c2b51b082e82e9f6022abd94f867`.
+- Artifact manifest exact tested head: `ac0b50010f967ae42345f52c648199dce609e340`.
+- The 186 skipped tests include PostgreSQL suites in generic CI because `NEXORA_TEST_POSTGRES_DSN` is not configured. This is not a PostgreSQL 16 pass.
+
+## Current PRs
+
+- [PR #378 — P4 public-series rights gates](https://github.com/blindmoon2020/NEXORA/pull/378) — merged to `main`.
+- [PR #379 — purpose/resource-bound KMS unwrap](https://github.com/blindmoon2020/NEXORA/pull/379) — open/draft; exact-head CI success does not replace independent Security or production key-custody evidence.
+- [PR #380 — P4 temporal, FX and Quant validation](https://github.com/blindmoon2020/NEXORA/pull/380) — open/draft; dedicated PostgreSQL 16 passed, external review/rights gates remain.
+- [PR #382 — P4 durable PostgreSQL temporal provenance storage](https://github.com/blindmoon2020/NEXORA/pull/382) — open/draft, stacked on #380; first PG16 attempts exposed a least-privilege locking defect; corrected head CI pending.
+- [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
+
+PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 2026-12-28 — P4 temporal provenance integration after main reconciliation
+
+- PR #380 merged to main with merge commit `3bf164c261826f0203f5f7e7b437d170748a244d`; exact tested head `66cd3ede7dad00ad800f861ffffc4d3c0a973e64`.
+- PR #380 exact-head generic CI, Security, PostgreSQL Integration, OIDC/JWT, Browser E2E, S3-compatible backup and Stage 7 ephemeral worker smoke succeeded. Dedicated PostgreSQL 16 run `52264092557`: 78 passed, 0 failed. Artifact `18037787458`; ZIP SHA-256 `6cb57f0111c020c6d75af31dd79bec2b78a3e85216c34028b29851f791536548`; metrics JSON SHA-256 `c826e543bd73a37f62c2d252865710a5f99eaeef2b0efa212fbf66f7c40973c0` matched the embedded manifest. Synthetic measurements: 1,256 successful events, 47.454977 events/sec, 27 lease takeovers, 7 replays, 4 retries, 8 duplicate suppressions; 0 test failures and 0 unexpected operational errors.
+- PR #382 adds Migration 0037, append-only PostgreSQL temporal provenance, a SECURITY DEFINER atomic writer, and tests for persistence, replay, conflicting revisions and tenant isolation. Before rebasing on current main, exact-head PostgreSQL 16 push/PR runs `52263851971` and `52263857764` both succeeded with 85/85 tests. Their ZIP SHA-256 values were independently recomputed and matched GitHub digests; internal metrics JSON SHA-256 matched each embedded manifest.
+- PR #382 is being reconciled with current main after PR #380 merge, preserving the new action pins and workflow updates while retaining the temporal-provenance test. Fresh exact-head CI is required after reconciliation.
+- P4 remains OPEN / NOT ACCEPTED. The database-backed series-rights registry is implemented in PR #386 but not yet merged. Independent Quant/Security/Database and licensing review, canonical provider-signature verification and approved real-data Staging remain required. No real investor data, live feed or trading authority is enabled.
