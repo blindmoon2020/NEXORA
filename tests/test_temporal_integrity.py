@@ -54,6 +54,11 @@ def test_point_in_time_excludes_future_published_or_received_observations():
     assert select_latest_visible_revisions((visible, future), as_of_ts=20) == (visible,)
 
 
+def test_point_in_time_excludes_rows_received_but_not_yet_ingested():
+    late_ingested = row(revision="r2", revision_ts=12, received=13, ingested=30)
+    assert select_latest_visible_revisions((row(), late_ingested), as_of_ts=20) == (row(),)
+
+
 def test_point_in_time_rejects_duplicate_revision_identity():
     with pytest.raises(ValueError, match="duplicate temporal revision"):
         select_latest_visible_revisions((row(), row(digest="b" * 64)), as_of_ts=20)
