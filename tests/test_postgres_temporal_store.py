@@ -250,9 +250,17 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                    'nexora.ingest_market_observation_with_temporal_provenance(
                      timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,
                      numeric,numeric,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
-                   )','EXECUTE')"""
+                   )','EXECUTE'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.market_observations','SELECT'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.market_observations','INSERT'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.market_observations','UPDATE'),
+                 has_table_privilege('nexora_market_data_owner',
+                   'nexora.market_observations','DELETE')"""
         ).fetchone()
-        assert grants == (False, False, False, False, True)
+        assert grants == (False, False, False, False, True, True, True, False, False)
 
 
 
@@ -503,6 +511,39 @@ def test_postgres16_public_series_write_is_durable_revision_aware_and_tenant_sco
             timestamp, timestamp + 5, timestamp + 10, timestamp + 15,
             timestamp + 20, timestamp,
         )]
+
+        # Two independent pooled connections racing the same revision must
+        # serialize to one durable insert and one exact-content idempotent retry.
+        from concurrent.futures import ThreadPoolExecutor
+
+        concurrent_timestamp = timestamp + 1
+        concurrent_candle = Candle(
+            concurrent_timestamp, 100.0, 101.0, 99.0, 100.7, 13.0,
+        )
+        concurrent_metadata = TemporalObservation(
+            source_id="licensed-feed",
+            series_id="dataset-a:series-a",
+            instrument_id=instrument,
+            event_ts=concurrent_timestamp,
+            published_ts=concurrent_timestamp + 5,
+            revision_ts=concurrent_timestamp + 10,
+            received_ts=concurrent_timestamp + 15,
+            ingested_ts=concurrent_timestamp + 20,
+            valuation_ts=concurrent_timestamp,
+            revision_id="revision-pg16-concurrent",
+            payload_sha256=candle_payload_sha256(concurrent_candle),
+        )
+
+        def concurrent_append(_):
+            return store.append(
+                instrument, "1m", (concurrent_candle,),
+                tenant_id=tenant_a,
+                **{**args, "temporal_observations": (concurrent_metadata,)},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            concurrent_results = list(executor.map(concurrent_append, range(2)))
+        assert sorted(concurrent_results) == [0, 1]
 
         changed = Candle(timestamp, 100.0, 101.0, 99.0, 100.6, 12.0)
         changed_metadata = TemporalObservation(
