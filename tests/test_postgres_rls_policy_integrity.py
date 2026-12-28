@@ -112,10 +112,16 @@ def test_security_definer_routines_have_pinned_search_path_and_non_bypass_owners
                 for setting in settings
                 if setting.startswith("search_path=")
             ]
+            normalized_path = (
+                [part.strip().strip('"').lower() for part in search_paths[0].split(",")]
+                if len(search_paths) == 1 else []
+            )
             if (
                 can_login or superuser or bypass_rls or inherit
                 or len(search_paths) != 1
-                or "public" in search_paths[0].split(",")
+                or not normalized_path
+                or normalized_path[0] != "pg_catalog"
+                or "public" in normalized_path
                 or public_execute
             ):
                 failures.append({
