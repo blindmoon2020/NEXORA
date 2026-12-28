@@ -159,21 +159,18 @@ Candidate head: `574ed5f3eea82749cfbb096597fb1bf2812dafa5`.
 The 186 skipped tests include PostgreSQL suites because the generic CI job did not configure `NEXORA_TEST_POSTGRES_DSN`. This is not PostgreSQL 16 acceptance. A dedicated P4-head PostgreSQL 16 run and a durable PostgreSQL adapter for `append_with_provenance` remain required. P4 remains OPEN / NOT ACCEPTED.
 
 
-## 13. Durable PostgreSQL temporal provenance storage — 2026-12-28
+## 13. Durable PostgreSQL temporal provenance — 2026-12-28 reconciliation checkpoint
 
-The P4 storage increment is now implemented on the stacked branch:
-- Migration 0037 adds source-series and revision identity to market observations and a separate append-only market-observation temporal-provenance table.
-- The provenance table records source, series, instrument, event/publication/revision/receive/ingestion/valuation timestamps, revision identifier and canonical OHLCV SHA-256 digest.
-- The table uses ENABLE + FORCE RLS, a tenant policy bound to the signed-context verifier, and an UPDATE/DELETE rejection trigger.
-- A fixed SECURITY DEFINER ingestion function rechecks authenticated tenant context, market_data:write scope, active tenant/source/instrument research-storage entitlement, territory, validity and retention.
-- Candle and provenance rows are inserted in one database transaction. Same-revision/same-content retries return idempotently; same-revision/different-content retries raise a conflict.
-- PostgresTemporalMarketObservationWriter is the concrete append_with_provenance adapter. build_public_series_postgres_store wires the exact-series rights gate -> tenant entitlement boundary -> PostgreSQL provenance writer; there is no non-temporal fallback in this composition.
-- The entitlement wrapper now passes the authenticated bearer token and authorization cutoff to the storage adapter rather than dropping those inputs.
+PR #380 has merged to main. It supplies temporal/FX/Quant validation and dedicated PostgreSQL 16 evidence (78/78 passed) but does not itself persist temporal provenance.
 
-New verification:
-- tests/test_postgres_temporal_store.py contains unit/contract tests plus a PostgreSQL 16 integration case that writes, replays, conflicts on changed revision content, verifies persisted provenance, and rejects a second tenant without a matching database entitlement.
-- The dedicated PostgreSQL 16 workflow now runs this test after the migration/outbox suite.
+PR #382 implements:
+- Migration 0037 with source-series/revision identity and an append-only temporal-provenance table.
+- Atomic candle + provenance persistence through a fixed SECURITY DEFINER function.
+- Tenant context, market-data write scope, storage entitlement, territory, validity and retention checks in the database.
+- Idempotent same-revision/same-content replay and conflict rejection for changed content.
+- A concrete `PostgresTemporalMarketObservationWriter` and no-fallback public-series PostgreSQL composition.
+- PostgreSQL 16 tests for persistence, replay, conflict, exact tenant boundary and the migration chain.
 
-**Important remaining controls:** exact series rights are currently enforced by the immutable application-level PublicSeriesRightsManifest before storage; migration 0037 independently enforces the tenant/provider/instrument/purpose/territory/storage/retention entitlement, but it does not yet persist and independently re-evaluate the exact series rights manifest in PostgreSQL. The DB function is execute-only for the runtime role, but a direct caller with that role can bypass the application manifest gate if it has an otherwise valid tenant entitlement. A database-backed, versioned series-rights approval or equivalent signed-manifest binding is therefore still required before accepting this path for production. The SHA-256 digest proves payload identity, not source authenticity. No provider is activated, no real investor data is used, and no commercial licence is inferred.
+The previous exact #382 candidate passed 85/85 PostgreSQL 16 tests in both push and PR workflows, with independently checked ZIP digests and metrics JSON manifests. The branch is now being reconciled with the latest main dependency/workflow updates; the reconciled head must pass fresh exact-head CI before merge.
 
-Exact-head PostgreSQL 16 and generic CI results are pending for the latest candidate commit. Until those complete and independent Security/Database review signs off, P4 remains OPEN / NOT ACCEPTED.
+**Remaining controls:** database-backed series-rights approvals are implemented separately in PR #386. Provider signature/canonical payload authenticity, independent Quant/Security/Database review, licensing approval and authorized Staging remain open. SHA-256 proves payload identity, not source authenticity. No provider, investor data or live execution is activated.
