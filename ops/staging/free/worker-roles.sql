@@ -96,7 +96,11 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON nexora.tenant_rate_limits TO nexora_api_run
 GRANT SELECT ON nexora.market_observations,nexora.data_entitlements,nexora.tenants,
     nexora.instruments TO nexora_api_runtime;
 
--- Dedicated ingestion identity: EXECUTE-only, no direct market-table DML.
+-- Dedicated ingestion identity: EXECUTE-only, no direct market-table or entitlement reads.
+REVOKE ALL PRIVILEGES ON nexora.market_observations,
+    nexora.market_observation_temporal_provenance,nexora.data_entitlements,
+    nexora.tenants,nexora.instruments
+    FROM PUBLIC,nexora_market_data_runtime;
 GRANT USAGE ON SCHEMA nexora,nexora_private TO nexora_market_data_runtime;
 GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
     text,text,text[],integer,xid8,bigint,uuid,text,text
@@ -106,6 +110,22 @@ GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(),
     TO nexora_market_data_runtime;
 GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation(
     timestamptz,uuid,uuid,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric
+) TO nexora_market_data_runtime;
+
+-- The versioned public-series rights registry is writable only by the
+-- dedicated NOLOGIN security owner; the market-data function owner is read-only.
+REVOKE ALL PRIVILEGES ON nexora.public_series_rights_approvals
+    FROM PUBLIC,nexora_runtime,nexora_operations_runtime,
+         nexora_api_runtime,nexora_market_data_runtime,nexora_market_data_owner;
+GRANT SELECT ON nexora.public_series_rights_approvals TO nexora_market_data_owner;
+REVOKE ALL ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
+    timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
+    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+) FROM PUBLIC,nexora_runtime,nexora_operations_runtime,nexora_api_runtime,
+    nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora.ingest_market_observation_with_temporal_provenance(
+    timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric,
+    text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
 ) TO nexora_market_data_runtime;
 
 -- Deliberately do not grant role membership to a login here. A separately
