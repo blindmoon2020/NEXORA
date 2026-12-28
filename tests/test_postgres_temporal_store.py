@@ -234,7 +234,7 @@ def test_postgres16_temporal_provenance_schema_is_forced_rls_and_execute_only():
                  JOIN pg_roles owner ON owner.oid=p.proowner
                 WHERE p.oid='nexora.ingest_market_observation_with_temporal_provenance(
                     timestamptz,uuid,text,text,text,timestamptz,numeric,numeric,numeric,
-                    numeric,numeric,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
+                    numeric,numeric,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,text,text
                 )'::regprocedure"""
         ).fetchone()
         assert function == (True, "nexora_market_data_owner")
