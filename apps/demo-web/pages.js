@@ -42,8 +42,8 @@
       <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${esc(common.note)}</span></div>
       <div class="metric-grid module-metrics">${cards}</div>
       <div class="content-grid module-grid">
-        <section class="panel table-panel"><div class="panel-header"><div><h2>${esc(d.heading)}</h2><p>${esc(d.desc)}</p></div><span class="status-pill status-review">SYNTHETIC</span></div>
-          <div class="table-scroll"><table class="data-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+        <section class="panel table-panel" aria-labelledby="module-table-heading"><div class="panel-header"><div><h2 id="module-table-heading">${esc(d.heading)}</h2><p>${esc(d.desc)}</p></div><span class="status-pill status-review">SYNTHETIC</span></div>
+          <div class="table-scroll"><table class="data-table"><caption class="sr-only">${esc(d.heading)}</caption><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
         </section>
         <section class="panel"><div class="panel-header"><div><h2>${esc(d.side)}</h2><p>${lang==="fa"?"وضعیت نمونه و مالکیت کنترل":"Illustrative state and control ownership"}</p></div></div><div class="module-controls">${items}</div>
           <button class="primary-button module-action" type="button">${lang==="fa"?"ثبت یادداشت نمونه":"Add demo note"}</button>
