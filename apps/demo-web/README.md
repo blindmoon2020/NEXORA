@@ -1,35 +1,40 @@
 # NEXORA Web Demo v1
 
-A dependency-free, static, responsive institutional dashboard concept using synthetic data only.
+A dependency-free static institutional portfolio interface using synthetic data only.
 
 ## Run locally
 
 Open `index.html` in a modern browser. No build step, package installation, backend, credentials, API, market-data provider, analytics tracker or external runtime dependency is required.
 
-The optional Google Fonts import in `styles.css` is progressive enhancement only; system fallbacks are defined. For fully offline rendering, remove the first `@import` line and the local font fallbacks remain active.
+All assets are local. Typography uses system fallbacks; no remote font or runtime asset is requested.
 
-## Included
+## Included screens
 
-- Persian RTL and English LTR toggle.
-- Responsive desktop, tablet and mobile navigation.
-- Institutional dark design tokens and accessible semantic controls.
-- Synthetic AUM, risk, instrument count, pending human reviews, portfolio chart and illustrative asset allocation.
-- Risk Gate status, audit-style activity feed, and sample navigation.
-- Clear synthetic-data / no-live-trading boundary.
+- Overview: illustrative AUM, portfolio mix, risk controls and activity.
+- Portfolio: sample holdings, asset classes, weights, valuations and portfolio controls.
+- Risk Center: illustrative VaR / Expected Shortfall metrics, stress scenarios and independent Risk Gate states.
+- Investor Suitability: synthetic profile dimensions, consent and evidence status, human-review workflow.
+- Research: source register, data-quality/freshness indicators and transformation lineage.
+- Reports & Audit: synthetic event trail, report inventory and role/access matrix.
+- Security & settings: navigation placeholder retained for future dedicated administration design.
+- Persian RTL and English LTR; responsive desktop, tablet and mobile navigation.
+
+## Browser validation
+
+The CI workflow runs static contract checks and real Chromium browser tests using Playwright. The browser suite verifies page navigation, locale direction, responsive mobile navigation, rendered data tables and the synthetic-only boundary.
 
 ## Safety boundary
 
-All displayed figures, allocations, assets, dates and events are illustrative placeholders. The demo has no network calls, persistence, authentication, user data, live market feed, broker integration, order submission or investment recommendation. The export control only shows a local confirmation message and does not create or transmit a report.
+Every displayed figure, asset, profile, source, user, event, hash and scenario is illustrative. The demo has no network calls, persistence, authentication, user data, live market feed, broker integration, order submission, suitability decision, psychometric inference or investment recommendation. Local demo controls do not save or transmit information.
 
-This is a frontend design prototype, not a production client portal or a validated suitability/psychometric assessment.
+This is a UX prototype, not a production client portal or a validated suitability assessment. Production integration requires independent security, privacy, data, risk, accessibility and operational acceptance.
 
 ## Manual smoke checklist
 
 1. Open `index.html` in Chrome, Edge or Firefox.
-2. Confirm Persian starts in RTL mode.
-3. Switch to English and confirm LTR layout.
-4. Use each navigation item; sample-page notices should appear.
-5. Change chart period and confirm the illustrative series changes.
-6. On a narrow viewport, open and close the navigation drawer.
-7. Dismiss the synthetic-data notice.
-8. Confirm no live API, external account, or trading action is available.
+2. Confirm Persian starts in RTL mode and switch to English LTR.
+3. Visit Portfolio, Risk, Investor, Research and Reports from the sidebar.
+4. Inspect the holdings and audit tables; horizontally scroll on narrow screens.
+5. At a mobile viewport, open and close the navigation drawer.
+6. Confirm all displayed content is marked synthetic / illustrative.
+7. Confirm there is no login, external API, account connection or trading action.
