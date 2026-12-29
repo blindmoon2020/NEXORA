@@ -35,6 +35,10 @@ V2_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x02"
 CHUNK_BYTES = 1024 * 1024
 
 
+class LegacyBackupSourceIntegrityError(ValueError):
+    """The downloaded legacy object cannot be trusted as the inventoried source."""
+
+
 class LegacyKeyUnwrapper(Protocol):
     def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
         """Unwrap only a historical v1 DEK under the legacy tenant/key policy."""
@@ -231,7 +235,7 @@ def rewrap_legacy_v1_backup_file(
         source_bytes != expected_source_encrypted_bytes
         or source_digest != expected_source_encrypted_sha256
     ):
-        raise ValueError("source encrypted bytes or digest do not match trusted inventory")
+        raise LegacyBackupSourceIntegrityError("source encrypted bytes or digest do not match trusted inventory")
     if not inventory_verifier.verify(
         manifest=trusted_manifest,
         source_locator=source_locator,
@@ -243,40 +247,40 @@ def rewrap_legacy_v1_backup_file(
 
     header, reason = _read_v1_header(src)
     if header is None:
-        raise ValueError(f"legacy v1 envelope rejected: {reason}")
+        raise LegacyBackupSourceIntegrityError(f"legacy v1 envelope rejected: {reason}")
     if header["tenant_id"] != tenant_id or header["backup_id"] != backup_id:
-        raise PermissionError("legacy envelope tenant or backup identity mismatch")
+        raise LegacyBackupSourceIntegrityError("legacy envelope tenant or backup identity mismatch")
 
     with src.open("rb") as input_file:
         if input_file.read(len(V1_MAGIC)) != V1_MAGIC:
-            raise ValueError("unknown legacy envelope")
+            raise LegacyBackupSourceIntegrityError("unknown legacy envelope")
         raw_length = input_file.read(4)
         if len(raw_length) != 4:
-            raise ValueError("truncated legacy header length")
+            raise LegacyBackupSourceIntegrityError("truncated legacy header length")
         header_length = struct.unpack(">I", raw_length)[0]
         if not 1 <= header_length <= HEADER_LIMIT:
-            raise ValueError("invalid legacy header length")
+            raise LegacyBackupSourceIntegrityError("invalid legacy header length")
         header_bytes = input_file.read(header_length)
         if len(header_bytes) != header_length:
-            raise ValueError("truncated legacy header")
+            raise LegacyBackupSourceIntegrityError("truncated legacy header")
         payload_start = input_file.tell()
         total_size = source_before.st_size
         ciphertext_length = total_size - payload_start - TAG_BYTES
         if ciphertext_length < 0:
-            raise ValueError("legacy ciphertext is truncated")
+            raise LegacyBackupSourceIntegrityError("legacy ciphertext is truncated")
         input_file.seek(total_size - TAG_BYTES)
         tag = input_file.read(TAG_BYTES)
         if len(tag) != TAG_BYTES:
-            raise ValueError("legacy authentication tag is truncated")
+            raise LegacyBackupSourceIntegrityError("legacy authentication tag is truncated")
         input_file.seek(payload_start)
 
         try:
             nonce = base64.b64decode(header["nonce"], validate=True)
             wrapped_key = base64.b64decode(header["wrapped_data_key"], validate=True)
         except (ValueError, TypeError) as exc:
-            raise ValueError("legacy key metadata encoding is invalid") from exc
+            raise LegacyBackupSourceIntegrityError("legacy key metadata encoding is invalid") from exc
         if len(nonce) != NONCE_BYTES or not wrapped_key:
-            raise ValueError("legacy nonce or wrapped key is invalid")
+            raise LegacyBackupSourceIntegrityError("legacy nonce or wrapped key is invalid")
 
         legacy_key = legacy_kms.decrypt_data_key(
             tenant_id=tenant_id,
@@ -345,14 +349,14 @@ def rewrap_legacy_v1_backup_file(
                 try:
                     final_plaintext = legacy_decryptor.finalize()
                 except InvalidTag as exc:
-                    raise ValueError("legacy backup authentication failed") from exc
+                    raise LegacyBackupSourceIntegrityError("legacy backup authentication failed") from exc
                 plaintext_digest.update(final_plaintext)
                 plaintext_bytes += len(final_plaintext)
                 if (
                     plaintext_bytes != trusted_manifest.plaintext_bytes
                     or plaintext_digest.hexdigest() != trusted_manifest.plaintext_sha256
                 ):
-                    raise ValueError("legacy plaintext does not match trusted manifest")
+                    raise LegacyBackupSourceIntegrityError("legacy plaintext does not match trusted manifest")
                 output_file.write(v2_encryptor.update(final_plaintext))
                 output_file.write(v2_encryptor.finalize())
                 output_file.write(v2_encryptor.tag)
@@ -365,7 +369,7 @@ def rewrap_legacy_v1_backup_file(
                 getattr(source_before, field) != getattr(source_after, field)
                 for field in stable_fields
             ):
-                raise RuntimeError("source backup changed during rewrap")
+                raise LegacyBackupSourceIntegrityError("source backup changed during rewrap")
             destination_bytes, destination_digest = _hash_file(temp_path)
             _publish_no_replace(temp_path, dst)
         except Exception:
