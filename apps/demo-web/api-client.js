@@ -54,6 +54,51 @@
     }
     return body;
   };
+  const validatePortfolioPage = (page) => {
+    if (!page || !Array.isArray(page.portfolios) || typeof page.has_more !== "boolean") {
+      throw new Error("Portfolio API response failed schema validation");
+    }
+    for (const item of page.portfolios) {
+      if (!item || typeof item.portfolio_id !== "string" ||
+          typeof item.name !== "string" || typeof item.base_currency !== "string" ||
+          !Number.isInteger(item.version) || typeof item.created_at !== "string" ||
+          typeof item.updated_at !== "string") {
+        throw new Error("Portfolio API returned an invalid record");
+      }
+    }
+    if (page.has_more && (!page.next_cursor ||
+        typeof page.next_cursor.updated_at !== "string" ||
+        typeof page.next_cursor.portfolio_id !== "string")) {
+      throw new Error("Portfolio API cursor is incomplete");
+    }
+  };
+  const loadMore = async () => {
+    if (busy || !connected || !latest?.hasMore || !latest.nextCursor) return;
+    busy = true;
+    try {
+      const token = window.NEXORA_AUTH?.getAccessToken();
+      if (!token) throw new Error("Session expired; sign in again");
+      const query = new URLSearchParams({
+        page_size: "50",
+        cursor_updated_at: latest.nextCursor.updated_at,
+        cursor_portfolio_id: latest.nextCursor.portfolio_id
+      });
+      const page = await request("/v1/portfolios?" + query.toString(), token);
+      validatePortfolioPage(page);
+      const existing = new Set(latest.portfolios.map((item) => item.portfolio_id));
+      latest = {
+        ...latest,
+        portfolios: latest.portfolios.concat(page.portfolios.filter((item) => !existing.has(item.portfolio_id))),
+        hasMore: page.has_more,
+        nextCursor: page.next_cursor
+      };
+      window.dispatchEvent(new CustomEvent("nexora:api-connected", { detail: latest }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not load more portfolios");
+    } finally {
+      busy = false;
+    }
+  };
   const connect = async () => {
     if (busy) return;
     busy = true;
@@ -77,9 +122,7 @@
         throw new Error("The authenticated membership lacks portfolio:read");
       }
       const page = await request("/v1/portfolios?page_size=50", token);
-      if (!Array.isArray(page.portfolios) || typeof page.has_more !== "boolean") {
-        throw new Error("Portfolio API response failed schema validation");
-      }
+      validatePortfolioPage(page);
       latest = { portfolios: page.portfolios, hasMore: page.has_more, nextCursor: page.next_cursor, session };
       connected = true;
       setStatus(statusText("API متصل · داده واقعی و فقط خواندنی", "API connected · live read-only data"), true);
@@ -101,6 +144,7 @@
   window.NEXORA_API = Object.freeze({
     connect,
     refresh: connect,
+    loadMore,
     disconnect: () => {
       connected = false;
       latest = null;
