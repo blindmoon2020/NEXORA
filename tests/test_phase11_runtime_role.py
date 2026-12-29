@@ -41,67 +41,89 @@ APPEND_ONLY_TABLES = (
 
 @pytest.fixture(scope="module")
 def runtime_db():
+    """Run role-hardening acceptance in a private disposable database.
+
+    The PostgreSQL integration workflow also applies migrations to its shared
+    service database. Reapplying non-idempotent migrations there makes this
+    fixture order-dependent, so every test module gets an isolated database.
+    """
     dsn = os.getenv("NEXORA_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("NEXORA_TEST_POSTGRES_DSN is not configured")
     psycopg = pytest.importorskip("psycopg")
-    connection = psycopg.connect(dsn, autocommit=True)
-    for migration in sorted(Path("db/postgresql").glob("*.sql")):
-        connection.execute(migration.read_text(encoding="utf-8"))
-    connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
-    connection.execute("""
-        CREATE OR REPLACE FUNCTION public.nexora_phase11_test_provision_key()
-        RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-        SET search_path=pg_catalog,nexora_private
-        AS $test$
-        BEGIN
-          INSERT INTO nexora_private.tenant_context_keys
-              (key_id,tenant_id,secret,active,revoked_at)
-          VALUES ('phase11-test-v1',NEW.tenant_id,public.digest(decode(repeat('44',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
-          ON CONFLICT (key_id,tenant_id) DO UPDATE
-             SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
-          RETURN NEW;
-        END
-        $test$;
-        DROP TRIGGER IF EXISTS nexora_phase11_test_key ON nexora.tenants;
-        CREATE TRIGGER nexora_phase11_test_key AFTER INSERT ON nexora.tenants
-        FOR EACH ROW EXECUTE FUNCTION public.nexora_phase11_test_provision_key();
-    """)
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
 
-    connection.execute(f"""
-        DO $$
-        BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{RUNTIME_ROLE}') THEN
-            CREATE ROLE {RUNTIME_ROLE}
-              NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
-          ELSE
-            ALTER ROLE {RUNTIME_ROLE}
-              NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
-          END IF;
-        END $$;
-    """)
-    connection.execute(
-        f"REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
-    )
-    connection.execute(
-        f"REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
-    )
-    connection.execute(f"GRANT USAGE ON SCHEMA nexora TO {RUNTIME_ROLE}")
-    # The only table grant needed by the RLS behavior test is SELECT on portfolios.
-    connection.execute(
-        f"GRANT SELECT ON TABLE nexora.portfolios,nexora.tenants TO {RUNTIME_ROLE}"
-    )
-    connection.execute(f"GRANT USAGE ON SCHEMA nexora_private TO {RUNTIME_ROLE}")
-    connection.execute(
-        f"GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO {RUNTIME_ROLE}"
-    )
-    connection.execute(
-        f"""GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
-            text,text,text[],integer,xid8,bigint,uuid,text,text
-        ) TO {RUNTIME_ROLE}"""
-    )
-    yield connection
-    connection.close()
+    database_name = f"nexora_phase11_{uuid4().hex[:16]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    connection = None
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        isolated_dsn = make_conninfo(dsn, dbname=database_name)
+        connection = psycopg.connect(isolated_dsn, autocommit=True)
+        for migration in sorted(Path("db/postgresql").glob("*.sql")):
+            connection.execute(migration.read_text(encoding="utf-8"))
+        connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+        connection.execute("""
+            CREATE OR REPLACE FUNCTION public.nexora_phase11_test_provision_key()
+            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path=pg_catalog,nexora_private
+            AS $test$
+            BEGIN
+              INSERT INTO nexora_private.tenant_context_keys
+                  (key_id,tenant_id,secret,active,revoked_at)
+              VALUES ('phase11-test-v1',NEW.tenant_id,public.digest(decode(repeat('44',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
+              ON CONFLICT (key_id,tenant_id) DO UPDATE
+                 SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+              RETURN NEW;
+            END
+            $test$;
+            DROP TRIGGER IF EXISTS nexora_phase11_test_key ON nexora.tenants;
+            CREATE TRIGGER nexora_phase11_test_key AFTER INSERT ON nexora.tenants
+            FOR EACH ROW EXECUTE FUNCTION public.nexora_phase11_test_provision_key();
+        """)
+
+        connection.execute(f"""
+            DO $$
+            BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{RUNTIME_ROLE}') THEN
+                CREATE ROLE {RUNTIME_ROLE}
+                  NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+              ELSE
+                ALTER ROLE {RUNTIME_ROLE}
+                  NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+              END IF;
+            END $$;
+        """)
+        connection.execute(
+            f"REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
+        )
+        connection.execute(
+            f"REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA nexora FROM {RUNTIME_ROLE}"
+        )
+        connection.execute(f"GRANT USAGE ON SCHEMA nexora TO {RUNTIME_ROLE}")
+        connection.execute(
+            f"GRANT SELECT ON TABLE nexora.portfolios,nexora.tenants TO {RUNTIME_ROLE}"
+        )
+        connection.execute(f"GRANT USAGE ON SCHEMA nexora_private TO {RUNTIME_ROLE}")
+        connection.execute(
+            f"GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO {RUNTIME_ROLE}"
+        )
+        connection.execute(
+            f"""GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
+                text,text,text[],integer,xid8,bigint,uuid,text,text
+            ) TO {RUNTIME_ROLE}"""
+        )
+        yield connection
+    finally:
+        if connection is not None:
+            connection.close()
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
 
 
 def test_runtime_role_is_non_login_non_privileged_non_owner_and_non_member(runtime_db):
