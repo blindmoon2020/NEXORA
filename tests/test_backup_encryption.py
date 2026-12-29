@@ -5,6 +5,7 @@ from pathlib import Path
 import hashlib
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from nexora.security.backup_encryption import (
@@ -23,21 +24,30 @@ class FakeKMS:
         self._active_key = {"tenant-a": "tenant-a-key-v1"}
         self._revoked: set[str] = set()
 
-    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
+    def generate_data_key(
+        self, *, tenant_id: str, purpose: str, resource_id: str
+    ) -> DataKey:
+        if not tenant_id.strip() or not purpose.strip() or not resource_id.strip():
+            raise ValueError("tenant, purpose and resource context are required")
         key_id = self._active_key[tenant_id]
         plaintext = AESGCM.generate_key(bit_length=256)
         nonce = os.urandom(12)
-        aad = f"{tenant_id}:{key_id}".encode()
+        aad = f"{tenant_id}:{key_id}:{purpose}:{resource_id}".encode()
         wrapped = nonce + AESGCM(self._master_keys[key_id]).encrypt(nonce, plaintext, aad)
         return DataKey(key_id, plaintext, wrapped, "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+        purpose: str, resource_id: str,
+    ) -> bytes:
+        if not tenant_id.strip() or not purpose.strip() or not resource_id.strip():
+            raise PermissionError("tenant, purpose and resource context are required")
         if key_id in self._revoked:
             raise PermissionError("KMS key is revoked")
         if key_id not in self._master_keys or self._active_key.get(tenant_id) is None:
             raise PermissionError("KMS key is not authorized for tenant")
         nonce, ciphertext = wrapped_key[:12], wrapped_key[12:]
-        aad = f"{tenant_id}:{key_id}".encode()
+        aad = f"{tenant_id}:{key_id}:{purpose}:{resource_id}".encode()
         return AESGCM(self._master_keys[key_id]).decrypt(nonce, ciphertext, aad)
 
     def rotate_key(self, *, tenant_id: str, key_id: str) -> str:
@@ -71,7 +81,7 @@ def test_streaming_encrypted_backup_round_trip_and_tenant_binding(tmp_path: Path
     assert encrypted.read_bytes() != original
     assert encrypted.stat().st_mode & 0o777 == 0o600
 
-    with pytest.raises(BackupEncryptionError, match="tenant or identity"):
+    with pytest.raises(BackupEncryptionError, match="tenant, purpose or resource"):
         decrypt_backup_file(
             encrypted, restored, tenant_id="tenant-b", backup_id="backup-001",
             expected_plaintext_sha256=hashlib.sha256(original).hexdigest(),
@@ -205,7 +215,7 @@ def test_encryption_failure_after_first_chunk_removes_partial_artifact_and_temp(
 
 def test_encryption_rejects_invalid_kms_data_key_before_creating_artifact(tmp_path: Path):
     class InvalidKMS(FakeKMS):
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
             from nexora.security.storage_contracts import DataKey
             return DataKey("bad-key", b"short", b"wrapped", "AES-256-GCM")
 
@@ -313,7 +323,7 @@ def test_decryption_rejects_manifest_plaintext_mismatch_without_publishing(tmp_p
 
 def test_kms_generate_data_key_failure_fails_closed_without_artifact_or_temp(tmp_path: Path):
     class UnavailableKMS(FakeKMS):
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
             raise ConnectionError("KMS unavailable")
 
     source = tmp_path / "source.dump"
@@ -341,7 +351,10 @@ def test_kms_unwrap_failure_fails_closed_without_publishing_plaintext(tmp_path: 
     )
 
     class UnavailableUnwrapKMS(FakeKMS):
-        def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+        def decrypt_data_key(
+            self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+            purpose: str, resource_id: str,
+        ) -> bytes:
             raise ConnectionError("KMS unwrap unavailable")
 
     with pytest.raises(ConnectionError, match="KMS unwrap unavailable"):
@@ -361,9 +374,11 @@ def test_backup_encryption_requests_tenant_and_backup_purpose_scoped_dek(tmp_pat
             super().__init__()
             self.requests = []
 
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
-            self.requests.append((tenant_id, purpose))
-            return super().generate_data_key(tenant_id=tenant_id, purpose=purpose)
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
+            self.requests.append((tenant_id, purpose, resource_id))
+            return super().generate_data_key(
+                tenant_id=tenant_id, purpose=purpose, resource_id=resource_id
+            )
 
     kms = RecordingKMS()
     source = tmp_path / "source.dump"
@@ -374,5 +389,96 @@ def test_backup_encryption_requests_tenant_and_backup_purpose_scoped_dek(tmp_pat
         backup_id="backup-purpose-bound", kms=kms,
     )
 
-    assert kms.requests == [("tenant-a", "backup:backup-purpose-bound")]
+    assert kms.requests == [("tenant-a", "backup:backup-purpose-bound", "backup-purpose-bound")]
     assert encrypted.is_file()
+
+
+
+def test_kms_unwrap_rejects_wrong_purpose_and_resource_context():
+    kms = FakeKMS()
+    generated = kms.generate_data_key(
+        tenant_id="tenant-a", purpose="backup:backup-bound", resource_id="backup-bound"
+    )
+    for purpose, resource_id in (
+        ("backup:another-backup", "backup-bound"),
+        ("backup:backup-bound", "another-backup"),
+        ("session:backup-bound", "backup-bound"),
+    ):
+        with pytest.raises(InvalidTag):
+            kms.decrypt_data_key(
+                tenant_id="tenant-a", key_id=generated.key_id,
+                wrapped_key=generated.wrapped_key, purpose=purpose, resource_id=resource_id,
+            )
+    with pytest.raises(PermissionError, match="not authorized for tenant"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-b", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-bound",
+            resource_id="backup-bound",
+        )
+
+
+def test_kms_unwrap_requires_nonempty_context():
+    kms = FakeKMS()
+    generated = kms.generate_data_key(
+        tenant_id="tenant-a", purpose="backup:backup-bound", resource_id="backup-bound"
+    )
+    with pytest.raises(ValueError, match="required"):
+        kms.generate_data_key(tenant_id="tenant-a", purpose="", resource_id="backup-bound")
+    for purpose, resource_id in (("", "backup-bound"), ("backup:backup-bound", "")):
+        with pytest.raises(PermissionError, match="required"):
+            kms.decrypt_data_key(
+                tenant_id="tenant-a", key_id=generated.key_id,
+                wrapped_key=generated.wrapped_key, purpose=purpose, resource_id=resource_id,
+            )
+
+
+def test_legacy_unbound_backup_envelope_is_rejected(tmp_path: Path):
+    source = tmp_path / "legacy-v1.nxenc"
+    restored = tmp_path / "legacy-restored.dump"
+    # Legacy v1 marker is deliberately not accepted by the v2 purpose-bound reader.
+    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\x00\x01" + b"\x00\x00\x00\x01" + b"{}")
+    with pytest.raises(BackupEncryptionError, match="unknown encrypted backup format"):
+        decrypt_backup_file(
+            source, restored, tenant_id="tenant-a", backup_id="legacy",
+            expected_plaintext_sha256=hashlib.sha256(b"").hexdigest(),
+            expected_plaintext_bytes=0, kms=FakeKMS(),
+        )
+    assert not restored.exists()
+
+
+def test_envelope_header_binds_expected_purpose_and_resource(tmp_path: Path):
+    import json
+    import struct
+    import nexora.security.backup_encryption as encryption
+
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "bound.enc"
+    restored = tmp_path / "restored.dump"
+    source.write_bytes(b"purpose and resource binding")
+    encrypt_backup_file(
+        source, encrypted, tenant_id="tenant-a", backup_id="backup-bound", kms=kms
+    )
+
+    raw = encrypted.read_bytes()
+    offset = len(encryption._MAGIC)
+    header_length = struct.unpack(">I", raw[offset:offset + 4])[0]
+    header = json.loads(raw[offset + 4:offset + 4 + header_length])
+    assert header["version"] == 2
+    assert header["purpose"] == "backup:backup-bound"
+    assert header["resource_id"] == "backup-bound"
+
+    header["purpose"] = "backup:other"
+    changed = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
+    tampered = tmp_path / "tampered.enc"
+    tampered.write_bytes(
+        encryption._MAGIC + struct.pack(">I", len(changed)) + changed
+        + raw[offset + 4 + header_length:]
+    )
+    with pytest.raises(BackupEncryptionError, match="purpose or resource"):
+        decrypt_backup_file(
+            tampered, restored, tenant_id="tenant-a", backup_id="backup-bound",
+            expected_plaintext_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            expected_plaintext_bytes=source.stat().st_size, kms=kms,
+        )
+    assert not restored.exists()
