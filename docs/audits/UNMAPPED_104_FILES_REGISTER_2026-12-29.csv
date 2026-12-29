@@ -34,7 +34,6 @@ path,blob_sha,size_bytes,area,review_status
 "docs/architecture/local-first-portable-backup-testing.md","4355c6cd37f704305ae877b9690711b9b96da5f4","3214","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
 "docs/architecture/r2-control-plane-adapter-design.md","bbb6fb276db5be1ce230df3dbfa315873bef5269","9057","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
 "docs/audits/P1_P5_P8_FOCUSED_REAUDIT_AND_BACKUP_CONTRACT_2026-12-22.md","b3002c2182470677d434720e4d64bbfd48351bd1","12485","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
-"docs/audits/STAGE6_331_FILE_AUDIT_MATRIX.csv","2d689fbd9266edaefb01375ab5c475e48b19c923","128960","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
 "docs/data/P4_PUBLIC_DATA_SOURCE_RIGHTS_REGISTER_2026-12-28.md","02e467dda041062517f89345d51daef014fbb4b3","6033","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
 "docs/reports/backup-restore-disaster-recovery-audit-2026-12-20.md","c6d63a04abb671fb7a756903a53893d5c0df941f","5778","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
 "docs/reports/backup-restore-disaster-recovery-independent-review-2026-12-22.md","d3c1c33a0af3a9e9259d7cc7c98555b0aaf126a3","14331","DOCUMENTATION","PENDING_FILE_BY_FILE_REVIEW"
