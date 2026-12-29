@@ -128,8 +128,16 @@ def _fsync_directory(directory: Path) -> None:
 
 def _publish_no_replace(temp_path: Path, destination: Path) -> None:
     os.link(temp_path, destination)
-    temp_path.unlink()
-    _fsync_directory(destination.parent)
+    try:
+        temp_path.unlink()
+        _fsync_directory(destination.parent)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        try:
+            _fsync_directory(destination.parent)
+        except OSError:
+            pass
+        raise
 
 
 def rewrap_legacy_v1_backup_file(
@@ -153,6 +161,8 @@ def rewrap_legacy_v1_backup_file(
     The destination is created atomically without replacement.
     """
     src, dst = Path(source), Path(destination)
+    if not isinstance(trusted_manifest, TrustedBackupManifest):
+        raise TypeError("trusted_manifest must be independently verified manifest metadata")
     if src.is_symlink() or not src.is_file():
         raise ValueError("source must be a regular, non-symlink file")
     if src.resolve() == dst.resolve():
