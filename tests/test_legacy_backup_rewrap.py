@@ -39,6 +39,7 @@ class PurposeBoundKMS:
     def __init__(self):
         self.keys: dict[str, bytes] = {}
         self.calls = []
+        self.unwrap_contexts = []
 
     def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str) -> DataKey:
         self.calls.append((tenant_id, purpose, resource_id))
@@ -49,9 +50,13 @@ class PurposeBoundKMS:
         self.keys["kms-v2-key-1"] = key
         return DataKey("kms-v2-key-1", key, b"wrapped-v2", "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
-        if (tenant_id, key_id, wrapped_key) != (
-            "tenant-a", "kms-v2-key-1", b"wrapped-v2"
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+        purpose: str, resource_id: str,
+    ) -> bytes:
+        self.unwrap_contexts.append((tenant_id, purpose, resource_id))
+        if (tenant_id, key_id, wrapped_key, purpose, resource_id) != (
+            "tenant-a", "kms-v2-key-1", b"wrapped-v2", "backup:backup-1", "backup-1"
         ):
             raise PermissionError("purpose/resource unwrap binding denied")
         return self.keys[key_id]
@@ -338,6 +343,25 @@ def test_rewrap_requires_independent_inventory_provenance_verification(tmp_path:
     assert not destination.exists()
 
 
+def test_purpose_bound_kms_rejects_wrong_purpose_and_resource_context():
+    kms = PurposeBoundKMS()
+    generated = kms.generate_data_key(
+        tenant_id="tenant-a", purpose="backup:backup-1", resource_id="backup-1"
+    )
+    with pytest.raises(PermissionError, match="purpose/resource"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-other",
+            resource_id="backup-1",
+        )
+    with pytest.raises(PermissionError, match="purpose/resource"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-1",
+            resource_id="backup-other",
+        )
+
+
 def test_existing_v2_backup_verification_streams_without_plaintext_file(tmp_path):
     source, destination = tmp_path / "legacy.nxenc", tmp_path / "existing-v2.nxenc"
     legacy_key, plaintext, manifest = _candidate(source)
@@ -360,6 +384,7 @@ def test_existing_v2_backup_verification_streams_without_plaintext_file(tmp_path
     assert verified.encrypted_sha256 == receipt.destination_encrypted_sha256
     assert verified.plaintext_sha256 == manifest.plaintext_sha256
     assert verified.plaintext_bytes == manifest.plaintext_bytes
+    assert v2_kms.unwrap_contexts == [("tenant-a", "backup:backup-1", "backup-1")]
     assert {item.name for item in tmp_path.iterdir()} == {"legacy.nxenc", "existing-v2.nxenc"}
 
 
