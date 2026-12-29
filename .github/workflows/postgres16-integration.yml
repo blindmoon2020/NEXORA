@@ -29,6 +29,7 @@ jobs:
           --health-retries 10
     env:
       NEXORA_TEST_POSTGRES_DSN: postgresql://nexora:nexora_test_only@localhost:5432/nexora_test
+      NEXORA_PG_CONTAINER_USER: nexora
       NEXORA_RECOVERY_METRICS_PATH: artifacts/postgres16-worker-recovery-metrics.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
