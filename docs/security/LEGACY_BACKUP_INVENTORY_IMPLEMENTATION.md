@@ -61,3 +61,28 @@ by this inventory change. Rewrap remains blocked until the v2 contract is
 reconciled onto the target base, an authorized KMS provider and recovery
 identity are independently validated, and atomic publication/rollback,
 immutable receipts, idempotency, quarantine and human approval are tested.
+
+
+## Follow-up hardening — exact-head CI PASS
+
+The strict-header regression update is verified on final branch head
+`93e126e3dd16be44b277618164bab97a5fbe0f35`.
+
+- NEXORA CI run `52464953313`: **1,327 passed, 186 skipped, 0 failed**;
+  optional portfolio optimizer **6 passed**; focused P4 regression **49 passed**.
+- Security Checks run `52464953340`: **PASS** — unit tests, Bandit Python
+  SAST, pip-audit, secret scan, third-party license inventory, CycloneDX SBOM
+  generation and evidence verification all completed successfully.
+- Evidence artifact `18121272644`, expiry `2027-01-28T06:31:20Z`;
+  GitHub digest and independently downloaded ZIP SHA-256 both equal
+  `421bf0cff5a6c8e2d9bf4f0b32d730ae255bd4c634d07b236519fc10d7757f37`.
+- Artifact manifest tested head and workflow SHA both equal
+  `93e126e3dd16be44b277618164bab97a5fbe0f35`. The JUnit full-suite file
+  contains 1,513 tests: 1,327 passed and 186 skipped. The skips are mainly
+  PostgreSQL-dependent tests without `NEXORA_TEST_POSTGRES_DSN`; dedicated
+  PostgreSQL 16 acceptance is a separate workflow and is not implied here.
+
+The PR remains open and unmerged pending independent review. This CI result
+validates repository tests and static security checks only; it does not
+authorize production inventory, legacy key unwrap, plaintext creation, rewrap,
+or backup publication.
