@@ -10,7 +10,7 @@ on:
       - ".github/workflows/web-demo-validation.yml"
       - "docs/architecture/NEXORA_WEB_DESIGN_SYSTEM_V1.md"
   push:
-    branches: ["main"]
+    branches: ["main", "feat/**"]
     paths:
       - "apps/demo-web/**"
       - "apps/demo-mobile/**"
