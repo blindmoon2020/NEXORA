@@ -249,24 +249,1923 @@ BEGIN
         RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
             USING ERRCODE='22023';
     END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids') IS DISTINCT FROM 'array'
+       OR CASE WHEN jsonb_typeof(p_receipt->'approval_ids')='array'
+               THEN jsonb_array_length(p_receipt->'approval_ids') ELSE -1 END <> 2
+       OR jsonb_typeof(p_receipt->'approval_ids'->0) IS DISTINCT FROM 'string'
+       OR jsonb_typeof(p_receipt->'approval_ids'->1) IS DISTINCT FROM 'string'
+       OR COALESCE(length(btrim(p_receipt->'approval_ids'->>0)),0)=0
+       OR COALESCE(length(btrim(p_receipt->'approval_ids'->>1)),0)=0
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR COALESCE(p_receipt->>'destination_sha256','') !~ '^[0-9a-f]{64}
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id' IS DISTINCT FROM v_row.backup_id
+       OR p_receipt->>'source_sha256' IS DISTINCT FROM btrim(v_row.source_sha256)
+       OR CASE WHEN COALESCE(p_receipt->>'source_bytes','') ~ '^[0-9]+
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
     IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
        OR jsonb_array_length(p_receipt->'approval_ids')<>2
-       OR jsonb_typeof(p_receipt->'approval_ids'->0)<>'string'
-       OR jsonb_typeof(p_receipt->'approval_ids'->1)<>'string'
-       OR length(btrim(p_receipt->'approval_ids'->>0))=0
-       OR length(btrim(p_receipt->'approval_ids'->>1))=0
        OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
        OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
        OR (p_receipt->>'destination_bytes')::bigint<=0
        OR (p_receipt->>'source_bytes')::bigint<=0
-       OR jsonb_typeof(p_receipt->'destination_immutable')<>'boolean'
        OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
-       OR jsonb_typeof(p_receipt->'destination_legal_hold')<>'boolean'
-       OR length(btrim(p_receipt->>'manifest_id'))=0
-       OR length(btrim(p_receipt->>'destination_object_ref'))=0
-       OR length(btrim(p_receipt->>'destination_version_id'))=0
-       OR length(btrim(p_receipt->>'destination_etag'))=0
        OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR CASE WHEN COALESCE(p_receipt->>'destination_bytes','') ~ '^[0-9]+
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+               THEN (p_receipt->>'destination_bytes')::bigint ELSE 0 END <= 0
+       OR CASE WHEN COALESCE(p_receipt->>'source_bytes','') ~ '^[0-9]+
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+               THEN (p_receipt->>'source_bytes')::bigint ELSE 0 END <= 0
+       OR jsonb_typeof(p_receipt->'destination_immutable') IS DISTINCT FROM 'boolean'
+       OR CASE WHEN jsonb_typeof(p_receipt->'destination_immutable')='boolean'
+               THEN (p_receipt->>'destination_immutable')::boolean ELSE false END IS DISTINCT FROM true
+       OR jsonb_typeof(p_receipt->'destination_legal_hold') IS DISTINCT FROM 'boolean'
+       OR COALESCE(length(btrim(p_receipt->>'manifest_id')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_object_ref')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_version_id')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0
+       OR p_receipt->>'tenant_id' IS DISTINCT FROM v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+               THEN (p_receipt->>'source_bytes')::bigint ELSE -1 END <> v_row.source_bytes
+       OR p_receipt->>'source_version' IS DISTINCT FROM v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR CASE WHEN COALESCE(p_receipt->>'destination_bytes','') ~ '^[0-9]+
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+               THEN (p_receipt->>'destination_bytes')::bigint ELSE 0 END <= 0
+       OR CASE WHEN COALESCE(p_receipt->>'source_bytes','') ~ '^[0-9]+
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+       OR p_source_bytes IS NULL OR p_source_bytes<=0
+       OR p_lease_token IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 30 AND 900 THEN
+        RAISE EXCEPTION 'invalid backup rewrap reservation input' USING ERRCODE='22023';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-idempotency:'||v_tenant::text||':'||p_idempotency_key,0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        'backup-rewrap-source:'||v_tenant::text||':'||p_source_locator||':'||p_source_version||':'||p_source_sha256,0));
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant
+       AND (o.idempotency_key=p_idempotency_key
+            OR (o.source_locator=p_source_locator AND o.source_version=p_source_version
+                AND o.source_sha256=p_source_sha256))
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,
+               v_row.source_version,v_row.source_sha256,v_row.source_bytes)
+           IS DISTINCT FROM
+           ROW(p_idempotency_key,p_backup_id,p_source_locator,
+               p_source_version,p_source_sha256,p_source_bytes) THEN
+            RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict'
+                USING ERRCODE='23505';
+        END IF;
+        IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
+            RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,
+                                NULL::timestamptz,v_row.receipt;
+            RETURN;
+        END IF;
+        IF v_row.lease_expires_at > v_now THEN
+            RETURN QUERY SELECT v_row.operation_id,'IN_PROGRESS'::text,NULL::uuid,
+                                v_row.lease_expires_at,NULL::jsonb;
+            RETURN;
+        END IF;
+        UPDATE nexora.backup_rewrap_operations AS o
+           SET lease_token=p_lease_token,
+               lease_expires_at=v_now+make_interval(secs=>p_lease_seconds)
+         WHERE o.tenant_id=v_tenant AND o.operation_id=v_row.operation_id
+         RETURNING * INTO v_row;
+        INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+        VALUES (v_tenant,v_row.operation_id,'LEASE_TAKEOVER',
+                jsonb_build_object('lease_expires_at',v_row.lease_expires_at));
+        RETURN QUERY SELECT v_row.operation_id,'RESERVED'::text,v_row.lease_token,
+                            v_row.lease_expires_at,NULL::jsonb;
+        RETURN;
+    END IF;
+
+    INSERT INTO nexora.backup_rewrap_operations(
+        tenant_id,idempotency_key,backup_id,source_locator,source_version,
+        source_sha256,source_bytes,state,lease_token,lease_expires_at
+    ) VALUES (
+        v_tenant,p_idempotency_key,p_backup_id,p_source_locator,p_source_version,
+        p_source_sha256,p_source_bytes,'RESERVED',p_lease_token,
+        v_now+make_interval(secs=>p_lease_seconds)
+    ) RETURNING * INTO v_row;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,v_row.operation_id,'RESERVED','{}'::jsonb);
+    RETURN QUERY SELECT v_row.operation_id,v_row.state,v_row.lease_token,
+                        v_row.lease_expires_at,NULL::jsonb;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_receipt jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+    v_row nexora.backup_rewrap_operations%ROWTYPE;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR jsonb_typeof(p_receipt)<>'object'
+       OR NOT (p_receipt ?& ARRAY[
+           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
+           'destination_object_ref','destination_version_id','destination_sha256',
+           'destination_bytes','destination_etag','destination_retention_until',
+           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
+       ])
+       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+        RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids')<>'array'
+       OR jsonb_array_length(p_receipt->'approval_ids')<>2
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
+       OR p_receipt->>'destination_sha256' !~ '^[0-9a-f]{64}$'
+       OR (p_receipt->>'destination_bytes')::bigint<=0
+       OR (p_receipt->>'source_bytes')::bigint<=0
+       OR (p_receipt->>'destination_immutable')::boolean IS DISTINCT FROM true
+       OR (p_receipt->>'tenant_id')<>v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+            USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED' OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    IF p_receipt->>'backup_id'<>v_row.backup_id
+       OR p_receipt->>'source_sha256'<>btrim(v_row.source_sha256)
+       OR (p_receipt->>'source_bytes')::bigint<>v_row.source_bytes
+       OR p_receipt->>'source_version'<>v_row.source_version THEN
+        RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
+            USING ERRCODE='23514';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='COMPLETED',receipt=p_receipt,lease_token=NULL,
+           lease_expires_at=NULL,completed_at=clock_timestamp()
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'COMPLETED',
+            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
+    p_operation_id uuid,
+    p_lease_token uuid,
+    p_reason_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,nexora,nexora_private
+AS $function$
+DECLARE
+    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
+BEGIN
+    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
+        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
+    END IF;
+    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
+    END IF;
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+       AND o.state='RESERVED' AND o.lease_token=p_lease_token
+       AND o.lease_expires_at>clock_timestamp();
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+ALTER FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
+    OWNER TO nexora_backup_rewrap_owner;
+ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
+    OWNER TO nexora_backup_rewrap_owner;
+
+REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
+GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+
+COMMENT ON TABLE nexora.backup_rewrap_operations IS
+    'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
+COMMENT ON TABLE nexora.backup_rewrap_events IS
+    'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
+
+               THEN (p_receipt->>'source_bytes')::bigint ELSE 0 END <= 0
+       OR jsonb_typeof(p_receipt->'destination_immutable') IS DISTINCT FROM 'boolean'
+       OR CASE WHEN jsonb_typeof(p_receipt->'destination_immutable')='boolean'
+               THEN (p_receipt->>'destination_immutable')::boolean ELSE false END IS DISTINCT FROM true
+       OR jsonb_typeof(p_receipt->'destination_legal_hold') IS DISTINCT FROM 'boolean'
+       OR COALESCE(length(btrim(p_receipt->>'manifest_id')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_object_ref')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_version_id')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0
+       OR p_receipt->>'tenant_id' IS DISTINCT FROM v_tenant::text THEN
         RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
             USING ERRCODE='22023';
     END IF;
