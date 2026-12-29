@@ -22,20 +22,29 @@ class RoundTripKMS:
         self.master = AESGCM.generate_key(bit_length=256)
         self.context: dict[bytes, bytes] = {}
 
-    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
+    def generate_data_key(
+        self, *, tenant_id: str, purpose: str, resource_id: str
+    ) -> DataKey:
+        if not tenant_id or not purpose or not resource_id:
+            raise ValueError("tenant, purpose and resource context are required")
         key = AESGCM.generate_key(bit_length=256)
         nonce = os.urandom(12)
-        aad = f"{tenant_id}:{purpose}".encode()
+        aad = f"{tenant_id}:{purpose}:{resource_id}".encode()
         wrapped = nonce + AESGCM(self.master).encrypt(nonce, key, aad)
         self.context[wrapped] = aad
         return DataKey("test-kms-key", key, wrapped, "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+        purpose: str, resource_id: str,
+    ) -> bytes:
         if key_id != "test-kms-key" or wrapped_key not in self.context:
             raise PermissionError("unknown test key")
-        aad = self.context[wrapped_key]
-        if not aad.startswith(f"{tenant_id}:backup:".encode()):
-            raise PermissionError("tenant key binding mismatch")
+        if not tenant_id or not purpose or not resource_id:
+            raise PermissionError("tenant, purpose and resource context are required")
+        aad = f"{tenant_id}:{purpose}:{resource_id}".encode()
+        if self.context[wrapped_key] != aad:
+            raise PermissionError("tenant, purpose or resource context mismatch")
         return AESGCM(self.master).decrypt(wrapped_key[:12], wrapped_key[12:], aad)
 
 
