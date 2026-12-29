@@ -304,6 +304,7 @@ REVOKE CREATE ON SCHEMA nexora FROM nexora_backup_rewrap_owner;
 REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA nexora TO nexora_runtime;
 GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
 GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
 GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
