@@ -11,6 +11,10 @@ from nexora.storage.s3_backup_provider import S3BackupConfig, S3BackupProvider
 from nexora.storage.backup_provider import BackupStorageError, validate_download_receipt
 
 
+class FakeNotFound(Exception):
+    response = {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}}
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}
@@ -31,7 +35,7 @@ class FakeS3:
         if VersionId is None:
             matches = [v for (b, k, v) in self.objects if b == Bucket and k == Key]
             if not matches:
-                raise KeyError((Bucket, Key))
+                raise FakeNotFound((Bucket, Key))
             VersionId = matches[-1]
         item = self.objects[(Bucket, Key, VersionId)]
         return {
@@ -239,3 +243,35 @@ def test_s3_provider_reconciliation_rejects_digest_or_identity_mismatch(tmp_path
             tenant_id="tenant-a", backup_id="rewrap-operation-002",
             expected_sha256="0" * 64, expected_size_bytes=len(payload),
         )
+
+
+def test_s3_provider_lookup_existing_returns_none_for_missing_deterministic_object():
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=FakeS3())
+    assert provider.lookup_existing(
+        tenant_id="tenant-a", backup_id="rewrap-not-yet-published"
+    ) is None
+
+
+def test_s3_provider_lookup_existing_returns_immutable_versioned_receipt(tmp_path: Path):
+    import hashlib
+
+    payload = b"existing encrypted v2 backup"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(payload)
+    client = FakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    digest = hashlib.sha256(payload).hexdigest()
+    published = provider.put_immutable(
+        tenant_id="tenant-a", backup_id="rewrap-existing",
+        source_path=source, sha256=digest,
+        retention_until=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    recovered = provider.lookup_existing(
+        tenant_id="tenant-a", backup_id="rewrap-existing"
+    )
+    assert recovered is not None
+    assert recovered.object_ref == published.object_ref
+    assert recovered.version_id == published.version_id
+    assert recovered.sha256 == digest
+    assert recovered.immutable is True
+    assert len(client.objects) == 1
