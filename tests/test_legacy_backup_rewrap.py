@@ -343,6 +343,25 @@ def test_rewrap_requires_independent_inventory_provenance_verification(tmp_path:
     assert not destination.exists()
 
 
+def test_purpose_bound_kms_rejects_wrong_purpose_and_resource_context():
+    kms = PurposeBoundKMS()
+    generated = kms.generate_data_key(
+        tenant_id="tenant-a", purpose="backup:backup-1", resource_id="backup-1"
+    )
+    with pytest.raises(PermissionError, match="purpose/resource"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-other",
+            resource_id="backup-1",
+        )
+    with pytest.raises(PermissionError, match="purpose/resource"):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=generated.key_id,
+            wrapped_key=generated.wrapped_key, purpose="backup:backup-1",
+            resource_id="backup-other",
+        )
+
+
 def test_existing_v2_backup_verification_streams_without_plaintext_file(tmp_path):
     source, destination = tmp_path / "legacy.nxenc", tmp_path / "existing-v2.nxenc"
     legacy_key, plaintext, manifest = _candidate(source)
