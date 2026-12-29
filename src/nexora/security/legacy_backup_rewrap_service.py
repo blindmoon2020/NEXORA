@@ -17,8 +17,8 @@ from nexora.security.legacy_backup_inventory import (
     InventoryStatus, LegacyBackupInventoryRecord, TrustedBackupManifest,
 )
 from nexora.security.legacy_backup_rewrap import (
-    LegacyKeyUnwrapper, PurposeBoundKeyProvider, RecoveryApproval,
-    RecoveryApprovalVerifier, TrustedInventoryEvidenceVerifier,
+    LegacyBackupSourceIntegrityError, LegacyKeyUnwrapper, PurposeBoundKeyProvider,
+    RecoveryApproval, RecoveryApprovalVerifier, TrustedInventoryEvidenceVerifier,
     rewrap_legacy_v1_backup_file,
 )
 from nexora.security.legacy_backup_rewrap_store import (
@@ -99,11 +99,25 @@ class LegacyBackupRewrapCoordinator:
         ):
             raise PermissionError("inventory identity does not match independently trusted manifest")
         if not isinstance(source_object_ref, str) or not source_object_ref.strip():
-            raise ValueError("source_object_ref must be a non-empty versioned object reference")
+            raise ValueError("source_object_ref must be a non-empty object reference")
+        if source_object_ref != inventory.source_locator:
+            raise PermissionError("source object reference does not match the inventoried locator")
         if not isinstance(retention_until, datetime) or retention_until.tzinfo is None:
             raise ValueError("retention_until must be timezone-aware")
         if type(require_legal_hold) is not bool:
             raise TypeError("require_legal_hold must be a strict boolean")
+        if self._inventory_verifier.verify(
+            manifest=trusted_manifest, source_locator=inventory.source_locator,
+            object_version=inventory.object_version, encrypted_bytes=inventory.encrypted_bytes,
+            encrypted_sha256=inventory.encrypted_sha256,
+        ) is not True:
+            raise PermissionError("independent inventory provenance verification failed")
+        if self._approval_verifier.verify(
+            tenant_id=tenant_id, backup_id=trusted_manifest.backup_id,
+            source_locator=inventory.source_locator, object_version=inventory.object_version,
+            approvals=approvals,
+        ) is not True:
+            raise PermissionError("independent recovery approval verification failed")
 
         reservation = self._receipt_store.begin(
             tenant_id=tenant_id,
@@ -135,15 +149,26 @@ class LegacyBackupRewrapCoordinator:
                 object_ref=source_object_ref,
                 destination_path=source_path,
             )
-            validate_download_receipt(
-                tenant_id=tenant_id,
-                object_ref=source_object_ref,
-                expected_sha256=inventory.encrypted_sha256,
-                expected_size_bytes=inventory.encrypted_bytes,
-                receipt=source_receipt,
-                destination_path=source_path,
-            )
-            local_receipt = rewrap_legacy_v1_backup_file(
+            try:
+                validate_download_receipt(
+                    tenant_id=tenant_id,
+                    object_ref=source_object_ref,
+                    expected_sha256=inventory.encrypted_sha256,
+                    expected_size_bytes=inventory.encrypted_bytes,
+                    receipt=source_receipt,
+                    destination_path=source_path,
+                )
+                if source_receipt.version_id != inventory.object_version:
+                    raise BackupStorageError("downloaded source version does not match trusted inventory")
+            except BackupStorageError:
+                self._receipt_store.quarantine(
+                    tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                    operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                    reason_code="source_integrity_failed",
+                )
+                raise
+            try:
+                local_receipt = rewrap_legacy_v1_backup_file(
                 source_path,
                 v2_path,
                 tenant_id=tenant_id,
@@ -157,8 +182,15 @@ class LegacyBackupRewrapCoordinator:
                 approvals=approvals,
                 approval_verifier=self._approval_verifier,
                 legacy_kms=self._legacy_kms,
-                v2_kms=self._v2_kms,
-            )
+                    v2_kms=self._v2_kms,
+                )
+            except LegacyBackupSourceIntegrityError:
+                self._receipt_store.quarantine(
+                    tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                    operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                    reason_code="source_integrity_failed",
+                )
+                raise
             destination_backup_id = f"rewrap-{reservation.operation_id.hex}"
             destination_digest = local_receipt.destination_encrypted_sha256
             destination_size = local_receipt.destination_encrypted_bytes
