@@ -50,9 +50,8 @@ class PurposeBoundKeyProvider(Protocol):
 
     def decrypt_data_key(
         self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
-        purpose: str, resource_id: str,
     ) -> bytes:
-        """Unwrap only when tenant, purpose and resource exactly match the wrap context."""
+        """Unwrap a data key; caller validates purpose/resource header and GCM AAD."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,7 +218,6 @@ def verify_v2_backup_file(
         stream.seek(payload_start)
         plaintext_key = kms.decrypt_data_key(
             tenant_id=tenant_id, key_id=key_id, wrapped_key=wrapped_key,
-            purpose=purpose, resource_id=backup_id,
         )
         if not isinstance(plaintext_key, bytes) or len(plaintext_key) != 32:
             raise PermissionError("purpose-bound KMS returned an invalid AES-256 data key")
