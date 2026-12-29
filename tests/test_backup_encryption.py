@@ -23,21 +23,26 @@ class FakeKMS:
         self._active_key = {"tenant-a": "tenant-a-key-v1"}
         self._revoked: set[str] = set()
 
-    def generate_data_key(self, *, tenant_id: str, purpose: str) -> DataKey:
+    def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str) -> DataKey:
+        if not tenant_id.strip() or not purpose.strip() or not resource_id.strip():
+            raise ValueError("tenant, purpose and resource context are required")
         key_id = self._active_key[tenant_id]
         plaintext = AESGCM.generate_key(bit_length=256)
         nonce = os.urandom(12)
-        aad = f"{tenant_id}:{key_id}".encode()
+        aad = f"{tenant_id}:{key_id}:{purpose}:{resource_id}".encode()
         wrapped = nonce + AESGCM(self._master_keys[key_id]).encrypt(nonce, plaintext, aad)
         return DataKey(key_id, plaintext, wrapped, "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+                          purpose: str, resource_id: str) -> bytes:
+        if not tenant_id.strip() or not purpose.strip() or not resource_id.strip():
+            raise PermissionError("tenant, purpose and resource context are required")
         if key_id in self._revoked:
             raise PermissionError("KMS key is revoked")
         if key_id not in self._master_keys or self._active_key.get(tenant_id) is None:
             raise PermissionError("KMS key is not authorized for tenant")
         nonce, ciphertext = wrapped_key[:12], wrapped_key[12:]
-        aad = f"{tenant_id}:{key_id}".encode()
+        aad = f"{tenant_id}:{key_id}:{purpose}:{resource_id}".encode()
         return AESGCM(self._master_keys[key_id]).decrypt(nonce, ciphertext, aad)
 
     def rotate_key(self, *, tenant_id: str, key_id: str) -> str:
@@ -205,7 +210,7 @@ def test_encryption_failure_after_first_chunk_removes_partial_artifact_and_temp(
 
 def test_encryption_rejects_invalid_kms_data_key_before_creating_artifact(tmp_path: Path):
     class InvalidKMS(FakeKMS):
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
             from nexora.security.storage_contracts import DataKey
             return DataKey("bad-key", b"short", b"wrapped", "AES-256-GCM")
 
@@ -313,7 +318,7 @@ def test_decryption_rejects_manifest_plaintext_mismatch_without_publishing(tmp_p
 
 def test_kms_generate_data_key_failure_fails_closed_without_artifact_or_temp(tmp_path: Path):
     class UnavailableKMS(FakeKMS):
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
             raise ConnectionError("KMS unavailable")
 
     source = tmp_path / "source.dump"
@@ -341,7 +346,8 @@ def test_kms_unwrap_failure_fails_closed_without_publishing_plaintext(tmp_path: 
     )
 
     class UnavailableUnwrapKMS(FakeKMS):
-        def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+        def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+                             purpose: str, resource_id: str) -> bytes:
             raise ConnectionError("KMS unwrap unavailable")
 
     with pytest.raises(ConnectionError, match="KMS unwrap unavailable"):
@@ -361,9 +367,9 @@ def test_backup_encryption_requests_tenant_and_backup_purpose_scoped_dek(tmp_pat
             super().__init__()
             self.requests = []
 
-        def generate_data_key(self, *, tenant_id: str, purpose: str):
-            self.requests.append((tenant_id, purpose))
-            return super().generate_data_key(tenant_id=tenant_id, purpose=purpose)
+        def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str):
+            self.requests.append((tenant_id, purpose, resource_id))
+            return super().generate_data_key(tenant_id=tenant_id, purpose=purpose, resource_id=resource_id)
 
     kms = RecordingKMS()
     source = tmp_path / "source.dump"
@@ -374,5 +380,41 @@ def test_backup_encryption_requests_tenant_and_backup_purpose_scoped_dek(tmp_pat
         backup_id="backup-purpose-bound", kms=kms,
     )
 
-    assert kms.requests == [("tenant-a", "backup:backup-purpose-bound")]
+    assert kms.requests == [("tenant-a", "backup:backup-purpose-bound", "backup-purpose-bound")]
     assert encrypted.is_file()
+
+
+def test_kms_unwrap_rejects_wrong_purpose_and_resource_context(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "source.dump"
+    encrypted = tmp_path / "source.enc"
+    source.write_bytes(b"context-bound backup")
+    encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-context", kms=kms)
+    header_length = int.from_bytes(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02"):][:4], "big")
+    import json
+    header = json.loads(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02")+4:
+                                             len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02")+4+header_length])
+    wrapped = __import__("base64").b64decode(header["wrapped_data_key"])
+    with pytest.raises(Exception):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=header["key_id"], wrapped_key=wrapped,
+            purpose="backup:other", resource_id="backup-context",
+        )
+    with pytest.raises(Exception):
+        kms.decrypt_data_key(
+            tenant_id="tenant-a", key_id=header["key_id"], wrapped_key=wrapped,
+            purpose="backup:backup-context", resource_id="other",
+        )
+
+
+def test_v2_decryptor_rejects_legacy_v1_magic(tmp_path: Path):
+    kms = FakeKMS()
+    source = tmp_path / "legacy-v1.enc"
+    destination = tmp_path / "restored.dump"
+    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x01" + b"legacy-payload")
+    with pytest.raises(BackupEncryptionError, match="unknown encrypted backup format"):
+        decrypt_backup_file(
+            source, destination, tenant_id="tenant-a", backup_id="legacy",
+            expected_plaintext_sha256="0" * 64, expected_plaintext_bytes=0, kms=kms,
+        )
+    assert not destination.exists()
