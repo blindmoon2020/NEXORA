@@ -213,3 +213,12 @@ No ruleset settings were changed in this audit.
 ### Remaining audit boundary
 
 The main tree still contains 488 tracked blobs. The legacy matrix has 383 data rows plus its header; 104 current tracked paths remain outside that matrix. This addendum does not claim that those 104 files have received complete line-by-line review. The matrix and repository report remain OPEN until every current path is assigned a current-SHA disposition, findings and test evidence, and independent reviewers approve the applicable changes.
+
+
+### P3 synthetic implementation review
+
+A targeted source review was performed on the current-main P3 suitability modules and lifecycle integration test. The modules explicitly describe themselves as synthetic-only and in-memory. Policy/consent/evidence checks, contradiction detection, human review/appeal transitions and a hash-linked audit chain exist as domain primitives. The code itself also documents that reviewer identity/role metadata is caller-supplied, the audit chain is not durable or externally anchored, and the implementation does not provide production persistence, authenticated reviewer authority, customer data handling or recommendation/execution integration. Therefore P3 is **a useful synthetic prototype, not an accepted production suitability service**. Production acceptance requires authenticated identities and entitlements, durable tenant-isolated storage, independently approved policy rules, consent lifecycle/API/UI, audit anchoring/retention, privacy review and independent Suitability/Risk/Legal sign-off.
+
+### Current-file gap register
+
+A supplemental file-level register was created at `docs/audits/UNMAPPED_104_FILES_REGISTER_2026-12-29.csv` on this audit branch. It records the exact current-main blob SHA, size, coarse file area and an explicit pending review state for each path missing from the legacy matrix. This is an inventory to drive the audit, **not evidence that the files have been reviewed**. The register must be reconciled to the latest main SHA before final audit closure.
