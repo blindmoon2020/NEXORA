@@ -48,6 +48,16 @@ class PurposeBoundKMS:
         return DataKey("kms-v2-key-1", key, b"wrapped-v2", "AES-256-GCM")
 
 
+class InventoryEvidenceVerifier:
+    def __init__(self, allowed: bool = True):
+        self.allowed = allowed
+        self.calls = 0
+
+    def verify(self, *, manifest, source_locator, object_version, encrypted_bytes, encrypted_sha256):
+        self.calls += 1
+        return self.allowed and bool(manifest.manifest_id) and bool(source_locator) and bool(object_version) and encrypted_bytes > 0 and len(encrypted_sha256) == 64
+
+
 class ApprovalVerifier:
     def __init__(self, allowed: bool = True):
         self.allowed = allowed
@@ -112,6 +122,7 @@ def _rewrap(source: Path, destination: Path, *, manifest=None, verifier=None):
         expected_source_encrypted_bytes=source.stat().st_size,
         expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
         trusted_manifest=manifest or trusted,
+        inventory_verifier=InventoryEvidenceVerifier(),
         approvals=_approvals(),
         approval_verifier=verifier or ApprovalVerifier(),
         legacy_kms=LegacyKMS(legacy_key),
@@ -135,6 +146,7 @@ def test_rewrap_streams_v1_to_v2_and_returns_nonsecret_receipt(tmp_path: Path):
         expected_source_encrypted_bytes=source.stat().st_size,
         expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
         trusted_manifest=manifest,
+        inventory_verifier=InventoryEvidenceVerifier(),
         approvals=_approvals(),
         approval_verifier=ApprovalVerifier(),
         legacy_kms=LegacyKMS(legacy_key),
@@ -232,6 +244,7 @@ def test_rewrap_rejects_duplicate_approver_identity(tmp_path: Path):
         expected_source_encrypted_bytes=source.stat().st_size,
         expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
             trusted_manifest=manifest,
+        inventory_verifier=InventoryEvidenceVerifier(),
             approvals=approvals,
             approval_verifier=ApprovalVerifier(),
             legacy_kms=LegacyKMS(legacy_key),
@@ -282,6 +295,7 @@ def test_rewrap_requires_source_digest_from_independent_inventory(tmp_path: Path
             expected_source_encrypted_bytes=source.stat().st_size,
             expected_source_encrypted_sha256="0" * 64,
             trusted_manifest=manifest,
+        inventory_verifier=InventoryEvidenceVerifier(),
             approvals=_approvals(),
             approval_verifier=ApprovalVerifier(),
             legacy_kms=LegacyKMS(legacy_key),
