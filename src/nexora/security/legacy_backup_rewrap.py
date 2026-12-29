@@ -148,6 +148,8 @@ def rewrap_legacy_v1_backup_file(
     backup_id: str,
     source_locator: str,
     object_version: str,
+    expected_source_encrypted_bytes: int,
+    expected_source_encrypted_sha256: str,
     trusted_manifest: TrustedBackupManifest,
     approvals: tuple[RecoveryApproval, RecoveryApproval],
     approval_verifier: RecoveryApprovalVerifier,
@@ -194,10 +196,28 @@ def rewrap_legacy_v1_backup_file(
     ):
         raise PermissionError("independent recovery approval verification failed")
 
+    if (
+        isinstance(expected_source_encrypted_bytes, bool)
+        or not isinstance(expected_source_encrypted_bytes, int)
+        or expected_source_encrypted_bytes < 0
+    ):
+        raise ValueError("expected_source_encrypted_bytes must be a non-negative integer")
+    if (
+        not isinstance(expected_source_encrypted_sha256, str)
+        or len(expected_source_encrypted_sha256) != 64
+        or any(ch not in "0123456789abcdef" for ch in expected_source_encrypted_sha256)
+    ):
+        raise ValueError("expected_source_encrypted_sha256 must be a lowercase SHA-256 digest")
+
     source_before = src.stat()
     source_bytes, source_digest = _hash_file(src)
     if source_bytes != source_before.st_size:
         raise RuntimeError("source backup changed while hashing")
+    if (
+        source_bytes != expected_source_encrypted_bytes
+        or source_digest != expected_source_encrypted_sha256
+    ):
+        raise ValueError("source encrypted bytes or digest do not match trusted inventory")
 
     header, reason = _read_v1_header(src)
     if header is None:
