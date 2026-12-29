@@ -53,8 +53,8 @@ class WebDemoContractTests(unittest.TestCase):
     def test_no_external_runtime_dependencies(self):
         for path in (APP / "index.html", APP / "styles.css", APP / "app.js", APP / "pages.js"):
             source = path.read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"<script[^>]+src=["\']https?://")
-            self.assertNotRegex(source, r"<link[^>]+href=["\']https?://")
+            self.assertNotRegex(source, r"<script[^>]+src=[\"']https?://")
+            self.assertNotRegex(source, r"<link[^>]+href=[\"']https?://")
             self.assertNotRegex(source, r"@import\s+url")
         # The only network request is the authenticated, same-origin, read-only portfolio API.
 
