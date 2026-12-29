@@ -26,6 +26,40 @@
   function render(page) {
     active = page;
     const lang = document.documentElement.lang === "fa" ? "fa" : "en";
+    const liveMode = window.NEXORA_RUNTIME && window.NEXORA_RUNTIME.mode === "live";
+    if (liveMode) {
+      const liveTitle = (lang === "fa" ? copy.fa[page] : en[page]) || {};
+      $("#pageTitle").textContent = liveTitle.title || (lang === "fa" ? "نمای زنده" : "Live view");
+      $(".page-heading p").textContent = lang === "fa"
+        ? "داده‌ها فقط از API احراز هویت‌شده دریافت می‌شوند."
+        : "Data is supplied only by the authenticated API.";
+      $("#breadcrumb").textContent = $("#pageTitle").textContent;
+      $("#overviewRoot").hidden = page !== "overview";
+      $("#moduleRoot").hidden = page === "overview";
+      if (page === "overview") {
+        $("#overviewRoot").innerHTML = '<div class="notice-strip"><span class="notice-icon">ⓘ</span><span>' +
+          (lang === "fa" ? "نمای کلی تا آماده‌شدن API تجمیعی در دسترس نیست." : "Live overview is unavailable until an aggregate API is approved.") +
+          "</span></div>";
+      } else if (page === "portfolio") {
+        $("#moduleRoot").innerHTML = `
+          <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${lang === "fa" ? "در حال دریافت فهرست سبدها از API..." : "Loading portfolios from the API..."}</span></div>
+          <div class="metric-grid module-metrics">
+            ${[1,2,3,4].map(() => '<article class="metric-card"><div class="metric-top"><span>—</span><span class="metric-icon teal">◈</span></div><div class="metric-value">—</div><div class="metric-foot"><span class="neutral-chip">API</span><span>—</span></div></article>').join("")}
+          </div>
+          <div class="content-grid module-grid">
+            <section class="panel table-panel"><div class="panel-header"><div><h2>${lang === "fa" ? "سبدهای سرمایه‌گذاری" : "Portfolios"}</h2><p>${lang === "fa" ? "دادهٔ زنده در حال دریافت است." : "Live data is loading."}</p></div><span class="status-pill status-review">CONNECTING</span></div>
+              <div class="table-scroll"><table class="data-table"><thead><tr></tr></thead><tbody><tr><td colspan="6">—</td></tr></tbody></table></div>
+            </section>
+            <section class="panel"><div class="panel-header"><div><h2>${lang === "fa" ? "وضعیت اتصال" : "Connection status"}</h2><p>Authenticated API</p></div></div><div class="module-controls"></div></section>
+          </div>`;
+      } else {
+        $("#moduleRoot").innerHTML = '<div class="notice-strip"><span class="notice-icon">ⓘ</span><span>' +
+          (lang === "fa" ? "برای این بخش هنوز API و سرویس تأییدشده‌ای متصل نشده است." : "No approved API/service is connected for this module yet.") +
+          "</span></div>";
+      }
+      window.dispatchEvent(new CustomEvent("nexora:page-rendered",{detail:page}));
+      return;
+    }
     const d = lang === "fa" ? copy.fa[page] : en[page];
     const common = lang === "fa" ? copy.fa : en;
     if (!d) { $("#overviewRoot").hidden = false; $("#moduleRoot").hidden = true; return; }
