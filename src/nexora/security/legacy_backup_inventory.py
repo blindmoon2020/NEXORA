@@ -101,14 +101,16 @@ def _read_v1_header(path: Path) -> tuple[dict[str, Any] | None, str]:
         if path.stat().st_size < stream.tell() + TAG_BYTES:
             return None, "TRUNCATED_ENVELOPE"
     try:
-        header = json.loads(raw_header, object_pairs_hook=_unique_object)
+        header = json.loads(raw_header.decode("utf-8"), object_pairs_hook=_unique_object)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return None, "INVALID_HEADER_JSON"
     if not isinstance(header, dict):
         return None, "INVALID_HEADER_SHAPE"
-    if header.get("version") != 1 or header.get("algorithm") != ALGORITHM:
+    if type(header.get("version")) is not int or header.get("version") != 1 or header.get("algorithm") != ALGORITHM:
         return None, "UNSUPPORTED_VERSION_OR_ALGORITHM"
     required = ("tenant_id", "backup_id", "key_id", "nonce", "wrapped_data_key")
+    if set(header) != {"version", "algorithm", *required}:
+        return None, "UNSUPPORTED_HEADER_FIELDS"
     if any(not isinstance(header.get(field), str) or not header[field].strip() for field in required):
         return None, "MISSING_HEADER_IDENTITY"
     try:
