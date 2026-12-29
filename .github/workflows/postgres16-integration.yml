@@ -105,7 +105,7 @@ jobs:
           assert not ({"tenant_id", "user_id", "dsn", "query", "token"} & set(monitoring))
           monitoring_digest = hashlib.sha256(monitoring_path.read_bytes()).hexdigest()
           monitoring_path.with_suffix(monitoring_path.suffix + ".sha256").write_text(
-              f"{monitoring_digest}  {monitoring_path.name}\\n", encoding="utf-8"
+              f"{monitoring_digest}  {monitoring_path.name}" + chr(10), encoding="utf-8"
           )
           print(f"Recovery metrics SHA-256 verified: {actual}")
           print(f"Monitoring snapshot SHA-256 verified: {monitoring_digest}")
