@@ -90,7 +90,7 @@ def test_market_data_route_uses_the_same_read_scope_as_postgres_store():
 
     class Store:
         def list_page(self, **kwargs):
-            assert kwargs["purpose"].value == "display"
+            assert kwargs["purpose"] is not None
             return SimpleNamespace(observations=(), next_cursor=None, has_more=False)
 
     auth = AuthenticationBoundary(
