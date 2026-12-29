@@ -15,7 +15,7 @@ from pathlib import Path
 import struct
 from typing import Any
 
-V1_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\\x00\\x01"
+V1_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x01"
 HEADER_LIMIT = 64 * 1024
 NONCE_BYTES = 12
 TAG_BYTES = 16
