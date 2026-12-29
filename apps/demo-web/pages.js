@@ -21,25 +21,188 @@
     reports:{title:"Reports, audit & access management",sub:"Auditable trail, sample reports and access lifecycle controls",cards:[["Audit events","248"],["Sample reports","12"],["Access requests","2"],["Periodic review","Pending"]],heading:"Illustrative audit trail",desc:"IDs, hashes and users are synthetic; no real event or evidentiary record is stored.",headers:["Event ID","UTC time","Sample actor","Event","Sample digest","Result"],rows:[["EVT-00842","09:42:11","analyst.demo","Data quality review","sha256: a91f…","Synthetic"],["EVT-00841","09:18:04","reviewer.demo","Suitability referral","sha256: 77b2…","Pending"],["EVT-00840","08:55:32","risk.demo","Stress scenario","sha256: 10cd…","Synthetic"],["EVT-00839","08:31:09","system.demo","Policy version read","sha256: 4e8a…","Synthetic"]],side:"Users & roles",items:[["Portfolio analyst","Read · Synthetic portfolios"],["Risk reviewer","Review · Risk scenarios"],["Compliance auditor","Read · Audit records"],["Tenant administrator","Admin · Disabled in demo"]]}
   };
   let active = "overview";
+  let apiSession = null; // bearer token is memory-only and is cleared on disconnect/reload
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  function setApiBanner(lang) {
+    const message = $(".demo-banner [data-i18n='demoBanner']");
+    const tag = $(".demo-banner .banner-tag");
+    if (!message || !tag) return;
+    if (apiSession) {
+      message.textContent = lang === "fa"
+        ? "اتصال API فعال — فقط فهرست پورتفولیو زنده است؛ سایر بخش‌ها نمایشی‌اند"
+        : "API connected — only the portfolio list is live; other modules remain synthetic";
+      tag.textContent = "MIXED DATA";
+    } else {
+      message.textContent = lang === "fa"
+        ? "محیط نمایشی — تمام داده‌ها ساختگی هستند"
+        : "Demo environment — all data is synthetic";
+      tag.textContent = "SYNTHETIC DATA";
+    }
+  }
+
+  async function fetchTenantPortfolios() {
+    if (!apiSession) throw new Error("API session is not connected");
+    const response = await fetch(new URL("/v1/portfolios?page_size=50", apiSession.baseUrl), {
+      method: "GET",
+      headers: {
+        "Accept": "application/json",
+        "Authorization": `Bearer ${apiSession.token}`,
+        "X-Tenant-ID": apiSession.tenantId
+      },
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error"
+    });
+    if (!response.ok) throw new Error(`API request failed (${response.status})`);
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.portfolios)) throw new Error("API response schema is invalid");
+    apiSession.portfolios = payload.portfolios;
+    apiSession.hasMore = payload.has_more === true;
+    apiSession.updatedAt = new Date().toISOString();
+    return payload;
+  }
+
+  function renderApiSettings(lang) {
+    const fa = lang === "fa";
+    $("#overviewRoot").hidden = true;
+    $("#moduleRoot").hidden = false;
+    $("#pageTitle").textContent = fa ? "اتصال امن به API" : "Secure API connection";
+    $(".page-heading p").textContent = fa
+      ? "اتصال فقط به API هم‌مبدأ؛ توکن در حافظه مرورگر می‌ماند و ذخیره دائمی نمی‌شود."
+      : "Same-origin API only. The bearer token stays in browser memory and is never persisted.";
+    $("#breadcrumb").textContent = fa ? "تنظیمات و امنیت" : "Security & settings";
+    const connected = Boolean(apiSession);
+    $("#moduleRoot").innerHTML = `
+      <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${fa
+        ? "در این نسخه فقط GET /v1/portfolios پشتیبانی می‌شود. ارزش‌گذاری، موقعیت‌ها، ریسک، Suitability و معاملات هنوز API واقعی ندارند و به‌صورت داده نمایشی باقی می‌مانند."
+        : "This version supports only GET /v1/portfolios. Valuations, holdings, risk, suitability and execution do not yet have live API endpoints and remain illustrative."}</span></div>
+      <section class="panel api-connection-panel" aria-labelledby="api-connection-title">
+        <div class="panel-header"><div><h2 id="api-connection-title">${fa ? "درگاه داده و اتصال" : "Data Gateway connection"}</h2>
+          <p>${fa ? "اتصال امن، بدون ذخیره Token در Local Storage یا Cookie" : "Secure connection without Local Storage or Cookie token persistence"}</p></div>
+          <span class="status-pill ${connected ? "status-ok" : "status-review"}">${connected ? "API CONNECTED" : "NOT CONNECTED"}</span>
+        </div>
+        <div class="api-connection-form">
+          <label for="apiBase">${fa ? "آدرس API هم‌مبدأ" : "Same-origin API base URL"}</label>
+          <input id="apiBase" class="api-input" type="url" autocomplete="url" spellcheck="false"
+            value="${connected ? esc(apiSession.baseUrl) : (location.origin === "null" ? "" : esc(location.origin))}"
+            placeholder="https://nexora.example">
+          <label for="apiTenant">${fa ? "شناسه Tenant" : "Tenant ID"}</label>
+          <input id="apiTenant" class="api-input" type="text" autocomplete="off" spellcheck="false"
+            value="${connected ? esc(apiSession.tenantId) : ""}" placeholder="tenant UUID">
+          <label for="apiToken">${fa ? "Bearer Token" : "Bearer token"}</label>
+          <input id="apiToken" class="api-input" type="password" autocomplete="new-password" spellcheck="false"
+            placeholder="${connected ? (fa ? "برای اتصال مجدد وارد کنید" : "Enter to reconnect") : (fa ? "توکن دسترسی" : "Access token")}">
+          <div class="api-actions">
+            <button id="apiConnect" class="primary-button" type="button">${connected ? (fa ? "اتصال مجدد" : "Reconnect") : (fa ? "اتصال و دریافت سبدها" : "Connect & fetch portfolios")}</button>
+            <button id="apiRefresh" class="secondary-button" type="button" ${connected ? "" : "disabled"}>${fa ? "به‌روزرسانی" : "Refresh"}</button>
+            <button id="apiDisconnect" class="secondary-button" type="button" ${connected ? "" : "disabled"}>${fa ? "قطع اتصال" : "Disconnect"}</button>
+          </div>
+          <p id="apiStatus" class="api-status" role="status" aria-live="polite">${connected
+            ? (fa ? `متصل · ${apiSession.portfolios.length} سبد دریافت شده` : `Connected · ${apiSession.portfolios.length} portfolios received`)
+            : (fa ? "هنوز اتصالی برقرار نشده است." : "No API connection has been established.")}</p>
+        </div>
+      </section>
+      <section class="panel api-connection-panel">
+        <div class="panel-header"><div><h2>${fa ? "محدوده داده زنده" : "Live data coverage"}</h2>
+          <p>${fa ? "فقط داده‌ای که API واقعاً برگرداند نمایش داده می‌شود." : "Only data actually returned by the API is shown as live."}</p></div></div>
+        <div class="module-controls">
+          <div class="control-row"><div class="control-symbol">✓</div><div><strong>GET /v1/portfolios</strong><small>${fa ? "فهرست سبدهای متعلق به Tenant احراز هویت‌شده" : "Portfolios belonging to the authenticated tenant"}</small></div><span class="status-pill ${connected ? "status-ok" : "status-review"}">${connected ? "LIVE" : "PENDING"}</span></div>
+          <div class="control-row"><div class="control-symbol">!</div><div><strong>Risk / Suitability / Holdings</strong><small>${fa ? "Endpoint واقعی هنوز در دسترس نیست" : "Live endpoints are not available yet"}</small></div><span class="status-pill status-review">SYNTHETIC</span></div>
+          <div class="control-row"><div class="control-symbol">⊘</div><div><strong>Execution</strong><small>${fa ? "معاملات واقعی غیرفعال؛ Paper mode پیش‌فرض" : "Live trading disabled; paper mode remains default"}</small></div><span class="status-pill status-review">DISABLED</span></div>
+        </div>
+      </section>`;
+    const status = $("#apiStatus");
+    const connect = $("#apiConnect");
+    connect.addEventListener("click", async () => {
+      connect.disabled = true;
+      status.textContent = fa ? "در حال بررسی اتصال..." : "Checking API connection...";
+      try {
+        const baseUrl = new URL($("#apiBase").value.trim() || location.origin, location.href);
+        if (baseUrl.origin !== location.origin) throw new Error(fa
+          ? "برای جلوگیری از ارسال Token به مبدأ دیگر، API باید از طریق Reverse Proxy هم‌مبدأ ارائه شود."
+          : "Cross-origin token forwarding is disabled. Serve the API through a same-origin reverse proxy.");
+        if (baseUrl.protocol !== "https:" && !["localhost","127.0.0.1"].includes(baseUrl.hostname)) {
+          throw new Error(fa ? "HTTPS الزامی است." : "HTTPS is required.");
+        }
+        const tenantId = $("#apiTenant").value.trim();
+        const token = $("#apiToken").value.trim();
+        if (!tenantId || !token) throw new Error(fa ? "Tenant ID و Token الزامی هستند." : "Tenant ID and bearer token are required.");
+        apiSession = { baseUrl: baseUrl.origin, tenantId, token, portfolios: [], hasMore: false };
+        await fetchTenantPortfolios();
+        $("#apiToken").value = "";
+        status.textContent = fa
+          ? `اتصال موفق · ${apiSession.portfolios.length} سبد دریافت شد · Token فقط در حافظه است`
+          : `Connected · ${apiSession.portfolios.length} portfolios received · token is memory-only`;
+        setApiBanner(lang);
+        document.querySelector('.nav-item[data-page="portfolio"]')?.click();
+      } catch (error) {
+        apiSession = null;
+        status.textContent = error instanceof TypeError
+          ? (fa ? "اتصال برقرار نشد؛ آدرس یا دسترسی API را بررسی کنید." : "Connection failed; check the API URL and access.")
+          : String(error.message || (fa ? "خطای اتصال API" : "API connection error"));
+        setApiBanner(lang);
+      } finally {
+        connect.disabled = false;
+      }
+    });
+    $("#apiRefresh").addEventListener("click", async () => {
+      if (!apiSession) return;
+      status.textContent = fa ? "در حال دریافت مجدد..." : "Refreshing...";
+      try {
+        await fetchTenantPortfolios();
+        status.textContent = fa ? `به‌روزرسانی شد · ${apiSession.portfolios.length} سبد` : `Updated · ${apiSession.portfolios.length} portfolios`;
+        document.querySelector('.nav-item[data-page="portfolio"]')?.click();
+      } catch (error) {
+        status.textContent = String(error.message || "API refresh failed");
+      }
+    });
+    $("#apiDisconnect").addEventListener("click", () => {
+      apiSession = null;
+      setApiBanner(lang);
+      status.textContent = fa ? "اتصال قطع شد و Token از حافظه پاک شد." : "Disconnected; the in-memory token was cleared.";
+      document.querySelector('.nav-item[data-page="portfolio"]')?.click();
+    });
+  }
+
   function render(page) {
     active = page;
     const lang = document.documentElement.lang === "fa" ? "fa" : "en";
-    const d = lang === "fa" ? copy.fa[page] : en[page];
+    setApiBanner(lang);
+    if (page === "settings") { renderApiSettings(lang); return; }
+    let d = lang === "fa" ? copy.fa[page] : en[page];
     const common = lang === "fa" ? copy.fa : en;
+    let livePortfolio = false;
+    if (page === "portfolio" && apiSession) {
+      d = JSON.parse(JSON.stringify(d));
+      livePortfolio = true;
+      const rows = apiSession.portfolios.map(item => [
+        item.portfolio_id, item.name, item.base_currency, String(item.version), item.updated_at
+      ]);
+      d.cards = lang === "fa"
+        ? [["سبدهای Tenant", String(rows.length)], ["حداکثر صفحه", "50"], ["صفحه بعد", apiSession.hasMore ? "دارد" : "ندارد"], ["منبع", "PostgreSQL API"]]
+        : [["Tenant portfolios", String(rows.length)], ["Page size", "50"], ["Next page", apiSession.hasMore ? "Available" : "None"], ["Source", "PostgreSQL API"]];
+      d.heading = lang === "fa" ? "فهرست واقعی پورتفولیوها" : "Live portfolio records";
+      d.desc = lang === "fa" ? "داده مستقیم از API احراز هویت‌شده؛ این endpoint ارزش دارایی یا موقعیت‌ها را ارائه نمی‌کند." : "Direct response from the authenticated API; this endpoint does not expose valuations or holdings.";
+      d.headers = lang === "fa" ? ["شناسه", "نام سبد", "ارز پایه", "نسخه", "آخرین به‌روزرسانی"] : ["Portfolio ID", "Name", "Base currency", "Version", "Last updated"];
+      d.rows = rows.length ? rows : [[ "—", lang === "fa" ? "هیچ سبدی ثبت نشده است" : "No portfolio records", "—", "—", "—" ]];
+      d.side = lang === "fa" ? "وضعیت اتصال" : "Connection state";
+      d.items = lang === "fa"
+        ? [["Tenant ID", apiSession.tenantId], ["API endpoint", "/v1/portfolios"], ["داده", "Live · tenant scoped"], ["ارزش‌گذاری و ریسک", "در دسترس نیست"]]
+        : [["Tenant ID", apiSession.tenantId], ["API endpoint", "/v1/portfolios"], ["Data", "Live · tenant scoped"], ["Valuation & risk", "Not available"]];
+    }
     if (!d) { $("#overviewRoot").hidden = false; $("#moduleRoot").hidden = true; return; }
     $("#overviewRoot").hidden = true;
     $("#moduleRoot").hidden = false;
     $("#pageTitle").textContent = d.title;
     $(".page-heading p").textContent = d.sub;
     $("#breadcrumb").textContent = d.title;
-    const cards = d.cards.map(([label,value],i) => `<article class="metric-card"><div class="metric-top"><span>${esc(label)}</span><span class="metric-icon ${["teal","blue","amber","rose"][i]}">◈</span></div><div class="metric-value">${esc(value)}</div><div class="metric-foot"><span class="neutral-chip">${lang==="fa"?"ساختگی":"Synthetic"}</span><span>${lang==="fa"?"فقط نمایشی":"Illustrative only"}</span></div></article>`).join("");
+    const cards = d.cards.map(([label,value],i) => `<article class="metric-card"><div class="metric-top"><span>${esc(label)}</span><span class="metric-icon ${["teal","blue","amber","rose"][i]}">◈</span></div><div class="metric-value">${esc(value)}</div><div class="metric-foot"><span class="neutral-chip">${livePortfolio?"LIVE API":(lang==="fa"?"ساختگی":"Synthetic")}</span><span>${livePortfolio?(lang==="fa"?"Tenant-scoped":"Tenant-scoped"):(lang==="fa"?"فقط نمایشی":"Illustrative only")}</span></div></article>`).join("");
     const head = d.headers.map(x=>`<th scope="col">${esc(x)}</th>`).join("");
     const rows = d.rows.map(row=>`<tr>${row.map((cell,i)=>`<td>${i===row.length-1?`<span class="status-pill ${/Review|required|در انتظار|بازبینی/.test(cell)?"status-review":"status-ok"}">${esc(cell)}</span>`:esc(cell)}</td>`).join("")}</tr>`).join("");
     const items = d.items.map(([a,b])=>`<div class="control-row"><div class="control-symbol">•</div><div><strong>${esc(a)}</strong><small>${esc(b)}</small></div><span class="status-pill status-review">${lang==="fa"?"نمونه":"Demo"}</span></div>`).join("");
     $("#moduleRoot").innerHTML = `
-      <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${esc(common.note)}</span></div>
+      <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${esc(livePortfolio ? (lang==="fa" ? "فهرست سبدها از API واقعی دریافت شده است؛ سایر شاخص‌ها و صفحات همچنان نمایشی‌اند." : "Portfolio list is from the live API; other metrics and pages remain synthetic.") : common.note)}</span></div>
       <div class="metric-grid module-metrics">${cards}</div>
       <div class="content-grid module-grid">
         <section class="panel table-panel" aria-labelledby="module-table-heading"><div class="panel-header"><div><h2 id="module-table-heading">${esc(d.heading)}</h2><p>${esc(d.desc)}</p></div><span class="status-pill status-review">SYNTHETIC</span></div>
