@@ -286,3 +286,77 @@ class S3BackupProvider:
             temporary.unlink(missing_ok=True)
             destination.unlink(missing_ok=True)
             raise BackupStorageError("S3 download or evidence verification failed") from exc
+
+
+    def get_existing(
+        self, *, tenant_id: str, backup_id: str,
+        expected_sha256: str, expected_size_bytes: int,
+        require_legal_hold: bool = False,
+    ) -> BackupObjectReceipt:
+        """Reconcile a prior conditional upload after a worker crash.
+
+        The deterministic tenant/backup key is inspected without creating a new
+        version. The returned receipt is accepted only when identity, digest,
+        size, versioning and requested retention controls match.
+        """
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("expected_sha256 must be a lowercase SHA-256 digest")
+        if isinstance(expected_size_bytes, bool) or not isinstance(expected_size_bytes, int) or expected_size_bytes < 1:
+            raise ValueError("expected_size_bytes must be a positive integer")
+        if type(require_legal_hold) is not bool:
+            raise TypeError("require_legal_hold must be a strict boolean")
+        key = self._key(tenant, backup)
+        try:
+            head = self._client.head_object(Bucket=self.config.bucket, Key=key)
+            version = head.get("VersionId")
+            metadata = head.get("Metadata", {})
+            if not isinstance(version, str) or not version or version == "null":
+                raise BackupStorageError("existing backup object is not versioned")
+            if (
+                metadata.get("nexora-tenant-id") != tenant
+                or metadata.get("nexora-backup-id") != backup
+                or metadata.get("nexora-sha256") != expected_sha256
+                or int(head.get("ContentLength", -1)) != expected_size_bytes
+            ):
+                raise BackupStorageError("existing object does not match the reserved rewrap identity")
+            mode = head.get("ObjectLockMode")
+            retain = head.get("ObjectLockRetainUntilDate")
+            immutable = mode in {"GOVERNANCE", "COMPLIANCE"} and retain is not None
+            if self.config.require_object_lock and (mode != self.config.object_lock_mode or not immutable):
+                raise BackupStorageError("existing object lacks configured immutable retention")
+            legal_hold = False
+            if require_legal_hold:
+                hold = self._client.get_object_legal_hold(
+                    Bucket=self.config.bucket, Key=key, VersionId=version
+                )
+                legal_hold = hold.get("LegalHold", {}).get("Status") == "ON"
+                if not legal_hold:
+                    raise BackupStorageError("existing object lacks required legal hold")
+            elif self.config.require_object_lock:
+                try:
+                    hold = self._client.get_object_legal_hold(
+                        Bucket=self.config.bucket, Key=key, VersionId=version
+                    )
+                    legal_hold = hold.get("LegalHold", {}).get("Status") == "ON"
+                except Exception:
+                    legal_hold = False
+            if retain is None:
+                raise BackupStorageError("existing object has no provider retention timestamp")
+            return BackupObjectReceipt(
+                tenant_id=tenant,
+                backup_id=backup,
+                object_ref=self._object_ref(key, version),
+                version_id=version,
+                etag=str(head.get("ETag", "")).strip('"') or "missing-etag",
+                sha256=expected_sha256,
+                size_bytes=expected_size_bytes,
+                retention_until=_utc(retain, "provider retention"),
+                immutable=immutable,
+                legal_hold=legal_hold,
+            )
+        except BackupStorageError:
+            raise
+        except Exception as exc:
+            raise BackupStorageError("existing S3 backup object could not be reconciled") from exc
