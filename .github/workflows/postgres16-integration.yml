@@ -47,6 +47,12 @@ jobs:
           container_id="$(docker ps -q --filter ancestor=postgres:16 | head -n 1)"
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
+      - name: Run PostgreSQL 16 monitoring snapshot smoke
+        env:
+          NEXORA_MONITORING_DSN: ${{ env.NEXORA_TEST_POSTGRES_DSN }}
+        run: |
+          mkdir -p artifacts
+          python ops/staging/free/monitoring-smoke.py > artifacts/postgres16-monitoring-snapshot.json
       - name: Run PostgreSQL 16 outbox tests with live recovery instrumentation
         env:
           NEXORA_SOAK_SECONDS: "600"
@@ -90,11 +96,23 @@ jobs:
               + data["errors"]["unexpected_operational_errors"]
           )
           assert data["test_summary"]["failed"] == 0
+          monitoring_path = Path("artifacts/postgres16-monitoring-snapshot.json")
+          assert monitoring_path.is_file() and monitoring_path.stat().st_size > 0, "monitoring snapshot missing"
+          monitoring = json.loads(monitoring_path.read_text(encoding="utf-8"))
+          assert monitoring["schema_version"] == 1
+          assert monitoring["postgres_major"] == 16
+          assert isinstance(monitoring["captured_at_utc"], str) and monitoring["captured_at_utc"]
+          assert not ({"tenant_id", "user_id", "dsn", "query", "token"} & set(monitoring))
+          monitoring_digest = hashlib.sha256(monitoring_path.read_bytes()).hexdigest()
+          monitoring_path.with_suffix(monitoring_path.suffix + ".sha256").write_text(
+              f"{monitoring_digest}  {monitoring_path.name}" + chr(10), encoding="utf-8"
+          )
           print(f"Recovery metrics SHA-256 verified: {actual}")
+          print(f"Monitoring snapshot SHA-256 verified: {monitoring_digest}")
           print(json.dumps(data, indent=2, sort_keys=True))
           PY
       - name: Upload PostgreSQL 16 worker recovery evidence
-        if: always() && hashFiles('artifacts/postgres16-worker-recovery-metrics.json') != ''
+        if: always() && (hashFiles('artifacts/postgres16-worker-recovery-metrics.json') != '' || hashFiles('artifacts/postgres16-monitoring-snapshot.json') != '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: postgres16-worker-recovery-metrics-${{ github.run_id }}
@@ -102,5 +120,7 @@ jobs:
             artifacts/postgres16-worker-recovery-metrics.json
             artifacts/postgres16-worker-recovery-metrics.json.sha256
             artifacts/postgres16-worker-recovery-metrics.md
+            artifacts/postgres16-monitoring-snapshot.json
+            artifacts/postgres16-monitoring-snapshot.json.sha256
           if-no-files-found: warn
           retention-days: 30
