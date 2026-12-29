@@ -228,7 +228,7 @@ class NexoraAPI:
             )
         except (AuthenticationError, ValueError, TypeError):
             return _response(start_response, "401 Unauthorized", {"error": "authentication_failed"})
-        if "market:read" not in principal.scopes:
+        if "market_data:read" not in principal.scopes:
             return _response(start_response, "403 Forbidden", {"error": "access_denied"})
 
         try:
