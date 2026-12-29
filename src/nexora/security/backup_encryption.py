@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from nexora.security.storage_contracts import KeyManagementProvider
 
-_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x01"
+_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x02"
 _HEADER_LIMIT = 64 * 1024
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
@@ -90,14 +90,19 @@ def encrypt_backup_file(
     if not tenant_id.strip() or not backup_id.strip():
         raise ValueError("tenant_id and backup_id are required")
 
-    data_key = kms.generate_data_key(tenant_id=tenant_id, purpose=f"backup:{backup_id}")
+    purpose = f"backup:{backup_id}"
+    data_key = kms.generate_data_key(
+        tenant_id=tenant_id, purpose=purpose, resource_id=backup_id
+    )
     if data_key.algorithm != _ALGORITHM or len(data_key.plaintext_key) != 32:
         raise BackupEncryptionError("KMS must return an AES-256-GCM 256-bit data key")
     nonce = os.urandom(_NONCE_BYTES)
     header = {
-        "version": 1,
+        "version": 2,
         "tenant_id": tenant_id,
         "backup_id": backup_id,
+        "purpose": purpose,
+        "resource_id": backup_id,
         "key_id": data_key.key_id,
         "algorithm": _ALGORITHM,
         "nonce": base64.b64encode(nonce).decode("ascii"),
@@ -194,10 +199,13 @@ def decrypt_backup_file(
             raise BackupEncryptionError("truncated encrypted backup metadata")
         try:
             header = json.loads(header_bytes)
-            if header["version"] != 1 or header["algorithm"] != _ALGORITHM:
+            if header["version"] != 2 or header["algorithm"] != _ALGORITHM:
                 raise BackupEncryptionError("unsupported encrypted backup version or algorithm")
-            if header["tenant_id"] != tenant_id or header["backup_id"] != backup_id:
-                raise BackupEncryptionError("encrypted backup tenant or identity binding mismatch")
+            expected_purpose = f"backup:{backup_id}"
+            if (header["tenant_id"] != tenant_id or header["backup_id"] != backup_id
+                    or header["purpose"] != expected_purpose
+                    or header["resource_id"] != backup_id):
+                raise BackupEncryptionError("encrypted backup tenant, purpose or resource binding mismatch")
             key_id = header["key_id"]
             nonce = base64.b64decode(header["nonce"], validate=True)
             wrapped_key = base64.b64decode(header["wrapped_data_key"], validate=True)
@@ -217,7 +225,8 @@ def decrypt_backup_file(
         input_file.seek(payload_start)
 
         plaintext_key = kms.decrypt_data_key(
-            tenant_id=tenant_id, key_id=key_id, wrapped_key=wrapped_key
+            tenant_id=tenant_id, key_id=key_id, wrapped_key=wrapped_key,
+            purpose=expected_purpose, resource_id=backup_id,
         )
         if not isinstance(plaintext_key, bytes) or len(plaintext_key) != 32:
             raise BackupEncryptionError("KMS returned an invalid AES-256 data key")
