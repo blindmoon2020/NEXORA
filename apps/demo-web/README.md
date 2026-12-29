@@ -42,3 +42,39 @@ This is a UX prototype, not a production client portal or a validated suitabilit
 ## Mobile app UX prototype
 
 A separate mobile-first interface is available in `../demo-mobile/`. It provides a persistent bottom navigation for Overview, Portfolio, Risk, Suitability and Research, with Persian RTL / English LTR support. It is a web-based interaction prototype, not a native Android or iOS build. See `apps/demo-mobile/README.md` for its safety boundary and local run instructions.
+
+
+## Authenticated live API mode
+
+The existing visual baseline and synthetic demo mode remain the default. To enable
+live mode, the trusted hosting application must inject `window.NEXORA_RUNTIME`
+before `api-client.js` runs:
+
+```javascript
+window.NEXORA_RUNTIME = {
+  mode: "live",
+  getAccessToken: async () => authSession.getAccessToken(),
+  getTenantId: async () => authSession.getActiveTenantId()
+};
+```
+
+The callbacks must be supplied by the approved authentication/OIDC host. The
+dashboard does not read tokens from localStorage/sessionStorage, persist them,
+or accept a tenant identifier from a user-editable field. Requests are same-origin,
+read-only GETs with `Cache-Control: no-store` semantics and explicit tenant
+authorization headers.
+
+Currently connected live data:
+- `GET /v1/portfolios?page_size=50`: authenticated tenant portfolio list.
+
+Not yet exposed by the API:
+- Portfolio positions/valuations and performance series.
+- Risk metrics, stress results and Risk Gate decisions.
+- Investor suitability, consent and human-review evidence.
+- Research provenance, data-quality summaries, reports and audit records.
+
+In live mode, unavailable modules are explicitly shown as unavailable; synthetic
+values are not used as a fallback. No trading, order submission or portfolio
+mutation is exposed by this adapter. This is an integration boundary, not a
+production authentication deployment; the hosting OIDC provider and runtime
+configuration still require independent security review.
