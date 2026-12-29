@@ -14,18 +14,18 @@
     if (node) node.textContent = message;
     const banner = document.querySelector(".demo-banner [data-i18n='demoBanner']");
     const tag = document.querySelector(".demo-banner .banner-tag");
-    if (banner && connectedState) banner.textContent = statusText(
+    if (banner) banner.textContent = connectedState ? statusText(
       "اتصال احراز هویت‌شده به API زنده · فقط خواندنی",
       "Authenticated live API connection · read-only"
-    );
-    if (tag && connectedState) tag.textContent = "LIVE API";
+    ) : statusText("محیط نمایشی — تمام داده‌ها ساختگی هستند", "Demo environment — all data is synthetic");
+    if (tag) tag.textContent = connectedState ? "LIVE API" : "SYNTHETIC DATA";
     if (window.NEXORA_API_STATE) window.NEXORA_API_STATE.connected = connectedState;
   };
   const apiRoot = () => {
     const raw = config.apiBaseUrl || window.location.origin;
     const url = new URL(raw, window.location.href);
     if (url.origin !== window.location.origin || url.username || url.password ||
-        url.search || url.hash || !["https:", "http:"].includes(url.protocol) ||
+        url.search || url.hash || url.pathname !== "/" || !["https:", "http:"].includes(url.protocol) ||
         (url.protocol === "http:" && !["localhost", "127.0.0.1"].includes(url.hostname))) {
       throw new Error("API must be served through the same HTTPS origin as this dashboard");
     }
