@@ -1,0 +1,98 @@
+name: NEXORA Legacy Backup Rewrap Evidence
+
+on:
+  push:
+    branches: ["security/legacy-v1-recovery-inventory-2026-12-29"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-rewrap-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rewrap-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install isolated test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,security]"
+      - name: Prepare evidence directory
+        run: mkdir -p artifacts/legacy-rewrap
+      - name: Test metadata inventory and isolated rewrap
+        run: |
+          python -m pytest -ra \
+            --junitxml=artifacts/legacy-rewrap/legacy-rewrap-junit.xml \
+            tests/test_legacy_backup_inventory.py \
+            tests/test_legacy_backup_rewrap.py
+      - name: Build exact-head evidence manifest
+        if: always()
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, xml.etree.ElementTree as ET
+          root = pathlib.Path("artifacts/legacy-rewrap")
+          junit = root / "legacy-rewrap-junit.xml"
+          counts = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          if junit.is_file():
+              suite = ET.parse(junit).getroot()
+              cases = suite.findall(".//testcase")
+              counts["tests"] = len(cases)
+              counts["failures"] = sum(len(case.findall("failure")) for case in cases)
+              counts["errors"] = sum(len(case.findall("error")) for case in cases)
+              counts["skipped"] = sum(len(case.findall("skipped")) for case in cases)
+          manifest = {
+              "workflow": os.environ.get("GITHUB_WORKFLOW"),
+              "workflow_run_id": os.environ.get("GITHUB_RUN_ID"),
+              "workflow_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "workflow_sha": os.environ.get("GITHUB_SHA"),
+              "tested_head_sha": os.environ.get("GITHUB_SHA"),
+              "test_counts": counts,
+              "files": {
+                  p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in sorted(root.glob("*")) if p.is_file()
+              },
+              "scope": "synthetic local-file fixtures only; no production backup, KMS/HSM or object-store credentials",
+          }
+          (root / "manifest.json").write_text(
+              json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+      - name: Validate evidence manifest
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, pathlib, os
+          p = pathlib.Path("artifacts/legacy-rewrap/manifest.json")
+          assert p.is_file()
+          m = json.loads(p.read_text(encoding="utf-8"))
+          assert m["workflow_sha"] == os.environ["GITHUB_SHA"]
+          assert m["tested_head_sha"] == os.environ["GITHUB_SHA"]
+          assert m["test_counts"]["failures"] == 0
+          assert m["test_counts"]["errors"] == 0
+          assert m["test_counts"]["tests"] > 0
+          assert "legacy-rewrap-junit.xml" in m["files"]
+          PY
+      - name: Upload legacy rewrap evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nexora-legacy-rewrap-evidence
+          path: artifacts/legacy-rewrap/
+          if-no-files-found: error
+          retention-days: 30
