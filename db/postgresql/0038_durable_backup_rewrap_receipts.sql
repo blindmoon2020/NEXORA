@@ -307,5 +307,7 @@ REVOKE ALL ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) FROM PUBL
 GRANT EXECUTE ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) TO nexora_runtime;
 GRANT EXECUTE ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) TO nexora_runtime;
 GRANT EXECUTE ON FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text) TO nexora_runtime;
+GRANT USAGE,SELECT ON SEQUENCE nexora.backup_rewrap_events_event_id_seq TO nexora_backup_rewrap_owner;
+GRANT SELECT ON SEQUENCE nexora.backup_rewrap_events_event_id_seq TO nexora_runtime,nexora_operations_runtime;
 COMMENT ON TABLE nexora.backup_rewrap_operations IS 'Tenant-scoped idempotency and lease ledger for separately authorized legacy backup rewrap; completed receipts are immutable.';
 COMMENT ON TABLE nexora.backup_rewrap_events IS 'Append-only tenant-scoped audit events for legacy backup rewrap reservation, lease takeover, completion and quarantine.';
