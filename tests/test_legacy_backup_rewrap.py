@@ -253,3 +253,32 @@ def test_rewrap_requires_trusted_manifest_and_non_symlink_source(tmp_path: Path)
             legacy_kms=FakeLegacyKMS(),
             kms_v2=FakeV2KMS(),
         )
+
+
+def test_rewrap_requires_manifest_digest_to_match_inventory_evidence(tmp_path: Path):
+    source = tmp_path / "legacy.nxenc"
+    destination = tmp_path / "migrated.nxenc"
+    _legacy_file(source, b"synthetic")
+    trusted = _manifest(b"synthetic")
+    conflicting_inventory_manifest = TrustedLegacyManifest(
+        tenant_id=TENANT,
+        backup_id=BACKUP,
+        plaintext_bytes=len(b"synthetic"),
+        plaintext_sha256=hashlib.sha256(b"different").hexdigest(),
+        manifest_id=trusted.manifest_id,
+    )
+    legacy_kms, v2_kms = FakeLegacyKMS(), FakeV2KMS()
+
+    with pytest.raises(LegacyRewrapError, match="evidence mismatch"):
+        rewrap_legacy_backup_file(
+            source,
+            destination,
+            inventory=_inventory(source, conflicting_inventory_manifest),
+            manifest=trusted,
+            legacy_kms=legacy_kms,
+            kms_v2=v2_kms,
+        )
+
+    assert legacy_kms.calls == []
+    assert v2_kms.calls == []
+    assert not destination.exists()
