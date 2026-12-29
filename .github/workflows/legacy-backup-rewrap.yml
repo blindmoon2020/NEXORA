@@ -51,8 +51,11 @@ jobs:
           counts = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           if junit.is_file():
               suite = ET.parse(junit).getroot()
-              for key in counts:
-                  counts[key] = int(suite.attrib.get(key, 0))
+              cases = suite.findall(".//testcase")
+              counts["tests"] = len(cases)
+              counts["failures"] = sum(len(case.findall("failure")) for case in cases)
+              counts["errors"] = sum(len(case.findall("error")) for case in cases)
+              counts["skipped"] = sum(len(case.findall("skipped")) for case in cases)
           manifest = {
               "workflow": os.environ.get("GITHUB_WORKFLOW"),
               "workflow_run_id": os.environ.get("GITHUB_RUN_ID"),
