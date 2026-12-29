@@ -21,13 +21,92 @@
     reports:{title:"Reports, audit & access management",sub:"Auditable trail, sample reports and access lifecycle controls",cards:[["Audit events","248"],["Sample reports","12"],["Access requests","2"],["Periodic review","Pending"]],heading:"Illustrative audit trail",desc:"IDs, hashes and users are synthetic; no real event or evidentiary record is stored.",headers:["Event ID","UTC time","Sample actor","Event","Sample digest","Result"],rows:[["EVT-00842","09:42:11","analyst.demo","Data quality review","sha256: a91f…","Synthetic"],["EVT-00841","09:18:04","reviewer.demo","Suitability referral","sha256: 77b2…","Pending"],["EVT-00840","08:55:32","risk.demo","Stress scenario","sha256: 10cd…","Synthetic"],["EVT-00839","08:31:09","system.demo","Policy version read","sha256: 4e8a…","Synthetic"]],side:"Users & roles",items:[["Portfolio analyst","Read · Synthetic portfolios"],["Risk reviewer","Review · Risk scenarios"],["Compliance auditor","Read · Audit records"],["Tenant administrator","Admin · Disabled in demo"]]}
   };
   let active = "overview";
+  let liveState = null;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  function renderLivePortfolio(lang) {
+    const portfolios = liveState.portfolios;
+    const fa = lang === "fa";
+    const cards = [
+      [fa ? "پورتفولیوهای واقعی" : "Live portfolios", String(portfolios.length)],
+      [fa ? "منبع داده" : "Data source", "PostgreSQL"],
+      [fa ? "سطح دسترسی" : "Access mode", "Read-only"],
+      [fa ? "صفحه‌بندی" : "Pagination", liveState.hasMore ? (fa ? "ادامه دارد" : "More available") : (fa ? "کامل" : "Complete")]
+    ];
+    const rows = portfolios.map((item) => `<tr>
+      <td>${esc(item.name)}</td>
+      <td><span class="status-pill status-ok">${esc(item.base_currency)}</span></td>
+      <td>${esc(item.version)}</td>
+      <td>${esc(item.portfolio_id)}</td>
+      <td>${esc(item.updated_at)}</td>
+    </tr>`).join("");
+    $("#overviewRoot").hidden = true;
+    $("#moduleRoot").hidden = false;
+    $("#pageTitle").textContent = fa ? "پورتفولیوهای متصل" : "Connected portfolios";
+    $(".page-heading p").textContent = fa
+      ? "اطلاعات واقعی و فقط‌خواندنی از API احراز هویت‌شده NEXORA"
+      : "Real read-only records from the authenticated NEXORA API";
+    $("#breadcrumb").textContent = fa ? "پورتفولیو" : "Portfolios";
+    $("#moduleRoot").innerHTML = `
+      <div class="notice-strip"><span class="notice-icon">●</span><span>${fa
+        ? "اتصال برقرار است. فقط فرادادهٔ پورتفولیو از سرویس واقعی دریافت شده؛ ارزش‌گذاری، موقعیت‌ها و ریسک تا زمان ارائهٔ API مربوط نمایش داده نمی‌شوند."
+        : "Connected. Only portfolio metadata is available from the live service; valuations, holdings and risk remain hidden until their APIs are available."}</span></div>
+      <div class="metric-grid module-metrics">${cards.map(([label,value]) => `<article class="metric-card"><div class="metric-top"><span>${esc(label)}</span><span class="metric-icon teal">◈</span></div><div class="metric-value">${esc(value)}</div><div class="metric-foot"><span class="neutral-chip">LIVE</span><span>${fa ? "دادهٔ سرویس" : "Service data"}</span></div></article>`).join("")}</div>
+      <div class="content-grid module-grid">
+        <section class="panel table-panel"><div class="panel-header"><div><h2>${fa ? "فهرست پورتفولیوها" : "Portfolio register"}</h2><p>${fa ? "نام، ارز پایه، نسخه و زمان آخرین تغییر" : "Name, base currency, version and last update"}</p></div><span class="status-pill status-ok">AUTHENTICATED</span></div>
+          <div class="table-scroll"><table class="data-table"><thead><tr>${(fa ? ["نام","ارز پایه","نسخه","شناسه","آخرین تغییر"] : ["Name","Base currency","Version","ID","Last updated"]).map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead>
+          <tbody>${rows || `<tr><td colspan="5">${fa ? "هیچ پورتفولیوی قابل مشاهده‌ای برای این Tenant ثبت نشده است." : "No visible portfolios are registered for this tenant."}</td></tr>`}</tbody></table></div>
+        </section>
+        <section class="panel"><div class="panel-header"><div><h2>${fa ? "کنترل اتصال" : "Connection controls"}</h2><p>${fa ? "نشست احراز هویت‌شده؛ توکن فقط در حافظه مرورگر" : "Authenticated session; token held in browser memory only"}</p></div></div>
+          <div class="module-controls">
+            <div class="control-row"><div class="control-symbol">✓</div><div><strong>OIDC / PKCE</strong><small>${fa ? "ورود با Authorization Code و PKCE" : "Authorization Code with PKCE"}</small></div><span class="status-pill status-ok">OK</span></div>
+            <div class="control-row"><div class="control-symbol">✓</div><div><strong>Tenant isolation</strong><small>${fa ? "Tenant از تنظیمات استقرار و عضویت پایگاه داده" : "Tenant from deployment config and database membership"}</small></div><span class="status-pill status-ok">OK</span></div>
+            <div class="control-row"><div class="control-symbol">⊘</div><div><strong>${fa ? "معامله زنده" : "Live trading"}</strong><small>${fa ? "در این API غیرفعال است" : "Disabled in this API"}</small></div><span class="status-pill status-blocked">BLOCKED</span></div>
+          </div>
+          <button class="primary-button module-action" id="refreshLiveData" type="button">${fa ? "به‌روزرسانی داده" : "Refresh live data"}</button>
+          <button class="text-button" id="disconnectLiveApi" type="button">${fa ? "قطع اتصال و پاک‌کردن توکن حافظه" : "Disconnect and clear in-memory token"}</button>
+        </section>
+      </div>
+      <p class="module-footnote">${fa ? "منبع: API واقعی NEXORA · داده‌های نمایشی در این حالت مخفی هستند." : "Source: live NEXORA API · illustrative records are hidden in this mode."}</p>`;
+    $("#refreshLiveData").addEventListener("click", () => window.NEXORA_API.refresh());
+    $("#disconnectLiveApi").addEventListener("click", () => window.NEXORA_API.disconnect());
+  }
+  function renderLiveUnavailable(page, lang) {
+    const fa = lang === "fa";
+    const names = {
+      risk: fa ? "مرکز ریسک" : "Risk center",
+      research: fa ? "تحقیقات و منشأ داده" : "Research & data provenance",
+      investor: fa ? "تناسب سرمایه‌گذار" : "Investor suitability",
+      reports: fa ? "گزارش‌ها و Audit" : "Reports & audit",
+      settings: fa ? "امنیت و تنظیمات" : "Security & settings"
+    };
+    $("#overviewRoot").hidden = true;
+    $("#moduleRoot").hidden = false;
+    $("#pageTitle").textContent = names[page] || (fa ? "نمای کلی زنده" : "Live overview");
+    $(".page-heading p").textContent = fa
+      ? "این سرویس هنوز API عملیاتی قابل نمایش در داشبورد ندارد."
+      : "This service does not yet expose an operational dashboard API.";
+    $("#breadcrumb").textContent = names[page] || "NEXORA";
+    $("#moduleRoot").innerHTML = `
+      <section class="panel"><div class="panel-header"><div><h2>${names[page] || "NEXORA"}</h2><p>${fa ? "دادهٔ ساختگی در حالت اتصال زنده نمایش داده نمی‌شود." : "Synthetic data is suppressed while the live API is connected."}</p></div><span class="status-pill status-review">NOT CONNECTED</span></div>
+      <p class="module-footnote">${fa ? "برای فعال‌سازی این بخش، endpoint و قرارداد دادهٔ مستقل باید در سرویس مربوط پیاده‌سازی و اعتبارسنجی شود." : "The corresponding service endpoint and data contract must be implemented and validated before this module can show live records."}</p>
+      <button class="primary-button" id="goLivePortfolio" type="button">${fa ? "بازگشت به پورتفولیوهای واقعی" : "Return to live portfolios"}</button></section>`;
+    $("#goLivePortfolio").addEventListener("click", () => render("portfolio"));
+  }
+  function renderLiveOverview(lang) {
+    renderLivePortfolio(lang);
+  }
   function render(page) {
     active = page;
     const lang = document.documentElement.lang === "fa" ? "fa" : "en";
     const d = lang === "fa" ? copy.fa[page] : en[page];
     const common = lang === "fa" ? copy.fa : en;
+    if (liveState) {
+      if (page === "portfolio") renderLivePortfolio(lang);
+      else if (page === "overview") renderLiveOverview(lang);
+      else renderLiveUnavailable(page, lang);
+      return;
+    }
     if (!d) { $("#overviewRoot").hidden = false; $("#moduleRoot").hidden = true; return; }
     $("#overviewRoot").hidden = true;
     $("#moduleRoot").hidden = false;
@@ -52,6 +131,14 @@
       <p class="module-footnote">${esc(common.subtitle)} · ${lang==="fa"?"هیچ اقدام واقعی انجام نمی‌شود.":"No real action is performed."}</p>`;
     $(".module-action").addEventListener("click",()=>window.dispatchEvent(new CustomEvent("nexora:demo-toast",{detail:lang==="fa"?"این اقدام فقط نمایشی است؛ هیچ داده‌ای ذخیره یا ارسال نشد.":"Demo only — nothing was saved or transmitted."})));
   }
+  window.addEventListener("nexora:api-connected", (event) => {
+    liveState = event.detail;
+    render("portfolio");
+  });
+  window.addEventListener("nexora:api-disconnected", () => {
+    liveState = null;
+    render("overview");
+  });
   document.addEventListener("click", e => {
     const nav = e.target.closest("[data-page]");
     const link = e.target.closest("[data-page-link]");
