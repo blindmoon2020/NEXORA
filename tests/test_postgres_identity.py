@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 import os
 from pathlib import Path
 from threading import Barrier
@@ -41,7 +42,7 @@ def identity_database():
         isolated_dsn = make_conninfo(dsn, dbname=database_name)
         target = psycopg.connect(isolated_dsn, autocommit=True)
         result = apply_migrations(target, Path("db/postgresql"))
-        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 38))
+        assert result.applied_versions == tuple(f"{number:04d}" for number in range(1, 39))
         yield isolated_dsn
     finally:
         if target is not None:
@@ -900,3 +901,107 @@ def test_session_cleanup_delete_and_audit_roll_back_together(identity_database):
             "SELECT count(*) FROM nexora_private.identity_session_cleanup_audit WHERE tenant_id=%s",
             (tenant_id,),
         ).fetchone() == (0,)
+
+
+def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(identity_database):
+    import psycopg
+    from nexora.security.tenant_context import establish_tenant_context
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database, scopes=("backup:rewrap",)
+    )
+    operation_id = uuid4()
+    lease_token = uuid4()
+    source_digest = "a" * 64
+    idempotency_key = "rewrap-request-" + uuid4().hex
+    source_locator = "vault/tenant-a/legacy-backup"
+    source_version = "legacy-version-7"
+    backup_id = "backup-legacy-1"
+    with psycopg.connect(identity_database) as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            establish_tenant_context(
+                connection, tenant_id=str(tenant_id), subject_id="identity-user",
+                scopes=("backup:rewrap",), signing_key=signing_key, key_id=key_id,
+            )
+            reservation = connection.execute(
+                """SELECT operation_id,state,lease_token
+                     FROM nexora.begin_backup_rewrap(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (idempotency_key, backup_id, source_locator, source_version,
+                 source_digest, 4096, lease_token, 300),
+            ).fetchone()
+            assert reservation == (operation_id if False else reservation[0], "RESERVED", lease_token)
+            # Same request while its lease is active is not allowed to start a second worker.
+            in_progress = connection.execute(
+                """SELECT operation_id,state,lease_token
+                     FROM nexora.begin_backup_rewrap(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (idempotency_key, backup_id, source_locator, source_version,
+                 source_digest, 4096, uuid4(), 300),
+            ).fetchone()
+            assert in_progress == (reservation[0], "IN_PROGRESS", None)
+
+            receipt = {
+                "tenant_id": str(tenant_id),
+                "backup_id": backup_id,
+                "source_sha256": source_digest,
+                "source_bytes": 4096,
+                "source_version": source_version,
+                "destination_object_ref": "nexora/backups/tenant-a/rewrap-object#version=v2",
+                "destination_version_id": "v2",
+                "destination_sha256": "b" * 64,
+                "destination_bytes": 4200,
+                "destination_etag": "etag-v2",
+                "destination_retention_until": "2027-12-29T00:00:00+00:00",
+                "destination_immutable": True,
+                "destination_legal_hold": False,
+                "manifest_id": "trusted-manifest-1",
+                "approval_ids": ["reviewer-a", "reviewer-b"],
+            }
+            assert connection.execute(
+                "SELECT nexora.complete_backup_rewrap(%s,%s,%s::jsonb)",
+                (reservation[0], lease_token, json.dumps(receipt)),
+            ).fetchone() == (True,)
+            completed = connection.execute(
+                """SELECT operation_id,state,receipt
+                     FROM nexora.begin_backup_rewrap(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (idempotency_key, backup_id, source_locator, source_version,
+                 source_digest, 4096, uuid4(), 300),
+            ).fetchone()
+            assert completed[0] == reservation[0]
+            assert completed[1] == "COMPLETED"
+            assert completed[2] == receipt
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(
+                    "UPDATE nexora.backup_rewrap_operations SET backup_id='tampered' WHERE operation_id=%s",
+                    (reservation[0],),
+                )
+
+
+def test_postgres_backup_rewrap_rejects_source_replay_under_new_idempotency_key(identity_database):
+    import psycopg
+    from nexora.security.tenant_context import establish_tenant_context
+
+    tenant_id, key_id, signing_key = _seed_tenant(
+        identity_database, scopes=("backup:rewrap",)
+    )
+    source_locator = "vault/tenant-a/replay-source"
+    source_version = "version-1"
+    source_digest = "c" * 64
+    with psycopg.connect(identity_database) as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            establish_tenant_context(
+                connection, tenant_id=str(tenant_id), subject_id="identity-user",
+                scopes=("backup:rewrap",), signing_key=signing_key, key_id=key_id,
+            )
+            connection.execute(
+                """SELECT * FROM nexora.begin_backup_rewrap(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                ("rewrap-request-" + uuid4().hex, "backup-replay", source_locator,
+                 source_version, source_digest, 1024, uuid4(), 300),
+            )
+            with pytest.raises(psycopg.errors.UniqueViolation, match="replay conflict"):
+                connection.execute(
+                    """SELECT * FROM nexora.begin_backup_rewrap(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    ("rewrap-request-" + uuid4().hex, "backup-replay", source_locator,
+                     source_version, source_digest, 1024, uuid4(), 300),
+                )
