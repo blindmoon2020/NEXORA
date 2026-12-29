@@ -49,9 +49,12 @@ class PurposeBoundKMS:
         self.keys["kms-v2-key-1"] = key
         return DataKey("kms-v2-key-1", key, b"wrapped-v2", "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
-        if (tenant_id, key_id, wrapped_key) != (
-            "tenant-a", "kms-v2-key-1", b"wrapped-v2"
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+        purpose: str, resource_id: str,
+    ) -> bytes:
+        if (tenant_id, key_id, wrapped_key, purpose, resource_id) != (
+            "tenant-a", "kms-v2-key-1", b"wrapped-v2", "backup:backup-1", "backup-1"
         ):
             raise PermissionError("purpose/resource unwrap binding denied")
         return self.keys[key_id]
