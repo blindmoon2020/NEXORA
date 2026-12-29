@@ -142,6 +142,7 @@ def inventory_legacy_v1_backup(
     if not path.is_file():
         raise FileNotFoundError(path)
 
+    before = path.stat()
     encrypted_hash = hashlib.sha256()
     encrypted_bytes = 0
     with path.open("rb") as stream:
@@ -149,7 +150,11 @@ def inventory_legacy_v1_backup(
             encrypted_hash.update(chunk)
             encrypted_bytes += len(chunk)
 
-    header, parse_status = _read_v1_header(path)\n    after = path.stat()\n    stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")\n    if any(getattr(before, field) != getattr(after, field) for field in stable_fields):\n        raise RuntimeError("source backup changed during inventory")
+    header, parse_status = _read_v1_header(path)
+    after = path.stat()
+    stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+    if any(getattr(before, field) != getattr(after, field) for field in stable_fields):
+        raise RuntimeError("source backup changed during inventory")
     tenant_id = header.get("tenant_id") if header else None
     backup_id = header.get("backup_id") if header else None
     key_id = header.get("key_id") if header else None
