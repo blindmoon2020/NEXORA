@@ -119,6 +119,7 @@ CREATE TRIGGER backup_rewrap_operation_guard
     FOR EACH ROW EXECUTE FUNCTION nexora.guard_backup_rewrap_operation_update();
 
 GRANT USAGE ON SCHEMA nexora,nexora_private,public TO nexora_backup_rewrap_owner;
+GRANT CREATE ON SCHEMA nexora TO nexora_backup_rewrap_owner;
 GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO nexora_backup_rewrap_owner;
 GRANT EXECUTE ON FUNCTION nexora_private.current_has_scope(text) TO nexora_backup_rewrap_owner;
 GRANT SELECT,INSERT,UPDATE ON nexora.backup_rewrap_operations TO nexora_backup_rewrap_owner;
@@ -329,6 +330,7 @@ ALTER FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb)
     OWNER TO nexora_backup_rewrap_owner;
 ALTER FUNCTION nexora.quarantine_backup_rewrap(uuid,uuid,text)
     OWNER TO nexora_backup_rewrap_owner;
+REVOKE CREATE ON SCHEMA nexora FROM nexora_backup_rewrap_owner;
 
 REVOKE ALL ON FUNCTION nexora.begin_backup_rewrap(text,text,text,text,text,bigint,uuid,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nexora.complete_backup_rewrap(uuid,uuid,jsonb) FROM PUBLIC;
