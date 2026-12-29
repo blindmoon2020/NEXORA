@@ -31,6 +31,7 @@ CREATE TABLE nexora.backup_rewrap_operations (
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     completed_at timestamptz,
     UNIQUE (tenant_id,idempotency_key),
+    UNIQUE (tenant_id,operation_id),
     UNIQUE (tenant_id,source_locator,source_version,source_sha256),
     CHECK (idempotency_key=btrim(idempotency_key) AND length(idempotency_key) BETWEEN 16 AND 200),
     CHECK (backup_id=btrim(backup_id) AND length(backup_id) BETWEEN 1 AND 128),
