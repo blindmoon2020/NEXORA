@@ -264,3 +264,27 @@ def test_rewrap_rejects_manifest_tenant_mismatch(tmp_path: Path):
     with pytest.raises(PermissionError, match="manifest identity"):
         _rewrap(source, destination, manifest=wrong)
     assert not destination.exists()
+
+
+
+def test_rewrap_requires_source_digest_from_independent_inventory(tmp_path: Path):
+    source = tmp_path / "legacy.nxenc"
+    destination = tmp_path / "rewrapped.nxenc"
+    legacy_key, _, manifest = _candidate(source)
+    with pytest.raises(ValueError, match="source encrypted bytes or digest"):
+        rewrap_legacy_v1_backup_file(
+            source,
+            destination,
+            tenant_id="tenant-a",
+            backup_id="backup-1",
+            source_locator="backup-store/object-1",
+            object_version="version-7",
+            expected_source_encrypted_bytes=source.stat().st_size,
+            expected_source_encrypted_sha256="0" * 64,
+            trusted_manifest=manifest,
+            approvals=_approvals(),
+            approval_verifier=ApprovalVerifier(),
+            legacy_kms=LegacyKMS(legacy_key),
+            v2_kms=PurposeBoundKMS(),
+        )
+    assert not destination.exists()
