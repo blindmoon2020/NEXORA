@@ -1,3 +1,38 @@
+# Verified status update — 2026-12-29 (main `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`)
+
+**Scope:** NEXORA roadmap checkpoint after PR #394 CI closeout, legacy v1 inventory, first isolated v1→v2 rewrap implementation, KMS v2 reconciliation, Worker soak review, Monitoring CI integration and Dashboard baseline review.
+
+## Current verified status
+
+| Workstream | Verified status | Remaining boundary |
+|---|---|---|
+| PR #394 / CI | Exact-head 9/9 workflows passed; evidence artifact ID `18116709175`, SHA-256 `a93d9c7e5609f8911c00d824f3af4b622f3dfd441f6535956418ec98d9903435`. | ADR/documentation evidence only; not a legacy migration utility. |
+| Legacy v1 inventory — PR #395 | **10/10 PR workflows passed**, including PostgreSQL 16. Head `8c6938e41da271ce6315fe4492de77126469a44e`; PR is ready for review, not merged. PostgreSQL 16 recovery tests: 78 passed / 0 failed in 652.245s; 8/16/32 worker capacities. Artifact ID `18118656673`, archive SHA-256 `144c7f1af675cbeaa7502cfbcf6a3c2bafe57664eca8d4c190be71e549071d35`; metrics SHA-256 `764e58d3948ef7fc8701695382da26eca4c021104d711ddd0608258725d096c1`. | Metadata-only. No KMS unwrap, decryption, rewrap, remote inventory, production scan or recovery approval. |
+| Legacy v1→v2 rewrap — PR #396 | **13/13 check runs passed**, including PostgreSQL 16. Head `026b27c74c8effe0e1bb2d724083fde716c757b1`; 1,331 unit tests passed / 186 skipped; focused P4 49 passed. PostgreSQL 16: 78 passed / 0 failed in 638.527s; 600-second worker soak 585,033 operations, 975.055 ops/sec, 0 failures, P95/P99 21.408/23.859 ms. Artifact ID `18120015777`, archive SHA-256 `d9b0b6bd3838f2acc91a6b5dffec7a0e4aaa08b3a6ade4891df9b458665cabad`; metrics SHA-256 `eb55d441cb0e3e33597479a39824d128d19e5329ba2d2af95e304781c6d4f6c1`. PR ready for independent review, not merged. | Rewrap is an isolated ciphertext-only software primitive; no production adapter, invocation, object publication, source deletion or restore. Do not merge before #395 inventory and #397 KMS v2 are accepted/reconciled. |
+| KMS v2 purpose/resource contract — PR #397 | **14/14 check runs passed**, including PostgreSQL 16. Current-main reconciliation head `d281dc00846445aef6cbdca9e0aa879ae1af767d`; unit suite 1,318 passed / 186 skipped. PostgreSQL 16: 78 passed / 0 failed in 634.010s; 600-second worker soak 591,745 operations, 986.242 ops/sec, 0 failures, P95/P99 21.016/23.706 ms. Artifact ID `18120055151`, archive SHA-256 `74e4100cddc3d41de28c0c311be41832b9e13cd8b6535045996b4863adc8880f`; metrics SHA-256 `756ca63a1d13ccba7f1bae44b9b6476a38b4377c9533dfa205ca4cccfa674a06`. PR ready for independent review, not merged. Original PR #379 diverged and was 59 commits behind; its branch is marked superseded and must not be merged. | No production KMS/HSM provider, credentials, custody, native context enforcement or independent approval. |
+| Worker / PostgreSQL 16 | PR #391 exact head `d7e2aca8235ce006542d92624c0ab9eed14f5781` passed 11/11 workflows. Two-hour soak: 7,200 seconds, 16 workers, 7,201,531 successful operations, 0 failures, 0.0% error rate, 1,000.213 ops/sec, P95 20.832 ms, P99 23.165 ms. Artifact ID `18054842381`, SHA-256 `81d8600757c6c31ed164ced9b0998ad8a2a463d00e83b76cccbb19d1db608c9b`. | PR #391 is one commit behind/diverged from current main; do not merge as-is. This is GitHub CI evidence, not persistent Staging capacity acceptance. |
+| Backup / restore | S3-compatible, Local R2, Object Lock and PostgreSQL backup CI checks passed on the relevant PR heads. PR #395/#396/#397 separate inventory, rewrap and KMS v2 concerns. | No R2 account/bucket/credentials, remote object, production KMS/HSM, separately administered restore target, witnessed restore, measured production RPO/RTO or key retirement. Issue #320 remains open. Stop before any paid activation. |
+| Monitoring | Existing collector emits read-only aggregate PostgreSQL 16 counters; unit tests and runbook exist. PR #398 current head `9c899547636b954e727760ccc1608298eacd24a3` passed **11/11 PR workflows**, including PR-triggered PostgreSQL 16 run #52459792768: 78 passed / 0 failed in 652.850s. Monitoring snapshot SHA-256 `c104664f4d4e2fec91bd6911cdb4ede353172b61973f98b03c0a53b42de14de9`; recovery metrics SHA-256 `24a27a35431342b09a5acedfb33193f3466571cfd7dcc66bcf71fee69697573d`; artifact ID `18118488529`, archive SHA-256 `77d2a93a82cd9a993405d2115bcd69d304c19eb053b1dc64f192cb7b20aa2928`. PR ready for review, not merged. | All exact-head PR workflow checks passed, including the PR-triggered PostgreSQL 16 integration job. No persistent metrics backend, exporter, alert receiver, paging destination, on-call rota or Persistent Staging. CI is not continuous monitoring. |
+| Dashboard | PR #393 exact head `b2b700571ba03c6adcfae290613f50fac2f06d04` passed 10/10 workflows. Persian RTL / English LTR web and mobile UX remains the accepted design baseline. | Synthetic-only; no API, auth, persistence, real portfolio/risk/suitability logic or native mobile app. GitHub Pages is disabled; no hosted live preview. Device/accessibility review remains open. |
+| P2 / P3 | Issue #337 P2 remains OPEN / NOT ACCEPTED for production. P3 remains in isolated synthetic engineering only. | No real investor suitability data, production API/UI, allocation or execution authority until independent P2 acceptance. Issue #155 remains the external Staging and independent review gate. |
+
+## Ordered next actions
+
+1. Finish exact-head CI for the updated roadmap PR #399; verify all uploaded artifacts and retention.
+2. Obtain independent review for PR #395 inventory and PR #397 KMS v2 contract. Do not merge either without required approvals and exact-head CI.
+3. After KMS v2 is accepted and PR #395 is merged/reconciled, review PR #396 as a separate recovery-only primitive. Keep legacy unwrap isolated from the normal decryptor. Do not execute it against production data.
+4. Keep issue #320 open until a separately authorized zero-cost provider path, approved KMS custody, remote object version/retention evidence, separate restore target and independent restore witness exist.
+5. Plan persistent monitoring only after an authorized Staging host, approved thresholds, alert destination, on-call owner and incident exercise are available.
+6. Keep PR #393's current design baseline. Do not redesign; complete device-level visual/accessibility review and backend integration only through separate reviewed PRs. Do not claim a live preview while GitHub Pages is disabled.
+7. Reconcile PR #391 with current main and close P4 rights/provenance gates (including PR #390) before P4 acceptance.
+8. Keep P2 issue #337 and external acceptance issue #155 open until independent Security, Risk, Database/Operations and qualified Legal/Privacy findings are recorded.
+
+## Non-claims
+
+No PR in this checkpoint is merged. No real backup has been scanned, decrypted, rewrapped, uploaded, restored or deleted. No production KMS/HSM, persistent Staging, alerting/on-call service, GitHub Pages preview or live trading path is enabled. All CI workload data is synthetic and ephemeral.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
@@ -602,3 +637,54 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+---
+
+# Verified checkpoint — 2026-12-29 (Backup Recovery, KMS, Monitoring and Dashboard)
+
+**Decision boundary:** this checkpoint records exact-head CI evidence and open implementation work. It does not declare production acceptance or authorize live trading.
+
+| Workstream | Verified state | Remaining gate |
+|---|---|---|
+| Legacy v1 inventory and isolated rewrap — PR #395 | Exact head `1d543375961d1a1ae8c1534d59feb8153a1292c0`; NEXORA CI 1,336 passed / 186 skipped, focused P4 49 passed; Security Checks passed; dedicated rewrap evidence 22/22 passed. Artifact #18122720774 ZIP SHA-256 `292bb477d743d1874b5958d2aa1558e16dcfa7f63167d691a8e07ca38811c7e7`, independently recomputed from downloaded bytes. | Local-file recovery only. No production KMS/HSM or approval verifier, no production backup access. Durable receipt, replay/idempotency and remote object storage are in PR #401. |
+| Purpose/resource-bound KMS v2 — PR #397 | Ported directly onto current main without carrying stale #379 history. Exact-head PR checks 14/14 success; PostgreSQL 16 run #52458650919: 78 passed, 0 failed. Worker soak evidence and recovery metrics recorded in PR. | No production KMS/HSM provider, custody proof, native context enforcement or independent Security approval. Normal decryptor rejects v1; no automatic fallback. |
+| Durable rewrap receipt and Object Storage — PR #401 | Migration 0038, tenant-scoped receipt/event ledger, lease/idempotency/replay controls, allow-listed receipt, Postgres store, versioned S3 object adapter and PG16 integration test added. On prior head 32dd9fba, PG16 exposed 9 failures; sequence ACLs, worker-role test fixtures and PG container user were corrected. Head 1735fe026 reduced this to 2 failures caused by missing schema USAGE for the worker role; migration 0038 now grants USAGE only (no CREATE or table privileges). Current head 3f00723b: NEXORA CI #52478330307, Security #52478330236 and PG16 #52478330273 are running. | Exact-head PostgreSQL 16 run #52478330273 is in progress after the schema-usage correction. PR is stacked on #391/migration 0037. No production object store, KMS/HSM or real backup used. Do not merge before PG16 success and independent review. |
+| Worker, Backup/Restore and Monitoring — PRs #397/#398 | PR #398 PostgreSQL 16 monitoring snapshot and worker recovery job passed 78/78. Artifact #18118488529 ZIP SHA-256 `77d2a93a82cd9a993405d2115bcd69d304c19eb053b1dc64f192cb7b20aa2928`, independently recomputed. It records 1,184 successful claim→ACK samples, 34.780 events/sec, P50/P95/P99 148.733/1,011.217/1,307.371 ms; 322,010 instrumented operations, zero unexpected operational errors and zero test failures. | This is an ephemeral CI snapshot, not a 600-second worker soak and not persistent monitoring. No metrics backend, alert receiver, paging destination, on-call rotation or Persistent Staging exists. PR #398 body was corrected to match the artifact. |
+| Dashboard live API adapter — PR #404, stacked on #393 | Preserves approved visual baseline. Exact commit `5bea041175463830c1a4fd420188729c8ddb7eca`: NEXORA CI, Security, Browser E2E (2 baseline/demo-mode tests), PostgreSQL Integration and OIDC/JWT verification passed. Live mode connects the portfolio list to authenticated same-origin `GET /v1/portfolios`; no token persistence or synthetic fallback in live mode. Live-mode browser execution is still pending because the hosting OIDC runtime is not configured. | Hosting OIDC runtime callbacks are not configured. Portfolio holdings/valuations, risk, stress, suitability, research provenance, reports and audit APIs remain unconnected and explicitly unavailable. No deployment. |
+
+## Current pull-request dependencies and merge status
+
+- PR #395 — open/draft; local-file inventory and rewrap evidence.
+- PR #397 — open/ready for independent review; KMS v2 port onto current main.
+- PR #398 — open; PostgreSQL 16 monitoring snapshot smoke.
+- PR #399 — this roadmap checkpoint.
+- PR #401 — open/draft; stacked on PR #391 for migration 0038; current head 3f00723b has NEXORA CI, Security and PostgreSQL 16 acceptance rerunning.
+- PR #404 — open/draft; stacked on PR #393 for live Dashboard API integration.
+- PR #391 and #393 remain unmerged dependencies. No PR in this checkpoint was merged.
+
+## Production acceptance remains blocked
+
+No real legacy backup was accessed or rewrapped. No production KMS/HSM, object-store credentials, monitoring destination, OIDC provider or Persistent Staging host was configured. All evidence is synthetic GitHub Actions/CI evidence. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## Live continuation checkpoint — 2026-12-29
+
+### CI and action maintenance
+- PR #412 PostgreSQL 16 integration passed; its evidence artifact is `postgres16-worker-recovery-metrics-52568807506` (SHA-256 `53973a063316abb1d30bad2b58b4fc2cd0a49ce79ef8cc352d5811935d65a141`).
+- PR #412 two-hour Worker Soak run `52568807568` remains in progress. The test step has not finished and no final soak artifact is available yet.
+- PR #413 PostgreSQL 16 integration passed; artifact SHA-256 `f375ca33682301668cf7f2df173870c2d6e7be6a51d2dba008826c5b1add38f5`.
+- Node 24-compatible checkout/setup-python/upload-artifact pins have been propagated to the five workflow files on stacked branches #391, #401, #409, #410 and #411. Fresh exact-head CI is pending/running on those new branch heads; no pass is inferred from queued or pending checks.
+
+### Repository audit and governance
+- Main still has 488 tracked files and 383 legacy matrix entries. There are 105 paths not represented in the legacy matrix, one of which is the matrix file itself; therefore 104 additional paths are recorded in `docs/audits/UNMAPPED_104_FILES_REGISTER_2026-12-29.csv` on the audit branch.
+- The register is a current-main SHA inventory with pending review status, not completed file-by-file audit evidence.
+- The active main ruleset blocks deletion and non-fast-forward updates and requires `test` and `security`, but currently requires zero approving reviews and does not require strict up-to-date checks, CODEOWNERS review, latest-push approval or review-thread resolution. Independent review controls are recommended in the audit report; no ruleset mutation was performed.
+
+### P3 / product services
+- P3 suitability primitives on main are synthetic-only and in-memory. Policy/consent/evidence validation, contradiction detection, review/appeal transitions and hash-linked audit-chain behavior exist, but durable tenant-isolated storage, authenticated reviewer authority, production consent workflows and independent policy/legal approval remain unaccepted.
+- Dashboard prototype PR #393 has green exact-head CI, but the live API adapter PR #404 remains draft and has no current exact-head CI run in the queried PR event.
+- Portfolio, Data and Risk remain in the synthetic/test lane where real investor data, approved policy thresholds and licensed market data are not yet authorized.
+
+### Acceptance state
+No stage is closed by this checkpoint. The next gates are: finish #412 soak and inspect its artifact; complete exact-head CI on #391–#411 after pin propagation; finish the 104-file audit and reconcile all 488 paths to current SHAs; obtain independent reviews and approved ruleset controls; then progress P3, Portfolio/Data/Risk, Execution/Accounting and the authenticated Dashboard under their separate acceptance tests.
