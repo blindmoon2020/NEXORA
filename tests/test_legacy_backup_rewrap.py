@@ -39,6 +39,7 @@ class PurposeBoundKMS:
     def __init__(self):
         self.keys: dict[str, bytes] = {}
         self.calls = []
+        self.unwrap_contexts = []
 
     def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str) -> DataKey:
         self.calls.append((tenant_id, purpose, resource_id))
@@ -53,6 +54,7 @@ class PurposeBoundKMS:
         self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
         purpose: str, resource_id: str,
     ) -> bytes:
+        self.unwrap_contexts.append((tenant_id, purpose, resource_id))
         if (tenant_id, key_id, wrapped_key, purpose, resource_id) != (
             "tenant-a", "kms-v2-key-1", b"wrapped-v2", "backup:backup-1", "backup-1"
         ):
@@ -363,6 +365,7 @@ def test_existing_v2_backup_verification_streams_without_plaintext_file(tmp_path
     assert verified.encrypted_sha256 == receipt.destination_encrypted_sha256
     assert verified.plaintext_sha256 == manifest.plaintext_sha256
     assert verified.plaintext_bytes == manifest.plaintext_bytes
+    assert v2_kms.unwrap_contexts == [("tenant-a", "backup:backup-1", "backup-1")]
     assert {item.name for item in tmp_path.iterdir()} == {"legacy.nxenc", "existing-v2.nxenc"}
 
 
