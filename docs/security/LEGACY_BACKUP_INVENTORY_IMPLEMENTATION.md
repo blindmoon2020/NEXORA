@@ -1,7 +1,7 @@
 # Legacy Backup Recovery — Inventory Implementation
 
 **Branch:** `security/legacy-v1-recovery-inventory-2026-12-29`  
-**Status:** Initial implementation — metadata-only; recovery/rewrap is not implemented.
+**Status:** Metadata inventory and isolated local-file rewrap implementation; production migration remains blocked.
 
 ## Scope
 
@@ -12,7 +12,7 @@ This change adds a metadata-only inventory reader for the historical v1 envelope
 - quarantines unknown, malformed, missing-manifest, and conflicting candidates;
 - emits only non-secret identifiers and evidence fields.
 
-It does **not** unwrap keys, decrypt payloads, create plaintext, migrate objects, or publish v2 artifacts. An eligible inventory record means only that metadata is consistent enough for a separately authorized recovery review.
+The inventory reader itself does **not** unwrap keys, decrypt payloads, create plaintext, migrate objects, or publish v2 artifacts. A separate recovery-only module now implements a testable local-file v1-to-v2 rewrap path. An eligible inventory record means only that metadata is consistent enough for a separately authorized recovery review.
 
 ## Security boundary
 
@@ -20,7 +20,7 @@ The normal backup decryptor is unchanged. No v1 fallback is registered in applic
 
 ## Tests
 
-The accompanying tests cover valid metadata, trusted-manifest absence and mismatch, malformed/truncated envelopes, duplicate JSON keys, invalid manifest digest, and required source identity. These tests are software-level checks; they do not prove provider custody or successful recovery.
+The inventory tests cover valid metadata, trusted-manifest absence and mismatch, malformed/truncated envelopes, duplicate JSON keys, invalid manifest digest, required source identity and strict header parsing. Separate rewrap tests cover GCM authentication failure, manifest mismatch, source digest binding, two-person approval verification, purpose/resource-bound v2 key generation, no-overwrite publication and absence of plaintext files. These are software-level checks; they do not prove provider custody or production recovery.
 
 
 ## CI evidence — initial implementation
@@ -86,3 +86,64 @@ The PR remains open and unmerged pending independent review. This CI result
 validates repository tests and static security checks only; it does not
 authorize production inventory, legacy key unwrap, plaintext creation, rewrap,
 or backup publication.
+
+
+## Isolated v1-to-v2 rewrap implementation
+
+`src/nexora/security/legacy_backup_rewrap.py` now provides a separate
+recovery-only local-file rewrap path. It is not imported by the normal backup
+runtime and does not add v1 fallback behavior to the regular decryptor.
+
+The algorithm:
+1. Requires an independently supplied `TrustedBackupManifest`, the expected
+   encrypted source byte count and SHA-256 from the inventory, source object
+   locator/version, and two distinct approval records.
+2. Calls an injected `RecoveryApprovalVerifier`; no default or permissive
+   verifier is supplied. The verifier is responsible for authenticating both
+   approvers, expiry, scope and separation of duties.
+3. Unwraps the historical v1 DEK through a legacy KMS interface and obtains a
+   fresh v2 DEK with explicit `tenant_id`, `purpose=backup:<backup_id>` and
+   `resource_id=<backup_id>`.
+4. Streams v1 AES-256-GCM plaintext in bounded memory directly into a v2
+   AES-256-GCM temporary ciphertext file. No plaintext temporary file is
+   created. The v1 authentication tag and trusted plaintext size/SHA-256 must
+   validate before publication.
+5. Publishes with same-filesystem no-replace linking and cleanup on publication
+   failure. The original source is never deleted or overwritten. A non-secret
+   receipt is returned with source/destination hashes, key identifiers,
+   manifest ID and approval IDs.
+
+### Explicit limitations — not production recovery
+
+- This is a local-file algorithm and test harness, not a remote object-store
+  migration worker. It does not publish to S3/R2 or verify provider version IDs,
+  object lock, retention, remote read-after-write or independent object custody.
+- The receipt is returned to the caller but is not yet durably written to the
+  append-only audit/receipt store. Durable idempotency, replay handling,
+  quarantine persistence, resumable batches and migration progress tracking
+  remain unimplemented.
+- No production legacy KMS adapter, purpose-bound v2 KMS/HSM adapter or
+  cryptographic human-approval verifier is supplied. CI uses test-only
+  providers and a test approval verifier.
+- No real backup has been read, unwrapped, decrypted, rewrapped or published.
+  No plaintext has been created. Production use remains prohibited pending
+  independent Security/Database/Operations approval and a separately
+  authorized recovery environment.
+
+## Rewrap implementation CI evidence
+
+Exact tested head:
+`fb9f97687daa8761a88aa4f8b3cdec03cdd9791b`.
+
+- NEXORA CI run `52465771415`: **1,335 passed, 186 skipped, 0 failed**;
+  optional optimizer **6 passed**; focused P4 suite **49 passed**.
+- Security Checks run `52465771421`: **PASS** — unit tests, Bandit SAST,
+  dependency audit, secret scan, license inventory, CycloneDX SBOM and
+  evidence verification all succeeded.
+- Artifact `18121172218`, expiry `2027-01-28T06:37:10Z`. GitHub digest and
+  independently downloaded ZIP SHA-256 both equal
+  `cb0e79993e22e9e99ba68ce216f82f3a996acad3366c25bec11b6c25b11b437a`.
+- Artifact manifest tested head and workflow SHA both equal the exact commit
+  above. Full JUnit: 1,521 tests, 1,335 passed, 186 skipped, zero failures.
+  Skips are primarily generic-CI PostgreSQL tests without a configured DSN;
+  PostgreSQL 16 acceptance remains a separate workflow.
