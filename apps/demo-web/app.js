@@ -37,6 +37,7 @@ function showToast(message) {
   window.clearTimeout(showToast.timer);
   showToast.timer = window.setTimeout(() => toast.classList.remove("show"), 2600);
 }
+window.addEventListener("nexora:demo-toast", (event) => showToast(String(event.detail || "NEXORA")));
 function navigate(page) {
   const dict = translations[language];
   $$(".nav-item[data-page]").forEach((button) => {
