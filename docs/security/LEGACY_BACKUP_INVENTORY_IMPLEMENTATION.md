@@ -21,3 +21,43 @@ The normal backup decryptor is unchanged. No v1 fallback is registered in applic
 ## Tests
 
 The accompanying tests cover valid metadata, trusted-manifest absence and mismatch, malformed/truncated envelopes, duplicate JSON keys, invalid manifest digest, and required source identity. These tests are software-level checks; they do not prove provider custody or successful recovery.
+
+
+## CI evidence — initial implementation
+
+The initial implementation commit `8c6938e41da271ce6315fe4492de77126469a44e`
+passed both exact-commit workflows:
+- NEXORA CI run `52457636323`: full suite 1,510 tests, 0 failures, 0 errors,
+  186 skipped; focused P4 regression 49 tests, 0 failures/errors/skips.
+- Security Checks run `52457636339`: unit tests, Python SAST, dependency
+  vulnerability audit, secret scan, third-party license inventory, CycloneDX
+  SBOM generation and evidence verification all succeeded.
+- Full-suite evidence artifact `18118301299`, retained until
+  `2027-01-28T05:36:21Z`. GitHub digest and independently downloaded archive
+  SHA-256 both equal
+  `a81a7ef40872f045edddb8a71658eca40041b0cf68cc3c58e5ae30520f8edb29`.
+- The artifact manifest binds the test evidence to the exact commit above.
+
+A subsequent source review found that Python treats `True == 1`, which meant a
+Boolean version marker could pass the old equality check. The parser now
+requires an actual integer version, UTF-8 JSON, and the exact v1 header field
+set. Regression tests cover Boolean version markers, unknown fields and
+non-UTF-8 input. These follow-up changes are on this PR branch and require a
+fresh exact-head CI run; the earlier passing evidence does not certify the
+newer commit.
+
+## Rewrap readiness gate
+
+The v1 format and its original decrypt path are present in `main`; the v2
+implementation is currently on the separate KMS v2 PR branch. V1 KMS unwrap
+uses the legacy provider contract (`tenant_id`, `key_id`, `wrapped_key`),
+whereas the v2 branch binds unwrap to `tenant_id`, `key_id`, `wrapped_key`,
+`purpose` and `resource_id`. The current repository does not yet evidence a
+production KMS/HSM adapter or an approved recovery identity. The v2 PR is not
+merged and its provider semantics are not an operational KMS attestation.
+
+Therefore no plaintext-producing migration or object publication is enabled
+by this inventory change. Rewrap remains blocked until the v2 contract is
+reconciled onto the target base, an authorized KMS provider and recovery
+identity are independently validated, and atomic publication/rollback,
+immutable receipts, idempotency, quarantine and human approval are tested.
