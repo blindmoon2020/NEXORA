@@ -666,3 +666,25 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 ## Production acceptance remains blocked
 
 No real legacy backup was accessed or rewrapped. No production KMS/HSM, object-store credentials, monitoring destination, OIDC provider or Persistent Staging host was configured. All evidence is synthetic GitHub Actions/CI evidence. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## Live continuation checkpoint — 2026-12-29
+
+### CI and action maintenance
+- PR #412 PostgreSQL 16 integration passed; its evidence artifact is `postgres16-worker-recovery-metrics-52568807506` (SHA-256 `53973a063316abb1d30bad2b58b4fc2cd0a49ce79ef8cc352d5811935d65a141`).
+- PR #412 two-hour Worker Soak run `52568807568` remains in progress. The test step has not finished and no final soak artifact is available yet.
+- PR #413 PostgreSQL 16 integration passed; artifact SHA-256 `f375ca33682301668cf7f2df173870c2d6e7be6a51d2dba008826c5b1add38f5`.
+- Node 24-compatible checkout/setup-python/upload-artifact pins have been propagated to the five workflow files on stacked branches #391, #401, #409, #410 and #411. Fresh exact-head CI is pending/running on those new branch heads; no pass is inferred from queued or pending checks.
+
+### Repository audit and governance
+- Main still has 488 tracked files and 383 legacy matrix entries. There are 105 paths not represented in the legacy matrix, one of which is the matrix file itself; therefore 104 additional paths are recorded in `docs/audits/UNMAPPED_104_FILES_REGISTER_2026-12-29.csv` on the audit branch.
+- The register is a current-main SHA inventory with pending review status, not completed file-by-file audit evidence.
+- The active main ruleset blocks deletion and non-fast-forward updates and requires `test` and `security`, but currently requires zero approving reviews and does not require strict up-to-date checks, CODEOWNERS review, latest-push approval or review-thread resolution. Independent review controls are recommended in the audit report; no ruleset mutation was performed.
+
+### P3 / product services
+- P3 suitability primitives on main are synthetic-only and in-memory. Policy/consent/evidence validation, contradiction detection, review/appeal transitions and hash-linked audit-chain behavior exist, but durable tenant-isolated storage, authenticated reviewer authority, production consent workflows and independent policy/legal approval remain unaccepted.
+- Dashboard prototype PR #393 has green exact-head CI, but the live API adapter PR #404 remains draft and has no current exact-head CI run in the queried PR event.
+- Portfolio, Data and Risk remain in the synthetic/test lane where real investor data, approved policy thresholds and licensed market data are not yet authorized.
+
+### Acceptance state
+No stage is closed by this checkpoint. The next gates are: finish #412 soak and inspect its artifact; complete exact-head CI on #391–#411 after pin propagation; finish the 104-file audit and reconcile all 488 paths to current SHAs; obtain independent reviews and approved ruleset controls; then progress P3, Portfolio/Data/Risk, Execution/Accounting and the authenticated Dashboard under their separate acceptance tests.
