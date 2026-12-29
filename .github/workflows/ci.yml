@@ -2,9 +2,9 @@ name: NEXORA CI
 
 on:
   push:
-    branches: ["main", "feature/**", "integration/**", "bootstrap/**", "audit/**", "security/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**", "phase11/**", "phase12/**",]
+    branches: ["main", "feature/**", "integration/**", "bootstrap/**", "audit/**", "security/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**", "phase11/**", "phase12/**", "p4/**", "p5/**"]
   pull_request:
-    branches: ["main", "bootstrap/**", "integration/**", "audit/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**", "p4/**", "p5/**"]
+    branches: ["main", "bootstrap/**", "integration/**", "audit/**", "phase3/**", "phase3b/**", "phase4/**", "phase5/**", "phase6/**", "phase7/**", "phase8/**", "phase9/**", "phase10/**"]
 
 permissions:
   contents: read
@@ -70,7 +70,7 @@ jobs:
           PY
       - name: Upload P4 test evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 # v4.6.2
         with:
           name: p4-temporal-fx-quant-evidence
           path: artifacts/
