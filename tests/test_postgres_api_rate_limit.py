@@ -226,8 +226,8 @@ def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api
 
     tenant_a = str(uuid.uuid4())
     tenant_b = str(uuid.uuid4())
-    _create_tenant(tenant_a)
-    _create_tenant(tenant_b)
+    _create_tenant(tenant_a, api_database_dsn)
+    _create_tenant(tenant_b, api_database_dsn)
     policy = RateLimitPolicy(requests=10, window_seconds=60)
     rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
     rate_limit_store.consume(tenant_b, 1_800_000_000, policy)
