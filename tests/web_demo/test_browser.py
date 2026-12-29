@@ -103,6 +103,7 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
 
 
     def test_api_connection_loads_only_authenticated_tenant_portfolio_metadata(self):
+        self.page.locator("#languageToggle").click()
         seen = {}
         def mock_portfolios(route):
             seen.update(route.request.headers)
@@ -143,6 +144,7 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
         self.assertIn("SYNTHETIC DATA", self.page.locator(".demo-banner").inner_text())
 
     def test_api_connection_rejects_cross_origin_before_sending_bearer_token(self):
+        self.page.locator("#languageToggle").click()
         self.page.locator('button[data-page="settings"]').click()
         self.page.locator("#apiBase").fill("https://external.example")
         self.page.locator("#apiTenant").fill("tenant-live-001")
