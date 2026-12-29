@@ -86,7 +86,7 @@
           <label for="apiBase">${fa ? "آدرس API هم‌مبدأ" : "Same-origin API base URL"}</label>
           <input id="apiBase" class="api-input" type="url" autocomplete="url" spellcheck="false"
             value="${connected ? esc(apiSession.baseUrl) : (location.origin === "null" ? "" : esc(location.origin))}"
-            placeholder="https://nexora.example">
+            placeholder="Same-origin HTTPS API">
           <label for="apiTenant">${fa ? "شناسه Tenant" : "Tenant ID"}</label>
           <input id="apiTenant" class="api-input" type="text" autocomplete="off" spellcheck="false"
             value="${connected ? esc(apiSession.tenantId) : ""}" placeholder="tenant UUID">
