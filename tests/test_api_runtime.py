@@ -116,3 +116,68 @@ def test_market_data_route_uses_the_same_read_scope_as_postgres_store():
     body = b"".join(api._market_data(environ, start_response))
     assert response["status"] == "200 OK"
     assert b'"observations":[]' in body
+
+
+def test_runtime_composes_and_closes_real_service_boundaries(monkeypatch):
+    import sys
+    import types
+
+    pytest.importorskip("psycopg")
+    pools = []
+
+    class FakePool:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.closed = False
+            pools.append(self)
+        def close(self):
+            self.closed = True
+
+    fake_pool_module = types.ModuleType("psycopg_pool")
+    fake_pool_module.ConnectionPool = FakePool
+    monkeypatch.setitem(sys.modules, "psycopg_pool", fake_pool_module)
+
+    class FakeDatabase:
+        def __init__(self):
+            self.closed = False
+            self.kwargs = None
+        def close(self):
+            self.closed = True
+        @classmethod
+        def from_dsn(cls, dsn, **kwargs):
+            instance = cls()
+            instance.kwargs = {"dsn": dsn, **kwargs}
+            return instance
+
+    database_instances = []
+    original_database = runtime.PostgresTenantDatabase
+    class DatabaseFactory:
+        @classmethod
+        def from_dsn(cls, dsn, **kwargs):
+            instance = FakeDatabase.from_dsn(dsn, **kwargs)
+            database_instances.append(instance)
+            return instance
+
+    monkeypatch.setattr(runtime, "PostgresTenantDatabase", DatabaseFactory)
+    monkeypatch.setattr(runtime, "build_postgres_authentication_boundary", lambda **kwargs: object())
+    monkeypatch.setattr(runtime, "PostgresPortfolioStore", lambda database: object())
+    monkeypatch.setattr(runtime, "PostgresMarketObservationStore", lambda database: object())
+    monkeypatch.setattr(runtime, "NexoraAPI", lambda authentication, **kwargs: (lambda environ, start_response: []))
+
+    env = {
+        "NEXORA_DATABASE_URL": "postgresql://nexora:secret@db.example.com/nexora?sslmode=verify-full",
+        "NEXORA_OIDC_ISSUER": "https://issuer.example.com/",
+        "NEXORA_OIDC_AUDIENCE": "nexora-api",
+        "NEXORA_OIDC_JWKS_URL": "https://issuer.example.com/.well-known/jwks.json",
+        "NEXORA_TENANT_CONTEXT_KEY_ID": "ctx-2026-01",
+        "NEXORA_TENANT_CONTEXT_SIGNING_KEY_B64": base64.b64encode(b"k" * 32).decode("ascii"),
+    }
+    app = runtime.create_app_from_environment(env)
+    assert len(pools) == 1
+    assert len(database_instances) == 1
+    assert database_instances[0].kwargs["require_tls"] is True
+    assert database_instances[0].kwargs["application_name"] == "nexora-api-data"
+    app.close()
+    app.close()
+    assert database_instances[0].closed is True
+    assert pools[0].closed is True
