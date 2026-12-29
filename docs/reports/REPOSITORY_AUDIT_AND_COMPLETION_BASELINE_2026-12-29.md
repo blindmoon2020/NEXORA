@@ -169,3 +169,47 @@ The repository-wide audit remains OPEN until:
 - all external and operational acceptance evidence is attached.
 
 **Decision:** Continue engineering and synthetic testing. Do not merge the stacked security/data PRs or enable production investor data, production backup custody, or live trading solely on the basis of CI success.
+
+
+## Live verification addendum — 2026-12-29 (17:15 UTC)
+
+### Actions pin propagation
+
+The Node 24-compatible action revisions from PR #412 were propagated into the five workflow files on the stacked branches for PRs #391, #401, #409, #410 and #411. The changes were committed on each branch; the branch heads have changed and must be treated as new CI subjects.
+
+- PR #391 head: `037a0e4ddbe2de8f99a87fd067ce764ff9acb567`
+- PR #401 head: `8884dcd19e08d8d1ea76cc8ae47e7e6b9150c5e5`
+- PR #409 head: `13c9a883aa2d747aa1a777e7b4e7b8398dd98d6b`
+- PR #410 head: `857cc17b6286673a147ac569efc742f761ce1eca`
+- PR #411 head: `80f6ab95d95a3b6290126e7334cf7549f31a746b`
+
+The new exact-head runs are not all complete. At this snapshot, #391 and #401 have fresh CI in progress; #411 has fresh CI pending/in progress. The PR-event query returned no runs for #409 and #410, so their fresh push-triggered workflow results still need to be inspected. Do not treat the pin propagation as fully CI-accepted yet.
+
+### Latest PostgreSQL 16 / Worker Soak results
+
+- PR #412 PostgreSQL 16 run `52568807506`: success; artifact `postgres16-worker-recovery-metrics-52568807506`, digest `sha256:53973a063316abb1d30bad2b58b4fc2cd0a49ce79ef8cc352d5811935d65a141`.
+- PR #413 PostgreSQL 16 run `52569024030`: success; artifact `postgres16-worker-recovery-metrics-52569024030`, digest `sha256:f375ca33682301668cf7f2df173870c2d6e7be6a51d2dba008826c5b1add38f5`.
+- PR #412 Worker Soak run `52568807568`: still executing the two-hour PostgreSQL 16 worker-pool soak step at the time of this snapshot. No final metrics artifact exists yet. The workflow has already completed checkout, Python setup and dependency installation successfully.
+
+### Branch protection / independent review
+
+The active main ruleset `NEXORA-main-protection` (ID `28909380`) currently:
+- blocks branch deletion and non-fast-forward updates;
+- requires status contexts `test` and `security`;
+- sets required approving reviews to **0**;
+- does not require code-owner approval, last-push approval or review-thread resolution;
+- sets strict required-status-check policy to false.
+
+Recommended controls for owner/admin approval:
+1. Require at least one independent approving review for ordinary changes and two for security, identity, tenant isolation, migrations, backup/KMS and execution-critical changes.
+2. Require CODEOWNERS review for protected security, SQL/migration, risk and execution paths.
+3. Dismiss stale approvals on new commits; require approval of the latest push by someone other than the pusher.
+4. Require review-thread resolution and strict up-to-date status checks.
+5. Keep bypass actors empty or tightly restricted, and document emergency bypass with an audit record.
+6. Make required check names stable and ensure every protected PR branch actually reports them.
+
+No ruleset settings were changed in this audit.
+
+### Remaining audit boundary
+
+The main tree still contains 488 tracked blobs. The legacy matrix has 383 data rows plus its header; 104 current tracked paths remain outside that matrix. This addendum does not claim that those 104 files have received complete line-by-line review. The matrix and repository report remain OPEN until every current path is assigned a current-SHA disposition, findings and test evidence, and independent reviewers approve the applicable changes.
