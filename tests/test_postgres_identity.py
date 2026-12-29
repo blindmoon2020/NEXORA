@@ -918,7 +918,7 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
     backup_id = "backup-legacy-1"
     with psycopg.connect(identity_database) as connection:
         with connection.transaction():
-            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            connection.execute("SET LOCAL ROLE nexora_runtime")
             establish_tenant_context(
                 connection, tenant_id=str(tenant_id), subject_id="identity-user",
                 scopes=("backup:rewrap",), signing_key=signing_key, key_id=key_id,
@@ -942,9 +942,11 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
             receipt = {
                 "tenant_id": str(tenant_id),
                 "backup_id": backup_id,
+                "source_locator": source_locator,
+                "source_version": source_version,
                 "source_sha256": source_digest,
                 "source_bytes": 4096,
-                "source_version": source_version,
+                "destination_backup_id": "rewrap-" + reservation[0].hex,
                 "destination_object_ref": "nexora/backups/tenant-a/rewrap-object#version=v2",
                 "destination_version_id": "v2",
                 "destination_sha256": "b" * 64,
@@ -954,7 +956,12 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
                 "destination_immutable": True,
                 "destination_legal_hold": False,
                 "manifest_id": "trusted-manifest-1",
+                "source_key_id": "legacy-key-1",
+                "destination_key_id": "kms-v2-key-1",
+                "plaintext_bytes": 123,
+                "plaintext_sha256": "c" * 64,
                 "approval_ids": ["reviewer-a", "reviewer-b"],
+                "completed_at": "2026-12-29T00:00:00+00:00",
             }
             assert connection.execute(
                 "SELECT nexora.complete_backup_rewrap(%s,%s,%s::jsonb)",
@@ -991,7 +998,7 @@ def test_postgres_backup_rewrap_rejects_source_replay_under_new_idempotency_key(
     source_digest = "c" * 64
     with psycopg.connect(identity_database) as connection:
         with connection.transaction():
-            connection.execute("SET LOCAL ROLE nexora_api_runtime")
+            connection.execute("SET LOCAL ROLE nexora_runtime")
             establish_tenant_context(
                 connection, tenant_id=str(tenant_id), subject_id="identity-user",
                 scopes=("backup:rewrap",), signing_key=signing_key, key_id=key_id,
