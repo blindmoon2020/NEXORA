@@ -183,7 +183,6 @@ def test_rewrap_rejects_bad_gcm_tag_without_publishing(tmp_path: Path):
             source,
             destination,
             inventory=_inventory(source, _manifest(b"synthetic")),
-            inventory=_inventory(source, _manifest(b"synthetic")),
             manifest=_manifest(b"synthetic"),
             legacy_kms=legacy_kms,
             kms_v2=v2_kms,
@@ -205,9 +204,10 @@ def test_rewrap_rejects_identity_mismatch_before_unwrap(tmp_path: Path):
         plaintext_sha256=hashlib.sha256(b"synthetic").hexdigest(),
         manifest_id="wrong-tenant",
     )
-    with pytest.raises(LegacyRewrapError, match="identity mismatch"):
+    with pytest.raises(LegacyRewrapError, match="not eligible"):
         rewrap_legacy_backup_file(
-            source, destination, manifest=wrong, legacy_kms=legacy_kms, kms_v2=v2_kms
+            source, destination, inventory=_inventory(source, wrong), manifest=wrong,
+            legacy_kms=legacy_kms, kms_v2=v2_kms
         )
     assert legacy_kms.calls == []
     assert v2_kms.calls == []
@@ -237,7 +237,8 @@ def test_rewrap_requires_trusted_manifest_and_non_symlink_source(tmp_path: Path)
     destination = tmp_path / "migrated.nxenc"
     with pytest.raises(TypeError, match="TrustedLegacyManifest"):
         rewrap_legacy_backup_file(
-            source, destination, manifest=None, legacy_kms=FakeLegacyKMS(), kms_v2=FakeV2KMS()
+            source, destination, inventory=_inventory(source, _manifest(b"synthetic")),
+            manifest=None, legacy_kms=FakeLegacyKMS(), kms_v2=FakeV2KMS()
         )
     link = tmp_path / "linked.nxenc"
     link.symlink_to(source)
