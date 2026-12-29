@@ -19,7 +19,7 @@ from nexora.security.legacy_backup_rewrap_service import (
     LegacyBackupRewrapCoordinator, RewrapInProgress, RewrapQuarantined,
 )
 from nexora.security.legacy_backup_rewrap_store import RewrapReservation
-from nexora.storage.backup_provider import BackupObjectReceipt
+from nexora.storage.backup_provider import BackupObjectReceipt, BackupStorageError
 from nexora.security.storage_contracts import DataKey
 
 
@@ -192,7 +192,7 @@ def test_coordinator_rewraps_remote_v1_to_immutable_v2_and_persists_receipt():
     assert len(store.completed) == 1
     assert source.download_calls == 1
     assert destination.put_calls == 1
-    assert next(iter(destination.objects.values()))["data"].startswith(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02")
+    assert next(iter(destination.objects.values()))["data"].startswith(b"NEXORA-ENCRYPTED-BACKUP\x00\x02")
 
 
 def test_coordinator_returns_durable_completed_receipt_without_reprocessing():
@@ -227,7 +227,7 @@ def test_coordinator_rejects_active_or_quarantined_replay():
 
 def test_coordinator_rejects_untrusted_download_bytes_before_unwrap_or_publish():
     coordinator, source, destination, store = make_coordinator(source_bytes=b"tampered object")
-    with pytest.raises(Exception, match="digest or size"):
+    with pytest.raises(BackupStorageError, match="digest or size"):
         coordinator.rewrap(
             tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
             idempotency_key="rewrap-request-0001",
