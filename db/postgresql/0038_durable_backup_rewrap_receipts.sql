@@ -269,7 +269,7 @@ BEGIN
  IF COALESCE(length(btrim(p_receipt->>'manifest_id')),0)=0 OR COALESCE(length(btrim(p_receipt->>'source_locator')),0)=0
  OR COALESCE(length(btrim(p_receipt->>'destination_backup_id')),0)=0 OR COALESCE(length(btrim(p_receipt->>'destination_object_ref')),0)=0
  OR COALESCE(length(btrim(p_receipt->>'destination_version_id')),0)=0 OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0
- OR COALESCE(length(btrim(p_receipt->>'source_key_id')),0)=0 OR COALESCE(length(btrim(p_receipt->>'destination_key_id')),0)
+ OR COALESCE(length(btrim(p_receipt->>'source_key_id')),0)=0 OR COALESCE(length(btrim(p_receipt->>'destination_key_id')),0)=0
  OR COALESCE(length(btrim(p_receipt->>'destination_retention_until')),0)=0 OR COALESCE(length(btrim(p_receipt->>'completed_at')),0)=0 THEN
   RAISE EXCEPTION 'backup rewrap receipt identity is incomplete' USING ERRCODE='22023';
  END IF;
