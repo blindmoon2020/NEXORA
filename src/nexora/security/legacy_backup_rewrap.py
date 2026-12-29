@@ -23,8 +23,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from nexora.security.storage_contracts import KeyManagementProvider
 
-V1_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\\x00\\x01"
-V2_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02"
+V1_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x01"
+V2_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x02"
 _HEADER_LIMIT = 64 * 1024
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
