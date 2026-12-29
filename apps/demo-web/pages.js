@@ -199,8 +199,9 @@
     $("#breadcrumb").textContent = d.title;
     const cards = d.cards.map(([label,value],i) => `<article class="metric-card"><div class="metric-top"><span>${esc(label)}</span><span class="metric-icon ${["teal","blue","amber","rose"][i]}">◈</span></div><div class="metric-value">${esc(value)}</div><div class="metric-foot"><span class="neutral-chip">${livePortfolio?"LIVE API":(lang==="fa"?"ساختگی":"Synthetic")}</span><span>${livePortfolio?(lang==="fa"?"Tenant-scoped":"Tenant-scoped"):(lang==="fa"?"فقط نمایشی":"Illustrative only")}</span></div></article>`).join("");
     const head = d.headers.map(x=>`<th scope="col">${esc(x)}</th>`).join("");
-    const rows = d.rows.map(row=>`<tr>${row.map((cell,i)=>`<td>${i===row.length-1?`<span class="status-pill ${/Review|required|در انتظار|بازبینی/.test(cell)?"status-review":"status-ok"}">${esc(cell)}</span>`:esc(cell)}</td>`).join("")}</tr>`).join("");
-    const items = d.items.map(([a,b])=>`<div class="control-row"><div class="control-symbol">•</div><div><strong>${esc(a)}</strong><small>${esc(b)}</small></div><span class="status-pill status-review">${lang==="fa"?"نمونه":"Demo"}</span></div>`).join("");
+    const hasStatusColumn = /status|state|وضعیت|نتیجه/i.test(d.headers[d.headers.length-1] || "");
+    const rows = d.rows.map(row=>`<tr>${row.map((cell,i)=>`<td>${hasStatusColumn && i===row.length-1?`<span class="status-pill ${/Review|required|در انتظار|بازبینی/.test(cell)?"status-review":"status-ok"}">${esc(cell)}</span>`:esc(cell)}</td>`).join("")}</tr>`).join("");
+    const items = d.items.map(([a,b])=>`<div class="control-row"><div class="control-symbol">•</div><div><strong>${esc(a)}</strong><small>${esc(b)}</small></div><span class="status-pill ${livePortfolio?"status-ok":"status-review"}">${livePortfolio?"API":(lang==="fa"?"نمونه":"Demo")}</span></div>`).join("");
     $("#moduleRoot").innerHTML = `
       <div class="notice-strip"><span class="notice-icon">ⓘ</span><span>${esc(livePortfolio ? (lang==="fa" ? "فهرست سبدها از API واقعی دریافت شده است؛ سایر شاخص‌ها و صفحات همچنان نمایشی‌اند." : "Portfolio list is from the live API; other metrics and pages remain synthetic.") : common.note)}</span></div>
       <div class="metric-grid module-metrics">${cards}</div>
@@ -212,7 +213,7 @@
           <button class="primary-button module-action" type="button">${lang==="fa"?"ثبت یادداشت نمونه":"Add demo note"}</button>
         </section>
       </div>
-      <p class="module-footnote">${esc(common.subtitle)} · ${lang==="fa"?"هیچ اقدام واقعی انجام نمی‌شود.":"No real action is performed."}</p>`;
+      <p class="module-footnote">${esc(livePortfolio ? (lang==="fa" ? "فقط فراداده سبدها زنده است؛ ارزش‌گذاری، ریسک و معامله واقعی فعال نیست." : "Only portfolio metadata is live; valuation, risk and live trading are not enabled.") : common.subtitle)} · ${lang==="fa"?"هیچ اقدام واقعی انجام نمی‌شود.":"No real action is performed."}</p>`;
     $(".module-action").addEventListener("click",()=>window.dispatchEvent(new CustomEvent("nexora:demo-toast",{detail:lang==="fa"?"این اقدام فقط نمایشی است؛ هیچ داده‌ای ذخیره یا ارسال نشد.":"Demo only — nothing was saved or transmitted."})));
   }
   document.addEventListener("click", e => {
