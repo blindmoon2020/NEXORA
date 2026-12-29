@@ -328,6 +328,8 @@ def _seed_published_v2(destination, store, v2_kms, tmp_path):
     backup_id = f"rewrap-{store.operation_id.hex}"
     object_ref = f"nexora/backups/tenant-a/{backup_id}.nxenc#version=destination-v1"
     retention = datetime.now(timezone.utc) + timedelta(days=90)
+    if retention.microsecond:
+        retention = retention.replace(microsecond=0) + timedelta(seconds=1)
     receipt = BackupObjectReceipt(
         tenant_id="tenant-a", backup_id=backup_id, object_ref=object_ref,
         version_id="destination-v1", etag="destination-etag",

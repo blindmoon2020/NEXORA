@@ -1,0 +1,98 @@
+name: PostgreSQL 16 + Versioned S3 Rewrap Crash Acceptance
+
+on:
+  push:
+    branches: ["security/**"]
+    paths:
+      - "tests/integration/test_postgres_s3_legacy_rewrap_crash.py"
+      - "tests/test_legacy_backup_rewrap_service.py"
+      - "src/nexora/security/legacy_backup_rewrap*.py"
+      - "src/nexora/storage/postgres.py"
+      - "src/nexora/storage/s3_backup_provider.py"
+      - "db/postgresql/**"
+      - ".github/workflows/rewrap-postgres-s3-integration.yml"
+  pull_request:
+    branches: ["main", "security/**"]
+    paths:
+      - "tests/integration/test_postgres_s3_legacy_rewrap_crash.py"
+      - "src/nexora/security/legacy_backup_rewrap*.py"
+      - "src/nexora/storage/postgres.py"
+      - "src/nexora/storage/s3_backup_provider.py"
+      - "db/postgresql/**"
+      - ".github/workflows/rewrap-postgres-s3-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rewrap-postgres-s3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pg16-versioned-s3-crash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora
+          POSTGRES_PASSWORD: nexora_test_only
+          POSTGRES_DB: nexora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora -d nexora_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NEXORA_TEST_POSTGRES_DSN: postgresql://nexora:nexora_test_only@localhost:5432/nexora_test
+      NEXORA_S3_ENDPOINT: http://127.0.0.1:8333
+      NEXORA_S3_REGION: us-east-1
+      NEXORA_S3_ACCESS_KEY_ID: nexora-ci-access
+      NEXORA_S3_SECRET_ACCESS_KEY: nexora-ci-secret-not-for-production
+      AWS_ACCESS_KEY_ID: nexora-ci-access
+      AWS_SECRET_ACCESS_KEY: nexora-ci-secret-not-for-production
+      S3_BUCKET: nexora-ci-rewrap
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start disposable SeaweedFS S3 endpoint
+        run: |
+          docker run --detach --name nexora-rewrap-seaweedfs \
+            --publish 8333:8333 \
+            --env AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
+            --env AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \
+            --env S3_BUCKET="$S3_BUCKET" \
+            chrislusf/seaweedfs:4.51 mini -dir=/data
+      - name: Wait for S3 endpoint
+        run: |
+          for attempt in $(seq 1 60); do
+            status="$(curl --max-time 2 --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8333/ || true)"
+            if [ -n "$status" ] && [ "$status" != "000" ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs nexora-rewrap-seaweedfs
+          exit 1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install NEXORA PostgreSQL, S3 and security test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,postgres,backup-s3,security]"
+      - name: Run real PostgreSQL 16 + versioned S3 crash/recovery test
+        run: python -m pytest -q -ra -s tests/integration/test_postgres_s3_legacy_rewrap_crash.py
+      - name: Capture object-store diagnostics on failure
+        if: failure()
+        run: docker logs nexora-rewrap-seaweedfs
+      - name: Stop disposable object store
+        if: always()
+        run: docker rm --force nexora-rewrap-seaweedfs || true
