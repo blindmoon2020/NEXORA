@@ -1,4 +1,5 @@
 import http.server
+import json
 import os
 import pathlib
 import socket
@@ -99,6 +100,59 @@ class NEXORAInstitutionalBrowserTests(unittest.TestCase):
         self.assertEqual(self.external_requests, [])
         self.assertEqual(self.page_errors, [])
         self.assertIn("SYNTHETIC DATA", self.page.locator(".demo-banner").inner_text())
+
+
+    def test_api_connection_loads_only_authenticated_tenant_portfolio_metadata(self):
+        seen = {}
+        def mock_portfolios(route):
+            seen.update(route.request.headers)
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "portfolios": [{
+                        "portfolio_id": "portfolio-live-001",
+                        "name": "Live Tenant Portfolio",
+                        "base_currency": "EUR",
+                        "version": 3,
+                        "created_at": "2026-12-28T10:00:00+00:00",
+                        "updated_at": "2026-12-29T06:00:00+00:00",
+                    }],
+                    "next_cursor": None,
+                    "has_more": False,
+                }),
+            )
+        self.page.route("**/v1/portfolios*", mock_portfolios)
+        self.page.locator('button[data-page="settings"]').click()
+        self.page.locator("#apiBase").fill(f"http://127.0.0.1:{self.port}")
+        self.page.locator("#apiTenant").fill("tenant-live-001")
+        self.page.locator("#apiToken").fill("synthetic-test-bearer")
+        self.page.locator("#apiConnect").click()
+        self.page.get_by_text("Live Tenant Portfolio").wait_for()
+        self.assertIn("LIVE API", self.page.locator("#moduleRoot").inner_text())
+        self.assertIn("API connected", self.page.locator(".demo-banner").inner_text())
+        self.assertEqual(seen.get("authorization"), "Bearer synthetic-test-bearer")
+        self.assertEqual(seen.get("x-tenant-id"), "tenant-live-001")
+        self.assertEqual(self.page.locator(".data-table tbody tr").count(), 1)
+        self.assertNotIn("EUGB", self.page.locator("#moduleRoot").inner_text())
+
+        self.page.locator('button[data-page="settings"]').click()
+        self.assertEqual(self.page.locator("#apiToken").input_value(), "")
+        self.page.locator("#apiDisconnect").click()
+        self.page.get_by_text("EUGB").wait_for()
+        self.assertIn("SYNTHETIC DATA", self.page.locator(".demo-banner").inner_text())
+
+    def test_api_connection_rejects_cross_origin_before_sending_bearer_token(self):
+        self.page.locator('button[data-page="settings"]').click()
+        self.page.locator("#apiBase").fill("https://external.example")
+        self.page.locator("#apiTenant").fill("tenant-live-001")
+        self.page.locator("#apiToken").fill("must-not-leave-browser")
+        self.page.locator("#apiConnect").click()
+        self.assertIn(
+            "Cross-origin token forwarding is disabled",
+            self.page.locator("#apiStatus").inner_text(),
+        )
+        self.assertEqual(self.external_requests, [])
 
 if __name__ == "__main__":
     unittest.main()
