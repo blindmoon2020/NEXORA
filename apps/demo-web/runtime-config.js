@@ -4,6 +4,6 @@ window.NEXORA_RUNTIME_CONFIG = Object.freeze({
   tenantId: "",
   oidcIssuer: "",
   oidcClientId: "",
-  oidcScope: "openid profile",
+  oidcScope: "nexora-api",
   redirectUri: window.location.origin + window.location.pathname
 });
