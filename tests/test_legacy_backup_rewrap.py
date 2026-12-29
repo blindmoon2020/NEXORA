@@ -94,7 +94,14 @@ def _candidate(path: Path, plaintext: bytes = b"backup payload"):
 
 
 def _rewrap(source: Path, destination: Path, *, manifest=None, verifier=None):
-    legacy_key, plaintext, trusted = _candidate(source)
+    plaintext = b"backup payload"
+    legacy_key = hashlib.sha256(b"legacy test key").digest()
+    trusted = TrustedBackupManifest(
+        "tenant-a", "backup-1", len(plaintext), hashlib.sha256(plaintext).hexdigest(),
+        "trusted-manifest-1"
+    )
+    if not source.exists():
+        _candidate(source, plaintext)
     receipt = rewrap_legacy_v1_backup_file(
         source,
         destination,
