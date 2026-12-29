@@ -17,9 +17,10 @@ from nexora.security.legacy_backup_inventory import (
     InventoryStatus, LegacyBackupInventoryRecord, TrustedBackupManifest,
 )
 from nexora.security.legacy_backup_rewrap import (
-    LegacyBackupSourceIntegrityError, LegacyKeyUnwrapper, PurposeBoundKeyProvider,
+    LegacyBackupSourceIntegrityError, LegacyBackupDestinationIntegrityError,
+    LegacyBackupRewrapReceipt, LegacyKeyUnwrapper, PurposeBoundKeyProvider,
     RecoveryApproval, RecoveryApprovalVerifier, TrustedInventoryEvidenceVerifier,
-    rewrap_legacy_v1_backup_file,
+    rewrap_legacy_v1_backup_file, verify_v2_backup_file,
 )
 from nexora.security.legacy_backup_rewrap_store import (
     PostgresBackupRewrapReceiptStore, RewrapReservation,
@@ -43,6 +44,11 @@ class RewrapConflict(RuntimeError):
 
 
 class RecoverableBackupObjectProvider(BackupObjectStorageProvider, Protocol):
+    def lookup_existing(
+        self, *, tenant_id: str, backup_id: str, require_legal_hold: bool = False,
+    ) -> BackupObjectReceipt | None:
+        """Look up a deterministic immutable object without assuming a retry digest."""
+
     def get_existing(
         self, *, tenant_id: str, backup_id: str,
         expected_sha256: str, expected_size_bytes: int,
@@ -140,80 +146,154 @@ class LegacyBackupRewrapCoordinator:
         if reservation.state != "RESERVED" or reservation.lease_token is None:
             raise RewrapInProgress("another worker owns the active rewrap lease")
 
+        destination_backup_id = f"rewrap-{reservation.operation_id.hex}"
+        lookup_existing = getattr(self._destination_storage, "lookup_existing", None)
+        if not callable(lookup_existing):
+            raise RuntimeError("destination provider must support deterministic lookup for crash recovery")
+
         with tempfile.TemporaryDirectory(prefix="nexora-legacy-rewrap-") as workdir:
             root = Path(workdir)
             source_path = root / "legacy-v1.nxenc"
             v2_path = root / "rewrapped-v2.nxenc"
-            source_receipt = self._source_storage.download(
-                tenant_id=tenant_id,
-                object_ref=source_object_ref,
-                destination_path=source_path,
-            )
-            try:
+            existing_path = root / "existing-v2.nxenc"
+
+            def recover_existing(receipt: BackupObjectReceipt):
+                downloaded = self._destination_storage.download(
+                    tenant_id=tenant_id,
+                    object_ref=receipt.object_ref,
+                    destination_path=existing_path,
+                )
                 validate_download_receipt(
                     tenant_id=tenant_id,
+                    object_ref=receipt.object_ref,
+                    expected_sha256=receipt.sha256,
+                    expected_size_bytes=receipt.size_bytes,
+                    receipt=downloaded,
+                    destination_path=existing_path,
+                )
+                verified = verify_v2_backup_file(
+                    existing_path,
+                    tenant_id=tenant_id,
+                    backup_id=trusted_manifest.backup_id,
+                    expected_plaintext_sha256=trusted_manifest.plaintext_sha256,
+                    expected_plaintext_bytes=trusted_manifest.plaintext_bytes,
+                    kms=self._v2_kms,
+                )
+                local = LegacyBackupRewrapReceipt(
+                    status="REWRAPPED_VERIFIED",
+                    tenant_id=tenant_id,
+                    backup_id=trusted_manifest.backup_id,
+                    source_locator=inventory.source_locator,
+                    source_object_version=inventory.object_version,
+                    source_encrypted_bytes=inventory.encrypted_bytes,
+                    source_encrypted_sha256=inventory.encrypted_sha256,
+                    destination_locator=receipt.object_ref,
+                    destination_encrypted_bytes=verified.encrypted_bytes,
+                    destination_encrypted_sha256=verified.encrypted_sha256,
+                    source_key_id=inventory.key_id,
+                    destination_key_id=verified.key_id,
+                    manifest_id=trusted_manifest.manifest_id,
+                    plaintext_bytes=verified.plaintext_bytes,
+                    plaintext_sha256=verified.plaintext_sha256,
+                    approval_ids=(approvals[0].approval_id, approvals[1].approval_id),
+                )
+                return local, receipt
+
+            destination_receipt = lookup_existing(
+                tenant_id=tenant_id,
+                backup_id=destination_backup_id,
+                require_legal_hold=require_legal_hold,
+            )
+            if destination_receipt is not None:
+                try:
+                    local_receipt, destination_receipt = recover_existing(destination_receipt)
+                except (BackupStorageError, LegacyBackupDestinationIntegrityError, PermissionError, ValueError):
+                    self._receipt_store.quarantine(
+                        tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                        operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                        reason_code="destination_integrity_failed",
+                    )
+                    raise
+            else:
+                source_receipt = self._source_storage.download(
+                    tenant_id=tenant_id,
                     object_ref=source_object_ref,
-                    expected_sha256=inventory.encrypted_sha256,
-                    expected_size_bytes=inventory.encrypted_bytes,
-                    receipt=source_receipt,
                     destination_path=source_path,
                 )
-                if source_receipt.version_id != inventory.object_version:
-                    raise BackupStorageError("downloaded source version does not match trusted inventory")
-            except BackupStorageError:
-                self._receipt_store.quarantine(
-                    tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
-                    operation_id=reservation.operation_id, lease_token=reservation.lease_token,
-                    reason_code="source_integrity_failed",
-                )
-                raise
-            try:
-                local_receipt = rewrap_legacy_v1_backup_file(
-                source_path,
-                v2_path,
-                tenant_id=tenant_id,
-                backup_id=trusted_manifest.backup_id,
-                source_locator=inventory.source_locator,
-                object_version=inventory.object_version,
-                expected_source_encrypted_bytes=inventory.encrypted_bytes,
-                expected_source_encrypted_sha256=inventory.encrypted_sha256,
-                trusted_manifest=trusted_manifest,
-                inventory_verifier=self._inventory_verifier,
-                approvals=approvals,
-                approval_verifier=self._approval_verifier,
-                legacy_kms=self._legacy_kms,
-                    v2_kms=self._v2_kms,
-                )
-            except LegacyBackupSourceIntegrityError:
-                self._receipt_store.quarantine(
-                    tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
-                    operation_id=reservation.operation_id, lease_token=reservation.lease_token,
-                    reason_code="source_integrity_failed",
-                )
-                raise
-            destination_backup_id = f"rewrap-{reservation.operation_id.hex}"
+                try:
+                    validate_download_receipt(
+                        tenant_id=tenant_id,
+                        object_ref=source_object_ref,
+                        expected_sha256=inventory.encrypted_sha256,
+                        expected_size_bytes=inventory.encrypted_bytes,
+                        receipt=source_receipt,
+                        destination_path=source_path,
+                    )
+                    if source_receipt.version_id != inventory.object_version:
+                        raise BackupStorageError("downloaded source version does not match trusted inventory")
+                except BackupStorageError:
+                    self._receipt_store.quarantine(
+                        tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                        operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                        reason_code="source_integrity_failed",
+                    )
+                    raise
+                try:
+                    local_receipt = rewrap_legacy_v1_backup_file(
+                        source_path,
+                        v2_path,
+                        tenant_id=tenant_id,
+                        backup_id=trusted_manifest.backup_id,
+                        source_locator=inventory.source_locator,
+                        object_version=inventory.object_version,
+                        expected_source_encrypted_bytes=inventory.encrypted_bytes,
+                        expected_source_encrypted_sha256=inventory.encrypted_sha256,
+                        trusted_manifest=trusted_manifest,
+                        inventory_verifier=self._inventory_verifier,
+                        approvals=approvals,
+                        approval_verifier=self._approval_verifier,
+                        legacy_kms=self._legacy_kms,
+                        v2_kms=self._v2_kms,
+                    )
+                except LegacyBackupSourceIntegrityError:
+                    self._receipt_store.quarantine(
+                        tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                        operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                        reason_code="source_integrity_failed",
+                    )
+                    raise
+                destination_digest = local_receipt.destination_encrypted_sha256
+                destination_size = local_receipt.destination_encrypted_bytes
+                try:
+                    destination_receipt = self._destination_storage.put_immutable(
+                        tenant_id=tenant_id,
+                        backup_id=destination_backup_id,
+                        source_path=v2_path,
+                        sha256=destination_digest,
+                        retention_until=retention_until,
+                        legal_hold=require_legal_hold,
+                    )
+                except Exception:
+                    # A concurrent worker may have published the immutable object first.
+                    existing = lookup_existing(
+                        tenant_id=tenant_id,
+                        backup_id=destination_backup_id,
+                        require_legal_hold=require_legal_hold,
+                    )
+                    if existing is None:
+                        raise
+                    try:
+                        local_receipt, destination_receipt = recover_existing(existing)
+                    except (BackupStorageError, LegacyBackupDestinationIntegrityError, PermissionError, ValueError):
+                        self._receipt_store.quarantine(
+                            tenant_id=tenant_id, bearer_token=bearer_token, now_ts=int(time.time()),
+                            operation_id=reservation.operation_id, lease_token=reservation.lease_token,
+                            reason_code="destination_integrity_failed",
+                        )
+                        raise
+
             destination_digest = local_receipt.destination_encrypted_sha256
             destination_size = local_receipt.destination_encrypted_bytes
-            try:
-                destination_receipt = self._destination_storage.put_immutable(
-                    tenant_id=tenant_id,
-                    backup_id=destination_backup_id,
-                    source_path=v2_path,
-                    sha256=destination_digest,
-                    retention_until=retention_until,
-                    legal_hold=require_legal_hold,
-                )
-            except Exception:
-                recover = getattr(self._destination_storage, "get_existing", None)
-                if not callable(recover):
-                    raise
-                destination_receipt = recover(
-                    tenant_id=tenant_id,
-                    backup_id=destination_backup_id,
-                    expected_sha256=destination_digest,
-                    expected_size_bytes=destination_size,
-                    require_legal_hold=require_legal_hold,
-                )
             manifest = BackupArtifactManifest(
                 tenant_id=tenant_id,
                 backup_id=destination_backup_id,

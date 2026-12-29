@@ -48,6 +48,11 @@ class PurposeBoundKeyProvider(Protocol):
     def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str) -> DataKey:
         """Create a fresh DEK bound to tenant, purpose and resource."""
 
+    def decrypt_data_key(
+        self, *, tenant_id: str, key_id: str, wrapped_key: bytes,
+    ) -> bytes:
+        """Unwrap a data key; caller validates purpose/resource header and GCM AAD."""
+
 
 @dataclass(frozen=True, slots=True)
 class RecoveryApproval:
@@ -121,6 +126,128 @@ def _hash_file(path: Path) -> tuple[int, str]:
             digest.update(chunk)
             size += len(chunk)
     return size, digest.hexdigest()
+
+
+class LegacyBackupDestinationIntegrityError(ValueError):
+    """An existing immutable v2 destination fails envelope or manifest verification."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedV2Backup:
+    key_id: str
+    encrypted_bytes: int
+    encrypted_sha256: str
+    plaintext_bytes: int
+    plaintext_sha256: str
+
+
+def verify_v2_backup_file(
+    source: str | Path,
+    *,
+    tenant_id: str,
+    backup_id: str,
+    expected_plaintext_sha256: str,
+    expected_plaintext_bytes: int,
+    kms: PurposeBoundKeyProvider,
+) -> VerifiedV2Backup:
+    """Authenticate an existing v2 object and hash plaintext without writing plaintext."""
+    src = Path(source)
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    if (not isinstance(expected_plaintext_sha256, str)
+            or len(expected_plaintext_sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_plaintext_sha256)):
+        raise ValueError("expected_plaintext_sha256 must be a lowercase SHA-256 digest")
+    if (isinstance(expected_plaintext_bytes, bool)
+            or not isinstance(expected_plaintext_bytes, int)
+            or expected_plaintext_bytes < 0):
+        raise ValueError("expected_plaintext_bytes must be a non-negative integer")
+    before = src.stat()
+    encrypted_bytes, encrypted_sha256 = _hash_file(src)
+    if encrypted_bytes != before.st_size:
+        raise LegacyBackupDestinationIntegrityError("existing v2 object changed while hashing")
+    with src.open("rb") as stream:
+        if stream.read(len(V2_MAGIC)) != V2_MAGIC:
+            raise LegacyBackupDestinationIntegrityError("existing object is not a v2 encrypted backup")
+        raw_length = stream.read(4)
+        if len(raw_length) != 4:
+            raise LegacyBackupDestinationIntegrityError("existing v2 header length is truncated")
+        header_length = struct.unpack(">I", raw_length)[0]
+        if not 1 <= header_length <= HEADER_LIMIT:
+            raise LegacyBackupDestinationIntegrityError("existing v2 header length is invalid")
+        header_bytes = stream.read(header_length)
+        if len(header_bytes) != header_length:
+            raise LegacyBackupDestinationIntegrityError("existing v2 header is truncated")
+        def _unique_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate v2 header key")
+                result[key] = value
+            return result
+        try:
+            header = json.loads(header_bytes, object_pairs_hook=_unique_pairs)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise LegacyBackupDestinationIntegrityError("existing v2 header is malformed") from exc
+        allowed = {"version","tenant_id","backup_id","purpose","resource_id","key_id","algorithm","nonce","wrapped_data_key"}
+        if not isinstance(header, dict) or set(header) != allowed:
+            raise LegacyBackupDestinationIntegrityError("existing v2 header fields are invalid")
+        purpose = f"backup:{backup_id}"
+        if (header["version"] != 2 or header["tenant_id"] != tenant_id
+                or header["backup_id"] != backup_id or header["purpose"] != purpose
+                or header["resource_id"] != backup_id or header["algorithm"] != ALGORITHM):
+            raise LegacyBackupDestinationIntegrityError("existing v2 tenant, backup, purpose or resource binding mismatch")
+        key_id = header["key_id"]
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise LegacyBackupDestinationIntegrityError("existing v2 key identifier is invalid")
+        try:
+            nonce = base64.b64decode(header["nonce"], validate=True)
+            wrapped_key = base64.b64decode(header["wrapped_data_key"], validate=True)
+        except (ValueError, TypeError) as exc:
+            raise LegacyBackupDestinationIntegrityError("existing v2 key metadata encoding is invalid") from exc
+        if len(nonce) != NONCE_BYTES or not wrapped_key:
+            raise LegacyBackupDestinationIntegrityError("existing v2 nonce or wrapped key is invalid")
+        payload_start = stream.tell()
+        ciphertext_length = before.st_size - payload_start - TAG_BYTES
+        if ciphertext_length < 0:
+            raise LegacyBackupDestinationIntegrityError("existing v2 ciphertext is truncated")
+        stream.seek(before.st_size - TAG_BYTES)
+        tag = stream.read(TAG_BYTES)
+        if len(tag) != TAG_BYTES:
+            raise LegacyBackupDestinationIntegrityError("existing v2 authentication tag is truncated")
+        stream.seek(payload_start)
+        plaintext_key = kms.decrypt_data_key(
+            tenant_id=tenant_id, key_id=key_id, wrapped_key=wrapped_key,
+        )
+        if not isinstance(plaintext_key, bytes) or len(plaintext_key) != 32:
+            raise PermissionError("purpose-bound KMS returned an invalid AES-256 data key")
+        decryptor = Cipher(algorithms.AES(plaintext_key), modes.GCM(nonce, tag)).decryptor()
+        decryptor.authenticate_additional_data(V2_MAGIC + header_bytes)
+        digest = hashlib.sha256()
+        plaintext_bytes = 0
+        remaining = ciphertext_length
+        while remaining:
+            chunk = stream.read(min(CHUNK_BYTES, remaining))
+            if not chunk:
+                raise LegacyBackupDestinationIntegrityError("existing v2 ciphertext ended unexpectedly")
+            remaining -= len(chunk)
+            plaintext = decryptor.update(chunk)
+            digest.update(plaintext)
+            plaintext_bytes += len(plaintext)
+        try:
+            final = decryptor.finalize()
+        except InvalidTag as exc:
+            raise LegacyBackupDestinationIntegrityError("existing v2 GCM authentication failed") from exc
+        digest.update(final)
+        plaintext_bytes += len(final)
+    after = src.stat()
+    stable = ("st_dev","st_ino","st_size","st_mtime_ns","st_ctime_ns")
+    if any(getattr(before, field) != getattr(after, field) for field in stable):
+        raise LegacyBackupDestinationIntegrityError("existing v2 object changed during verification")
+    plaintext_sha256 = digest.hexdigest()
+    if plaintext_bytes != expected_plaintext_bytes or plaintext_sha256 != expected_plaintext_sha256:
+        raise LegacyBackupDestinationIntegrityError("existing v2 plaintext does not match trusted manifest")
+    return VerifiedV2Backup(key_id, encrypted_bytes, encrypted_sha256, plaintext_bytes, plaintext_sha256)
 
 
 def _new_private_temp(destination: Path) -> tuple[int, Path]:

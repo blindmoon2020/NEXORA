@@ -288,6 +288,38 @@ class S3BackupProvider:
             raise BackupStorageError("S3 download or evidence verification failed") from exc
 
 
+    def lookup_existing(
+        self, *, tenant_id: str, backup_id: str, require_legal_hold: bool = False,
+    ) -> BackupObjectReceipt | None:
+        """Find a deterministic immutable object without assuming the retry's new ciphertext digest."""
+        tenant = _safe_id(tenant_id, "tenant_id")
+        backup = _safe_id(backup_id, "backup_id")
+        if type(require_legal_hold) is not bool:
+            raise TypeError("require_legal_hold must be a strict boolean")
+        key = self._key(tenant, backup)
+        try:
+            head = self._client.head_object(Bucket=self.config.bucket, Key=key)
+        except Exception as exc:
+            response = getattr(exc, "response", {})
+            error = response.get("Error", {}) if isinstance(response, dict) else {}
+            metadata = response.get("ResponseMetadata", {}) if isinstance(response, dict) else {}
+            code = str(error.get("Code", ""))
+            status = metadata.get("HTTPStatusCode")
+            if code in {"404", "NoSuchKey", "NotFound"} or status == 404:
+                return None
+            raise BackupStorageError("deterministic S3 destination lookup failed") from exc
+        object_metadata = head.get("Metadata", {})
+        digest = object_metadata.get("nexora-sha256") if isinstance(object_metadata, dict) else None
+        size = head.get("ContentLength")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise BackupStorageError("existing destination has no valid recorded SHA-256")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+            raise BackupStorageError("existing destination has an invalid content length")
+        return self.get_existing(
+            tenant_id=tenant, backup_id=backup, expected_sha256=digest,
+            expected_size_bytes=size, require_legal_hold=require_legal_hold,
+        )
+
     def get_existing(
         self, *, tenant_id: str, backup_id: str,
         expected_sha256: str, expected_size_bytes: int,

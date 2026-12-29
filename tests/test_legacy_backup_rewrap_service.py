@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from nexora.security.legacy_backup_inventory import (
     InventoryStatus, LegacyBackupInventoryRecord, TrustedBackupManifest, V1_MAGIC,
 )
-from nexora.security.legacy_backup_rewrap import RecoveryApproval
+from nexora.security.legacy_backup_rewrap import RecoveryApproval, rewrap_legacy_v1_backup_file
 from nexora.security.legacy_backup_rewrap_service import (
     LegacyBackupRewrapCoordinator, RewrapInProgress, RewrapQuarantined,
 )
@@ -33,11 +33,26 @@ class LegacyKMS:
 
 
 class V2KMS:
+    def __init__(self):
+        self.keys = {}
+        self.generate_calls = 0
+        self.unwrap_calls = 0
+
     def generate_data_key(self, *, tenant_id, purpose, resource_id):
         assert tenant_id == "tenant-a"
         assert purpose == f"backup:{resource_id}"
+        self.generate_calls += 1
         key = AESGCM.generate_key(bit_length=256)
+        self.keys["v2-key-1"] = key
         return DataKey("v2-key-1", key, b"wrapped-v2-test", "AES-256-GCM")
+
+    def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
+        self.unwrap_calls += 1
+        if (tenant_id, key_id, wrapped_key) != (
+            "tenant-a", "v2-key-1", b"wrapped-v2-test"
+        ):
+            raise PermissionError("purpose/resource unwrap binding denied")
+        return self.keys[key_id]
 
 
 class InventoryVerifier:
@@ -65,7 +80,12 @@ class FakeStorage:
 
     def download(self, *, tenant_id, object_ref, destination_path):
         self.download_calls += 1
-        data = self.source_bytes if self.source_bytes is not None else self.objects[object_ref]["data"]
+        if object_ref in self.objects:
+            item = self.objects[object_ref]
+            data = item["data"]
+            destination_path.write_bytes(data)
+            return item["receipt"]
+        data = self.source_bytes
         destination_path.write_bytes(data)
         return BackupObjectReceipt(
             tenant_id=tenant_id, backup_id="backup-1", object_ref=object_ref,
@@ -86,6 +106,16 @@ class FakeStorage:
             immutable=True, legal_hold=legal_hold,
         )
         self.objects[object_ref] = {"data": data, "receipt": receipt}
+        return receipt
+
+    def lookup_existing(self, *, tenant_id, backup_id, require_legal_hold=False):
+        object_ref = f"nexora/backups/{tenant_id}/{backup_id}.nxenc#version=destination-v1"
+        item = self.objects.get(object_ref)
+        if item is None:
+            return None
+        receipt = item["receipt"]
+        if require_legal_hold and not receipt.legal_hold:
+            raise RuntimeError("legal hold missing")
         return receipt
 
     def get_existing(self, *, tenant_id, backup_id, expected_sha256, expected_size_bytes, require_legal_hold=False):
@@ -279,3 +309,93 @@ def test_coordinator_rejects_source_locator_not_bound_to_inventory():
         )
     assert source.download_calls == 0
     assert destination.put_calls == 0
+
+
+def _seed_published_v2(destination, store, v2_kms, tmp_path):
+    source_path = tmp_path / "source-v1.nxenc"
+    v2_path = tmp_path / "published-v2.nxenc"
+    source_path.write_bytes(legacy_bytes)
+    local_receipt = rewrap_legacy_v1_backup_file(
+        source_path, v2_path, tenant_id="tenant-a", backup_id="backup-1",
+        source_locator=inventory_record.source_locator,
+        object_version=inventory_record.object_version,
+        expected_source_encrypted_bytes=inventory_record.encrypted_bytes,
+        expected_source_encrypted_sha256=inventory_record.encrypted_sha256,
+        trusted_manifest=manifest, inventory_verifier=InventoryVerifier(),
+        approvals=approvals, approval_verifier=ApprovalVerifier(),
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+    )
+    backup_id = f"rewrap-{store.operation_id.hex}"
+    object_ref = f"nexora/backups/tenant-a/{backup_id}.nxenc#version=destination-v1"
+    retention = datetime.now(timezone.utc) + timedelta(days=90)
+    receipt = BackupObjectReceipt(
+        tenant_id="tenant-a", backup_id=backup_id, object_ref=object_ref,
+        version_id="destination-v1", etag="destination-etag",
+        sha256=local_receipt.destination_encrypted_sha256,
+        size_bytes=local_receipt.destination_encrypted_bytes,
+        retention_until=retention, immutable=True, legal_hold=False,
+    )
+    destination.objects[object_ref] = {"data": v2_path.read_bytes(), "receipt": receipt}
+    destination.put_calls = 1  # the first worker published, then crashed before PostgreSQL completion
+    return local_receipt, receipt
+
+
+def test_coordinator_recovers_published_v2_after_crash_before_receipt(tmp_path):
+    source, destination, store = FakeStorage(source_bytes=legacy_bytes), FakeStorage(), FakeReceiptStore()
+    v2_kms = V2KMS()
+    coordinator = LegacyBackupRewrapCoordinator(
+        source_storage=source, destination_storage=destination, receipt_store=store,
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+        inventory_verifier=InventoryVerifier(), approval_verifier=ApprovalVerifier(),
+    )
+    _, published = _seed_published_v2(destination, store, v2_kms, tmp_path)
+    result = coordinator.rewrap(
+        tenant_id="tenant-a", bearer_token="signed-token", now_ts=200,
+        idempotency_key="rewrap-request-after-crash",
+        source_object_ref=inventory_record.source_locator,
+        inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
+        retention_until=published.retention_until,
+    )
+    assert result["destination_version_id"] == "destination-v1"
+    assert result["destination_sha256"] == published.sha256
+    assert destination.put_calls == 1
+    assert destination.download_calls == 1
+    assert source.download_calls == 0
+    assert v2_kms.generate_calls == 1  # retry did not generate a different DEK/nonce
+    assert v2_kms.unwrap_calls == 1
+    assert store.state == "COMPLETED"
+    assert len(store.completed) == 1
+
+
+def test_coordinator_quarantines_existing_v2_that_fails_gcm_verification(tmp_path):
+    source, destination, store = FakeStorage(source_bytes=legacy_bytes), FakeStorage(), FakeReceiptStore()
+    v2_kms = V2KMS()
+    coordinator = LegacyBackupRewrapCoordinator(
+        source_storage=source, destination_storage=destination, receipt_store=store,
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+        inventory_verifier=InventoryVerifier(), approval_verifier=ApprovalVerifier(),
+    )
+    _, published = _seed_published_v2(destination, store, v2_kms, tmp_path)
+    object_ref = published.object_ref
+    corrupted = bytearray(destination.objects[object_ref]["data"])
+    corrupted[-1] ^= 0x01
+    destination.objects[object_ref]["data"] = bytes(corrupted)
+    corrupted_digest = hashlib.sha256(corrupted).hexdigest()
+    destination.objects[object_ref]["receipt"] = BackupObjectReceipt(
+        tenant_id=published.tenant_id, backup_id=published.backup_id,
+        object_ref=published.object_ref, version_id=published.version_id,
+        etag=published.etag, sha256=corrupted_digest, size_bytes=len(corrupted),
+        retention_until=published.retention_until, immutable=True, legal_hold=False,
+    )
+    with pytest.raises(Exception, match="authentication"):
+        coordinator.rewrap(
+            tenant_id="tenant-a", bearer_token="signed-token", now_ts=200,
+            idempotency_key="rewrap-request-corrupt-existing",
+            source_object_ref=inventory_record.source_locator,
+            inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
+            retention_until=published.retention_until,
+        )
+    assert destination.put_calls == 1
+    assert source.download_calls == 0
+    assert store.state == "QUARANTINED"
+    assert store.quarantined[0]["reason_code"] == "destination_integrity_failed"
