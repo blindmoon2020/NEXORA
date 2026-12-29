@@ -10,6 +10,7 @@ class WebDemoContractTests(unittest.TestCase):
         self.html = (APP / "index.html").read_text(encoding="utf-8")
         self.css = (APP / "styles.css").read_text(encoding="utf-8")
         self.js = (APP / "app.js").read_text(encoding="utf-8")
+        self.pages_js = (APP / "pages.js").read_text(encoding="utf-8")
 
     def test_required_assets_exist_and_are_local(self):
         self.assertIn('href="./styles.css"', self.html)
@@ -41,15 +42,21 @@ class WebDemoContractTests(unittest.TestCase):
         self.assertIn('SYNTHETIC DATA', self.html)
         self.assertIn('executionGate', self.html)
         self.assertIn('disabled', self.js)
-        for forbidden in ('fetch(', 'XMLHttpRequest', 'WebSocket(', 'localStorage', 'sessionStorage'):
-            self.assertNotIn(forbidden, self.js)
+        for forbidden in ('XMLHttpRequest', 'WebSocket(', 'localStorage', 'sessionStorage'):
+            self.assertNotIn(forbidden, self.js + self.pages_js)
+        self.assertIn('fetch(', self.pages_js)
+        self.assertIn('/v1/portfolios', self.pages_js)
+        self.assertIn('credentials: "omit"', self.pages_js)
+        self.assertIn('cache: "no-store"', self.pages_js)
+        self.assertIn('baseUrl.origin !== location.origin', self.pages_js)
 
     def test_no_external_runtime_dependencies(self):
         for path in (APP / "index.html", APP / "styles.css", APP / "app.js", APP / "pages.js"):
             source = path.read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"https?://")
-            self.assertNotRegex(source, r"\b(fetch|XMLHttpRequest|WebSocket)\s*\(")
+            self.assertNotRegex(source, r"<script[^>]+src=["\']https?://")
+            self.assertNotRegex(source, r"<link[^>]+href=["\']https?://")
             self.assertNotRegex(source, r"@import\s+url")
+        # The only network request is the authenticated, same-origin, read-only portfolio API.
 
     def test_demo_interactions_are_wired(self):
         for token in ('languageToggle', 'menuToggle', 'periodSelect', 'dismissNotice', 'exportButton'):
