@@ -910,7 +910,6 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
     tenant_id, key_id, signing_key = _seed_tenant(
         identity_database, scopes=("backup:rewrap",)
     )
-    operation_id = uuid4()
     lease_token = uuid4()
     source_digest = "a" * 64
     idempotency_key = "rewrap-request-" + uuid4().hex
@@ -930,7 +929,7 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
                 (idempotency_key, backup_id, source_locator, source_version,
                  source_digest, 4096, lease_token, 300),
             ).fetchone()
-            assert reservation == (operation_id if False else reservation[0], "RESERVED", lease_token)
+            assert reservation[1:] == ("RESERVED", lease_token)
             # Same request while its lease is active is not allowed to start a second worker.
             in_progress = connection.execute(
                 """SELECT operation_id,state,lease_token
@@ -969,7 +968,10 @@ def test_postgres_backup_rewrap_ledger_is_idempotent_tenant_scoped_and_terminal(
             ).fetchone()
             assert completed[0] == reservation[0]
             assert completed[1] == "COMPLETED"
-            assert completed[2] == receipt
+            stored_receipt = completed[2]
+            if isinstance(stored_receipt, str):
+                stored_receipt = json.loads(stored_receipt)
+            assert stored_receipt == receipt
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 connection.execute(
                     "UPDATE nexora.backup_rewrap_operations SET backup_id='tampered' WHERE operation_id=%s",
