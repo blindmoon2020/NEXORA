@@ -165,7 +165,7 @@ BEGIN
  IF FOUND THEN
   IF ROW(v_row.idempotency_key,v_row.backup_id,v_row.source_locator,v_row.source_version,v_row.source_sha256,v_row.source_bytes)
      IS DISTINCT FROM ROW(p_idempotency_key,p_backup_id,p_source_locator,p_source_version,p_source_sha256,p_source_bytes) THEN
-   RAISE EXCEPTION 'backup rewrap idempotency or source replay conflict' USING ERRCODE='23505';
+   RAISE EXCEPTION 'backup rewrap idempotency or immutable source version replay conflict' USING ERRCODE='23505';
   END IF;
   IF v_row.state IN ('COMPLETED','QUARANTINED') THEN
    RETURN QUERY SELECT v_row.operation_id,v_row.state,NULL::uuid,NULL::timestamptz,v_row.receipt; RETURN;
