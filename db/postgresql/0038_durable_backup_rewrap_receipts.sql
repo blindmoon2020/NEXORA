@@ -252,7 +252,33 @@ BEGIN
     END IF;
     IF p_operation_id IS NULL OR p_lease_token IS NULL
        OR p_reason_code IS NULL
-       OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}
+       OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+        RAISE EXCEPTION 'invalid backup rewrap quarantine input' USING ERRCODE='22023';
+    END IF;
+
+    SELECT * INTO v_row
+      FROM nexora.backup_rewrap_operations AS o
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_row.state<>'RESERVED'
+       OR v_row.lease_token<>p_lease_token
+       OR v_row.lease_expires_at<=clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap quarantine lease is stale or no longer owned'
+            USING ERRCODE='40001';
+    END IF;
+
+    UPDATE nexora.backup_rewrap_operations AS o
+       SET state='QUARANTINED',quarantine_code=p_reason_code,
+           lease_token=NULL,lease_expires_at=NULL
+     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
+    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
+    VALUES (v_tenant,p_operation_id,'QUARANTINED',
+            jsonb_build_object('reason_code',p_reason_code));
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION nexora.complete_backup_rewrap(
     p_operation_id uuid,
     p_lease_token uuid,
     p_receipt jsonb
@@ -323,28 +349,26 @@ BEGIN
             USING ERRCODE='22023';
     END IF;
 
-    IF jsonb_typeof(p_receipt->'approval_ids') IS DISTINCT FROM 'array' THEN
-        RAISE EXCEPTION 'backup rewrap receipt requires exactly two approval IDs'
-            USING ERRCODE='22023';
-    END IF;
-    IF jsonb_array_length(p_receipt->'approval_ids') <> 2 THEN
-        RAISE EXCEPTION 'backup rewrap receipt requires exactly two approval IDs'
-            USING ERRCODE='22023';
-    END IF;
-    IF jsonb_typeof(p_receipt->'approval_ids'->0) IS DISTINCT FROM 'string'
+    IF jsonb_typeof(p_receipt->'approval_ids') IS DISTINCT FROM 'array'
+       OR jsonb_array_length(p_receipt->'approval_ids') <> 2
+       OR jsonb_typeof(p_receipt->'approval_ids'->0) IS DISTINCT FROM 'string'
        OR jsonb_typeof(p_receipt->'approval_ids'->1) IS DISTINCT FROM 'string'
        OR COALESCE(length(btrim(p_receipt->'approval_ids'->>0)),0)=0
        OR COALESCE(length(btrim(p_receipt->'approval_ids'->>1)),0)=0
        OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1 THEN
-        RAISE EXCEPTION 'backup rewrap receipt approval IDs are invalid'
+        RAISE EXCEPTION 'backup rewrap receipt requires exactly two distinct approval IDs'
             USING ERRCODE='22023';
     END IF;
 
-    IF COALESCE(p_receipt->>'destination_sha256','') !~ '^[0-9a-f]{64}
+    IF COALESCE(p_receipt->>'destination_sha256','') !~ '^[0-9a-f]{64}$'
+       OR COALESCE(p_receipt->>'source_sha256','') !~ '^[0-9a-f]{64}$'
+       OR COALESCE(p_receipt->>'plaintext_sha256','') !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION 'backup rewrap receipt digest is invalid'
             USING ERRCODE='22023';
     END IF;
-    IF COALESCE(p_receipt->>'destination_bytes','') !~ '^[0-9]+
+    IF COALESCE(p_receipt->>'destination_bytes','') !~ '^[0-9]+$'
+       OR COALESCE(p_receipt->>'source_bytes','') !~ '^[0-9]+$'
+       OR COALESCE(p_receipt->>'plaintext_bytes','') !~ '^[0-9]+$' THEN
         RAISE EXCEPTION 'backup rewrap receipt byte count is invalid'
             USING ERRCODE='22023';
     END IF;
@@ -367,10 +391,18 @@ BEGIN
        OR COALESCE(length(btrim(p_receipt->>'destination_version_id')),0)=0
        OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0
        OR COALESCE(length(btrim(p_receipt->>'source_key_id')),0)=0
-       OR COALESCE(length(btrim(p_receipt->>'destination_key_id')),0)=0 THEN
+       OR COALESCE(length(btrim(p_receipt->>'destination_key_id')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'completed_at')),0)=0
+       OR COALESCE(length(btrim(p_receipt->>'destination_retention_until')),0)=0 THEN
         RAISE EXCEPTION 'backup rewrap destination identity is incomplete'
             USING ERRCODE='22023';
     END IF;
+    IF (p_receipt->>'destination_retention_until')::timestamptz <= clock_timestamp() THEN
+        RAISE EXCEPTION 'backup rewrap destination retention is expired'
+            USING ERRCODE='22023';
+    END IF;
+    PERFORM (p_receipt->>'completed_at')::timestamptz;
+
     IF p_receipt->>'tenant_id' IS DISTINCT FROM v_tenant::text THEN
         RAISE EXCEPTION 'backup rewrap receipt tenant does not match authenticated tenant'
             USING ERRCODE='42501';
