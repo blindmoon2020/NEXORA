@@ -44,6 +44,11 @@ class RewrapConflict(RuntimeError):
 
 
 class RecoverableBackupObjectProvider(BackupObjectStorageProvider, Protocol):
+    def lookup_existing(
+        self, *, tenant_id: str, backup_id: str, require_legal_hold: bool = False,
+    ) -> BackupObjectReceipt | None:
+        """Look up a deterministic immutable object without assuming a retry digest."""
+
     def get_existing(
         self, *, tenant_id: str, backup_id: str,
         expected_sha256: str, expected_size_bytes: int,
