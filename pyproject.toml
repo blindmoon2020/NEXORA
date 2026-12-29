@@ -20,6 +20,7 @@ portfolio = ["cvxpy>=1.7.5,<2.0"]
 postgres = ["psycopg[binary,pool]>=3.3.10,<4.0"]
 oidc = ["PyJWT[crypto]>=2.10,<3.0"]
 browser = ["playwright>=1.50,<2.0"]
+api = ["gunicorn>=23.0,<24.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
