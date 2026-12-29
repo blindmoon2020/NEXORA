@@ -6,7 +6,7 @@ tenant-scoped versioned object storage, and a durable PostgreSQL receipt store.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import tempfile
 from pathlib import Path
@@ -108,8 +108,18 @@ class LegacyBackupRewrapCoordinator:
             raise ValueError("source_object_ref must be a non-empty object reference")
         if source_object_ref != inventory.source_locator:
             raise PermissionError("source object reference does not match the inventoried locator")
-        if not isinstance(retention_until, datetime) or retention_until.tzinfo is None:
+        if (
+            not isinstance(retention_until, datetime)
+            or retention_until.tzinfo is None
+            or retention_until.utcoffset() is None
+        ):
             raise ValueError("retention_until must be timezone-aware")
+        # S3-compatible providers persist retention at whole-second precision.
+        # Round UP, never down, so normalization cannot shorten the requested
+        # retention window and the verified receipt can be compared exactly.
+        retention_until = retention_until.astimezone(timezone.utc)
+        if retention_until.microsecond:
+            retention_until = retention_until.replace(microsecond=0) + timedelta(seconds=1)
         if type(require_legal_hold) is not bool:
             raise TypeError("require_legal_hold must be a strict boolean")
         if self._inventory_verifier.verify(
