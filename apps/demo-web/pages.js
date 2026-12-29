@@ -51,6 +51,7 @@
       </div>
       <p class="module-footnote">${esc(common.subtitle)} · ${lang==="fa"?"هیچ اقدام واقعی انجام نمی‌شود.":"No real action is performed."}</p>`;
     $(".module-action").addEventListener("click",()=>window.dispatchEvent(new CustomEvent("nexora:demo-toast",{detail:lang==="fa"?"این اقدام فقط نمایشی است؛ هیچ داده‌ای ذخیره یا ارسال نشد.":"Demo only — nothing was saved or transmitted."})));
+    window.dispatchEvent(new CustomEvent("nexora:page-rendered",{detail:page}));
   }
   document.addEventListener("click", e => {
     const nav = e.target.closest("[data-page]");
@@ -60,5 +61,67 @@
   });
   $("#languageToggle").addEventListener("click",()=>{ if(active!=="overview") render(active); });
   window.addEventListener("nexora:demo-toast",e=>{ const toast=$("#toast"); toast.textContent=e.detail; toast.classList.add("show"); });
+  window.addEventListener("nexora:live-portfolios", (event) => {
+    if (active !== "portfolio") return;
+    const root = $("#moduleRoot");
+    const detail = event.detail || {};
+    const lang = document.documentElement.lang === "fa" ? "fa" : "en";
+    const headers = lang === "fa"
+      ? ["شناسه سبد","نام سبد","ارز پایه","نسخه","ایجاد","آخرین به‌روزرسانی"]
+      : ["Portfolio ID","Portfolio name","Base currency","Version","Created","Last updated"];
+    const tbody = root.querySelector(".data-table tbody");
+    const thead = root.querySelector(".data-table thead tr");
+    const values = root.querySelectorAll(".metric-value");
+    const labels = root.querySelectorAll(".metric-top span:first-child");
+    const chips = root.querySelectorAll(".metric-foot .neutral-chip");
+    const foot = root.querySelectorAll(".metric-foot span:last-child");
+    const badge = root.querySelector(".table-panel .panel-header .status-pill");
+    const desc = root.querySelector(".table-panel .panel-header p");
+    if (!tbody || !thead) return;
+    thead.innerHTML = headers.map((value) => "<th scope=\"col\">" + esc(value) + "</th>").join("");
+    if (!detail.ok) {
+      tbody.innerHTML = '<tr><td colspan="6">' + esc(detail.reason || "API unavailable") + "</td></tr>";
+      values.forEach((node) => { node.textContent = "—"; });
+      labels.forEach((node) => { node.textContent = lang === "fa" ? "وضعیت API" : "API state"; });
+      chips.forEach((node) => { node.textContent = lang === "fa" ? "داده دریافت نشد" : "No data received"; });
+      foot.forEach((node) => { node.textContent = lang === "fa" ? "بدون داده جایگزین" : "No synthetic fallback"; });
+      if (badge) badge.textContent = "API UNAVAILABLE";
+      if (desc) desc.textContent = lang === "fa" ? "دادهٔ واقعی دریافت نشد؛ ارقام نمونه نمایش داده نمی‌شوند." : "Live data unavailable; illustrative values are not shown.";
+      return;
+    }
+    const portfolios = detail.portfolios;
+    const currencies = [...new Set(portfolios.map((item) => item.base_currency))];
+    const maxVersion = portfolios.reduce((max, item) => Math.max(max, item.version), 0);
+    const rows = portfolios.map((item) => [item.portfolio_id,item.name,item.base_currency,String(item.version),item.created_at,item.updated_at]);
+    tbody.innerHTML = rows.length
+      ? rows.map((row) => "<tr>" + row.map((cell) => "<td>" + esc(cell) + "</td>").join("") + "</tr>").join("")
+      : '<tr><td colspan="6">' + (lang === "fa" ? "هیچ سبدی برای این مستأجر ثبت نشده است." : "No portfolios are registered for this tenant.") + "</td></tr>";
+    const metricLabels = lang === "fa"
+      ? ["تعداد سبدها","ارزهای پایه","بالاترین نسخه","صفحه بعدی"]
+      : ["Portfolios","Base currencies","Highest version","Next page"];
+    const metricValues = [String(portfolios.length),String(currencies.length),maxVersion ? String(maxVersion) : "—",detail.hasMore ? (lang === "fa" ? "بله" : "Yes") : (lang === "fa" ? "خیر" : "No")];
+    labels.forEach((node,i) => { if (metricLabels[i]) node.textContent = metricLabels[i]; });
+    values.forEach((node,i) => { if (metricValues[i] !== undefined) node.textContent = metricValues[i]; });
+    chips.forEach((node) => { node.textContent = "LIVE API"; });
+    foot.forEach((node) => { node.textContent = lang === "fa" ? "منبع: API احراز هویت‌شده" : "Source: authenticated API"; });
+    if (badge) badge.textContent = "LIVE API";
+    if (desc) desc.textContent = lang === "fa" ? "فهرست سبدها از API واقعی دریافت شده؛ ارزش‌گذاری و موقعیت‌ها هنوز به API متصل نیستند." : "Portfolio list is live; valuations and holdings are not yet exposed by the API.";
+  });
+
+  window.addEventListener("nexora:live-unavailable", (event) => {
+    const detail = event.detail || {};
+    const lang = document.documentElement.lang === "fa" ? "fa" : "en";
+    if (detail.page === "overview") {
+      $("#overviewRoot").innerHTML = '<div class="notice-strip"><span class="notice-icon">ⓘ</span><span>' + esc(detail.reason || "Live overview unavailable") + "</span></div>";
+      return;
+    }
+    if (active !== detail.page) return;
+    $("#moduleRoot").innerHTML = '<div class="notice-strip"><span class="notice-icon">ⓘ</span><span>' +
+      esc(detail.reason || (lang === "fa" ? "این بخش API زنده ندارد." : "This section has no live API.")) +
+      "</span></div><p class=\"module-footnote\">" +
+      (lang === "fa" ? "هیچ دادهٔ ساختگی در حالت زنده جایگزین نمی‌شود." : "Synthetic data is never substituted in live mode.") +
+      "</p>";
+  });
+
   window.addEventListener("DOMContentLoaded",()=>{ document.querySelectorAll(".nav-item[data-page]").forEach(b=>b.setAttribute("aria-current",b.classList.contains("active")?"page":"false")); });
 })();
