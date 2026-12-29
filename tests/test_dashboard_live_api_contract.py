@@ -18,7 +18,7 @@ def test_live_dashboard_uses_same_origin_authenticated_read_only_api():
     assert "sessionStorage" not in client
     assert "nexora:live-portfolios" in page
     assert "nexora:live-unavailable" in page
-    assert "No synthetic data is ever substituted in live mode." in page
+    assert "Synthetic data is never substituted in live mode." in page
     assert html.index('src="./pages.js"') < html.index('src="./api-client.js"')
 
 
