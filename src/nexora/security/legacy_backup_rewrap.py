@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from nexora.security.legacy_backup_inventory import InventoryStatus, LegacyBackupInventoryRecord
 from nexora.security.storage_contracts import KeyManagementProvider
 
 V1_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x01"
@@ -140,6 +141,7 @@ def rewrap_legacy_backup_file(
     source: str | Path,
     destination: str | Path,
     *,
+    inventory: LegacyBackupInventoryRecord,
     manifest: TrustedLegacyManifest,
     legacy_kms: LegacyKeyUnwrapper,
     kms_v2: KeyManagementProvider,
@@ -157,19 +159,32 @@ def rewrap_legacy_backup_file(
         raise ValueError("source and destination must differ")
     if dst.exists():
         raise FileExistsError(dst)
+    if not isinstance(inventory, LegacyBackupInventoryRecord):
+        raise TypeError("an independently verified legacy inventory record is required")
+    if inventory.status is not InventoryStatus.ELIGIBLE_FOR_REVIEW or inventory.envelope_version != 1:
+        raise LegacyRewrapError("inventory record is not eligible for authorized review")
     if not isinstance(manifest, TrustedLegacyManifest):
         raise TypeError("an independently verified TrustedLegacyManifest is required")
+    if (inventory.tenant_id != manifest.tenant_id or inventory.backup_id != manifest.backup_id
+            or inventory.manifest_id != manifest.manifest_id):
+        raise LegacyRewrapError("inventory and trusted manifest identity mismatch")
     if not callable(getattr(legacy_kms, "decrypt_data_key", None)):
         raise TypeError("legacy_kms must implement decrypt_data_key")
     if not callable(getattr(kms_v2, "generate_data_key", None)):
         raise TypeError("kms_v2 must implement generate_data_key")
 
     before = src.stat()
+    source_digest = _sha256_file(src)
+    if inventory.encrypted_bytes != before.st_size or inventory.encrypted_sha256 != source_digest:
+        raise LegacyRewrapError("source ciphertext does not match the approved inventory record")
     fd = -1
     temp_path: Path | None = None
     try:
         with src.open("rb") as input_file:
             source_stat = os.fstat(input_file.fileno())
+            stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+            if any(getattr(before, field) != getattr(source_stat, field) for field in stable_fields):
+                raise LegacyRewrapError("source changed between inventory verification and rewrap")
             header, header_bytes, nonce, wrapped_key, payload_start = _read_v1_header(input_file)
             tenant_id = header["tenant_id"]
             backup_id = header["backup_id"]
@@ -263,7 +278,6 @@ def rewrap_legacy_backup_file(
                 os.fsync(output_file.fileno())
 
         after = src.stat()
-        stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
         if any(getattr(before, field) != getattr(after, field) for field in stable_fields):
             raise LegacyRewrapError("source backup changed during rewrap")
         _publish_no_replace(temp_path, dst)
@@ -279,7 +293,7 @@ def rewrap_legacy_backup_file(
             "manifest_id": manifest.manifest_id,
             "source_envelope_version": 1,
             "destination_envelope_version": 2,
-            "source_sha256": _sha256_file(src),
+            "source_sha256": source_digest,
             "destination_sha256": digest.hexdigest(),
             "destination_bytes": dst.stat().st_size,
             "plaintext_bytes_verified": plaintext_bytes,
