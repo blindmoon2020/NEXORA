@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 import hashlib
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ TAG_BYTES = 16
 ALGORITHM = "AES-256-GCM"
 
 
-class InventoryStatus(StrEnum):
+class InventoryStatus(str, Enum):
     ELIGIBLE_FOR_REVIEW = "ELIGIBLE_FOR_REVIEW"
     QUARANTINED = "QUARANTINED"
 
@@ -149,7 +149,7 @@ def inventory_legacy_v1_backup(
             encrypted_hash.update(chunk)
             encrypted_bytes += len(chunk)
 
-    header, parse_status = _read_v1_header(path)
+    header, parse_status = _read_v1_header(path)\n    after = path.stat()\n    stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")\n    if any(getattr(before, field) != getattr(after, field) for field in stable_fields):\n        raise RuntimeError("source backup changed during inventory")
     tenant_id = header.get("tenant_id") if header else None
     backup_id = header.get("backup_id") if header else None
     key_id = header.get("key_id") if header else None
