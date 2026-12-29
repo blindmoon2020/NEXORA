@@ -63,6 +63,19 @@ class RecoveryApproval:
                 raise ValueError(f"{name} is required")
 
 
+class TrustedInventoryEvidenceVerifier(Protocol):
+    def verify(
+        self,
+        *,
+        manifest: TrustedBackupManifest,
+        source_locator: str,
+        object_version: str,
+        encrypted_bytes: int,
+        encrypted_sha256: str,
+    ) -> bool:
+        """Verify the manifest and inventory record against trusted provenance."""
+
+
 class RecoveryApprovalVerifier(Protocol):
     def verify(
         self,
@@ -151,6 +164,7 @@ def rewrap_legacy_v1_backup_file(
     expected_source_encrypted_bytes: int,
     expected_source_encrypted_sha256: str,
     trusted_manifest: TrustedBackupManifest,
+    inventory_verifier: TrustedInventoryEvidenceVerifier,
     approvals: tuple[RecoveryApproval, RecoveryApproval],
     approval_verifier: RecoveryApprovalVerifier,
     legacy_kms: LegacyKeyUnwrapper,
@@ -218,6 +232,14 @@ def rewrap_legacy_v1_backup_file(
         or source_digest != expected_source_encrypted_sha256
     ):
         raise ValueError("source encrypted bytes or digest do not match trusted inventory")
+    if not inventory_verifier.verify(
+        manifest=trusted_manifest,
+        source_locator=source_locator,
+        object_version=object_version,
+        encrypted_bytes=source_bytes,
+        encrypted_sha256=source_digest,
+    ):
+        raise PermissionError("independent inventory/manifest provenance verification failed")
 
     header, reason = _read_v1_header(src)
     if header is None:
