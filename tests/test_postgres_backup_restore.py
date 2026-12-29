@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 DSN = os.getenv("NEXORA_TEST_POSTGRES_DSN")
+PG_CONTAINER_USER = os.getenv("NEXORA_PG_CONTAINER_USER", "postgres")
 pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not configured")
 
 
@@ -101,7 +102,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
             with backup_path.open("wb") as backup_file:
                 subprocess.run(
                     ["docker", "exec", container_id, "pg_dump", "--format=custom",
-                     "--no-owner", "--no-acl", "-U", "postgres", "-d", source_db],
+                     "--no-owner", "--no-acl", "-U", PG_CONTAINER_USER, "-d", source_db],
                     check=True, stdout=backup_file, stderr=subprocess.PIPE, timeout=120,
                 )
         else:
@@ -140,7 +141,7 @@ def test_postgres16_custom_backup_restore_and_measured_recovery_window(tmp_path)
                 subprocess.run(
                     ["docker", "exec", "-i", container_id, "pg_restore",
                      "--no-owner", "--no-acl", "--exit-on-error",
-                     "--single-transaction", "-U", "postgres", "--dbname", target_db],
+                     "--single-transaction", "-U", PG_CONTAINER_USER, "--dbname", target_db],
                     check=True, stdin=backup_file, capture_output=True, timeout=120,
                 )
         else:
@@ -236,7 +237,7 @@ def test_postgres16_restore_failure_rolls_back_all_prior_objects(tmp_path):
             with archive.open("wb") as stream:
                 subprocess.run(
                     ["docker", "exec", container_id, "pg_dump", "--format=custom",
-                     "--no-owner", "--no-acl", "-U", "postgres", "-d", source_db],
+                     "--no-owner", "--no-acl", "-U", PG_CONTAINER_USER, "-d", source_db],
                     check=True, stdout=stream, stderr=subprocess.PIPE, timeout=120,
                 )
             with archive.open("rb") as stream:
@@ -251,7 +252,7 @@ def test_postgres16_restore_failure_rolls_back_all_prior_objects(tmp_path):
                 failed = subprocess.run(
                     ["docker", "exec", "-i", container_id, "pg_restore",
                      "--no-owner", "--no-acl", "--exit-on-error", "--single-transaction",
-                     "-U", "postgres", "--dbname", target_db],
+                     "-U", PG_CONTAINER_USER, "--dbname", target_db],
                     stdin=stream, capture_output=True, timeout=120,
                 )
         else:
@@ -303,18 +304,22 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
         def __init__(self):
             self.keys = {}
 
-        def generate_data_key(self, *, tenant_id, purpose):
+        def generate_data_key(self, *, tenant_id, purpose, resource_id):
+            if not tenant_id or not purpose or not resource_id:
+                raise ValueError("tenant, purpose and resource context are required")
             key = os.urandom(32)
             key_id = "ephemeral-test-key"
-            self.keys[(tenant_id, key_id)] = key
+            self.keys[(tenant_id, key_id, purpose, resource_id)] = key
             return DataKey(
                 key_id=key_id, plaintext_key=key, wrapped_key=b"test-wrapped-key",
                 algorithm="AES-256-GCM",
             )
 
-        def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
+        def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key, purpose, resource_id):
+            if not tenant_id or not purpose or not resource_id:
+                raise PermissionError("tenant, purpose and resource context are required")
             assert wrapped_key == b"test-wrapped-key"
-            return self.keys[(tenant_id, key_id)]
+            return self.keys[(tenant_id, key_id, purpose, resource_id)]
 
         def rotate_key(self, *, tenant_id, key_id):
             raise NotImplementedError("test KMS does not rotate keys")
@@ -497,7 +502,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with dump_path.open("wb") as stream:
                 subprocess.run(
                     ["docker", "exec", container_id, "pg_dump", "--format=custom",
-                     "-U", "postgres", "-d", source_db],
+                     "-U", PG_CONTAINER_USER, "-d", source_db],
                     check=True, stdout=stream, stderr=subprocess.PIPE, timeout=120,
                 )
         else:
@@ -534,7 +539,7 @@ def test_postgres16_encrypted_backup_restore_matches_signed_tenant_evidence(tmp_
             with restored_dump_path.open("rb") as stream:
                 subprocess.run(
                     ["docker", "exec", "-i", container_id, "pg_restore",
-                     "--exit-on-error", "--single-transaction", "-U", "postgres",
+                     "--exit-on-error", "--single-transaction", "-U", PG_CONTAINER_USER,
                      "--dbname", target_db],
                     check=True, stdin=stream, capture_output=True, timeout=120,
                 )
