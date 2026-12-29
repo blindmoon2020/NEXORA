@@ -51,7 +51,7 @@ class ApprovalVerifier:
             tenant_id == "tenant-a"
             and backup_id == "backup-1"
             and len({item.approver_id for item in approvals}) == 2
-            and all(item.scope == "backup:rewrap" for item in approvals)
+            and all(item.scope == "legacy-backup-rewrap" for item in approvals)
         )
 
 
@@ -157,8 +157,8 @@ manifest = TrustedBackupManifest(
     "trusted-manifest-1",
 )
 approvals = (
-    RecoveryApproval("approval-1", "operator-a", "backup:rewrap", "evidence-a"),
-    RecoveryApproval("approval-2", "operator-b", "backup:rewrap", "evidence-b"),
+    RecoveryApproval("approval-1", "operator-a", "legacy-backup-rewrap", "evidence-a"),
+    RecoveryApproval("approval-2", "operator-b", "legacy-backup-rewrap", "evidence-b"),
 )
 
 
