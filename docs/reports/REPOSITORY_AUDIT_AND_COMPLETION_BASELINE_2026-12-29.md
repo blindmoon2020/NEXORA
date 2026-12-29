@@ -140,7 +140,7 @@ PR #412 replaces these with immutable SHA pins for:
 - setup-python v7.1.0
 - upload-artifact v7.0.2
 
-The five modified files were re-fetched from the PR branch and checked for the old action SHAs and floating checkout reference. Exact-head PR checks are required before this warning can be called closed.
+The five modified files were re-fetched from the PR branch and checked for the old action SHAs and floating checkout reference. **Important branch-chain finding:** PR #391's current head still contains old checkout/setup-python/upload-artifact references in its free-lab, free-staging and two-hour soak workflows, and a floating checkout tag in P4 ECB. PR #412 targets main only; it does not yet update the stacked #391 → #401 → #409 → #410 → #411 chain. The action update must be ported/reconciled into that chain and exact-head CI rerun before the Node 20 warning can be called closed across the active PRs.
 
 The GitHub repository has an active main-branch ruleset (`NEXORA-main-protection`, enforcement `active`). It blocks branch deletion and non-fast-forward updates and requires status contexts `test` and `security`. However, the ruleset currently requires **zero approving reviews**, does not require code-owner review, does not require last-push approval, does not require review-thread resolution, and sets `strict_required_status_checks_policy=false`. Therefore the ruleset is active, but the independent human-review and strict up-to-date-branch gates are not enforced. Expand the ruleset to require at least one independent approval and the complete exact-head CI/Security/PostgreSQL 16/integration checks before production-sensitive merges.
 
