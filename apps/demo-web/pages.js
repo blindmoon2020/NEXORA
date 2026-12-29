@@ -108,7 +108,7 @@
           <p>${fa ? "فقط داده‌ای که API واقعاً برگرداند نمایش داده می‌شود." : "Only data actually returned by the API is shown as live."}</p></div></div>
         <div class="module-controls">
           <div class="control-row"><div class="control-symbol">✓</div><div><strong>GET /v1/portfolios</strong><small>${fa ? "فهرست سبدهای متعلق به Tenant احراز هویت‌شده" : "Portfolios belonging to the authenticated tenant"}</small></div><span class="status-pill ${connected ? "status-ok" : "status-review"}">${connected ? "LIVE" : "PENDING"}</span></div>
-          <div class="control-row"><div class="control-symbol">!</div><div><strong>Risk / Suitability / Holdings</strong><small>${fa ? "Endpoint واقعی هنوز در دسترس نیست" : "Live endpoints are not available yet"}</small></div><span class="status-pill status-review">SYNTHETIC</span></div>
+          <div class="control-row"><div class="control-symbol">!</div><div><strong>Risk / Suitability / Holdings</strong><small>${fa ? "Endpoint واقعی هنوز در دسترس نیست" : "Live endpoints are not available yet"}</small></div><span class="status-pill ${livePortfolio ? "status-ok" : "status-review"}">${livePortfolio ? "LIVE API" : "SYNTHETIC"}</span></div>
           <div class="control-row"><div class="control-symbol">⊘</div><div><strong>Execution</strong><small>${fa ? "معاملات واقعی غیرفعال؛ Paper mode پیش‌فرض" : "Live trading disabled; paper mode remains default"}</small></div><span class="status-pill status-review">DISABLED</span></div>
         </div>
       </section>`;
