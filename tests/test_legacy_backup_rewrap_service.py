@@ -56,8 +56,9 @@ class ApprovalVerifier:
 
 
 class FakeStorage:
-    def __init__(self, *, source_bytes=None):
+    def __init__(self, *, source_bytes=None, source_version="legacy-version-7"):
         self.objects = {}
+        self.source_version = source_version
         self.source_bytes = source_bytes
         self.download_calls = 0
         self.put_calls = 0
@@ -66,10 +67,9 @@ class FakeStorage:
         self.download_calls += 1
         data = self.source_bytes if self.source_bytes is not None else self.objects[object_ref]["data"]
         destination_path.write_bytes(data)
-        version = object_ref.rsplit("=", 1)[-1]
         return BackupObjectReceipt(
             tenant_id=tenant_id, backup_id="backup-1", object_ref=object_ref,
-            version_id=version, etag="source-etag", sha256=hashlib.sha256(data).hexdigest(),
+            version_id=self.source_version, etag="source-etag", sha256=hashlib.sha256(data).hexdigest(),
             size_bytes=len(data), retention_until=datetime.now(timezone.utc)+timedelta(days=30),
             immutable=True, legal_hold=False,
         )
@@ -106,6 +106,7 @@ class FakeReceiptStore:
         self.state = state
         self.receipt = None
         self.completed = []
+        self.quarantined = []
 
     def begin(self, **kwargs):
         if self.state == "COMPLETED":
@@ -118,6 +119,10 @@ class FakeReceiptStore:
             self.operation_id, "RESERVED", self.lease_token,
             datetime.now(timezone.utc)+timedelta(minutes=5), None,
         )
+
+    def quarantine(self, **kwargs):
+        self.quarantined.append(kwargs)
+        self.state = "QUARANTINED"
 
     def complete(self, **kwargs):
         self.receipt = dict(kwargs["receipt"])
@@ -179,7 +184,7 @@ def test_coordinator_rewraps_remote_v1_to_immutable_v2_and_persists_receipt():
     result = coordinator.rewrap(
         tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
         idempotency_key="rewrap-request-0001",
-        source_object_ref="vault/tenant-a/backup-1#version=legacy-version-7",
+        source_object_ref="vault/tenant-a/backup-1",
         inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
         retention_until=datetime.now(timezone.utc)+timedelta(days=90),
     )
@@ -201,7 +206,7 @@ def test_coordinator_returns_durable_completed_receipt_without_reprocessing():
     result = coordinator.rewrap(
         tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
         idempotency_key="rewrap-request-0001",
-        source_object_ref="vault/tenant-a/backup-1#version=legacy-version-7",
+        source_object_ref="vault/tenant-a/backup-1",
         inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
         retention_until=datetime.now(timezone.utc)+timedelta(days=90),
     )
@@ -217,7 +222,7 @@ def test_coordinator_rejects_active_or_quarantined_replay():
             coordinator.rewrap(
                 tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
                 idempotency_key="rewrap-request-0001",
-                source_object_ref="vault/tenant-a/backup-1#version=legacy-version-7",
+                source_object_ref="vault/tenant-a/backup-1",
                 inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
                 retention_until=datetime.now(timezone.utc)+timedelta(days=90),
             )
@@ -231,9 +236,46 @@ def test_coordinator_rejects_untrusted_download_bytes_before_unwrap_or_publish()
         coordinator.rewrap(
             tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
             idempotency_key="rewrap-request-0001",
-            source_object_ref="vault/tenant-a/backup-1#version=legacy-version-7",
+            source_object_ref="vault/tenant-a/backup-1",
             inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
             retention_until=datetime.now(timezone.utc)+timedelta(days=90),
         )
     assert destination.put_calls == 0
     assert store.completed == []
+
+
+
+def test_coordinator_quarantines_downloaded_source_version_mismatch():
+    source = FakeStorage(source_bytes=legacy_bytes, source_version="different-version")
+    destination = FakeStorage()
+    store = FakeReceiptStore()
+    coordinator = LegacyBackupRewrapCoordinator(
+        source_storage=source, destination_storage=destination,
+        receipt_store=store, legacy_kms=LegacyKMS(legacy_key), v2_kms=V2KMS(),
+        inventory_verifier=InventoryVerifier(), approval_verifier=ApprovalVerifier(),
+    )
+    with pytest.raises(BackupStorageError, match="source version"):
+        coordinator.rewrap(
+            tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
+            idempotency_key="rewrap-request-0002",
+            source_object_ref=inventory_record.source_locator,
+            inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
+            retention_until=datetime.now(timezone.utc)+timedelta(days=90),
+        )
+    assert store.state == "QUARANTINED"
+    assert store.quarantined[0]["reason_code"] == "source_integrity_failed"
+    assert destination.put_calls == 0
+
+
+def test_coordinator_rejects_source_locator_not_bound_to_inventory():
+    coordinator, source, destination, store = make_coordinator()
+    with pytest.raises(PermissionError, match="inventoried locator"):
+        coordinator.rewrap(
+            tenant_id="tenant-a", bearer_token="signed-token", now_ts=100,
+            idempotency_key="rewrap-request-0003",
+            source_object_ref="vault/tenant-a/other-backup",
+            inventory=inventory_record, trusted_manifest=manifest, approvals=approvals,
+            retention_until=datetime.now(timezone.utc)+timedelta(days=90),
+        )
+    assert source.download_calls == 0
+    assert destination.put_calls == 0
