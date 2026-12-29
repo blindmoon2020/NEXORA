@@ -632,7 +632,7 @@ def test_read_only_runtime_security_audit_script_passes_and_detects_acl_drift(ru
     )
     audit_login = "nexora_security_audit_ci"
     audit_password = "nexora-security-audit-ci-only"
-    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
+    dsn = runtime_db.info.dsn
     runtime_db.execute(
         """DO $audit_login$
         BEGIN
