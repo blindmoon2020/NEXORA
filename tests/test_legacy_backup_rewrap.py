@@ -16,7 +16,9 @@ from nexora.security.legacy_backup_inventory import (
 from nexora.security.legacy_backup_rewrap import (
     RecoveryApproval,
     V2_MAGIC,
+    LegacyBackupDestinationIntegrityError,
     rewrap_legacy_v1_backup_file,
+    verify_v2_backup_file,
 )
 from nexora.security.storage_contracts import DataKey
 
@@ -46,6 +48,13 @@ class PurposeBoundKMS:
         assert len(key) == 32
         self.keys["kms-v2-key-1"] = key
         return DataKey("kms-v2-key-1", key, b"wrapped-v2", "AES-256-GCM")
+
+    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes, purpose: str, resource_id: str) -> bytes:
+        if (tenant_id, key_id, wrapped_key, purpose, resource_id) != (
+            "tenant-a", "kms-v2-key-1", b"wrapped-v2", "backup:backup-1", "backup-1"
+        ):
+            raise PermissionError("purpose/resource unwrap binding denied")
+        return self.keys[key_id]
 
 
 class InventoryEvidenceVerifier:
@@ -327,3 +336,52 @@ def test_rewrap_requires_independent_inventory_provenance_verification(tmp_path:
             v2_kms=PurposeBoundKMS(),
         )
     assert not destination.exists()
+
+
+def test_existing_v2_backup_verification_streams_without_plaintext_file(tmp_path):
+    source, destination = tmp_path / "legacy.nxenc", tmp_path / "existing-v2.nxenc"
+    legacy_key, plaintext, manifest = _candidate(source)
+    v2_kms = PurposeBoundKMS()
+    receipt = rewrap_legacy_v1_backup_file(
+        source, destination, tenant_id="tenant-a", backup_id="backup-1",
+        source_locator="vault/tenant-a/backup-1", object_version="version-7",
+        expected_source_encrypted_bytes=source.stat().st_size,
+        expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        trusted_manifest=manifest, inventory_verifier=InventoryEvidenceVerifier(),
+        approvals=_approvals(), approval_verifier=ApprovalVerifier(),
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+    )
+    verified = verify_v2_backup_file(
+        destination, tenant_id="tenant-a", backup_id="backup-1",
+        expected_plaintext_sha256=hashlib.sha256(plaintext).hexdigest(),
+        expected_plaintext_bytes=len(plaintext), kms=v2_kms,
+    )
+    assert verified.key_id == receipt.destination_key_id
+    assert verified.encrypted_sha256 == receipt.destination_encrypted_sha256
+    assert verified.plaintext_sha256 == manifest.plaintext_sha256
+    assert verified.plaintext_bytes == manifest.plaintext_bytes
+    assert {item.name for item in tmp_path.iterdir()} == {"legacy.nxenc", "existing-v2.nxenc"}
+
+
+def test_existing_v2_backup_verification_rejects_tampered_tag(tmp_path):
+    source, destination = tmp_path / "legacy.nxenc", tmp_path / "existing-v2.nxenc"
+    legacy_key, plaintext, manifest = _candidate(source)
+    v2_kms = PurposeBoundKMS()
+    rewrap_legacy_v1_backup_file(
+        source, destination, tenant_id="tenant-a", backup_id="backup-1",
+        source_locator="vault/tenant-a/backup-1", object_version="version-7",
+        expected_source_encrypted_bytes=source.stat().st_size,
+        expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        trusted_manifest=manifest, inventory_verifier=InventoryEvidenceVerifier(),
+        approvals=_approvals(), approval_verifier=ApprovalVerifier(),
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+    )
+    raw = bytearray(destination.read_bytes())
+    raw[-1] ^= 0x01
+    destination.write_bytes(raw)
+    with pytest.raises(LegacyBackupDestinationIntegrityError, match="authentication"):
+        verify_v2_backup_file(
+            destination, tenant_id="tenant-a", backup_id="backup-1",
+            expected_plaintext_sha256=hashlib.sha256(plaintext).hexdigest(),
+            expected_plaintext_bytes=len(plaintext), kms=v2_kms,
+        )
