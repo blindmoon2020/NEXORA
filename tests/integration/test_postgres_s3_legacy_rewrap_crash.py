@@ -79,14 +79,13 @@ class _NeverRevoked:
 
 
 class _LegacyKMS:
-    def __init__(self, key):
+    def __init__(self, tenant_id, key):
+        self.tenant_id = tenant_id
         self.key = key
 
     def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
-        if (tenant_id, key_id, wrapped_key) != ("tenant-placeholder", "legacy-key-1", b"wrapped-v1"):
-            # Tenant IDs are generated per test; validate the stable key metadata here.
-            if key_id != "legacy-key-1" or wrapped_key != b"wrapped-v1":
-                raise PermissionError("legacy key identity mismatch")
+        if (tenant_id, key_id, wrapped_key) != (self.tenant_id, "legacy-key-1", b"wrapped-v1"):
+            raise PermissionError("legacy key identity mismatch")
         return self.key
 
 
@@ -317,11 +316,12 @@ def test_pg16_and_versioned_s3_recover_publish_before_receipt_crash(postgres_rew
         RecoveryApproval("approval-e2e-b", "operator-b", "legacy-backup-rewrap", "evidence-b"),
     )
     v2_kms = _PurposeBoundKMS()
+    destination_retention = datetime.now(timezone.utc) + timedelta(days=90)
     coordinator = LegacyBackupRewrapCoordinator(
         source_storage=provider,
         destination_storage=provider,
         receipt_store=_CrashAfterPublishStore(postgres_rewrap_store["store"]),
-        legacy_kms=_LegacyKMS(legacy_key),
+        legacy_kms=_LegacyKMS(tenant_id, legacy_key),
         v2_kms=v2_kms,
         inventory_verifier=_InventoryVerifier(),
         approval_verifier=_ApprovalVerifier(),
@@ -339,8 +339,8 @@ def test_pg16_and_versioned_s3_recover_publish_before_receipt_crash(postgres_rew
             inventory=inventory,
             trusted_manifest=manifest,
             approvals=approvals,
-            retention_until=datetime.now(timezone.utc) + timedelta(days=90),
-            lease_seconds=30,
+            retention_until=destination_retention,
+            lease_seconds=300,
         )
 
     target = postgres_rewrap_store["target"]
@@ -370,7 +370,7 @@ def test_pg16_and_versioned_s3_recover_publish_before_receipt_crash(postgres_rew
         source_storage=provider,
         destination_storage=provider,
         receipt_store=real_store,
-        legacy_kms=_LegacyKMS(legacy_key),
+        legacy_kms=_LegacyKMS(tenant_id, legacy_key),
         v2_kms=v2_kms,
         inventory_verifier=_InventoryVerifier(),
         approval_verifier=_ApprovalVerifier(),
@@ -385,8 +385,8 @@ def test_pg16_and_versioned_s3_recover_publish_before_receipt_crash(postgres_rew
         inventory=inventory,
         trusted_manifest=manifest,
         approvals=approvals,
-        retention_until=datetime.now(timezone.utc) + timedelta(days=90),
-        lease_seconds=30,
+        retention_until=destination_retention,
+        lease_seconds=300,
     )
 
     assert result["destination_version_id"] == published.version_id
