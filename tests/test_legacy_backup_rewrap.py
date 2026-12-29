@@ -9,6 +9,10 @@ import struct
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from nexora.security.legacy_backup_inventory import (
+    TrustedBackupManifest as InventoryManifest,
+    inventory_legacy_v1_backup,
+)
 from nexora.security.legacy_backup_rewrap import (
     LegacyRewrapError,
     TrustedLegacyManifest,
@@ -85,6 +89,21 @@ def _manifest(plaintext: bytes) -> TrustedLegacyManifest:
     )
 
 
+def _inventory(source: Path, manifest: TrustedLegacyManifest):
+    return inventory_legacy_v1_backup(
+        source,
+        source_locator="synthetic://legacy-backup",
+        object_version="version-1",
+        trusted_manifest=InventoryManifest(
+            tenant_id=manifest.tenant_id,
+            backup_id=manifest.backup_id,
+            plaintext_bytes=manifest.plaintext_bytes,
+            plaintext_sha256=manifest.plaintext_sha256,
+            manifest_id=manifest.manifest_id,
+        ),
+    )
+
+
 def _decrypt_v2(path: Path) -> bytes:
     raw = path.read_bytes()
     assert raw.startswith(V2_MAGIC)
@@ -116,6 +135,7 @@ def test_rewrap_streams_v1_to_v2_and_never_publishes_plaintext(tmp_path: Path):
     result = rewrap_legacy_backup_file(
         source,
         destination,
+        inventory=_inventory(source, _manifest(plaintext)),
         manifest=_manifest(plaintext),
         legacy_kms=legacy_kms,
         kms_v2=v2_kms,
@@ -147,7 +167,7 @@ def test_rewrap_rejects_manifest_mismatch_before_legacy_unwrap(tmp_path: Path):
     )
     with pytest.raises(LegacyRewrapError, match="plaintext does not match"):
         rewrap_legacy_backup_file(
-            source, destination, manifest=wrong, legacy_kms=legacy_kms, kms_v2=v2_kms
+            source, destination, inventory=_inventory(source, wrong), manifest=wrong, legacy_kms=legacy_kms, kms_v2=v2_kms
         )
     assert not destination.exists()
     assert legacy_kms.calls == []
@@ -162,6 +182,8 @@ def test_rewrap_rejects_bad_gcm_tag_without_publishing(tmp_path: Path):
         rewrap_legacy_backup_file(
             source,
             destination,
+            inventory=_inventory(source, _manifest(b"synthetic")),
+            inventory=_inventory(source, _manifest(b"synthetic")),
             manifest=_manifest(b"synthetic"),
             legacy_kms=legacy_kms,
             kms_v2=v2_kms,
