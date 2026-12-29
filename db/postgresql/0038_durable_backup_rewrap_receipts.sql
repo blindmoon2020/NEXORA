@@ -240,41 +240,89 @@ BEGIN
     IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
         RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
     END IF;
-    IF p_operation_id IS NULL OR p_lease_token IS NULL OR p_receipt IS NULL OR jsonb_typeof(p_receipt)<>'object'
-       OR NOT (p_receipt ?& ARRAY[
-           'tenant_id','backup_id','source_sha256','source_bytes','source_version',
-           'destination_object_ref','destination_version_id','destination_sha256',
-           'destination_bytes','destination_etag','destination_retention_until',
-           'destination_immutable','destination_legal_hold','manifest_id','approval_ids'
-       ])
-       OR p_receipt ?| ARRAY['plaintext','plaintext_key','wrapped_key','wrapped_data_key','nonce','dek'] THEN
+    IF p_operation_id IS NULL OR p_lease_token IS NULL OR p_receipt IS NULL
+       OR jsonb_typeof(p_receipt) IS DISTINCT FROM 'object' THEN
         RAISE EXCEPTION 'backup rewrap receipt is incomplete or contains forbidden material'
             USING ERRCODE='22023';
     END IF;
-    IF jsonb_typeof(p_receipt->'approval_ids') IS DISTINCT FROM 'array'
-       OR CASE WHEN jsonb_typeof(p_receipt->'approval_ids')='array'
-               THEN jsonb_array_length(p_receipt->'approval_ids') ELSE -1 END <> 2
-       OR jsonb_typeof(p_receipt->'approval_ids'->0) IS DISTINCT FROM 'string'
+
+    IF p_receipt->'tenant_id' IS NULL
+       OR p_receipt->'backup_id' IS NULL
+       OR p_receipt->'source_sha256' IS NULL
+       OR p_receipt->'source_bytes' IS NULL
+       OR p_receipt->'source_version' IS NULL
+       OR p_receipt->'destination_object_ref' IS NULL
+       OR p_receipt->'destination_version_id' IS NULL
+       OR p_receipt->'destination_sha256' IS NULL
+       OR p_receipt->'destination_bytes' IS NULL
+       OR p_receipt->'destination_etag' IS NULL
+       OR p_receipt->'destination_retention_until' IS NULL
+       OR p_receipt->'destination_immutable' IS NULL
+       OR p_receipt->'destination_legal_hold' IS NULL
+       OR p_receipt->'manifest_id' IS NULL
+       OR p_receipt->'approval_ids' IS NULL THEN
+        RAISE EXCEPTION 'backup rewrap receipt is missing required fields'
+            USING ERRCODE='22023';
+    END IF;
+
+    IF p_receipt->'plaintext' IS NOT NULL
+       OR p_receipt->'plaintext_key' IS NOT NULL
+       OR p_receipt->'wrapped_key' IS NOT NULL
+       OR p_receipt->'wrapped_data_key' IS NOT NULL
+       OR p_receipt->'nonce' IS NOT NULL
+       OR p_receipt->'dek' IS NOT NULL THEN
+        RAISE EXCEPTION 'backup rewrap receipt contains forbidden material'
+            USING ERRCODE='22023';
+    END IF;
+
+    IF jsonb_typeof(p_receipt->'approval_ids') IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'backup rewrap receipt requires exactly two approval IDs'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_array_length(p_receipt->'approval_ids') <> 2 THEN
+        RAISE EXCEPTION 'backup rewrap receipt requires exactly two approval IDs'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'approval_ids'->0) IS DISTINCT FROM 'string'
        OR jsonb_typeof(p_receipt->'approval_ids'->1) IS DISTINCT FROM 'string'
        OR COALESCE(length(btrim(p_receipt->'approval_ids'->>0)),0)=0
        OR COALESCE(length(btrim(p_receipt->'approval_ids'->>1)),0)=0
-       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1
-       OR COALESCE(p_receipt->>'destination_sha256','') !~ '^[0-9a-f]{64}$'
-       OR CASE WHEN COALESCE(p_receipt->>'destination_bytes','') ~ '^[0-9]+$'
-               THEN (p_receipt->>'destination_bytes')::bigint ELSE 0 END <= 0
-       OR CASE WHEN COALESCE(p_receipt->>'source_bytes','') ~ '^[0-9]+$'
-               THEN (p_receipt->>'source_bytes')::bigint ELSE 0 END <= 0
-       OR jsonb_typeof(p_receipt->'destination_immutable') IS DISTINCT FROM 'boolean'
-       OR CASE WHEN jsonb_typeof(p_receipt->'destination_immutable')='boolean'
-               THEN (p_receipt->>'destination_immutable')::boolean ELSE false END IS DISTINCT FROM true
-       OR jsonb_typeof(p_receipt->'destination_legal_hold') IS DISTINCT FROM 'boolean'
-       OR COALESCE(length(btrim(p_receipt->>'manifest_id')),0)=0
+       OR p_receipt->'approval_ids'->>0=p_receipt->'approval_ids'->>1 THEN
+        RAISE EXCEPTION 'backup rewrap receipt approval IDs are invalid'
+            USING ERRCODE='22023';
+    END IF;
+
+    IF COALESCE(p_receipt->>'destination_sha256','') !~ '^[0-9a-f]{64}$'
+       OR COALESCE(p_receipt->>'source_sha256','') !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'backup rewrap receipt digest is invalid'
+            USING ERRCODE='22023';
+    END IF;
+    IF COALESCE(p_receipt->>'destination_bytes','') !~ '^[0-9]+$'
+       OR COALESCE(p_receipt->>'source_bytes','') !~ '^[0-9]+$' THEN
+        RAISE EXCEPTION 'backup rewrap receipt byte count is invalid'
+            USING ERRCODE='22023';
+    END IF;
+    IF (p_receipt->>'destination_bytes')::bigint <= 0
+       OR (p_receipt->>'source_bytes')::bigint <= 0 THEN
+        RAISE EXCEPTION 'backup rewrap receipt byte count must be positive'
+            USING ERRCODE='22023';
+    END IF;
+    IF jsonb_typeof(p_receipt->'destination_immutable') IS DISTINCT FROM 'boolean'
+       OR p_receipt->>'destination_immutable' IS DISTINCT FROM 'true'
+       OR jsonb_typeof(p_receipt->'destination_legal_hold') IS DISTINCT FROM 'boolean' THEN
+        RAISE EXCEPTION 'backup rewrap destination retention evidence is invalid'
+            USING ERRCODE='22023';
+    END IF;
+    IF COALESCE(length(btrim(p_receipt->>'manifest_id')),0)=0
        OR COALESCE(length(btrim(p_receipt->>'destination_object_ref')),0)=0
        OR COALESCE(length(btrim(p_receipt->>'destination_version_id')),0)=0
-       OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0
-       OR p_receipt->>'tenant_id' IS DISTINCT FROM v_tenant::text THEN
-        RAISE EXCEPTION 'backup rewrap receipt fields failed validation'
+       OR COALESCE(length(btrim(p_receipt->>'destination_etag')),0)=0 THEN
+        RAISE EXCEPTION 'backup rewrap destination identity is incomplete'
             USING ERRCODE='22023';
+    END IF;
+    IF p_receipt->>'tenant_id' IS DISTINCT FROM v_tenant::text THEN
+        RAISE EXCEPTION 'backup rewrap receipt tenant does not match authenticated tenant'
+            USING ERRCODE='42501';
     END IF;
 
     SELECT * INTO v_row FROM nexora.backup_rewrap_operations AS o
@@ -287,8 +335,7 @@ BEGIN
     END IF;
     IF p_receipt->>'backup_id' IS DISTINCT FROM v_row.backup_id
        OR p_receipt->>'source_sha256' IS DISTINCT FROM btrim(v_row.source_sha256)
-       OR CASE WHEN COALESCE(p_receipt->>'source_bytes','') ~ '^[0-9]+$'
-               THEN (p_receipt->>'source_bytes')::bigint ELSE -1 END <> v_row.source_bytes
+       OR (p_receipt->>'source_bytes')::bigint <> v_row.source_bytes
        OR p_receipt->>'source_version' IS DISTINCT FROM v_row.source_version THEN
         RAISE EXCEPTION 'backup rewrap receipt does not match reserved source'
             USING ERRCODE='23514';
@@ -301,41 +348,6 @@ BEGIN
     INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
     VALUES (v_tenant,p_operation_id,'COMPLETED',
             jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
-    RETURN true;
-END
-$function$;
-
-CREATE OR REPLACE FUNCTION nexora.quarantine_backup_rewrap(
-    p_operation_id uuid,
-    p_lease_token uuid,
-    p_reason_code text
-)
-RETURNS boolean
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-SET search_path=pg_catalog,nexora,nexora_private
-AS $function$
-DECLARE
-    v_tenant uuid := NULLIF(nexora_private.current_tenant_id(),'')::uuid;
-BEGIN
-    IF v_tenant IS NULL OR NOT nexora_private.current_has_scope('backup:rewrap') THEN
-        RAISE EXCEPTION 'backup:rewrap scope is required' USING ERRCODE='42501';
-    END IF;
-    IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z][a-z0-9_]{2,63}$' THEN
-        RAISE EXCEPTION 'invalid backup rewrap quarantine code' USING ERRCODE='22023';
-    END IF;
-    UPDATE nexora.backup_rewrap_operations AS o
-       SET state='QUARANTINED',quarantine_code=p_reason_code,
-           lease_token=NULL,lease_expires_at=NULL
-     WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id
-       AND o.state='RESERVED' AND o.lease_token=p_lease_token
-       AND o.lease_expires_at>clock_timestamp();
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'backup rewrap lease is stale or no longer owned'
-            USING ERRCODE='40001';
-    END IF;
-    INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
-    VALUES (v_tenant,p_operation_id,'QUARANTINED',
-            jsonb_build_object('reason_code',p_reason_code));
     RETURN true;
 END
 $function$;
