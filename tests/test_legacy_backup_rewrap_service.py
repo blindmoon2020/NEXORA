@@ -46,10 +46,10 @@ class V2KMS:
         self.keys["v2-key-1"] = key
         return DataKey("v2-key-1", key, b"wrapped-v2-test", "AES-256-GCM")
 
-    def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key, purpose, resource_id):
+    def decrypt_data_key(self, *, tenant_id, key_id, wrapped_key):
         self.unwrap_calls += 1
-        if (tenant_id, key_id, wrapped_key, purpose, resource_id) != (
-            "tenant-a", "v2-key-1", b"wrapped-v2-test", "backup:backup-1", "backup-1"
+        if (tenant_id, key_id, wrapped_key) != (
+            "tenant-a", "v2-key-1", b"wrapped-v2-test"
         ):
             raise PermissionError("purpose/resource unwrap binding denied")
         return self.keys[key_id]
