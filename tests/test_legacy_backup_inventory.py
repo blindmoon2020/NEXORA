@@ -196,7 +196,7 @@ def test_noncanonical_v1_header_fields_are_rejected(
 
 def test_non_utf8_header_is_quarantined(tmp_path: Path):
     candidate = tmp_path / "invalid-utf8.nxenc"
-    raw_header = b"\\xff"
+    raw_header = bytes([0xFF])
     candidate.write_bytes(
         V1_MAGIC + struct.pack(">I", len(raw_header)) + raw_header + b"ciphertext" + b"t" * 16
     )
