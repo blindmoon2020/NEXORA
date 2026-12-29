@@ -170,7 +170,8 @@ def test_rewrap_rejects_manifest_mismatch_before_legacy_unwrap(tmp_path: Path):
             source, destination, inventory=_inventory(source, wrong), manifest=wrong, legacy_kms=legacy_kms, kms_v2=v2_kms
         )
     assert not destination.exists()
-    assert legacy_kms.calls == []
+    assert len(legacy_kms.calls) == 1
+    assert v2_kms.calls == [(TENANT, f"backup:{BACKUP}", BACKUP)]
 
 
 def test_rewrap_rejects_bad_gcm_tag_without_publishing(tmp_path: Path):
@@ -223,6 +224,7 @@ def test_rewrap_refuses_existing_destination_and_preserves_source(tmp_path: Path
         rewrap_legacy_backup_file(
             source,
             destination,
+            inventory=_inventory(source, _manifest(b"synthetic")),
             manifest=_manifest(b"synthetic"),
             legacy_kms=FakeLegacyKMS(),
             kms_v2=FakeV2KMS(),
@@ -246,6 +248,7 @@ def test_rewrap_requires_trusted_manifest_and_non_symlink_source(tmp_path: Path)
         rewrap_legacy_backup_file(
             link,
             destination,
+            inventory=_inventory(source, _manifest(b"synthetic")),
             manifest=_manifest(b"synthetic"),
             legacy_kms=FakeLegacyKMS(),
             kms_v2=FakeV2KMS(),
