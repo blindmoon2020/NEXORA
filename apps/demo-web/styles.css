@@ -26,3 +26,19 @@ button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(
 @media(max-width:1100px){.module-grid{grid-template-columns:minmax(0,1.3fr) minmax(245px,1fr)}}
 @media(max-width:800px){.module-grid{grid-template-columns:1fr}.data-table{min-width:620px}.module-action{min-height:44px}}
 @media(max-width:480px){.module-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.data-table{font-size:9px}.data-table th,.data-table td{padding:10px 9px}}
+
+
+/* Secure live API connection controls */
+.api-status{font-size:10px;color:var(--muted);white-space:nowrap;max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.api-connect-button{padding:9px 13px;font-size:10px;white-space:nowrap}
+.api-connect-button:disabled{opacity:.55;cursor:wait}
+.module-controls{display:flex;flex-direction:column;gap:13px}
+.control-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.control-row>div:nth-child(2){display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.control-row strong{font-size:11px;color:var(--text)}
+.control-row small{font-size:9px;color:var(--muted);line-height:1.5}
+.control-symbol{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:#123d3a;color:#57d9bb;font-size:13px;flex:0 0 26px}
+.text-button{display:block;width:100%;margin-top:12px;background:transparent;border:0;color:var(--muted);font:inherit;font-size:10px;padding:8px;cursor:pointer}
+.text-button:hover{color:var(--text)}
+@media(max-width:900px){.api-status{display:none}.api-connect-button{padding:8px 10px}}
+@media(max-width:480px){.api-connect-button{font-size:9px;padding:8px}.api-status{display:none}}
