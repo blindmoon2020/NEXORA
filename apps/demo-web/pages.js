@@ -63,11 +63,14 @@
             <div class="control-row"><div class="control-symbol">✓</div><div><strong>Tenant isolation</strong><small>${fa ? "Tenant از تنظیمات استقرار و عضویت پایگاه داده" : "Tenant from deployment config and database membership"}</small></div><span class="status-pill status-ok">OK</span></div>
             <div class="control-row"><div class="control-symbol">⊘</div><div><strong>${fa ? "معامله زنده" : "Live trading"}</strong><small>${fa ? "در این API غیرفعال است" : "Disabled in this API"}</small></div><span class="status-pill status-blocked">BLOCKED</span></div>
           </div>
+          ${liveState.hasMore ? `<button class="secondary-button module-action" id="loadMoreLive" type="button">${fa ? "بارگذاری پورتفولیوهای بیشتر" : "Load more portfolios"}</button>` : ""}
           <button class="primary-button module-action" id="refreshLiveData" type="button">${fa ? "به‌روزرسانی داده" : "Refresh live data"}</button>
           <button class="text-button" id="disconnectLiveApi" type="button">${fa ? "قطع اتصال و پاک‌کردن توکن حافظه" : "Disconnect and clear in-memory token"}</button>
         </section>
       </div>
       <p class="module-footnote">${fa ? "منبع: API واقعی NEXORA · داده‌های نمایشی در این حالت مخفی هستند." : "Source: live NEXORA API · illustrative records are hidden in this mode."}</p>`;
+    const loadMore = $("#loadMoreLive");
+    if (loadMore) loadMore.addEventListener("click", () => window.NEXORA_API.loadMore());
     $("#refreshLiveData").addEventListener("click", () => window.NEXORA_API.refresh());
     $("#disconnectLiveApi").addEventListener("click", () => window.NEXORA_API.disconnect());
   }
@@ -98,6 +101,12 @@
   }
   function render(page) {
     active = page;
+    document.querySelectorAll(".nav-item[data-page]").forEach((button) => {
+      const selected = button.dataset.page === page;
+      button.classList.toggle("active", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
     const lang = document.documentElement.lang === "fa" ? "fa" : "en";
     const d = lang === "fa" ? copy.fa[page] : en[page];
     const common = lang === "fa" ? copy.fa : en;
