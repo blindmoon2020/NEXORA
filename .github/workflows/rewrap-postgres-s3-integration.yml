@@ -5,6 +5,7 @@ on:
     branches: ["security/**"]
     paths:
       - "tests/integration/test_postgres_s3_legacy_rewrap_crash.py"
+      - "tests/test_legacy_backup_rewrap_service.py"
       - "src/nexora/security/legacy_backup_rewrap*.py"
       - "src/nexora/storage/postgres.py"
       - "src/nexora/storage/s3_backup_provider.py"
