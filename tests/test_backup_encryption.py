@@ -77,7 +77,7 @@ def test_streaming_encrypted_backup_round_trip_and_tenant_binding(tmp_path: Path
     assert encrypted.read_bytes() != original
     assert encrypted.stat().st_mode & 0o777 == 0o600
 
-    with pytest.raises(BackupEncryptionError, match="tenant or identity"):
+    with pytest.raises(BackupEncryptionError, match="tenant, purpose or resource"):
         decrypt_backup_file(
             encrypted, restored, tenant_id="tenant-b", backup_id="backup-001",
             expected_plaintext_sha256=hashlib.sha256(original).hexdigest(),
