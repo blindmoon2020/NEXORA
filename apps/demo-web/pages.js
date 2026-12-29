@@ -138,6 +138,7 @@
         document.querySelector('.nav-item[data-page="portfolio"]')?.click();
       } catch (error) {
         apiSession = null;
+        $("#apiToken").value = "";
         status.textContent = error instanceof TypeError
           ? (fa ? "اتصال برقرار نشد؛ آدرس یا دسترسی API را بررسی کنید." : "Connection failed; check the API URL and access.")
           : String(error.message || (fa ? "خطای اتصال API" : "API connection error"));
