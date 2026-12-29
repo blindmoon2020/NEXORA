@@ -144,3 +144,67 @@ def test_inventory_requires_stable_source_identity(tmp_path: Path):
         inventory_legacy_v1_backup(
             candidate, source_locator=" ", object_version="v1", trusted_manifest=_manifest()
         )
+
+
+@pytest.mark.parametrize(
+    ("header", "reason"),
+    [
+        (
+            {
+                "version": True,
+                "tenant_id": "tenant-a",
+                "backup_id": "backup-1",
+                "key_id": "legacy-key-7",
+                "algorithm": "AES-256-GCM",
+                "nonce": base64.b64encode(b"n" * 12).decode("ascii"),
+                "wrapped_data_key": base64.b64encode(b"wrapped").decode("ascii"),
+            },
+            "UNSUPPORTED_VERSION_OR_ALGORITHM",
+        ),
+        (
+            {
+                "version": 1,
+                "tenant_id": "tenant-a",
+                "backup_id": "backup-1",
+                "key_id": "legacy-key-7",
+                "algorithm": "AES-256-GCM",
+                "nonce": base64.b64encode(b"n" * 12).decode("ascii"),
+                "wrapped_data_key": base64.b64encode(b"wrapped").decode("ascii"),
+                "unexpected": "must-not-be-ignored",
+            },
+            "UNSUPPORTED_HEADER_FIELDS",
+        ),
+    ],
+)
+def test_noncanonical_v1_header_fields_are_rejected(
+    tmp_path: Path, header: dict[str, object], reason: str
+):
+    candidate = tmp_path / "noncanonical.nxenc"
+    encoded = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    candidate.write_bytes(
+        V1_MAGIC + struct.pack(">I", len(encoded)) + encoded + b"ciphertext" + b"t" * 16
+    )
+    record = inventory_legacy_v1_backup(
+        candidate,
+        source_locator="object-noncanonical",
+        object_version="v1",
+        trusted_manifest=_manifest(),
+    )
+    assert record.status is InventoryStatus.QUARANTINED
+    assert record.reason_code == reason
+
+
+def test_non_utf8_header_is_quarantined(tmp_path: Path):
+    candidate = tmp_path / "invalid-utf8.nxenc"
+    raw_header = b"\\xff"
+    candidate.write_bytes(
+        V1_MAGIC + struct.pack(">I", len(raw_header)) + raw_header + b"ciphertext" + b"t" * 16
+    )
+    record = inventory_legacy_v1_backup(
+        candidate,
+        source_locator="object-invalid-utf8",
+        object_version="v1",
+        trusted_manifest=_manifest(),
+    )
+    assert record.status is InventoryStatus.QUARANTINED
+    assert record.reason_code == "INVALID_HEADER_JSON"
