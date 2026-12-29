@@ -385,3 +385,26 @@ def test_existing_v2_backup_verification_rejects_tampered_tag(tmp_path):
             expected_plaintext_sha256=hashlib.sha256(plaintext).hexdigest(),
             expected_plaintext_bytes=len(plaintext), kms=v2_kms,
         )
+
+
+def test_existing_v2_backup_verification_rejects_wrong_resource_before_kms_unwrap(tmp_path):
+    source, destination = tmp_path / "legacy.nxenc", tmp_path / "existing-v2.nxenc"
+    legacy_key, plaintext, manifest = _candidate(source)
+    v2_kms = PurposeBoundKMS()
+    rewrap_legacy_v1_backup_file(
+        source, destination, tenant_id="tenant-a", backup_id="backup-1",
+        source_locator="vault/tenant-a/backup-1", object_version="version-7",
+        expected_source_encrypted_bytes=source.stat().st_size,
+        expected_source_encrypted_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        trusted_manifest=manifest, inventory_verifier=InventoryEvidenceVerifier(),
+        approvals=_approvals(), approval_verifier=ApprovalVerifier(),
+        legacy_kms=LegacyKMS(legacy_key), v2_kms=v2_kms,
+    )
+    v2_kms.unwrap_calls = 0
+    with pytest.raises(LegacyBackupDestinationIntegrityError, match="binding mismatch"):
+        verify_v2_backup_file(
+            destination, tenant_id="tenant-a", backup_id="backup-other",
+            expected_plaintext_sha256=hashlib.sha256(plaintext).hexdigest(),
+            expected_plaintext_bytes=len(plaintext), kms=v2_kms,
+        )
+    assert v2_kms.unwrap_calls == 0
