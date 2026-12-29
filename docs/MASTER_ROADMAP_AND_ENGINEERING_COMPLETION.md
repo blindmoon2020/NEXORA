@@ -637,3 +637,32 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+---
+
+# Verified checkpoint — 2026-12-29 (Backup Recovery, KMS, Monitoring and Dashboard)
+
+**Decision boundary:** this checkpoint records exact-head CI evidence and open implementation work. It does not declare production acceptance or authorize live trading.
+
+| Workstream | Verified state | Remaining gate |
+|---|---|---|
+| Legacy v1 inventory and isolated rewrap — PR #395 | Exact head `1d543375961d1a1ae8c1534d59feb8153a1292c0`; NEXORA CI 1,336 passed / 186 skipped, focused P4 49 passed; Security Checks passed; dedicated rewrap evidence 22/22 passed. Artifact #18122720774 ZIP SHA-256 `292bb477d743d1874b5958d2aa1558e16dcfa7f63167d691a8e07ca38811c7e7`, independently recomputed from downloaded bytes. | Local-file recovery only. No production KMS/HSM or approval verifier, no production backup access. Durable receipt, replay/idempotency and remote object storage are in PR #401. |
+| Purpose/resource-bound KMS v2 — PR #397 | Ported directly onto current main without carrying stale #379 history. Exact-head PR checks 14/14 success; PostgreSQL 16 run #52458650919: 78 passed, 0 failed. Worker soak evidence and recovery metrics recorded in PR. | No production KMS/HSM provider, custody proof, native context enforcement or independent Security approval. Normal decryptor rejects v1; no automatic fallback. |
+| Durable rewrap receipt and Object Storage — PR #401 | Migration 0038, tenant-scoped receipt/event ledger, lease/idempotency/replay controls, allow-listed receipt, Postgres store, versioned S3 object adapter and PG16 integration test added. Exact-head NEXORA CI #52474723418: 1,354 passed / 191 skipped; Security #52474723172 passed. | Exact-head PostgreSQL 16 run #52474723243 remains in progress. PR is stacked on #391/migration 0037. No production object store, KMS/HSM or real backup used. Do not merge before PG16 success and independent review. |
+| Worker, Backup/Restore and Monitoring — PRs #397/#398 | PR #398 PostgreSQL 16 monitoring snapshot and worker recovery job passed 78/78. Artifact #18118488529 ZIP SHA-256 `77d2a93a82cd9a993405d2115bcd69d304c19eb053b1dc64f192cb7b20aa2928`, independently recomputed. It records 1,184 successful claim→ACK samples, 34.780 events/sec, P50/P95/P99 148.733/1,011.217/1,307.371 ms; 322,010 instrumented operations, zero unexpected operational errors and zero test failures. | This is an ephemeral CI snapshot, not a 600-second worker soak and not persistent monitoring. No metrics backend, alert receiver, paging destination, on-call rotation or Persistent Staging exists. PR #398 body was corrected to match the artifact. |
+| Dashboard live API adapter — PR #404, stacked on #393 | Preserves approved visual baseline. Exact commit `5bea041175463830c1a4fd420188729c8ddb7eca`: NEXORA CI, Security, Browser E2E (2 tests), PostgreSQL Integration and OIDC/JWT verification passed. Live mode connects the portfolio list to authenticated same-origin `GET /v1/portfolios`; no token persistence or synthetic fallback in live mode. | Hosting OIDC runtime callbacks are not configured. Portfolio holdings/valuations, risk, stress, suitability, research provenance, reports and audit APIs remain unconnected and explicitly unavailable. No deployment. |
+
+## Current pull-request dependencies and merge status
+
+- PR #395 — open/draft; local-file inventory and rewrap evidence.
+- PR #397 — open/ready for independent review; KMS v2 port onto current main.
+- PR #398 — open; PostgreSQL 16 monitoring snapshot smoke.
+- PR #399 — this roadmap checkpoint.
+- PR #401 — open/draft; stacked on PR #391 for migration 0038; exact-head PostgreSQL 16 acceptance pending.
+- PR #404 — open/draft; stacked on PR #393 for live Dashboard API integration.
+- PR #391 and #393 remain unmerged dependencies. No PR in this checkpoint was merged.
+
+## Production acceptance remains blocked
+
+No real legacy backup was accessed or rewrapped. No production KMS/HSM, object-store credentials, monitoring destination, OIDC provider or Persistent Staging host was configured. All evidence is synthetic GitHub Actions/CI evidence. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
