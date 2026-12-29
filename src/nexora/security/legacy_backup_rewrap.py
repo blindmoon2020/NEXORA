@@ -1,0 +1,344 @@
+"""Isolated, streaming legacy-v1 to purpose-bound-v2 backup rewrap.
+
+This recovery-only utility never writes plaintext to disk. It requires two
+independent approvals verified by an injected verifier, independently trusted
+manifest metadata, a legacy unwrap provider, and a purpose-bound v2 KMS.
+It is not registered in the normal backup decryptor/runtime.
+"""
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+from typing import Protocol
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from nexora.security.legacy_backup_inventory import (
+    ALGORITHM,
+    NONCE_BYTES,
+    TAG_BYTES,
+    V1_MAGIC,
+    HEADER_LIMIT,
+    TrustedBackupManifest,
+    _read_v1_header,
+)
+from nexora.security.storage_contracts import DataKey
+
+V2_MAGIC = b"NEXORA-ENCRYPTED-BACKUP\x00\x02"
+CHUNK_BYTES = 1024 * 1024
+
+
+class LegacyKeyUnwrapper(Protocol):
+    def decrypt_data_key(self, *, tenant_id: str, key_id: str, wrapped_key: bytes) -> bytes:
+        """Unwrap only a historical v1 DEK under the legacy tenant/key policy."""
+
+
+class PurposeBoundKeyProvider(Protocol):
+    def generate_data_key(self, *, tenant_id: str, purpose: str, resource_id: str) -> DataKey:
+        """Create a fresh DEK bound to tenant, purpose and resource."""
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryApproval:
+    approval_id: str
+    approver_id: str
+    scope: str
+    evidence_ref: str
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("approval_id", self.approval_id),
+            ("approver_id", self.approver_id),
+            ("scope", self.scope),
+            ("evidence_ref", self.evidence_ref),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required")
+
+
+class RecoveryApprovalVerifier(Protocol):
+    def verify(
+        self,
+        *,
+        tenant_id: str,
+        backup_id: str,
+        source_locator: str,
+        object_version: str,
+        approvals: tuple[RecoveryApproval, RecoveryApproval],
+    ) -> bool:
+        """Verify signatures, identities, scope, expiry and separation of duties."""
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyBackupRewrapReceipt:
+    status: str
+    tenant_id: str
+    backup_id: str
+    source_locator: str
+    source_object_version: str
+    source_encrypted_bytes: int
+    source_encrypted_sha256: str
+    destination_locator: str
+    destination_encrypted_bytes: int
+    destination_encrypted_sha256: str
+    source_key_id: str
+    destination_key_id: str
+    manifest_id: str
+    plaintext_bytes: int
+    plaintext_sha256: str
+    approval_ids: tuple[str, str]
+
+
+def _hash_file(path: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(CHUNK_BYTES):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest()
+
+
+def _new_private_temp(destination: Path) -> tuple[int, Path]:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".rewrap.tmp", dir=destination.parent
+    )
+    os.chmod(name, 0o600)
+    return fd, Path(name)
+
+
+def _fsync_directory(directory: Path) -> None:
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    directory_fd = os.open(directory, flags)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _publish_no_replace(temp_path: Path, destination: Path) -> None:
+    os.link(temp_path, destination)
+    temp_path.unlink()
+    _fsync_directory(destination.parent)
+
+
+def rewrap_legacy_v1_backup_file(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    tenant_id: str,
+    backup_id: str,
+    source_locator: str,
+    object_version: str,
+    trusted_manifest: TrustedBackupManifest,
+    approvals: tuple[RecoveryApproval, RecoveryApproval],
+    approval_verifier: RecoveryApprovalVerifier,
+    legacy_kms: LegacyKeyUnwrapper,
+    v2_kms: PurposeBoundKeyProvider,
+) -> LegacyBackupRewrapReceipt:
+    """Stream authenticated v1 plaintext directly into a v2 ciphertext temp file.
+
+    Plaintext exists only in bounded process memory. Publication occurs only
+    after v1 GCM authentication and the trusted plaintext digest/size both pass.
+    The destination is created atomically without replacement.
+    """
+    src, dst = Path(source), Path(destination)
+    if src.is_symlink() or not src.is_file():
+        raise ValueError("source must be a regular, non-symlink file")
+    if src.resolve() == dst.resolve():
+        raise ValueError("source and destination must differ")
+    if dst.exists() or dst.is_symlink():
+        raise FileExistsError(dst)
+    for name, value in (
+        ("tenant_id", tenant_id),
+        ("backup_id", backup_id),
+        ("source_locator", source_locator),
+        ("object_version", object_version),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} is required")
+    if trusted_manifest.tenant_id != tenant_id or trusted_manifest.backup_id != backup_id:
+        raise PermissionError("trusted manifest identity does not match the requested backup")
+    if len(approvals) != 2 or approvals[0].approver_id == approvals[1].approver_id:
+        raise PermissionError("two distinct human approvers are required")
+    if any(item.scope != "legacy-backup-rewrap" for item in approvals):
+        raise PermissionError("approval scope is not authorized for legacy backup rewrap")
+    if approvals[0].approval_id == approvals[1].approval_id:
+        raise PermissionError("approval records must be distinct")
+    if not approval_verifier.verify(
+        tenant_id=tenant_id,
+        backup_id=backup_id,
+        source_locator=source_locator,
+        object_version=object_version,
+        approvals=approvals,
+    ):
+        raise PermissionError("independent recovery approval verification failed")
+
+    source_before = src.stat()
+    source_bytes, source_digest = _hash_file(src)
+    if source_bytes != source_before.st_size:
+        raise RuntimeError("source backup changed while hashing")
+
+    header, reason = _read_v1_header(src)
+    if header is None:
+        raise ValueError(f"legacy v1 envelope rejected: {reason}")
+    if header["tenant_id"] != tenant_id or header["backup_id"] != backup_id:
+        raise PermissionError("legacy envelope tenant or backup identity mismatch")
+
+    with src.open("rb") as input_file:
+        if input_file.read(len(V1_MAGIC)) != V1_MAGIC:
+            raise ValueError("unknown legacy envelope")
+        raw_length = input_file.read(4)
+        if len(raw_length) != 4:
+            raise ValueError("truncated legacy header length")
+        header_length = struct.unpack(">I", raw_length)[0]
+        if not 1 <= header_length <= HEADER_LIMIT:
+            raise ValueError("invalid legacy header length")
+        header_bytes = input_file.read(header_length)
+        if len(header_bytes) != header_length:
+            raise ValueError("truncated legacy header")
+        payload_start = input_file.tell()
+        total_size = source_before.st_size
+        ciphertext_length = total_size - payload_start - TAG_BYTES
+        if ciphertext_length < 0:
+            raise ValueError("legacy ciphertext is truncated")
+        input_file.seek(total_size - TAG_BYTES)
+        tag = input_file.read(TAG_BYTES)
+        if len(tag) != TAG_BYTES:
+            raise ValueError("legacy authentication tag is truncated")
+        input_file.seek(payload_start)
+
+        try:
+            nonce = base64.b64decode(header["nonce"], validate=True)
+            wrapped_key = base64.b64decode(header["wrapped_data_key"], validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("legacy key metadata encoding is invalid") from exc
+        if len(nonce) != NONCE_BYTES or not wrapped_key:
+            raise ValueError("legacy nonce or wrapped key is invalid")
+
+        legacy_key = legacy_kms.decrypt_data_key(
+            tenant_id=tenant_id,
+            key_id=header["key_id"],
+            wrapped_key=wrapped_key,
+        )
+        if not isinstance(legacy_key, bytes) or len(legacy_key) != 32:
+            raise PermissionError("legacy KMS returned an invalid AES-256 data key")
+
+        purpose = f"backup:{backup_id}"
+        data_key = v2_kms.generate_data_key(
+            tenant_id=tenant_id, purpose=purpose, resource_id=backup_id
+        )
+        if (
+            not isinstance(data_key, DataKey)
+            or data_key.algorithm != ALGORITHM
+            or len(data_key.plaintext_key) != 32
+        ):
+            raise ValueError("v2 KMS must return an AES-256-GCM 256-bit data key")
+
+        v2_nonce = os.urandom(NONCE_BYTES)
+        v2_header = {
+            "version": 2,
+            "tenant_id": tenant_id,
+            "backup_id": backup_id,
+            "purpose": purpose,
+            "resource_id": backup_id,
+            "key_id": data_key.key_id,
+            "algorithm": ALGORITHM,
+            "nonce": base64.b64encode(v2_nonce).decode("ascii"),
+            "wrapped_data_key": base64.b64encode(data_key.wrapped_key).decode("ascii"),
+        }
+        v2_header_bytes = json.dumps(
+            v2_header, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        if len(v2_header_bytes) > HEADER_LIMIT:
+            raise ValueError("v2 encrypted backup metadata exceeds the supported limit")
+
+        legacy_decryptor = Cipher(
+            algorithms.AES(legacy_key), modes.GCM(nonce, tag)
+        ).decryptor()
+        legacy_decryptor.authenticate_additional_data(V1_MAGIC + header_bytes)
+        v2_encryptor = Cipher(
+            algorithms.AES(data_key.plaintext_key), modes.GCM(v2_nonce)
+        ).encryptor()
+        v2_encryptor.authenticate_additional_data(V2_MAGIC + v2_header_bytes)
+
+        fd, temp_path = _new_private_temp(dst)
+        try:
+            plaintext_digest = hashlib.sha256()
+            plaintext_bytes = 0
+            with os.fdopen(fd, "wb") as output_file:
+                output_file.write(V2_MAGIC)
+                output_file.write(struct.pack(">I", len(v2_header_bytes)))
+                output_file.write(v2_header_bytes)
+                remaining = ciphertext_length
+                while remaining:
+                    chunk = input_file.read(min(CHUNK_BYTES, remaining))
+                    if not chunk:
+                        raise ValueError("legacy ciphertext ended unexpectedly")
+                    remaining -= len(chunk)
+                    plaintext_chunk = legacy_decryptor.update(chunk)
+                    plaintext_digest.update(plaintext_chunk)
+                    plaintext_bytes += len(plaintext_chunk)
+                    output_file.write(v2_encryptor.update(plaintext_chunk))
+                try:
+                    final_plaintext = legacy_decryptor.finalize()
+                except InvalidTag as exc:
+                    raise ValueError("legacy backup authentication failed") from exc
+                plaintext_digest.update(final_plaintext)
+                plaintext_bytes += len(final_plaintext)
+                if (
+                    plaintext_bytes != trusted_manifest.plaintext_bytes
+                    or plaintext_digest.hexdigest() != trusted_manifest.plaintext_sha256
+                ):
+                    raise ValueError("legacy plaintext does not match trusted manifest")
+                output_file.write(v2_encryptor.update(final_plaintext))
+                output_file.write(v2_encryptor.finalize())
+                output_file.write(v2_encryptor.tag)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+
+            source_after = src.stat()
+            stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+            if any(
+                getattr(source_before, field) != getattr(source_after, field)
+                for field in stable_fields
+            ):
+                raise RuntimeError("source backup changed during rewrap")
+            destination_bytes, destination_digest = _hash_file(temp_path)
+            _publish_no_replace(temp_path, dst)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            temp_path.unlink(missing_ok=True)
+            raise
+
+    return LegacyBackupRewrapReceipt(
+        status="REWRAPPED_VERIFIED",
+        tenant_id=tenant_id,
+        backup_id=backup_id,
+        source_locator=source_locator,
+        source_object_version=object_version,
+        source_encrypted_bytes=source_bytes,
+        source_encrypted_sha256=source_digest,
+        destination_locator=str(dst),
+        destination_encrypted_bytes=destination_bytes,
+        destination_encrypted_sha256=destination_digest,
+        source_key_id=header["key_id"],
+        destination_key_id=data_key.key_id,
+        manifest_id=trusted_manifest.manifest_id,
+        plaintext_bytes=plaintext_bytes,
+        plaintext_sha256=plaintext_digest.hexdigest(),
+        approval_ids=(approvals[0].approval_id, approvals[1].approval_id),
+    )
