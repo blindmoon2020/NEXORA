@@ -23,46 +23,68 @@ CONTEXT_KEY_ID = "api-rate-limit-test-v1"
 
 
 @pytest.fixture(scope="module")
-def api_pool():
-    with psycopg.connect(DSN, autocommit=True) as admin:
-        for migration in sorted(Path("db/postgresql").glob("*.sql")):
-            admin.execute(migration.read_text(encoding="utf-8"))
-        admin.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
-        admin.execute("""
-            DO $api_test_role$
-            BEGIN
-                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_api_ci') THEN
-                    CREATE ROLE nexora_api_ci LOGIN PASSWORD 'nexora-api-ci-only'
-                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
-                ELSE
-                    ALTER ROLE nexora_api_ci LOGIN PASSWORD 'nexora-api-ci-only'
-                        NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
-                END IF;
-            END
-            $api_test_role$
-        """)
-        admin.execute("GRANT nexora_api_runtime TO nexora_api_ci")
-        admin.execute("""
-            CREATE OR REPLACE FUNCTION public.nexora_api_test_provision_key()
-            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-            SET search_path=pg_catalog,nexora_private
-            AS $test$
-            BEGIN
-              INSERT INTO nexora_private.tenant_context_keys
-                  (key_id,tenant_id,secret,active,revoked_at)
-              VALUES ('api-rate-limit-test-v1',NEW.tenant_id,public.digest(decode(repeat('66',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
-              ON CONFLICT (key_id,tenant_id) DO UPDATE
-                 SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
-              RETURN NEW;
-            END
-            $test$;
-            DROP TRIGGER IF EXISTS nexora_api_test_key ON nexora.tenants;
-            CREATE TRIGGER nexora_api_test_key AFTER INSERT ON nexora.tenants
-            FOR EACH ROW EXECUTE FUNCTION public.nexora_api_test_provision_key();
-        """)
-
+def api_database_dsn():
+    from psycopg import sql
     from psycopg.conninfo import make_conninfo
-    api_dsn = make_conninfo(DSN, user="nexora_api_ci", password="nexora-api-ci-only")
+
+    database_name = f"nexora_api_rate_limit_{uuid.uuid4().hex[:16]}"
+    admin = psycopg.connect(DSN, autocommit=True)
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+        isolated_dsn = make_conninfo(DSN, dbname=database_name)
+        with psycopg.connect(isolated_dsn, autocommit=True) as database:
+            for migration in sorted(Path("db/postgresql").glob("*.sql")):
+                database.execute(migration.read_text(encoding="utf-8"))
+            database.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+            database.execute("""
+                DO $api_test_role$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nexora_api_ci') THEN
+                        CREATE ROLE nexora_api_ci LOGIN PASSWORD 'nexora-api-ci-only'
+                            NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                    ELSE
+                        ALTER ROLE nexora_api_ci LOGIN PASSWORD 'nexora-api-ci-only'
+                            NOSUPERUSER NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION;
+                    END IF;
+                END
+                $api_test_role$
+            """)
+            database.execute("GRANT nexora_api_runtime TO nexora_api_ci")
+            database.execute("""
+                CREATE OR REPLACE FUNCTION public.nexora_api_test_provision_key()
+                RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+                SET search_path=pg_catalog,nexora_private
+                AS $test$
+                BEGIN
+                  INSERT INTO nexora_private.tenant_context_keys
+                      (key_id,tenant_id,secret,active,revoked_at)
+                  VALUES ('api-rate-limit-test-v1',NEW.tenant_id,public.digest(decode(repeat('66',32),'hex') || convert_to(NEW.tenant_id::text,'UTF8'),'sha256'),true,NULL)
+                  ON CONFLICT (key_id,tenant_id) DO UPDATE
+                     SET secret=EXCLUDED.secret,active=true,revoked_at=NULL;
+                  RETURN NEW;
+                END
+                $test$;
+                DROP TRIGGER IF EXISTS nexora_api_test_key ON nexora.tenants;
+                CREATE TRIGGER nexora_api_test_key AFTER INSERT ON nexora.tenants
+                FOR EACH ROW EXECUTE FUNCTION public.nexora_api_test_provision_key();
+            """)
+        yield isolated_dsn
+    finally:
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s",
+            (database_name,),
+        )
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(database_name)))
+        admin.close()
+
+
+@pytest.fixture(scope="module")
+def api_pool(api_database_dsn):
+    from psycopg.conninfo import make_conninfo
+
+    api_dsn = make_conninfo(
+        api_database_dsn, user="nexora_api_ci", password="nexora-api-ci-only"
+    )
 
     def configure(connection):
         connection.execute("SET ROLE nexora_api_runtime")
@@ -90,8 +112,8 @@ def rate_limit_store(api_pool):
 
 
 
-def _create_tenant(tenant_id):
-    with psycopg.connect(DSN, autocommit=True) as admin:
+def _create_tenant(tenant_id, dsn):
+    with psycopg.connect(dsn, autocommit=True) as admin:
         admin.execute(
             """INSERT INTO nexora.tenants
                (tenant_id,tenant_key,display_name,territory_code)
@@ -100,9 +122,9 @@ def _create_tenant(tenant_id):
             (tenant_id, f"api-rate-limit-{tenant_id}"),
         )
 
-def test_api_rate_limit_role_isolated_and_counter_is_atomic(rate_limit_store, api_pool):
+def test_api_rate_limit_role_isolated_and_counter_is_atomic(rate_limit_store, api_pool, api_database_dsn):
     tenant_id = str(uuid.uuid4())
-    _create_tenant(tenant_id)
+    _create_tenant(tenant_id, api_database_dsn)
     policy = RateLimitPolicy(requests=2, window_seconds=60)
 
     first = rate_limit_store.consume(tenant_id, 1_800_000_000, policy)
@@ -121,11 +143,11 @@ def test_api_rate_limit_role_isolated_and_counter_is_atomic(rate_limit_store, ap
         ).fetchone() == (True, False)
 
 
-def test_api_rate_limit_rls_ignores_mutable_tenant_guc(rate_limit_store, api_pool):
+def test_api_rate_limit_rls_ignores_mutable_tenant_guc(rate_limit_store, api_pool, api_database_dsn):
     tenant_a = str(uuid.uuid4())
     tenant_b = str(uuid.uuid4())
-    _create_tenant(tenant_a)
-    _create_tenant(tenant_b)
+    _create_tenant(tenant_a, api_database_dsn)
+    _create_tenant(tenant_b, api_database_dsn)
     policy = RateLimitPolicy(requests=10, window_seconds=60)
     rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
     rate_limit_store.consume(tenant_b, 1_800_000_000, policy)
@@ -198,14 +220,14 @@ class _ApiMembershipStore:
         )
 
 
-def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api_pool, rate_limit_store):
+def test_authenticated_application_boundary_enforces_rls_with_real_api_login(api_pool, rate_limit_store, api_database_dsn):
     from nexora.security.identity import AuthenticationBoundary
     from nexora.storage.postgres import PostgresTenantDatabase
 
     tenant_a = str(uuid.uuid4())
     tenant_b = str(uuid.uuid4())
-    _create_tenant(tenant_a)
-    _create_tenant(tenant_b)
+    _create_tenant(tenant_a, api_database_dsn)
+    _create_tenant(tenant_b, api_database_dsn)
     policy = RateLimitPolicy(requests=10, window_seconds=60)
     rate_limit_store.consume(tenant_a, 1_800_000_000, policy)
     rate_limit_store.consume(tenant_b, 1_800_000_000, policy)

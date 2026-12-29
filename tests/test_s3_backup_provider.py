@@ -27,7 +27,12 @@ class FakeS3:
         }
         return {"VersionId": version}
 
-    def head_object(self, *, Bucket, Key, VersionId):
+    def head_object(self, *, Bucket, Key, VersionId=None):
+        if VersionId is None:
+            matches = [v for (b, k, v) in self.objects if b == Bucket and k == Key]
+            if not matches:
+                raise KeyError((Bucket, Key))
+            VersionId = matches[-1]
         item = self.objects[(Bucket, Key, VersionId)]
         return {
             "VersionId": VersionId, "ETag": item["etag"],
@@ -189,3 +194,48 @@ def test_s3_upload_uses_hashed_snapshot_when_source_mutates_before_upload(tmp_pa
     assert stored["metadata"]["nexora-sha256"] == digest
     assert receipt.sha256 == hashlib.sha256(stored["body"]).hexdigest()
     assert source.read_bytes() != stored["body"]
+
+
+def test_s3_provider_reconciles_previously_published_deterministic_object(tmp_path: Path):
+    import hashlib
+
+    payload = b"encrypted rewrap output"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(payload)
+    client = FakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    digest = hashlib.sha256(payload).hexdigest()
+    retention = datetime.now(timezone.utc) + timedelta(days=30)
+    first = provider.put_immutable(
+        tenant_id="tenant-a", backup_id="rewrap-operation-001",
+        source_path=source, sha256=digest, retention_until=retention,
+    )
+    recovered = provider.get_existing(
+        tenant_id="tenant-a", backup_id="rewrap-operation-001",
+        expected_sha256=digest, expected_size_bytes=len(payload),
+    )
+    assert recovered.object_ref == first.object_ref
+    assert recovered.version_id == first.version_id
+    assert recovered.sha256 == digest
+    assert recovered.immutable is True
+    assert len(client.objects) == 1
+
+
+def test_s3_provider_reconciliation_rejects_digest_or_identity_mismatch(tmp_path: Path):
+    import hashlib
+
+    payload = b"encrypted rewrap output"
+    source = tmp_path / "source.nxenc"
+    source.write_bytes(payload)
+    client = FakeS3()
+    provider = S3BackupProvider(S3BackupConfig(bucket="nexora-test"), client=client)
+    provider.put_immutable(
+        tenant_id="tenant-a", backup_id="rewrap-operation-002",
+        source_path=source, sha256=hashlib.sha256(payload).hexdigest(),
+        retention_until=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    with pytest.raises(BackupStorageError, match="does not match"):
+        provider.get_existing(
+            tenant_id="tenant-a", backup_id="rewrap-operation-002",
+            expected_sha256="0" * 64, expected_size_bytes=len(payload),
+        )
