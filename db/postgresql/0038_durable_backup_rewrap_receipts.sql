@@ -118,7 +118,9 @@ CREATE TRIGGER backup_rewrap_operation_guard
     BEFORE UPDATE ON nexora.backup_rewrap_operations
     FOR EACH ROW EXECUTE FUNCTION nexora.guard_backup_rewrap_operation_update();
 
-GRANT USAGE ON SCHEMA nexora,nexora_private TO nexora_backup_rewrap_owner;
+GRANT USAGE ON SCHEMA nexora,nexora_private,public TO nexora_backup_rewrap_owner;
+GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id() TO nexora_backup_rewrap_owner;
+GRANT EXECUTE ON FUNCTION nexora_private.current_has_scope(text) TO nexora_backup_rewrap_owner;
 GRANT SELECT,INSERT,UPDATE ON nexora.backup_rewrap_operations TO nexora_backup_rewrap_owner;
 GRANT SELECT,INSERT ON nexora.backup_rewrap_events TO nexora_backup_rewrap_owner;
 GRANT USAGE,SELECT ON SEQUENCE nexora.backup_rewrap_events_event_id_seq TO nexora_backup_rewrap_owner;
@@ -291,7 +293,7 @@ BEGIN
      WHERE o.tenant_id=v_tenant AND o.operation_id=p_operation_id;
     INSERT INTO nexora.backup_rewrap_events(tenant_id,operation_id,event_type,event_payload)
     VALUES (v_tenant,p_operation_id,'COMPLETED',
-            jsonb_build_object('receipt_sha256',encode(digest(p_receipt::text,'sha256'),'hex')));
+            jsonb_build_object('receipt_sha256',encode(public.digest(p_receipt::text,'sha256'),'hex')));
     RETURN true;
 END
 $function$;
