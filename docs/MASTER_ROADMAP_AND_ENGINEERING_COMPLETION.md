@@ -1,3 +1,38 @@
+# Verified status update — 2026-12-29 (main `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`)
+
+**Scope:** NEXORA roadmap checkpoint after PR #394 CI closeout, legacy v1 inventory, first isolated v1→v2 rewrap implementation, KMS v2 reconciliation, Worker soak review, Monitoring CI integration and Dashboard baseline review.
+
+## Current verified status
+
+| Workstream | Verified status | Remaining boundary |
+|---|---|---|
+| PR #394 / CI | Exact-head 9/9 workflows passed; evidence artifact ID `18116709175`, SHA-256 `a93d9c7e5609f8911c00d824f3af4b622f3dfd441f6535956418ec98d9903435`. | ADR/documentation evidence only; not a legacy migration utility. |
+| Legacy v1 inventory — PR #395 | **10/10 PR workflows passed**, including PostgreSQL 16. Head `8c6938e41da271ce6315fe4492de77126469a44e`; PR is ready for review, not merged. PostgreSQL 16 recovery tests: 78 passed / 0 failed in 652.245s; 8/16/32 worker capacities. Artifact ID `18118656673`, archive SHA-256 `144c7f1af675cbeaa7502cfbcf6a3c2bafe57664eca8d4c190be71e549071d35`; metrics SHA-256 `764e58d3948ef7fc8701695382da26eca4c021104d711ddd0608258725d096c1`. | Metadata-only. No KMS unwrap, decryption, rewrap, remote inventory, production scan or recovery approval. |
+| Legacy v1→v2 rewrap — PR #396 | Draft, current head `026b27c74c8effe0e1bb2d724083fde716c757b1`. Unit suite 1,331 passed / 186 skipped; focused P4 49 passed; Security, PostgreSQL integration, OIDC/JWT, Browser E2E, S3 Object Lock, Worker Smoke and Local R2 passed. | PostgreSQL 16 is the only remaining PR check. Rewrap is an isolated ciphertext-only software primitive; no production adapter, invocation, object publication, source deletion or restore. |
+| KMS v2 purpose/resource contract — PR #397 | Draft, current-main reconciliation from main `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`; head `d281dc00846445aef6cbdca9e0aa879ae1af767d`. Unit suite 1,318 passed / 186 skipped; Security and other PR workflows passed. Original PR #379 diverged and was 59 commits behind; its branch is marked superseded and must not be merged. | PostgreSQL 16 remains in progress. No production KMS/HSM provider, credentials, custody, native context enforcement or independent approval. |
+| Worker / PostgreSQL 16 | PR #391 exact head `d7e2aca8235ce006542d92624c0ab9eed14f5781` passed 11/11 workflows. Two-hour soak: 7,200 seconds, 16 workers, 7,201,531 successful operations, 0 failures, 0.0% error rate, 1,000.213 ops/sec, P95 20.832 ms, P99 23.165 ms. Artifact ID `18054842381`, SHA-256 `81d8600757c6c31ed164ced9b0998ad8a2a463d00e83b76cccbb19d1db608c9b`. | PR #391 is one commit behind/diverged from current main; do not merge as-is. This is GitHub CI evidence, not persistent Staging capacity acceptance. |
+| Backup / restore | S3-compatible, Local R2, Object Lock and PostgreSQL backup CI checks passed on the relevant PR heads. PR #395/#396/#397 separate inventory, rewrap and KMS v2 concerns. | No R2 account/bucket/credentials, remote object, production KMS/HSM, separately administered restore target, witnessed restore, measured production RPO/RTO or key retirement. Issue #320 remains open. Stop before any paid activation. |
+| Monitoring | Existing collector emits read-only aggregate PostgreSQL 16 counters; unit tests and runbook exist. PR #398 adds a real PostgreSQL 16 monitoring snapshot smoke plus SHA-256 evidence to the ephemeral CI recovery artifact. Head `0229058b136bb6931f6347155ce6971ed7cb858f`; core tests 1,314 passed / 186 skipped, monitoring smoke step passed. | PostgreSQL 16 recovery soak/artifact validation is still running. No persistent metrics backend, exporter, alert receiver, paging destination, on-call rota or Persistent Staging. CI is not continuous monitoring. |
+| Dashboard | PR #393 exact head `b2b700571ba03c6adcfae290613f50fac2f06d04` passed 10/10 workflows. Persian RTL / English LTR web and mobile UX remains the accepted design baseline. | Synthetic-only; no API, auth, persistence, real portfolio/risk/suitability logic or native mobile app. GitHub Pages is disabled; no hosted live preview. Device/accessibility review remains open. |
+| P2 / P3 | Issue #337 P2 remains OPEN / NOT ACCEPTED for production. P3 remains in isolated synthetic engineering only. | No real investor suitability data, production API/UI, allocation or execution authority until independent P2 acceptance. Issue #155 remains the external Staging and independent review gate. |
+
+## Ordered next actions
+
+1. Finish exact-head PostgreSQL 16 validation and artifact verification for PRs #396, #397 and #398. Record actual test counts, metrics JSON SHA-256, archive SHA-256 and retention.
+2. Obtain independent review for PR #395 inventory and PR #397 KMS v2 contract. Do not merge either without required approvals and exact-head CI.
+3. After KMS v2 is accepted and PR #395 is merged/reconciled, review PR #396 as a separate recovery-only primitive. Keep legacy unwrap isolated from the normal decryptor. Do not execute it against production data.
+4. Keep issue #320 open until a separately authorized zero-cost provider path, approved KMS custody, remote object version/retention evidence, separate restore target and independent restore witness exist.
+5. Complete PR #398 monitoring CI evidence; then plan persistent monitoring only after an authorized Staging host, approved thresholds, alert destination, on-call owner and incident exercise are available.
+6. Keep PR #393's current design baseline. Do not redesign; complete device-level visual/accessibility review and backend integration only through separate reviewed PRs. Do not claim a live preview while GitHub Pages is disabled.
+7. Reconcile PR #391 with current main and close P4 rights/provenance gates (including PR #390) before P4 acceptance.
+8. Keep P2 issue #337 and external acceptance issue #155 open until independent Security, Risk, Database/Operations and qualified Legal/Privacy findings are recorded.
+
+## Non-claims
+
+No PR in this checkpoint is merged. No real backup has been scanned, decrypted, rewrapped, uploaded, restored or deleted. No production KMS/HSM, persistent Staging, alerting/on-call service, GitHub Pages preview or live trading path is enabled. All CI workload data is synthetic and ephemeral.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
