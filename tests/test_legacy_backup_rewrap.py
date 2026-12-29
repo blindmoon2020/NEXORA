@@ -42,7 +42,7 @@ class PurposeBoundKMS:
         self.calls.append((tenant_id, purpose, resource_id))
         if (tenant_id, purpose, resource_id) != ("tenant-a", "backup:backup-1", "backup-1"):
             raise PermissionError("purpose/resource binding denied")
-        key = b"v2-test-key-material-32-bytes!!"
+        key = hashlib.sha256(b"v2 test key").digest()
         assert len(key) == 32
         self.keys["kms-v2-key-1"] = key
         return DataKey("kms-v2-key-1", key, b"wrapped-v2", "AES-256-GCM")
@@ -68,7 +68,7 @@ def _approvals():
 
 
 def _candidate(path: Path, plaintext: bytes = b"backup payload"):
-    legacy_key = b"legacy-test-key-material-32-bytes"
+    legacy_key = hashlib.sha256(b"legacy test key").digest()
     assert len(legacy_key) == 32
     nonce = b"n" * 12
     header = {
