@@ -166,8 +166,10 @@ def rewrap_legacy_backup_file(
     if not isinstance(manifest, TrustedLegacyManifest):
         raise TypeError("an independently verified TrustedLegacyManifest is required")
     if (inventory.tenant_id != manifest.tenant_id or inventory.backup_id != manifest.backup_id
-            or inventory.manifest_id != manifest.manifest_id):
-        raise LegacyRewrapError("inventory and trusted manifest identity mismatch")
+            or inventory.manifest_id != manifest.manifest_id
+            or inventory.expected_plaintext_bytes != manifest.plaintext_bytes
+            or inventory.expected_plaintext_sha256 != manifest.plaintext_sha256):
+        raise LegacyRewrapError("inventory and trusted manifest evidence mismatch")
     if not callable(getattr(legacy_kms, "decrypt_data_key", None)):
         raise TypeError("legacy_kms must implement decrypt_data_key")
     if not callable(getattr(kms_v2, "generate_data_key", None)):
