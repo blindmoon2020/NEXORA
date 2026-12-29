@@ -142,7 +142,7 @@ PR #412 replaces these with immutable SHA pins for:
 
 The five modified files were re-fetched from the PR branch and checked for the old action SHAs and floating checkout reference. Exact-head PR checks are required before this warning can be called closed.
 
-The GitHub branch metadata for main reported `protected=true`, but its protection payload reported `enabled=false`, with required-status-check enforcement `off` and no required contexts. This must be corrected through GitHub branch/ruleset administration; a green CI result alone does not enforce a merge gate.
+The GitHub repository has an active main-branch ruleset (`NEXORA-main-protection`, enforcement `active`). It blocks branch deletion and non-fast-forward updates and requires status contexts `test` and `security`. However, the ruleset currently requires **zero approving reviews**, does not require code-owner review, does not require last-push approval, does not require review-thread resolution, and sets `strict_required_status_checks_policy=false`. Therefore the ruleset is active, but the independent human-review and strict up-to-date-branch gates are not enforced. Expand the ruleset to require at least one independent approval and the complete exact-head CI/Security/PostgreSQL 16/integration checks before production-sensitive merges.
 
 For main SHA `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`, eight workflow runs were retrieved as successful in the latest completed successful group. Later runs on the same SHA included cancelled attempts. Cancelled is not passed; the current branch rules should require successful exact-head checks.
 
