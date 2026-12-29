@@ -391,10 +391,10 @@ def test_kms_unwrap_rejects_wrong_purpose_and_resource_context(tmp_path: Path):
     encrypted = tmp_path / "source.enc"
     source.write_bytes(b"context-bound backup")
     encrypt_backup_file(source, encrypted, tenant_id="tenant-a", backup_id="backup-context", kms=kms)
-    header_length = int.from_bytes(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02"):][:4], "big")
+    header_length = int.from_bytes(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\x00\x02"):][:4], "big")
     import json
-    header = json.loads(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02")+4:
-                                             len(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x02")+4+header_length])
+    header = json.loads(encrypted.read_bytes()[len(b"NEXORA-ENCRYPTED-BACKUP\x00\x02")+4:
+                                             len(b"NEXORA-ENCRYPTED-BACKUP\x00\x02")+4+header_length])
     wrapped = __import__("base64").b64decode(header["wrapped_data_key"])
     with pytest.raises(InvalidTag):
         kms.decrypt_data_key(
@@ -412,7 +412,7 @@ def test_v2_decryptor_rejects_legacy_v1_magic(tmp_path: Path):
     kms = FakeKMS()
     source = tmp_path / "legacy-v1.enc"
     destination = tmp_path / "restored.dump"
-    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\\x00\\x01" + b"legacy-payload")
+    source.write_bytes(b"NEXORA-ENCRYPTED-BACKUP\x00\x01" + b"legacy-payload")
     with pytest.raises(BackupEncryptionError, match="unknown encrypted backup format"):
         decrypt_backup_file(
             source, destination, tenant_id="tenant-a", backup_id="legacy",
