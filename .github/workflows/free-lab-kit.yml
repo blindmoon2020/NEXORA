@@ -1,0 +1,183 @@
+name: NEXORA Free Lab Kit Validation
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "ops/free-lab/**"
+      - ".github/workflows/free-lab-kit.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "ops/free-lab/**"
+      - ".github/workflows/free-lab-kit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shell-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate Bash syntax
+        run: |
+          set -euo pipefail
+          bash -n ops/free-lab/bootstrap_postgres16.sh
+          bash -n ops/free-lab/verify_postgres16_lab.sh
+          bash -n ops/free-lab/backup_lab_db.sh
+          bash -n ops/free-lab/restore_verify_lab_db.sh
+          bash -n ops/free-lab/crash_recovery_lab.sh
+          bash -n ops/free-lab/tenant_worker_acceptance.sh
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Run ShellCheck
+        run: |
+          shellcheck --severity=style ops/free-lab/*.sh
+      - name: Enforce safe PostgreSQL network defaults
+        run: |
+          set -euo pipefail
+          grep -Fq "ALTER SYSTEM SET listen_addresses = '127.0.0.1,::1';" ops/free-lab/bootstrap_postgres16.sh
+          grep -Fq "password_encryption = 'scram-sha-256'" ops/free-lab/bootstrap_postgres16.sh
+          ! grep -Eq '(^|[[:space:]])(0\.0\.0\.0|\*)[[:space:]]*:[[:space:]]*5432' ops/free-lab/*.sh
+          ! grep -RniE '(postgres(ql)?://[^[:space:]]+:[^[:space:]@]+@|BEGIN[ _-]?PRIVATE[ _-]?KEY)' ops/free-lab
+
+  postgres-backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora_ci
+          POSTGRES_PASSWORD: nexora_ci_only
+          POSTGRES_DB: nexora_backup_source
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora_ci -d nexora_backup_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: nexora_ci
+      PGPASSWORD: nexora_ci_only
+      PGDATABASE: nexora_backup_source
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          pg_dump --version
+      - name: Create synthetic fixture
+        run: |
+          set -euo pipefail
+          psql --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE backup_fixture (fixture_id integer PRIMARY KEY, payload text NOT NULL);
+          INSERT INTO backup_fixture VALUES (1, 'nexora-synthetic-restore-check');
+          SQL
+      - name: Backup, checksum and restore into a new database
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/nexora-backups
+          NEXORA_RESTORE_DATABASE: nexora_restore_check
+        run: |
+          set -euo pipefail
+          output="$(bash ops/free-lab/backup_lab_db.sh)"
+          printf '%s\\n' "$output"
+          archive="$(printf '%s\\n' "$output" | sed -n 's/^.*PASS archive=//p' | tail -n 1)"
+          test -n "$archive"
+          bash ops/free-lab/restore_verify_lab_db.sh "$archive"
+          restored="$(psql --dbname=nexora_restore_check --no-psqlrc --tuples-only --no-align --command='SELECT payload FROM backup_fixture WHERE fixture_id = 1')"
+          test "$restored" = "nexora-synthetic-restore-check"
+          if bash ops/free-lab/restore_verify_lab_db.sh "$archive"; then
+            echo "Restore unexpectedly overwrote an existing database."
+            exit 1
+          fi
+
+  postgres-crash-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16 server and client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16
+          /usr/lib/postgresql/16/bin/initdb --version
+      - name: Run immediate-stop crash and restart recovery drill
+        env:
+          NEXORA_CRASH_LAB_DIR: /tmp/nexora-crash-lab-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          sudo install -d -o postgres -g postgres "$NEXORA_CRASH_LAB_DIR"
+          sudo -u postgres env PATH="/usr/lib/postgresql/16/bin:$PATH" NEXORA_CRASH_LAB_DIR="$NEXORA_CRASH_LAB_DIR" bash ops/free-lab/crash_recovery_lab.sh
+
+  postgres-tenant-worker-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora_ci
+          POSTGRES_PASSWORD: nexora_ci_only
+          POSTGRES_DB: nexora_tenant_acceptance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora_ci -d nexora_tenant_acceptance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: nexora_ci
+      PGPASSWORD: nexora_ci_only
+      PGDATABASE: nexora_tenant_acceptance
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+      - name: Verify tenant RLS and Worker least privilege
+        run: |
+          set -euo pipefail
+          bash ops/free-lab/tenant_worker_acceptance.sh
+
+  postgres16-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute Ubuntu 24.04 PostgreSQL 16 bootstrap on disposable runner
+        run: |
+          set -euo pipefail
+          sudo bash ops/free-lab/bootstrap_postgres16.sh
+          sudo bash ops/free-lab/verify_postgres16_lab.sh
+      - name: Verify bootstrap idempotence
+        run: |
+          set -euo pipefail
+          sudo bash ops/free-lab/bootstrap_postgres16.sh
+          sudo bash ops/free-lab/verify_postgres16_lab.sh
+          pg_hba="$(find /etc/postgresql -path '*/main/pg_hba.conf' -print -quit)"
+          test -n "$pg_hba"
+          test "$(sudo grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
+          test "$(sudo grep -Ec '^[[:space:]]*host[[:space:]]+all[[:space:]]+all[[:space:]]+::1/128[[:space:]]+scram-sha-256([[:space:]]|$)' "$pg_hba")" -eq 1
