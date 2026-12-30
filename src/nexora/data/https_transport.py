@@ -110,7 +110,7 @@ class HttpsJsonTransport:
                     raise ValueError(f"provider returned unexpected HTTP status {response.status}")
                 content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type != "application/json" and not content_type.endswith("+json"):
-                    raise ValueError("provider response must use a JSON media type")
+                    raise ValueError("provider response must use application/json or application/*+json")
                 payload = response.read(self._max_response_bytes + 1)
         except HTTPError as exc:
             if 300 <= exc.code < 400:
