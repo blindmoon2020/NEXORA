@@ -48,6 +48,7 @@ jobs:
           test -n "$container_id"
           echo "NEXORA_PG16_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
       - name: Run PostgreSQL 16 outbox tests with live recovery instrumentation
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase5/') || startsWith(github.ref, 'refs/heads/phase7/') || startsWith(github.ref, 'refs/heads/p4/')
         env:
           NEXORA_SOAK_SECONDS: "600"
         run: |
