@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from decimal import Decimal
 
 from nexora.data.fx import (
     FxConversionError,
@@ -34,8 +35,8 @@ def test_fx_conversion_uses_direct_pair_ask_and_preserves_quote_provenance():
         100.0, from_currency="EUR", to_currency="USD",
         now_ts=1_700_000_002, max_age_seconds=5, max_spread_bps=3,
     )
-    assert result.rate == pytest.approx(1.1001)
-    assert result.converted_amount == pytest.approx(110.01)
+    assert result.rate == Decimal("1.1001")
+    assert result.converted_amount == Decimal("110.01000")
     assert result.provider_id == "licensed-test-feed"
     assert result.event_ts == 1_700_000_000
     assert result.received_ts == 1_700_000_001
@@ -103,6 +104,6 @@ def test_fx_conversion_identity_pair_does_not_require_external_provider():
         123.45, from_currency="USD", to_currency="USD",
         now_ts=1_700_000_002,
     )
-    assert result.converted_amount == pytest.approx(123.45)
+    assert result.converted_amount == Decimal("123.45")
     assert result.rate == 1.0
     assert result.provider_id == "identity"
