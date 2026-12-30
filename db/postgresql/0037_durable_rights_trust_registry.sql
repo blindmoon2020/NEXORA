@@ -312,6 +312,12 @@ AS $function$
 DECLARE v_actor text;
 BEGIN
     v_actor := nexora_private.require_rights_registry_admin();
+    -- Serialize with active readers and approval creation using the same key row.
+    PERFORM 1 FROM nexora_private.rights_trust_keys
+     WHERE key_id=p_key_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'unknown trust key' USING ERRCODE='23503';
+    END IF;
     INSERT INTO nexora_private.rights_key_revocations(key_id,revoked_by,reason_code)
     VALUES(p_key_id,v_actor,p_reason_code);
     PERFORM nexora_private.append_rights_audit_event(
@@ -333,6 +339,12 @@ AS $function$
 DECLARE v_actor text;
 BEGIN
     v_actor := nexora_private.require_rights_registry_admin();
+    -- Serialize with active readers so revocation cannot race a protected write.
+    PERFORM 1 FROM nexora_private.rights_approvals
+     WHERE approval_id=p_approval_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'unknown rights approval' USING ERRCODE='23503';
+    END IF;
     INSERT INTO nexora_private.rights_approval_revocations(approval_id,revoked_by,reason_code)
     VALUES(p_approval_id,v_actor,p_reason_code);
     PERFORM nexora_private.append_rights_audit_event(
@@ -352,6 +364,65 @@ GRANT EXECUTE ON FUNCTION nexora_private.register_rights_trust_key(text,bytea,te
     nexora_private.revoke_rights_trust_key(text,text),
     nexora_private.revoke_rights_approval(text,text)
 TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+
+
+CREATE OR REPLACE FUNCTION nexora_private.lock_active_rights_approval(
+    p_provider_id text,p_dataset_id text,p_series_key text,p_territory_code char(2),
+    p_manifest_sha256 char(64),p_now_ts bigint
+)
+RETURNS TABLE(
+    approval_id text,revision integer,manifest_sha256 char(64),
+    key_id text,public_key bytea,signing_payload bytea,signature bytea,
+    reviewer_id text,reviewer_organization text,reviewer_role text,
+    review_reference text,issued_at_ts bigint,key_valid_from_ts bigint,key_valid_until_ts bigint
+)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path=pg_catalog,nexora_private
+AS $function$
+DECLARE
+    v_approval nexora_private.rights_approvals%ROWTYPE;
+    v_key nexora_private.rights_trust_keys%ROWTYPE;
+BEGIN
+    -- A transaction-scoped lock serializes lookup against a newer revision.
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        p_provider_id || ':' || p_dataset_id || ':' || p_series_key || ':' || p_territory_code,0
+    ));
+    SELECT * INTO v_approval
+      FROM nexora_private.rights_approvals AS a
+     WHERE a.provider_id=p_provider_id AND a.dataset_id=p_dataset_id
+       AND a.series_key=p_series_key AND a.territory_code=p_territory_code
+       AND a.manifest_sha256=p_manifest_sha256
+       AND NOT EXISTS (
+           SELECT 1 FROM nexora_private.rights_approval_revocations r
+            WHERE r.approval_id=a.approval_id
+       )
+     ORDER BY a.revision DESC LIMIT 1
+     FOR SHARE;
+    IF NOT FOUND THEN RETURN; END IF;
+    SELECT * INTO v_key FROM nexora_private.rights_trust_keys
+     WHERE key_id=v_approval.key_id FOR SHARE;
+    IF NOT FOUND OR EXISTS (
+        SELECT 1 FROM nexora_private.rights_key_revocations r WHERE r.key_id=v_approval.key_id
+    ) OR p_now_ts<v_key.valid_from_ts OR p_now_ts>=v_key.valid_until_ts
+       OR p_now_ts<v_approval.issued_at_ts THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT v_approval.approval_id,v_approval.revision,
+        v_approval.manifest_sha256,v_approval.key_id,v_key.public_key,
+        v_approval.signing_payload,v_approval.signature,v_approval.reviewer_id,
+        v_approval.reviewer_organization,v_approval.reviewer_role,
+        v_approval.review_reference,v_approval.issued_at_ts,
+        v_key.valid_from_ts,v_key.valid_until_ts;
+END
+$function$;
+ALTER FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
+    OWNER TO nexora_rights_registry_owner;
+REVOKE ALL ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
+    TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
 CREATE OR REPLACE VIEW nexora_private.active_rights_approvals AS
 SELECT approval.*
