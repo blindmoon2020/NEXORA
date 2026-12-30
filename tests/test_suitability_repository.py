@@ -42,7 +42,7 @@ def pending_case(**changes):
     return ReviewCase(**values)
 
 
-def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, payload_sha256=PAYLOAD_DIGEST):
+def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, payload_sha256=PAYLOAD_DIGEST, previous_events=()):
     if case is not None:
         state = case.state
         payload_sha256 = SyntheticSuitabilityRepository.review_case_payload_sha256(case)
@@ -57,7 +57,7 @@ def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, p
     else:
         actor_ref = "synthetic-reviewer-001"
     return append_audit_event(
-        (),
+        previous_events,
         event_id=event_id,
         tenant_id=TENANT,
         aggregate_id=case_id,
@@ -320,6 +320,9 @@ def test_appeal_preserves_original_decision_and_creates_separate_rereview_case()
     appeal_event = audit_event(
         case_id=original.case_id, event_id="appeal-event-001",
         case=appealed,
+        previous_events=repository.get_audit_chain(
+            tenant_id=TENANT, aggregate_id=original.case_id
+        ),
     )
     appealed_stored = repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=original.case_id, expected_version=2,
