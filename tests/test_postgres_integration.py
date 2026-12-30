@@ -105,6 +105,9 @@ def postgres():
         ) TO nexora_runtime_test;
         GRANT EXECUTE ON FUNCTION nexora_private.revoke_rights_trust_key(text,text),
             nexora_private.revoke_rights_approval(text,text) TO nexora_runtime_test;
+        GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(
+            text,text,text,char,char,bigint
+        ) TO nexora_runtime_test;
         GRANT SELECT ON nexora_private.active_rights_approvals,
             nexora_private.rights_audit_events TO nexora_runtime_test;
     """)
@@ -5411,6 +5414,16 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
               AND series_key='SERIES.DE.TEST' AND territory_code='DE'"""
     ).fetchone()
     assert active == (approval_id, 1, manifest_hash)
+    locked = connection.execute(
+        """SELECT approval_id,revision,manifest_sha256,key_id,public_key,
+                  signing_payload,signature
+             FROM nexora_private.lock_active_rights_approval(
+                 %s,%s,%s,%s,%s,%s)""",
+        ("synthetic-provider", "synthetic-dataset", "SERIES.DE.TEST",
+         "DE", manifest_hash, 300),
+    ).fetchone()
+    assert locked == (approval_id, 1, manifest_hash, key_id, public_key,
+                      signing_payload, signature)
 
     connection.execute(
         "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
@@ -5422,16 +5435,22 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
     ).fetchone()[0] == 0
 
     events = connection.execute(
-        """SELECT event_id,event_type,previous_event_sha256,event_sha256
-             FROM nexora_private.rights_audit_events
-            WHERE object_id IN (%s,%s) ORDER BY event_id""",
-        (key_id, approval_id),
+        """SELECT event_id,event_type,actor_subject,object_id,event_payload,
+                  previous_event_sha256,event_sha256,
+                  encode(public.digest(
+                    convert_to(previous_event_sha256::text,'UTF8') ||
+                    convert_to(jsonb_build_object(
+                        'event_type',event_type,'actor_subject',actor_subject,
+                        'object_id',object_id,'event_payload',event_payload,
+                        'previous_event_sha256',previous_event_sha256::text
+                    )::text,'UTF8'),'sha256'),'hex')
+             FROM nexora_private.rights_audit_events ORDER BY event_id"""
     ).fetchall()
-    assert [row[1] for row in events] == [
+    assert [row[1] for row in events[-3:]] == [
         "trust_key_registered", "approval_recorded", "trust_key_revoked"
     ]
-    assert len({row[3] for row in events}) == 3
-    assert all(len(row[2]) == 64 and len(row[3]) == 64 for row in events)
+    assert all(row[6] == row[7] for row in events)
+    assert all(events[i][5] == events[i-1][6] for i in range(1,len(events)))
     connection.execute("ROLLBACK")
 
     # The table owner is still blocked by the append-only trigger.
