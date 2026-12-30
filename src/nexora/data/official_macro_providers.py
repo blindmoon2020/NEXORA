@@ -85,9 +85,16 @@ def parse_ecb_sdmx_json(
             raise ProviderContractError("ECB response must contain exactly one requested series")
         observations = next(iter(series_map.values()))["observations"]
 
-        measures = structure.get("measures", {}).get("observation", [])
-        if not isinstance(measures, list) or len(measures) != 1:
-            raise ProviderContractError("ECB response must define exactly one observation measure")
+        # SDMX permits the measures object to be omitted for a single implicit OBS_VALUE.
+        measures = structure.get("measures")
+        if measures is None:
+            measure_count = 1
+        else:
+            measure_components = measures.get("observation") if isinstance(measures, dict) else None
+            if not isinstance(measure_components, list) or len(measure_components) != 1:
+                raise ProviderContractError("ECB response must define exactly one observation measure")
+            measure_count = len(measure_components)
+
         observation_attributes = structure.get("attributes", {}).get("observation", [])
         if not isinstance(observation_attributes, list):
             raise ProviderContractError("ECB observation attributes metadata is invalid")
@@ -125,7 +132,7 @@ def parse_ecb_sdmx_json(
 
         status = None
         if status_attribute_index is not None:
-            value_position = len(measures) + status_attribute_index
+            value_position = measure_count + status_attribute_index
             if len(raw_value) > value_position and raw_value[value_position] is not None:
                 raw_status = raw_value[value_position]
                 if status_codes is not None:
