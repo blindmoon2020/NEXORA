@@ -182,3 +182,44 @@ def test_provider_contract_circuit_breaker_opens_and_recovers_after_probe():
 def test_provider_contract_policy_rejects_invalid_limits(kwargs):
     with pytest.raises(ValueError):
         policy(**kwargs)
+
+
+
+def test_provider_contract_failed_recovery_probe_restarts_cooldown():
+    clock = [0.0]
+    contract = ProviderContractRunner(
+        policy(failure_threshold=1, recovery_timeout_seconds=10),
+        monotonic=lambda: clock[0],
+        sleep=lambda _delay: None,
+    )
+
+    def down(_cursor):
+        raise ProviderRequestError("provider unavailable", retryable=False)
+
+    with pytest.raises(ProviderRequestError):
+        contract.fetch_all(down, identity=lambda item: item["id"])
+    clock[0] = 10.0
+    with pytest.raises(ProviderRequestError):
+        contract.fetch_all(down, identity=lambda item: item["id"])
+    clock[0] = 19.0
+    with pytest.raises(ProviderCircuitOpen):
+        contract.fetch_all(
+            lambda _cursor: page(({"id": "early"},), "early"),
+            identity=lambda item: item["id"],
+        )
+    clock[0] = 20.0
+    assert contract.fetch_all(
+        lambda _cursor: page(({"id": "healthy"},), "healthy"),
+        identity=lambda item: item["id"],
+    ) == ({"id": "healthy"},)
+
+
+@pytest.mark.parametrize("retry_after", [-1, float("nan"), float("inf"), True])
+def test_provider_contract_rejects_invalid_retry_after(retry_after):
+    def invalid(_cursor):
+        raise ProviderRequestError(
+            "rate limited", retryable=True, retry_after_seconds=retry_after,
+        )
+
+    with pytest.raises(ProviderContractError, match="Retry-After must be finite"):
+        runner().fetch_all(invalid, identity=lambda item: item["id"])
