@@ -114,7 +114,7 @@ Also test concurrent revocation, key rotation, replay of superseded approvals, c
 
 ## 9. Implementation report — 2026-12-30
 
-**Validated branch head:** `f877b852089adfa48fb2f4da712933d8fb859954`  
+**Validated branch head:** `b381c1e3cf599b945cd9c859cc8123208c9e228f`  
 **PR:** [#422](https://github.com/blindmoon2020/NEXORA/pull/422), Draft / open / unmerged.
 
 ### Implemented in the reference code
@@ -123,20 +123,20 @@ Also test concurrent revocation, key rotation, replay of superseded approvals, c
 - `RightsTrustRegistry`: thread-safe in-memory reference registry supporting trusted public keys, active approval revisions, key revocation and approval revocation. This is **not durable production trust storage**.
 - `AuthenticatedRightsGate`: exact provider/dataset/series/territory lookup and default-deny authorization.
 - `PublicSeriesDataGateway` and `PublicSeriesCandleStore`: require signed approval before provider fetch and persistence.
-- `OfficialMacroDataClient`: ECB, Eurostat and World Bank GET methods reject requests before network I/O when no authenticated rights gate is supplied.
+- `OfficialMacroDataClient`: ECB, Eurostat and World Bank GET methods require the concrete `AuthenticatedRightsGate` type and reject arbitrary permissive callbacks or missing gates before network I/O.
 - `PublicSeriesRightsManifest`: explicit storage retention and separate backup permission/retention. Expired or missing permissions deny.
 - The automatic live-provider smoke workflow is now manual/opt-in and is not run while no approved rights context exists. This prevents a connectivity test from silently continuing to collect provider series without an approved collection purpose.
 
 ### Exact-head verification
 
-GitHub Actions run [52754285428](https://github.com/blindmoon2020/NEXORA/actions/runs/52754285428), exact tested head `f877b852089adfa48fb2f4da712933d8fb859954`:
+GitHub Actions run [52754765147](https://github.com/blindmoon2020/NEXORA/actions/runs/52754765147), exact tested head `b381c1e3cf599b945cd9c859cc8123208c9e228f`:
 
-- Full test suite: **1,374 passed, 188 skipped, 2 warnings**.
+- Full test suite: **1,375 passed, 188 skipped, 2 warnings**.
 - Focused P4 temporal/FX/Quant regression: **70 passed**.
-- Provider contract suite: **43 passed**.
+- Provider contract suite: **44 passed**.
 - PostgreSQL 16: `server_version_num=160016`; **2 integration tests passed**, including a real PostgreSQL temporary-table write boundary proving invalid signatures and revoked keys do not reach the storage delegate.
-- Full-suite evidence artifact ID `18242311913`, SHA-256 `992ddee56116b796d70fb8b7193f74836477d6cc46a67b4a9cad844676fffaa3`.
-- PostgreSQL 16 evidence artifact ID `18240729654`, SHA-256 `81c9457ac528f9ddfdef2b4f7984c99cb351ea85d7f7bfdf749db840d62a3c8a`.
+- Full-suite evidence artifact ID `18242826030`, SHA-256 `400d7f2a871371d0b44ff2057a7f955e20a9ef202e655c13ebba7c8ab2e3ce1a`.
+- PostgreSQL 16 evidence artifact ID `18242747831`, SHA-256 `00bf7335ac8dd9bddd7eb523e69e97194746b9dd0357a485868bba16549e0175`.
 
 ### Outstanding production controls
 
