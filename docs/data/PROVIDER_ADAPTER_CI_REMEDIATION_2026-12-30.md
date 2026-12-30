@@ -50,3 +50,8 @@ The adapters remain read-only parser/client foundations. No PostgreSQL ingestion
 ## Acceptance state
 
 The parser correction has successful exact-current-head PR CI and dedicated PostgreSQL 16 Data Gateway evidence. PR #422 remains Draft and unmerged pending exact series-level source-rights review and independent Security/Data review. P4 remains OPEN / NOT ACCEPTED.
+
+
+## Follow-on live smoke
+
+The bounded live public-provider smoke was implemented and run after the parser fixes. It exposed and corrected the current ECB top-level SDMX-JSON envelope and World Bank `countryiso3code` handling; Eurostat live selection was set to `DE / RCH_A / TOTAL`. The exact code head `42b5219dff68a8e8020725f2d8c5fb976893dd91` passed all three live endpoint checks. See [Provider Live Read-only Smoke Evidence](PROVIDER_LIVE_SMOKE_2026-12-30.md) for run IDs, latest periods, sanitized artifact, corrective findings and limits.
