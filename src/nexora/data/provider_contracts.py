@@ -28,12 +28,19 @@ class ProviderRequestError(RuntimeError):
         *,
         retryable: bool,
         retry_after_seconds: float | None = None,
+        status_code: int | None = None,
     ) -> None:
         super().__init__(message)
         if type(retryable) is not bool:
             raise TypeError("retryable must be a strict boolean")
+        if status_code is not None and (
+            isinstance(status_code, bool) or not isinstance(status_code, int)
+            or not 100 <= status_code <= 599
+        ):
+            raise ValueError("status_code must be a valid HTTP status")
         self.retryable = retryable
         self.retry_after_seconds = retry_after_seconds
+        self.status_code = status_code
 
 
 class ProviderCircuitOpen(RuntimeError):
