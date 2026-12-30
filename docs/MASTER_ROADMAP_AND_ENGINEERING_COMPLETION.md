@@ -627,3 +627,15 @@ P4 remains OPEN / NOT ACCEPTED. The provider-neutral contract is a foundation, n
 - **P4 remains OPEN / NOT ACCEPTED.** Production ingestion, customer display, redistribution, external-AI processing and execution-price use remain disabled.
 
 Evidence register: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
+
+## P4 official macro adapter implementation — 2026-12-30
+
+- Added read-only parsers/client foundation for ECB SDMX-JSON, Eurostat JSON-stat 2.0 HICP, and World Bank V2 WDI GDP.
+- Values normalize to finite Decimal; provider status flags and retrieval timestamps are preserved; null observations are omitted rather than imputed.
+- Provider-specific deterministic fixtures are wired into the Provider Contract CI step. No live external calls are part of deterministic CI.
+- Owner confirmed World Bank API JSON works in their browser. This is not adapter/CI/production connectivity evidence.
+- FRED remains excluded despite owner-reported API-key readiness, pending exact series rights and eligibility review. No key was collected or stored.
+- No PostgreSQL ingestion, production entitlement or customer data use is enabled by this adapter foundation.
+- Exact-head CI for the new branch is pending. **P4 remains OPEN / NOT ACCEPTED.**
+
+Evidence: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
