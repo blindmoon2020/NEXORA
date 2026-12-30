@@ -51,7 +51,8 @@ jobs:
         run: |
           python -m pytest -ra --junitxml=artifacts/provider-contract-junit.xml \
             tests/test_provider_contracts.py \
-            tests/test_https_data_gateway_transport.py
+            tests/test_https_data_gateway_transport.py \
+            tests/test_official_macro_providers.py
       - name: Create test evidence manifest
         if: always()
         run: |
