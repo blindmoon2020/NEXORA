@@ -226,6 +226,7 @@ def authorize_authenticated_public_series_use(
     purpose: DataUsePurpose,
     will_store: bool,
     now_ts: int,
+    will_backup: bool = False,
 ) -> PublicSeriesRightsAuthorization:
     """Require a signed, active reviewer attestation before policy authorization."""
     from .rights_attestation import RightsAttestationError, verify_rights_approval
