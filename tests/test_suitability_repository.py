@@ -68,6 +68,17 @@ def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, p
     )[-1]
 
 
+def review_audit_event(repository, case, event_id):
+    return audit_event(
+        case_id=case.case_id,
+        event_id=event_id,
+        case=case,
+        previous_events=repository.get_audit_chain(
+            tenant_id=case.tenant_id, aggregate_id=case.case_id
+        ),
+    )
+
+
 def decide(case, decision=ReviewDecisionKind.REJECT):
     return decide_review(
         case,
@@ -136,10 +147,7 @@ def test_cross_tenant_write_and_review_identity_mutation_fail_closed():
         request_sha256=REQUEST_DIGEST, case=case,
     )
     changed = replace(decide(case), subject_id="other-subject")
-    event = audit_event(
-        case_id=case.case_id, event_id="review-event-001",
-        case=changed,
-    )
+    event = review_audit_event(repository, changed, "review-event-001")
     with pytest.raises(RepositoryContractError, match="identity_or_snapshot"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
@@ -157,18 +165,15 @@ def test_review_transition_commits_version_and_audit_and_replay_is_idempotent():
         request_sha256=REQUEST_DIGEST, case=case,
     )
     rejected = decide(case)
-    event = audit_event(
-        case_id=case.case_id, event_id="review-event-001",
-        case=rejected,
-    )
+    event = review_audit_event(repository, rejected, "review-event-001")
 
     stored = repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-        next_case=rejected, audit_event=event, expected_audit_sequence=0,
+        next_case=rejected, audit_event=event, expected_audit_sequence=1,
     )
     replay = repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-        next_case=rejected, audit_event=event, expected_audit_sequence=0,
+        next_case=rejected, audit_event=event, expected_audit_sequence=1,
     )
 
     chain = repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id)
@@ -201,7 +206,7 @@ def test_concurrent_review_writes_use_compare_and_swap():
         try:
             return repository.compare_and_swap_review(
                 tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-                next_case=candidate, audit_event=event, expected_audit_sequence=0,
+                next_case=candidate, audit_event=event, expected_audit_sequence=1,
             )
         except StaleVersion:
             return "stale"
@@ -268,31 +273,25 @@ def test_review_transition_requires_matching_audit_event_and_version():
     )
     rejected = decide(case)
     wrong_event = replace(
-        audit_event(case_id=case.case_id, event_id="review-event-001", case=rejected),
+        review_audit_event(repository, rejected, "review-event-001"),
         event_type="suitability.review.approved",
     )
     with pytest.raises(RepositoryContractError, match="event_type_mismatch"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-            next_case=rejected, audit_event=wrong_event, expected_audit_sequence=0,
+            next_case=rejected, audit_event=wrong_event, expected_audit_sequence=1,
         )
 
-    correct_event = audit_event(
-        case_id=case.case_id, event_id="review-event-002",
-        case=rejected,
-    )
+    correct_event = review_audit_event(repository, rejected, "review-event-002")
     repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-        next_case=rejected, audit_event=correct_event, expected_audit_sequence=0,
+        next_case=rejected, audit_event=correct_event, expected_audit_sequence=1,
     )
-    stale_event = audit_event(
-        case_id=case.case_id, event_id="review-event-003",
-        case=rejected,
-    )
+    stale_event = review_audit_event(repository, rejected, "review-event-003")
     with pytest.raises(StaleVersion, match="version_mismatch"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-            next_case=rejected, audit_event=stale_event, expected_audit_sequence=1,
+            next_case=rejected, audit_event=stale_event, expected_audit_sequence=2,
         )
 
 def test_appeal_preserves_original_decision_and_creates_separate_rereview_case():
@@ -305,13 +304,10 @@ def test_appeal_preserves_original_decision_and_creates_separate_rereview_case()
         request_sha256=REQUEST_DIGEST, case=original,
     )
     rejected = decide(original)
-    decision_event = audit_event(
-        case_id=original.case_id, event_id="decision-event-001",
-        case=rejected,
-    )
+    decision_event = review_audit_event(repository, rejected, "decision-event-001")
     rejected_stored = repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=original.case_id, expected_version=1,
-        next_case=rejected, audit_event=decision_event, expected_audit_sequence=0,
+        next_case=rejected, audit_event=decision_event, expected_audit_sequence=1,
     )
 
     appealed = submit_appeal(
@@ -330,7 +326,7 @@ def test_appeal_preserves_original_decision_and_creates_separate_rereview_case()
     )
     appealed_stored = repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=original.case_id, expected_version=2,
-        next_case=appealed, audit_event=appeal_event, expected_audit_sequence=1,
+        next_case=appealed, audit_event=appeal_event, expected_audit_sequence=2,
     )
 
     rereview = create_re_review_case(
@@ -364,7 +360,7 @@ def test_replayed_transition_cannot_change_snapshot_behind_same_event_id():
         request_sha256=REQUEST_DIGEST, case=case,
     )
     rejected = decide(case)
-    event = audit_event(case_id=case.case_id, event_id="review-event-001", case=rejected)
+    event = review_audit_event(repository, rejected, "review-event-001")
     repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
         next_case=rejected, audit_event=event, expected_audit_sequence=0,
@@ -376,6 +372,6 @@ def test_replayed_transition_cannot_change_snapshot_behind_same_event_id():
     with pytest.raises(RepositoryContractError, match="audit_payload_does_not_bind"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-            next_case=altered_case, audit_event=event, expected_audit_sequence=0,
+            next_case=altered_case, audit_event=event, expected_audit_sequence=1,
         )
 
