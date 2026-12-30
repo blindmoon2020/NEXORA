@@ -119,6 +119,9 @@ def test_assessment_repository_idempotency_tenant_scope_and_authority():
     assert repository.get_assessment(
         tenant_id="other-tenant", assessment_id=result.assessment_id
     ) is None
+    assert repository.get_audit_chain(
+        tenant_id="tenant-a", aggregate_id=result.assessment_id
+    ) == result.audit_events
     assert stored.is_investment_recommendation is False
     assert stored.allocation_authorized is False
     assert stored.execution_authorized is False
