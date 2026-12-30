@@ -646,4 +646,4 @@ A follow-on implementation branch feat/p3-synthetic-repository-adapter-2026-12-3
 
 This adapter is deliberately NOT durable, multi-process safe, authenticated or production eligible. It uses a process-local RLock only. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. PostgreSQL 16 persistence, real identity/authorization, customer data, production suitability and live execution remain disabled.
 
-Latest implementation branch head at documentation update: 4c7ac2fbfb7299794ed71cadea90b99187de464a. No CI run or local test result was available at the time of this update. Do not mark the adapter tests as passed until exact-head CI and test logs are inspected. No PR merge has been performed.
+The implementation was extended after the first draft with canonical audit-payload binding, matching actor/time checks, appeal-to-separate-re-review tests, replay mutation rejection and negative timedelta coverage. Exact-head CI is pending; no local test result is claimed. Do not mark the adapter tests as passed until exact-head CI and test logs are inspected. No PR merge has been performed.
