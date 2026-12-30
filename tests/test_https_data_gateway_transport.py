@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from nexora.data.https_transport import HttpsJsonTransport
+from nexora.data.provider_contracts import ProviderRequestError
 
 
 @pytest.fixture
@@ -140,3 +141,30 @@ def test_https_transport_rejects_hostname_mismatch_and_non_json_content_type(tls
 def test_https_transport_rejects_nonfinite_timeout(timeout):
     with pytest.raises(ValueError, match="finite and positive"):
         HttpsJsonTransport(allowed_hosts={"localhost"}, timeout_seconds=timeout)
+
+
+
+def test_https_transport_classifies_rate_limit_and_service_unavailable_as_retryable(tls_server):
+    base_url, cert = tls_server
+    context = ssl.create_default_context(cafile=str(cert))
+    transport = HttpsJsonTransport(allowed_hosts={"localhost"}, ssl_context=context)
+
+    with pytest.raises(ProviderRequestError) as rate_limited:
+        transport.get_json(f"{base_url}/rate-limit")
+    assert rate_limited.value.retryable is True
+    assert rate_limited.value.status_code == 429
+    assert rate_limited.value.retry_after_seconds == 2.0
+
+    with pytest.raises(ProviderRequestError) as unavailable:
+        transport.get_json(f"{base_url}/unavailable")
+    assert unavailable.value.retryable is True
+    assert unavailable.value.status_code == 503
+    assert unavailable.value.retry_after_seconds is None
+
+
+def test_https_transport_keeps_permanent_client_errors_non_retryable(tls_server):
+    base_url, cert = tls_server
+    context = ssl.create_default_context(cafile=str(cert))
+    transport = HttpsJsonTransport(allowed_hosts={"localhost"}, ssl_context=context)
+    with pytest.raises(ValueError, match="status 400"):
+        transport.get_json(f"{base_url}/bad-request")
