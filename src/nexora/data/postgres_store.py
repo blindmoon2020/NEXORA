@@ -102,7 +102,7 @@ class PostgresMarketObservationStore:
                          AND e.status = 'active'
                          AND e.valid_from <= to_timestamp(%s)
                          AND e.valid_until > to_timestamp(%s)
-                         AND (e.retention_until IS NULL OR e.retention_until > to_timestamp(%s))
+                         AND e.retention_until > to_timestamp(%s)
                    )"""
 
     def __init__(self, database: PostgresTenantDatabase):
