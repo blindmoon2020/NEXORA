@@ -2,7 +2,7 @@ import pytest
 from decimal import Decimal
 
 from nexora.data.fx import (
-    FxConversionError, FxConversionService, FxProviderRegistry, FxQuote,
+    FxConversionError, FxConversionService, FxProviderRegistry, FxQuote, quantize_fx_amount,
 )
 
 
@@ -152,3 +152,65 @@ def test_fx_decimal_conversion_does_not_apply_implicit_currency_rounding():
     )
     assert result.converted_amount == precise * Decimal("1.000000000009")
     assert result.converted_amount.as_tuple().exponent < -2
+
+
+
+def test_fx_conversion_direction_uses_bid_for_assets_and_ask_for_liabilities():
+    fx = service(FakeFxProvider("primary", quote("primary", bid="1.0800", ask="1.0820")))
+    asset = fx.convert_for_risk(
+        Decimal("100"), from_currency="EUR", to_currency="USD", now_ts=1_000,
+        conversion_direction="asset",
+    )
+    liability = fx.convert_for_risk(
+        Decimal("100"), from_currency="EUR", to_currency="USD", now_ts=1_000,
+        conversion_direction="liability",
+    )
+    assert asset.rate == Decimal("1.0800")
+    assert asset.converted_amount == Decimal("108.0000")
+    assert asset.conversion_direction == "asset"
+    assert liability.rate == Decimal("1.0820")
+    assert liability.converted_amount == Decimal("108.2000")
+    assert liability.conversion_direction == "liability"
+
+
+def test_fx_spread_limit_is_inclusive_at_exact_boundary_and_rejects_below():
+    from decimal import localcontext
+    bid, ask = Decimal("1.0000"), Decimal("1.0010")
+    with localcontext() as context:
+        context.prec = 40
+        exact_spread = (ask - bid) / ((ask + bid) / Decimal("2")) * Decimal("10000")
+    provider = FakeFxProvider("primary", quote("primary", bid=bid, ask=ask))
+    accepted = service(provider).convert_for_risk(
+        Decimal("1"), from_currency="EUR", to_currency="USD", now_ts=1_000,
+        max_spread_bps=exact_spread,
+    )
+    assert accepted.spread_bps == exact_spread
+    with pytest.raises(FxConversionError):
+        service(provider).convert_for_risk(
+            Decimal("1"), from_currency="EUR", to_currency="USD", now_ts=1_000,
+            max_spread_bps=exact_spread - Decimal("0.000000000001"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("rounding_mode", "expected"),
+    [
+        ("ROUND_HALF_EVEN", Decimal("1.24")),
+        ("ROUND_HALF_UP", Decimal("1.24")),
+        ("ROUND_DOWN", Decimal("1.23")),
+        ("ROUND_UP", Decimal("1.24")),
+    ],
+)
+def test_fx_rounding_requires_explicit_places_and_mode(rounding_mode, expected):
+    assert quantize_fx_amount(
+        Decimal("1.235"), decimal_places=2, rounding_mode=rounding_mode,
+    ) == expected
+
+
+def test_fx_rounding_is_never_implicit_and_invalid_policy_is_rejected():
+    raw = Decimal("1.23456789")
+    assert quantize_fx_amount(raw, decimal_places=8, rounding_mode="ROUND_HALF_EVEN") == raw
+    with pytest.raises(ValueError):
+        quantize_fx_amount(raw, decimal_places=2, rounding_mode="automatic")
+    with pytest.raises(ValueError):
+        quantize_fx_amount(raw, decimal_places=-1, rounding_mode="ROUND_HALF_UP")
