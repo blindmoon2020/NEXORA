@@ -165,3 +165,37 @@ def authorize_public_series_use(
     if will_store and not manifest.allow_storage:
         return PublicSeriesRightsAuthorization(False, "storage_right_missing")
     return PublicSeriesRightsAuthorization(True, "public_series_use_authorized")
+
+
+def authorize_authenticated_public_series_use(
+    manifest: PublicSeriesRightsManifest,
+    *,
+    attestation: object,
+    trust_registry: object,
+    provider_id: str,
+    dataset_id: str,
+    series_key: str,
+    territory: str,
+    purpose: DataUsePurpose,
+    will_store: bool,
+    now_ts: int,
+) -> PublicSeriesRightsAuthorization:
+    """Require a signed, active reviewer attestation before policy authorization."""
+    from .rights_attestation import RightsAttestationError, verify_rights_approval
+
+    try:
+        verify_rights_approval(
+            manifest, attestation, trust_registry, now_ts=now_ts
+        )
+    except RightsAttestationError as exc:
+        return PublicSeriesRightsAuthorization(False, str(exc))
+    return authorize_public_series_use(
+        manifest,
+        provider_id=provider_id,
+        dataset_id=dataset_id,
+        series_key=series_key,
+        territory=territory,
+        purpose=purpose,
+        will_store=will_store,
+        now_ts=now_ts,
+    )
