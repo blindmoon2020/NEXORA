@@ -229,9 +229,13 @@ def parse_world_bank_json(
     for row in rows:
         if not isinstance(row, dict):
             raise ProviderContractError("World Bank observation must be an object")
-        if row.get("country", {}).get("id", "").upper() != country_code.upper():
+        country = row.get("country")
+        indicator = row.get("indicator")
+        if not isinstance(country, dict) or not isinstance(country.get("id"), str):
+            raise ProviderContractError("World Bank country metadata is invalid")
+        if country["id"].upper() != country_code.upper():
             raise ProviderContractError("World Bank returned an unexpected country")
-        if row.get("indicator", {}).get("id") != indicator_code:
+        if not isinstance(indicator, dict) or indicator.get("id") != indicator_code:
             raise ProviderContractError("World Bank returned an unexpected indicator")
         period = row.get("date")
         if not isinstance(period, str) or not period.isdigit() or len(period) != 4:
