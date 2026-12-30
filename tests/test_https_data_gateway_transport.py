@@ -45,6 +45,15 @@ def tls_server(tmp_path):
             elif self.path == "/text":
                 payload = b"not-json"
                 content_type = "text/plain"
+            elif self.path in {"/rate-limit", "/unavailable", "/bad-request"}:
+                self.send_response(
+                    429 if self.path == "/rate-limit"
+                    else 503 if self.path == "/unavailable" else 400
+                )
+                if self.path == "/rate-limit":
+                    self.send_header("Retry-After", "2")
+                self.end_headers()
+                return
             else:
                 payload = json.dumps({"ok": True, "path": self.path}).encode()
                 content_type = "application/json"
