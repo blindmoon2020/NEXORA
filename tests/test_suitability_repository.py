@@ -42,14 +42,27 @@ def pending_case(**changes):
     return ReviewCase(**values)
 
 
-def audit_event(*, case_id, event_id, state, occurred_at=None, payload_sha256=PAYLOAD_DIGEST):
+def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, payload_sha256=PAYLOAD_DIGEST):
+    if case is not None:
+        state = case.state
+        payload_sha256 = SyntheticSuitabilityRepository.review_case_payload_sha256(case)
+        if case.decision_event is not None:
+            actor_ref = case.decision_event.reviewer_id
+            occurred_at = case.decision_event.occurred_at
+        elif case.appeal_event is not None:
+            actor_ref = case.appeal_event.appellant_id
+            occurred_at = case.appeal_event.occurred_at
+        else:
+            raise ValueError("case_requires_decision_or_appeal_event")
+    else:
+        actor_ref = "synthetic-reviewer-001"
     return append_audit_event(
         (),
         event_id=event_id,
         tenant_id=TENANT,
         aggregate_id=case_id,
         event_type=f"suitability.review.{state.value}",
-        actor_ref="synthetic-reviewer-001",
+        actor_ref=actor_ref,
         occurred_at=occurred_at or NOW + timedelta(minutes=1),
         payload_sha256=payload_sha256,
     )[-1]
@@ -121,7 +134,7 @@ def test_cross_tenant_write_and_review_identity_mutation_fail_closed():
     changed = replace(decide(case), subject_id="other-subject")
     event = audit_event(
         case_id=case.case_id, event_id="review-event-001",
-        state=changed.state,
+        case=changed,
     )
     with pytest.raises(RepositoryContractError, match="identity_or_snapshot"):
         repository.compare_and_swap_review(
@@ -142,7 +155,7 @@ def test_review_transition_commits_version_and_audit_and_replay_is_idempotent():
     rejected = decide(case)
     event = audit_event(
         case_id=case.case_id, event_id="review-event-001",
-        state=rejected.state,
+        case=rejected,
     )
 
     stored = repository.compare_and_swap_review(
@@ -175,7 +188,7 @@ def test_concurrent_review_writes_use_compare_and_swap():
     ]
     events = [
         audit_event(case_id=case.case_id, event_id=f"review-event-{index}",
-                    state=candidate.state)
+                    case=candidate)
         for index, candidate in enumerate(candidates, start=1)
     ]
 
@@ -252,7 +265,7 @@ def test_review_transition_requires_matching_audit_event_and_version():
     rejected = decide(case)
     wrong_event = audit_event(
         case_id=case.case_id, event_id="review-event-001",
-        state=ReviewCaseState.APPROVED,
+        case=rejected,
     )
     with pytest.raises(RepositoryContractError, match="event_type_mismatch"):
         repository.compare_and_swap_review(
