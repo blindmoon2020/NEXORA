@@ -285,14 +285,14 @@ class OfficialMacroDataClient:
         return parse_ecb_sdmx_json(payload)
 
     def fetch_eurostat_hicp(
-        self, *, geo: str, unit: str, coicop: str, since: str | None = None,
+        self, *, geo: str, unit: str, coicop18: str, since: str | None = None,
     ) -> tuple[ProviderObservation, ...]:
-        for name, value in (("geo", geo), ("unit", unit), ("coicop", coicop)):
+        for name, value in (("geo", geo), ("unit", unit), ("coicop18", coicop18)):
             if not isinstance(value, str) or not value.strip() or value != value.strip():
                 raise ValueError(f"{name} must be a normalized non-empty code")
         if since is not None and (not isinstance(since, str) or not since.strip()):
             raise ValueError("since must be a non-empty period")
-        params = {"lang": "EN", "geo": geo, "unit": unit, "coicop": coicop}
+        params = {"lang": "EN", "geo": geo, "unit": unit, "coicop18": coicop18}
         if since:
             params["sinceTimePeriod"] = since
         url = (
@@ -301,7 +301,7 @@ class OfficialMacroDataClient:
         )
         payload = self._transport.get_json(url)
         return parse_eurostat_jsonstat(
-            payload, filters={"geo": geo, "unit": unit, "coicop": coicop}, source_url=url,
+            payload, filters={"geo": geo, "unit": unit, "coicop18": coicop18}, source_url=url,
         )
 
     def fetch_world_bank_gdp(
