@@ -348,3 +348,18 @@ def test_audit_chain_requires_aware_timestamps_and_sha256_payload_digest():
             (), event_id="bad", tenant_id="tenant-a", aggregate_id="case-1",
             event_type="event", actor_ref="actor", occurred_at=NOW, payload_sha256="bad",
         )
+
+
+def test_audit_chain_rejects_cross_aggregate_append():
+    first = append_event()
+    with pytest.raises(ValueError, match="audit_chain_aggregate_mismatch"):
+        append_audit_event(
+            first,
+            event_id="event-other-aggregate",
+            tenant_id="tenant-a",
+            aggregate_id="another-case",
+            event_type="suitability.reviewed",
+            actor_ref="actor-ref-opaque",
+            occurred_at=NOW + timedelta(minutes=1),
+            payload_sha256=hashlib.sha256(b"cross aggregate").hexdigest(),
+        )
