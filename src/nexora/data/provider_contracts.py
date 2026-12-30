@@ -78,6 +78,8 @@ class ProviderContractPolicy:
     max_pages: int = 100
     max_retries: int = 2
     max_retry_after_seconds: float = 30.0
+    retry_backoff_base_seconds: float = 0.25
+    retry_backoff_max_seconds: float = 5.0
     failure_threshold: int = 3
     recovery_timeout_seconds: float = 30.0
 
@@ -96,6 +98,8 @@ class ProviderContractPolicy:
             raise ValueError("max_retries must be a non-negative integer")
         for name, value in (
             ("max_retry_after_seconds", self.max_retry_after_seconds),
+            ("retry_backoff_base_seconds", self.retry_backoff_base_seconds),
+            ("retry_backoff_max_seconds", self.retry_backoff_max_seconds),
             ("recovery_timeout_seconds", self.recovery_timeout_seconds),
         ):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -167,7 +171,10 @@ class ProviderContractRunner(Generic[T]):
                     raise
                 delay = exc.retry_after_seconds
                 if delay is None:
-                    delay = 0.0
+                    delay = min(
+                        self.policy.retry_backoff_base_seconds * (2 ** retries),
+                        self.policy.retry_backoff_max_seconds,
+                    )
                 if (isinstance(delay, bool) or not isinstance(delay, (int, float))
                         or not math.isfinite(float(delay)) or delay < 0):
                     raise ProviderContractError("Retry-After must be finite and non-negative") from exc
