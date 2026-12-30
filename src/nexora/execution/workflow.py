@@ -6,6 +6,7 @@ from enum import Enum
 import hashlib
 import json
 import math
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from nexora.data.fx import FxConversionResult
