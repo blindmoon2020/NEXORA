@@ -102,7 +102,7 @@ jobs:
               ],
           }
           pathlib.Path("artifacts/p3/p3-evidence-manifest.json").write_text(
-              json.dumps(manifest, sort_keys=True, indent=2) + "\\n",
+              json.dumps(manifest, sort_keys=True, indent=2) + "\n",
               encoding="utf-8",
           )
           PY
