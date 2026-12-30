@@ -602,3 +602,11 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+## 2026-12-30 — P4 Provider Contract and Data Rights review preparation
+
+- Added a provider-neutral pagination/retry/circuit contract and deterministic tests for page/cursor integrity, partial pages, duplicate records, schema drift, retry budget, Retry-After, transient HTTP status mapping and circuit recovery.
+- HTTPS transport now classifies HTTP 429/500/502/503/504 as typed retryable provider failures; permanent 4xx responses remain non-retryable.
+- This is a reusable contract foundation, not a completed named-provider adapter or evidence of live-provider acceptance. Provider-specific mapping, real terms review and source verification remain open.
+- Prepared the Data Rights independent review packet at docs/audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md. No independent reviewer has been assigned and no production series is approved.
+- P4 remains OPEN / NOT ACCEPTED. Synthetic CI cannot substitute for authenticated Data Rights, qualified Legal/Compliance, independent Data/Security or Quant review. No live provider, customer display, redistribution or external-AI use is enabled.
