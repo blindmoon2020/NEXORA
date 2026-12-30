@@ -69,7 +69,7 @@ def _check_provider(
 
 def run_smoke(*, client: OfficialMacroDataClient | None = None,
               today: date | None = None) -> dict[str, object]:
-    client = client or OfficialMacroDataClient.create(timeout_seconds=8.0, max_response_bytes=5_000_000)
+    client = client or OfficialMacroDataClient.create(timeout_seconds=20.0, max_response_bytes=5_000_000)
     today = today or datetime.now(timezone.utc).date()
     results: list[dict[str, object]] = []
 
@@ -90,11 +90,17 @@ def run_smoke(*, client: OfficialMacroDataClient | None = None,
                 max_age_days=max_age_days, today=today,
             ))
         except Exception as exc:  # noqa: BLE001 - record sanitized failure and continue other providers
-            results.append({
+            failure: dict[str, object] = {
                 "provider_id": provider_id,
                 "status": "fail",
                 "error_type": type(exc).__name__,
-            })
+            }
+            if isinstance(exc, ValueError):
+                failure["error_detail"] = str(exc)[:200]
+            cause = exc.__cause__
+            if cause is not None:
+                failure["cause_type"] = type(cause).__name__
+            results.append(failure)
 
     return {
         "schema_version": "nexora-provider-live-smoke-v1",
