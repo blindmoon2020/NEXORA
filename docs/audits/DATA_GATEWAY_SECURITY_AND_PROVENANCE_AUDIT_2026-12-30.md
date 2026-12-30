@@ -170,3 +170,22 @@ No provider-specific adapter, live endpoint or paid data source is enabled by th
 ### 7. Overall disposition
 
 The PostgreSQL 16 Data Gateway integration and direct FX Decimal engineering tests have reproducible CI evidence on the implementation head cited above. Provider operational contracts and independent Data Rights verification are **not complete**. P4 is not approved for production or customer-facing use; research-only synthetic testing remains the permitted scope. The open worker soak is a separate acceptance item and is not covered by the focused feature-branch runs.
+
+
+### Exact-head consolidated CI confirmation — head \`a22f48554a03afc26e7ae45ef80dac4d3e0e4ab7\`
+
+- Full CI PR run [52727967617](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967617): success; both \`test\` and \`portfolio-optimizer\` jobs passed.
+- Full-suite JUnit: **1,511 collected; 1,324 passed; 0 failed; 0 errors; 187 skipped**. The skips are optional/integration/browser tests not enabled by this generic CI job; they are not counted as passing PostgreSQL tests.
+- Focused P4 JUnit: **70 passed; 0 failed; 0 skipped**. This run explicitly includes \`tests/test_fx.py\`, including asset/liability side, exact spread threshold, and rounding policy tests.
+- Artifact ID \`18231786140\`; ZIP SHA-256 \`7a39d92ca2fb4c2d1cee4778367b14fd2c66b45f4b2a2c97d5f484235216556e\`.
+- Full-suite JUnit SHA-256: \`e777d6f819c63cf7f267692c332d632840c9313a0cb0444127551846c09b2e77\`.
+- Focused JUnit SHA-256: \`d06482b29aea3961637555facfe2ee1ded3b5ccb45af256fcd1f207b0381a5f2\`.
+- Manifest \`tested_head_sha\` matches the exact implementation head. \`workflow_sha\` is the GitHub PR merge ref SHA \`98fd983be69eec98365dbb6263b2da0280cc57c9\`; both are recorded separately and the manifest file hashes match the downloaded JUnit files.
+
+Dedicated PostgreSQL 16 Data Gateway PR run [52727967682](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967682) also succeeded on that same head:
+- PostgreSQL major version check: success.
+- Data Gateway integration: **1 passed; 0 failed; 0 errors; 0 skipped**.
+- Artifact ID \`18231126577\`; ZIP SHA-256 \`3a3c62af5967ca3eaf57ebeb728302aa80d42ad56d80914585a6e2301d932e3d\`.
+- Manifest \`tested_head_sha\` = \`a22f48554a03afc26e7ae45ef80dac4d3e0e4ab7\`; \`tested_merge_sha\` and \`workflow_sha\` = \`98fd983be69eec98365dbb6263b2da0280cc57c9\`. The JUnit hash matches the artifact's extracted test file.
+
+PostgreSQL 16 Integration PR run [52727967727](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967727) completed successfully. The Data Gateway test passed. The 10-minute worker soak and its recovery-metrics validator were skipped on this focused feature branch by design; no worker-soak acceptance is claimed.
