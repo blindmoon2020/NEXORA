@@ -75,7 +75,7 @@ jobs:
                         for p in files if p.is_file()},
           }
           Path("artifacts/data-gateway-postgres16-manifest.json").write_text(
-              json.dumps(manifest, sort_keys=True, indent=2) + "\\n",
+              json.dumps(manifest, sort_keys=True, indent=2) + "\n",
               encoding="utf-8",
           )
           PY
