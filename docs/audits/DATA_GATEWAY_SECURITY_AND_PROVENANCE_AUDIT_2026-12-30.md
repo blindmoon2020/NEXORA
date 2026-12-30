@@ -219,3 +219,28 @@ The packet specifies series-level evidence, purpose-separated permissions, revie
 ### Release boundary
 
 Provider contract implementation and tests do not authorize any data source. Keep live ingestion, customer display, redistribution, external-AI processing and production storage disabled until exact provider/dataset/series/territory/purpose review and authenticated independent Data, Security and qualified Legal/Compliance approval are recorded. The review packet is preparation only; it is not an independent review.
+
+### Exact-head CI evidence — provider contract branch
+
+**Validated implementation/workflow head:** 9c38a50bb2baed14a14eaef17500976fea86f585  
+**Workflow:** [NEXORA CI run 52735386940](https://github.com/blindmoon2020/NEXORA/actions/runs/52735386940) — all three jobs succeeded.
+
+- Full suite: **1,532 collected; 1,345 passed; 0 failed; 0 errors; 187 skipped**.
+- Focused P4 temporal/FX/Quant suite: **70 passed; 0 failed; 0 skipped**.
+- Provider contract and HTTPS transport suite: **31 passed; 0 failed; 0 skipped**.
+- Real PostgreSQL 16 Data Gateway integration: **1 passed; 0 failed; 0 errors; 0 skipped**. The job explicitly checked PostgreSQL major version 16.
+
+**Artifact evidence**
+- Full/Focused/Provider artifact ID: 18234766749; ZIP SHA-256: df8cb12b2f4ed28f29e8c95391a6b58c4f16229a4dcff1b41c74d246a99471f5.
+- Full JUnit SHA-256: 20aadf5a518bab42afc51cebe4661ca67e609199cb18dfea66ef790b0674b814.
+- Focused JUnit SHA-256: b7f52544bf0748c34d44e8bda820117a1c24be89024158eaa133b55c4b5a56f9.
+- Provider contract JUnit SHA-256: 1a0bceed68df391f87e5a60caa0f6238d65d71df5a9c5e522312a8ac1459477c.
+- PostgreSQL 16 artifact ID: 18233289560; ZIP SHA-256: 72f050ccb3aab9ff6a2af613ec3d32b7451cfe2ca204c0bd393424388f4181a4.
+- PostgreSQL 16 JUnit SHA-256: 5d7b8f6536bfd7398913c9f82a332ba59c4e6e7bba8525e2192ee9170b572bc1.
+- Both manifests bind tested_head_sha to 9c38a50bb2baed14a14eaef17500976fea86f585 and their JUnit hashes match the downloaded files. The CI workflow SHA and PR merge SHA are separately recorded in the PG16 manifest.
+
+The first run exposed four defects in test fixtures/assertions; they were corrected and the successful exact-head run above supersedes that failed attempt. No production-source test failure remained.
+
+**Remaining DG-05 scope:** no named provider adapter, provider-specific pagination parser, provider failover, real source authentication or live endpoint is enabled. The generic runner must be integrated and conformance-tested by each future provider adapter. This test suite does not establish a provider SLA or live-feed readiness.
+
+**Data Rights status:** the independent review packet is prepared, but no independent reviewer is assigned and no production series is approved. The current manifest boolean is not authenticated approval. Legal/Compliance, Data and Security sign-off remain open.
