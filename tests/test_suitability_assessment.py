@@ -7,6 +7,7 @@ import pytest
 from nexora.suitability.assessment import AssessmentStatus, _payload_digest, assess_suitability
 from nexora.suitability.audit_chain import append_audit_event, verify_audit_chain
 from nexora.suitability.contradictions import EvidenceAssertion
+from nexora.suitability.repository import IdempotencyConflict, InvalidTenantScope, SyntheticSuitabilityRepository
 from nexora.suitability.governance import (
     ConsentRecord, EvidenceRecord, EvidenceState, PolicyApproval, PolicyLifecycle, PolicyVersion,
 )
