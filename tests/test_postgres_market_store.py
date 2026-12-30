@@ -146,6 +146,8 @@ def test_market_observation_store_uses_bounded_keyset_pagination_and_decimal_val
     assert "JOIN nexora.tenants AS t ON t.tenant_id = m.tenant_id" in query
     assert "e.territory_code = t.territory_code" in query
     assert "e.valid_until > to_timestamp(%s)" in query
+    assert "e.retention_until > to_timestamp(%s)" in query
+    assert "e.retention_until IS NULL" not in query
     assert "e.allow_storage" in query
     assert "ORDER BY observed_at DESC, observation_id DESC" in query
     assert "LIMIT %s" in query
