@@ -316,3 +316,87 @@ def verify_rights_approval(
         attestation.approval_id, attestation.revision, digest
     ):
         raise RightsAttestationError("rights_approval_replayed_or_superseded")
+
+
+@dataclass(frozen=True, slots=True)
+class RightsApprovalBinding:
+    manifest: PublicSeriesRightsManifest
+    attestation: RightsApprovalAttestation
+    territory: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.manifest, PublicSeriesRightsManifest):
+            raise TypeError("manifest must be PublicSeriesRightsManifest")
+        if not isinstance(self.attestation, RightsApprovalAttestation):
+            raise TypeError("attestation must be RightsApprovalAttestation")
+        if not isinstance(self.territory, str) or len(self.territory) != 2 or not self.territory.isupper():
+            raise ValueError("territory must be an uppercase ISO alpha-2 code")
+
+
+class AuthenticatedRightsGate:
+    """Exact-identity lookup and verification gate used before provider I/O.
+
+    Bindings are immutable process configuration. They are not approvals by
+    themselves: each binding is accepted only when its signature, trust key,
+    reviewer authority, active revision and requested purpose verify.
+    """
+
+    def __init__(
+        self,
+        bindings: dict[tuple[str, str, str, str], RightsApprovalBinding],
+        trust_registry: RightsTrustRegistryProtocol,
+    ) -> None:
+        if not isinstance(bindings, dict) or not bindings:
+            raise ValueError("at least one exact rights approval binding is required")
+        if trust_registry is None:
+            raise TypeError("a separately administered trust registry is required")
+        normalized = {}
+        for identity, binding in bindings.items():
+            if (not isinstance(identity, tuple) or len(identity) != 4
+                    or any(not isinstance(part, str) or not part.strip() for part in identity)):
+                raise ValueError("binding keys must be exact (provider,dataset,series,territory) tuples")
+            if not isinstance(binding, RightsApprovalBinding):
+                raise TypeError("every binding must be RightsApprovalBinding")
+            manifest = binding.manifest
+            if identity != (
+                manifest.provider_id, manifest.dataset_id,
+                manifest.series_key, binding.territory,
+            ):
+                raise ValueError("binding key must exactly match its manifest identity and territory")
+            normalized[identity] = binding
+        self._bindings = normalized
+        self._trust_registry = trust_registry
+
+    def authorize(
+        self,
+        *,
+        provider_id: str,
+        dataset_id: str,
+        series_key: str,
+        territory: str,
+        purpose,
+        will_store: bool,
+        now_ts: int,
+        will_backup: bool = False,
+    ) -> None:
+        identity = (provider_id, dataset_id, series_key, territory)
+        binding = self._bindings.get(identity)
+        if binding is None:
+            raise RightsAttestationError("rights_approval_not_found")
+        from .public_series_rights import authorize_authenticated_public_series_use
+
+        decision = authorize_authenticated_public_series_use(
+            binding.manifest,
+            attestation=binding.attestation,
+            trust_registry=self._trust_registry,
+            provider_id=provider_id,
+            dataset_id=dataset_id,
+            series_key=series_key,
+            territory=territory,
+            purpose=purpose,
+            will_store=will_store,
+            now_ts=now_ts,
+            will_backup=will_backup,
+        )
+        if not decision.allowed:
+            raise RightsAttestationError(decision.reason)
