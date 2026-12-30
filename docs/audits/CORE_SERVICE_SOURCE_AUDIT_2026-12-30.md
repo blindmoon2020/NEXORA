@@ -39,6 +39,8 @@
 - Contract tests for future repository adapter: optimistic concurrency, idempotency, append-only audit and atomic commit/rollback.
 - Test that no DTO or event can contain raw evidence documents or unnecessary sensitive attributes.
 
+**New defect found and patched on this branch:** `assess_suitability` previously allowed `max_evidence_age=None`, which disabled the stale-evidence check. The orchestrator now returns `BLOCKED_EVIDENCE_INVALID` with reason `evidence_freshness_policy_missing` when no explicit freshness limit is supplied, and rejects invalid negative/non-`timedelta` values. A regression test uses one-year-old synthetic evidence and verifies the blocked outcome and all authority flags remain false. Exact-head CI is pending; this patch is not yet accepted.
+
 **Disposition:** synthetic P3 domain scope remains accepted under the prior exact-main acceptance record. Production P3 is not accepted.
 
 ## 2. Data Gateway
