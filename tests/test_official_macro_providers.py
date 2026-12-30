@@ -12,6 +12,7 @@ from nexora.data.official_macro_providers import (
     parse_world_bank_json,
 )
 from nexora.data.provider_contracts import ProviderContractError, ProviderContractPolicy, ProviderContractRunner
+from nexora.data.entitlements import DataUsePurpose
 
 
 FETCHED = datetime(2026, 12, 30, tzinfo=timezone.utc)
@@ -228,7 +229,7 @@ def test_official_client_accepts_only_concrete_exact_series_signed_gate():
         terms_sha256="a" * 64, metadata_sha256="b" * 64,
         attribution_text="Synthetic test fixture; not a rights approval.",
         allowed_territories=frozenset({"DE"}),
-        purpose_scope=frozenset({__import__("nexora.data.entitlements", fromlist=["DataUsePurpose"]).DataUsePurpose.RESEARCH}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
         valid_from_ts=100, valid_until_ts=1000, revalidate_at_ts=900,
         third_party_rights_verified=True, decision=RightsDecision.APPROVED,
     )
