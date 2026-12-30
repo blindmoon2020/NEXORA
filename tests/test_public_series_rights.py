@@ -31,6 +31,7 @@ def manifest(**overrides):
         third_party_rights_verified=True,
         decision=RightsDecision.APPROVED,
         allow_storage=True,
+        storage_retention_until_ts=800,
     )
     values.update(overrides)
     return PublicSeriesRightsManifest(**values)
