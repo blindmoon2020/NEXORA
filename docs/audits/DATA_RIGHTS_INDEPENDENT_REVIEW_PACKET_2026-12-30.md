@@ -158,13 +158,41 @@ FRED remains excluded. API-key possession or registration is not a licence deter
 **Release rule:** Until the required independent sign-offs are recorded, rights status remains unapproved for production use. This packet prepares the review; it does not complete or substitute for it.
 
 
-## 9. Engineering control gap and proposed authenticated gate — 2026-12-30
+## 9. Engineering control gap — implementation update 2026-12-30
 
-The current `PublicSeriesRightsManifest` is an immutable in-memory policy object, but its `decision` enum and `third_party_rights_verified` boolean are caller-supplied. They do not authenticate the reviewer, prove delegated authority, or prove that the reviewer signed the exact terms and metadata digests. The current gateway/store wrappers therefore provide a useful policy check, but **must not be treated as an authenticated independent approval control**.
+Source inspection confirmed that the original `PublicSeriesRightsManifest.decision` and `third_party_rights_verified` fields are caller-supplied metadata. They do not authenticate the reviewer or bind an independent decision to exact terms and metadata evidence. They are retained as policy metadata only and are not proof of independent approval.
 
-A separate architecture decision record now specifies the required control:
-[Authenticated Data Rights Gate ADR](../architecture/P4_AUTHENTICATED_DATA_RIGHTS_GATE_ADR_2026-12-30.md).
+A reference implementation now exists in `src/nexora/data/rights_attestation.py`:
+- Canonical SHA-256 digest of every rights-bearing manifest field.
+- Detached Ed25519 signature verification.
+- Trust-key reviewer identity, organization, authorized role, independence flag and validity checks.
+- Active approval revision checks, supersession/replay rejection, key revocation and approval revocation.
+- Exact provider/dataset/series/territory gate.
+- Mandatory verification in the public-series gateway and storage wrapper.
+- Official ECB, Eurostat and World Bank client methods deny provider GET requests when no signed rights gate is supplied.
+- Explicit storage retention and separate backup permission/retention.
 
-Proposed enforcement requires a detached Ed25519 signature over a canonical approval record, verified against a separately administered trust registry. The signed record must bind the exact provider/dataset/series, terms and metadata hashes, territory, reviewer authority, per-purpose permissions, storage/backup permissions, retention limits, validity, revalidation and revocation state. The verifier must be mandatory at fetch and persistence boundaries; missing or unverifiable attestations must deny.
+The in-memory `RightsTrustRegistry` is a reference implementation for tests and development only. It is not a durable production trust registry. No production trust root, private signing key, reviewer attestation or independent approval exists.
 
-**Implementation status:** PROPOSED — NOT IMPLEMENTED. No production trust key, reviewer attestation or independent approval exists. Synthetic ephemeral signing keys may be used for tests only. Until the verifier is implemented and independently reviewed, the existing manifest's approval fields remain non-authoritative metadata and all real-provider rights remain unapproved.
+## 10. Exact-head engineering evidence — 2026-12-30
+
+PR #422 tested head: `f877b852089adfa48fb2f4da712933d8fb859954`. GitHub Actions run [52754285428](https://github.com/blindmoon2020/NEXORA/actions/runs/52754285428) passed:
+- Full suite: **1,374 passed, 188 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant: **70 passed**.
+- Provider contract suite: **43 passed**.
+- PostgreSQL 16 `server_version_num=160016`: **2 passed**, including a real temporary-table storage boundary where invalid signature and revoked-key attempts produced no database write.
+- Full-suite artifact ID `18242311913`, SHA-256 `992ddee56116b796d70fb8b7193f74836477d6cc46a67b4a9cad844676fffaa3`.
+- PostgreSQL 16 artifact ID `18240729654`, SHA-256 `81c9457ac528f9ddfdef2b4f7984c99cb351ea85d7f7bfdf749db840d62a3c8a`.
+
+The automatic provider live-smoke workflow is now manual/opt-in and is not run without an independently approved signed rights context. Earlier live smoke results remain historical connectivity/parser evidence only; they do not grant rights.
+
+## 11. Remaining independent and production review
+
+- Implement durable PostgreSQL/control-plane trust registry storage, administrative least privilege, immutable audit records and recovery evidence.
+- Make approval/revocation state atomic with the protected fetch or storage transaction; the current reference registry does not provide a transactional revocation lease.
+- Review trust-root provisioning, key rotation, emergency revocation, retention/deletion and backup enforcement.
+- Complete independent Data/Provenance and Security/Privacy review, plus qualified Legal/Compliance interpretation for each exact series, territory and use.
+- Verify all display, redistribution, external-AI, backup and downstream export endpoints enforce the signed gate.
+- Keep ECB reference FX research-only; never use it as an executable transaction price.
+
+**Current disposition:** PREPARED — NOT REVIEWED — NOT APPROVED. Synthetic test signatures are not real approvals. No live-provider production ingestion, persistent storage, customer display, redistribution, external-AI processing, backup retention or execution-price use is authorized. PR #422 remains Draft/open/unmerged and P4 remains OPEN / NOT ACCEPTED.
