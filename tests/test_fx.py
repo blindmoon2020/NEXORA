@@ -92,7 +92,7 @@ def test_fx_service_rejects_overflow_and_invalid_inputs():
     provider = FakeFxProvider("primary", quote("primary", bid="1.0", ask="1.1"))
     with pytest.raises(FxConversionError):
         service(provider).convert_for_risk(
-            "1e999999", from_currency="EUR", to_currency="USD", now_ts=1_000
+            "9.9e999999", from_currency="EUR", to_currency="USD", now_ts=1_000
         )
     with pytest.raises(ValueError):
         service().convert_for_risk(True, from_currency="EUR", to_currency="USD", now_ts=1_000)
