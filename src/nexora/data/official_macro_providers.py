@@ -73,8 +73,11 @@ def parse_ecb_sdmx_json(
 ) -> tuple[ProviderObservation, ...]:
     """Parse one ECB SDMX-JSON series and resolve coded observation attributes."""
     try:
-        dataset = payload["data"]["dataSets"][0]
-        structure = payload["data"]["structure"]
+        # ECB's current REST response uses top-level dataSets/structure; accept
+        # the nested data envelope as well for compatible SDMX message variants.
+        message = payload.get("data", payload)
+        dataset = message["dataSets"][0]
+        structure = message["structure"]
         time_dimension = next(
             item for item in structure["dimensions"]["observation"]
             if item.get("id") in {"TIME_PERIOD", "TIME"}
@@ -278,9 +281,10 @@ def parse_world_bank_json(
             raise ProviderContractError("World Bank observation must be an object")
         country = row.get("country")
         indicator = row.get("indicator")
+        country_iso3 = row.get("countryiso3code")
         if not isinstance(country, dict) or not isinstance(country.get("id"), str):
             raise ProviderContractError("World Bank country metadata is invalid")
-        if country["id"].upper() != country_code.upper():
+        if not isinstance(country_iso3, str) or country_iso3.upper() != country_code.upper():
             raise ProviderContractError("World Bank returned an unexpected country")
         if not isinstance(indicator, dict) or indicator.get("id") != indicator_code:
             raise ProviderContractError("World Bank returned an unexpected indicator")
