@@ -265,16 +265,18 @@ class SyntheticSuitabilityRepository:
             raise RepositoryContractError("review_audit_event_type_mismatch")
         if audit_event.payload_sha256 != self.review_case_payload_sha256(next_case):
             raise RepositoryContractError("review_audit_payload_does_not_bind_case_snapshot")
-        if next_case.decision_event is not None and (
-            audit_event.actor_ref != next_case.decision_event.reviewer_id
-            or audit_event.occurred_at != next_case.decision_event.occurred_at
-        ):
-            raise RepositoryContractError("review_audit_actor_or_time_mismatch")
-        if next_case.appeal_event is not None and (
-            audit_event.actor_ref != next_case.appeal_event.appellant_id
-            or audit_event.occurred_at != next_case.appeal_event.occurred_at
-        ):
-            raise RepositoryContractError("appeal_audit_actor_or_time_mismatch")
+        if next_case.state in (ReviewCaseState.APPROVED, ReviewCaseState.REJECTED):
+            if next_case.decision_event is None or (
+                audit_event.actor_ref != next_case.decision_event.reviewer_id
+                or audit_event.occurred_at != next_case.decision_event.occurred_at
+            ):
+                raise RepositoryContractError("review_audit_actor_or_time_mismatch")
+        elif next_case.state is ReviewCaseState.APPEALED:
+            if next_case.appeal_event is None or (
+                audit_event.actor_ref != next_case.appeal_event.appellant_id
+                or audit_event.occurred_at != next_case.appeal_event.occurred_at
+            ):
+                raise RepositoryContractError("appeal_audit_actor_or_time_mismatch")
 
         transition_digest = audit_event.event_hash
         receipt_key = (tenant_id, case_id, audit_event.event_id)
