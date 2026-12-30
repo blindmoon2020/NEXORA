@@ -143,10 +143,12 @@ def test_world_bank_parser_rejects_wrong_country_indicator_and_pagination():
 
 
 def test_official_client_validates_input_before_network():
-    class NeverTransport:
+    from nexora.data.https_transport import HttpsJsonTransport
+
+    class NeverTransport(HttpsJsonTransport):
         def get_json(self, *_args, **_kwargs):
             raise AssertionError("network must not be called for invalid input")
-    client = OfficialMacroDataClient(NeverTransport())
+    client = OfficialMacroDataClient(NeverTransport.__new__(NeverTransport))
     with pytest.raises(ValueError, match="last_n"):
         client.fetch_ecb_usd_eur(last_n=0)
     with pytest.raises(ValueError, match="geo"):
