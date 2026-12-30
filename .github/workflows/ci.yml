@@ -42,6 +42,7 @@ jobs:
             tests/test_p4_fx_temporal_independent_reference.py \
             tests/test_quant_diagnostics.py \
             tests/test_three_asset_multifx_benchmark.py \
+            tests/test_fx.py \
             tests/test_fx_conversion_edge_cases.py \
             tests/test_multi_asset_quant_benchmark.py \
             tests/test_independent_quant_reference.py \
