@@ -97,7 +97,7 @@ def make_gateway(manifest):
     provider = Provider()
     raw = DataGateway(provider, source="oecd-statistics", max_age_seconds=120)
     entitled = EntitlementAwareDataGateway(raw, Resolver())
-    attestation, registry, _ = signed_fixture(manifest)
+    attestation, registry, _ = signed_fixture(manifest, issued_at_ts=100)
     return PublicSeriesDataGateway(
         entitled, manifest, attestation=attestation, trust_registry=registry
     ), provider
