@@ -229,3 +229,23 @@ def test_provider_contract_rejects_invalid_retry_after(retry_after):
 
     with pytest.raises(ProviderContractError, match="Retry-After must be finite"):
         runner().fetch_all(invalid, identity=lambda item: item["id"])
+
+
+
+def test_provider_contract_uses_capped_exponential_backoff_without_retry_after():
+    delays = []
+    attempts = [0]
+
+    def intermittent(_cursor):
+        attempts[0] += 1
+        if attempts[0] < 4:
+            raise ProviderRequestError("temporary outage", retryable=True)
+        return page(({"id": "recovered"},), "recovered")
+
+    contract = ProviderContractRunner(
+        policy(max_retries=3, retry_backoff_base_seconds=0.25, retry_backoff_max_seconds=0.4),
+        sleep=delays.append,
+    )
+    result = contract.fetch_all(intermittent, identity=lambda item: item["id"])
+    assert result == ({"id": "recovered"},)
+    assert delays == [0.25, 0.4, 0.4]
