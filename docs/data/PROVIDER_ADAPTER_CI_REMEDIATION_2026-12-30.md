@@ -10,7 +10,7 @@ The correction:
 - Confirmed the live Eurostat HICP dataset's dimension identifier is `coicop18` (not generic `coicop`) and aligned the request builder and fixtures to the official dimension.
 - Tightened World Bank nested country/indicator metadata validation to reject malformed objects rather than raising incidental attribute errors.
 
-## Exact-head CI evidence before the latest parser review fix
+## Exact-head CI evidence before the latest parser review fixes
 
 Adapter head `b65a740b9e45a1752543c23b472e94ce1090a195` passed PR CI run [52748451901](https://github.com/blindmoon2020/NEXORA/actions/runs/52748451901):
 - Full suite: **1,353 passed, 187 skipped, 2 warnings**.
@@ -22,21 +22,23 @@ Adapter head `b65a740b9e45a1752543c23b472e94ce1090a195` passed PR CI run [527484
 
 The separate PostgreSQL 16 Integration workflow [52748444659](https://github.com/blindmoon2020/NEXORA/actions/runs/52748444659) completed successfully, but its outbox recovery instrumentation, recovery-metric validation and worker evidence upload were skipped. This is not a Worker recovery/soak acceptance.
 
-## Parser review finding: ECB SDMX-JSON observation attributes
+## Parser review findings: ECB SDMX-JSON
 
-A subsequent specification-based review found that the ECB parser incorrectly treated the second element in each observation array as the observation status. Under SDMX-JSON, values after the measure correspond to observation-level attributes in the order declared by `structure.attributes.observation`; when a coded attribute has a `values` code list, the observation element is an index into that list, not the status string itself.
+A specification-based review found that the ECB parser incorrectly treated the second element in each observation array as the observation status. Under SDMX-JSON, values after the measure correspond to observation-level attributes in the order declared by `structure.attributes.observation`; when a coded attribute has a `values` code list, the observation element is an index into that list, not the status string itself.
 
 Reference: SDMX technical field guide, observation values and attribute indexes:
 https://docs.sdmx.org/latest/json/data_message/1_field_guide/
 
-The implementation has now been corrected to:
-- Locate the `OBS_STATUS` component by its declared ID, rather than assuming it is the first attribute.
-- Calculate the observation-array offset after the declared measure(s).
-- Resolve coded status indexes through the component's `values` code list.
-- Reject out-of-range or malformed status indexes instead of persisting an incorrect status.
-- Add a regression fixture where `DECIMALS` precedes `OBS_STATUS`, proving the parser does not mistake the decimals index for a status code.
+The implementation now:
+- Locates the `OBS_STATUS` component by its declared ID, rather than assuming it is the first attribute.
+- Calculates the observation-array offset after the declared measure(s).
+- Resolves coded status indexes through the component's `values` code list.
+- Rejects out-of-range or malformed status indexes instead of persisting an incorrect status.
+- Adds a regression fixture where `DECIMALS` precedes `OBS_STATUS`, proving the parser does not mistake the decimals index for a status code.
 
-The fix and regression test are on the current PR branch. **Fresh exact-head CI for the new parser fix is pending; no passing result is claimed for that change until the current head's workflow completes.**
+A second specification check established that SDMX may omit the `measures` object when there is a single implicit `OBS_VALUE`. The parser now supports that valid representation while retaining validation for explicit measure metadata. A dedicated regression test covers the implicit-measure response.
+
+These fixes and tests are on the current PR branch. **Fresh exact-head CI for the parser fixes is pending; no passing result is claimed for those changes until the current head's workflow completes.**
 
 ## Skipped tests and limits
 
@@ -50,4 +52,4 @@ The adapters remain read-only parser/client foundations. No PostgreSQL ingestion
 
 ## Acceptance state
 
-PR #422 remains Draft and unmerged pending fresh exact-head CI for the parser correction, exact series-level source-rights review, and independent Security/Data review. P4 remains OPEN / NOT ACCEPTED.
+PR #422 remains Draft and unmerged pending fresh exact-head CI for the parser corrections, exact series-level source-rights review, and independent Security/Data review. P4 remains OPEN / NOT ACCEPTED.
