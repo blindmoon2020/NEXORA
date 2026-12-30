@@ -126,7 +126,9 @@ def test_fx_conversion_matches_independent_decimal_reference_exactly():
     assert result.amount == amount
     assert result.converted_amount == expected_amount
     assert result.spread_bps == expected_spread
-    assert result.converted_amount == result.amount * result.rate
+    with localcontext() as context:
+        context.prec = 40
+        assert result.converted_amount == result.amount * result.rate
 
 
 def test_fx_decimal_input_validation_rejects_negative_nonfinite_and_boolean_values():
