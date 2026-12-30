@@ -281,8 +281,12 @@ def test_review_transition_requires_matching_audit_event_and_version():
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
         next_case=rejected, audit_event=correct_event, expected_audit_sequence=0,
     )
+    stale_event = audit_event(
+        case_id=case.case_id, event_id="review-event-003",
+        case=rejected,
+    )
     with pytest.raises(StaleVersion, match="version_mismatch"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-            next_case=rejected, audit_event=correct_event, expected_audit_sequence=0,
+            next_case=rejected, audit_event=stale_event, expected_audit_sequence=1,
         )
