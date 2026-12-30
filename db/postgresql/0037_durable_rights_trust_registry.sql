@@ -19,7 +19,7 @@ ALTER ROLE nexora_rights_registry_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERI
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
 
-GRANT USAGE ON SCHEMA nexora_private TO nexora_rights_registry_owner;
+GRANT USAGE,CREATE ON SCHEMA nexora_private TO nexora_rights_registry_owner;
 GRANT EXECUTE ON FUNCTION nexora_private.current_subject_id(),
     nexora_private.current_has_scope(text)
 TO nexora_rights_registry_owner;
