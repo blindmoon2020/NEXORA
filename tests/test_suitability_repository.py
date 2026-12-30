@@ -151,7 +151,7 @@ def test_cross_tenant_write_and_review_identity_mutation_fail_closed():
     with pytest.raises(RepositoryContractError, match="identity_or_snapshot"):
         repository.compare_and_swap_review(
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-            next_case=changed, audit_event=event, expected_audit_sequence=0,
+            next_case=changed, audit_event=event, expected_audit_sequence=1,
         )
     assert repository.get_review_case(tenant_id=TENANT, case_id=case.case_id).case == case
     assert repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id) == ()
@@ -363,7 +363,7 @@ def test_replayed_transition_cannot_change_snapshot_behind_same_event_id():
     event = review_audit_event(repository, rejected, "review-event-001")
     repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
-        next_case=rejected, audit_event=event, expected_audit_sequence=0,
+        next_case=rejected, audit_event=event, expected_audit_sequence=1,
     )
     altered_decision = replace(
         rejected.decision_event, rationale="Altered synthetic rationale."
