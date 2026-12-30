@@ -154,7 +154,9 @@ def test_cross_tenant_write_and_review_identity_mutation_fail_closed():
             next_case=changed, audit_event=event, expected_audit_sequence=1,
         )
     assert repository.get_review_case(tenant_id=TENANT, case_id=case.case_id).case == case
-    assert repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id) == ()
+    unchanged_chain = repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id)
+    assert len(unchanged_chain) == 1
+    assert unchanged_chain[0].event_type == "suitability.review.pending"
 
 
 def test_review_transition_commits_version_and_audit_and_replay_is_idempotent():
@@ -180,7 +182,7 @@ def test_review_transition_commits_version_and_audit_and_replay_is_idempotent():
     assert stored.version == 2
     assert stored.case.state is ReviewCaseState.REJECTED
     assert replay == stored
-    assert len(chain) == 1
+    assert len(chain) == 2
     assert verify_audit_chain(chain) == (True, None)
 
 
@@ -196,8 +198,7 @@ def test_concurrent_review_writes_use_compare_and_swap():
         decide(case, ReviewDecisionKind.REJECT),
     ]
     events = [
-        audit_event(case_id=case.case_id, event_id=f"review-event-{index}",
-                    case=candidate)
+        review_audit_event(repository, candidate, f"review-event-{index}")
         for index, candidate in enumerate(candidates, start=1)
     ]
 
@@ -219,7 +220,7 @@ def test_concurrent_review_writes_use_compare_and_swap():
     final = repository.get_review_case(tenant_id=TENANT, case_id=case.case_id)
     assert final.version == 2
     assert final.case.state in (ReviewCaseState.APPROVED, ReviewCaseState.REJECTED)
-    assert len(repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id)) == 1
+    assert len(repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id)) == 2
 
 
 def test_audit_append_once_checks_sequence_scope_and_event_replay():
@@ -349,7 +350,7 @@ def test_appeal_preserves_original_decision_and_creates_separate_rereview_case()
     assert rereview_stored.case.state is ReviewCaseState.PENDING
     assert rereview_stored.case.prior_case_id == original.case_id
     assert rereview_stored.case.excluded_reviewer_ids == ("synthetic-reviewer-001",)
-    assert len(repository.get_audit_chain(tenant_id=TENANT, aggregate_id=original.case_id)) == 2
+    assert len(repository.get_audit_chain(tenant_id=TENANT, aggregate_id=original.case_id)) == 3
 
 
 def test_replayed_transition_cannot_change_snapshot_behind_same_event_id():
