@@ -602,3 +602,59 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 2026-12-30 — P3 and core investment services continuation
+
+A dedicated engineering branch and PR [#414](https://github.com/blindmoon2020/NEXORA/pull/414) were opened to sequence the next product work. PR #414 is open and marked ready for review (not merged). The branch adds:
+- `docs/architecture/P3_AND_CORE_INVESTMENT_SERVICES_IMPLEMENTATION_PLAN_2026-12-30.md`
+- `docs/audits/CORE_SERVICE_SOURCE_AUDIT_2026-12-30.md`
+
+The targeted source audit reviewed P3 Suitability, Data Gateway, Portfolio/Risk, Paper Execution/Accounting and the static Dashboard. It confirms existing domain primitives and fail-closed boundaries, but also records that P3 production identity/persistence, exact-series independent data-rights approval, quantitative numerical cross-check, independent Risk approval, full PostgreSQL execution/accounting recovery evidence and authenticated API-backed Dashboard remain open.
+
+P3 synthetic engineering remains accepted only within its previously recorded scope. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. Real investor data, customer-facing suitability, production suitability persistence and live trading remain disabled.
+
+The ordered work packages are P3 synthetic hardening → P3 repository/service contract → Data Gateway → Portfolio → independent Risk Gate → Paper Execution → Accounting → authenticated synthetic Dashboard. Each requires exact-head tests and independent domain review. PR #414 now also contains a narrowly scoped P3 fail-closed code change: `assess_suitability` blocks when no maximum evidence age is supplied, with a regression test covering a one-year-old evidence record and hard-false authority flags. The final PR head is 4405cd3d4e5d65760c12bcfbd11194afa1a31a61. Its pull_request workflows completed successfully: NEXORA CI (1,315 passed, 186 skipped, 2 warnings; focused P4 suite 49 passed), PostgreSQL 16 worker recovery, Local R2, S3 object-lock, Browser E2E, Security, Stage 7 worker smoke, PostgreSQL backup/PITR integration and OIDC verification. The generic suite skipped PostgreSQL tests without NEXORA_TEST_POSTGRES_DSN; the dedicated PostgreSQL workflows are separate and do not establish P3 durable-adapter acceptance. PR #414 remains unmerged and independent review is pending.
+
+
+## 2026-12-30 — P3, Data Gateway and Portfolio service contracts
+
+A follow-on branch, feat/core-service-contracts-2026-12-30, was created from PR #414 head 4405cd3d4e5d65760c12bcfbd11194afa1a31a61. It adds:
+- docs/architecture/CORE_SERVICE_CONTRACTS_V1_2026-12-30.md — versioned logical contracts for P3, Data Gateway and Portfolio, including trust boundaries, request/response envelope, error taxonomy, idempotency, tenant scope, audit invariants, state machines, DTO snapshots, required tests and release gates.
+
+This is a normative architecture contract, not a claim that the corresponding service adapters or endpoints have been implemented. The repository interfaces are logical signatures pending code implementation and tests. The next implementation sequence is:
+1. P3 focused adversarial tests and synthetic repository adapter.
+2. Data Gateway provider/rights/temporal/FX contract tests, then fixes for demonstrated defects.
+3. Portfolio immutable proposal DTOs and independent numerical reference tests.
+4. Risk Gate independence and bypass tests.
+5. Paper Execution and Accounting crash/replay/reconciliation.
+6. Authenticated tenant-scoped Dashboard API integration.
+
+P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. P3 production persistence, real investor data, customer-facing suitability and live execution remain disabled. Data-rights approval must be exact-series and purpose-specific; quantitative and Risk sign-off must be independent. No stage is accepted by documentation or green CI alone.
+
+
+## 2026-12-30 — P3 contract review and synthetic repository adapter
+
+PR #415 was retargeted to use PR #414's engineering branch as its base. This makes it a properly stacked documentation PR rather than repeating the P3 source changes from #414 in its diff. PR #415 remains Draft/open/unmerged. Its exact head aee1bbffa19219ad7fe2dbcf10d60e70618c3714 had nine successful pull_request workflows: NEXORA CI, Portfolio Optimizer, PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E, Local R2, S3-compatible backup, OIDC verification and Stage 7 Worker Smoke. NEXORA CI reported 1,315 passed, 186 skipped and 2 warnings; the Portfolio Optimizer job reported 6 passed. Dedicated PG16 workflows succeeded, but this is not evidence that a P3 PostgreSQL repository exists.
+
+Contract review corrected the P3 review lifecycle: an appeal preserves the original approved/rejected decision and creates a separate linked re-review case; it does not mutate the old case into a new pending review. Contract version is explicitly 1.0.0. Review audit payloads must bind the canonical case snapshot and actor/time.
+
+A follow-on implementation branch feat/p3-synthetic-repository-adapter-2026-12-30 was created from PR #415 head. It adds:
+- src/nexora/suitability/repository.py — process-local, lock-protected SyntheticSuitabilityRepository for test contracts only; idempotent assessment/review creation, tenant-scoped lookups, optimistic review compare-and-swap, audit append-once, replay receipts and canonical review snapshot digest binding.
+- tests/test_suitability_repository.py — synthetic idempotency, cross-tenant denial, immutable case identity, audit replay, CAS concurrency, event binding and stale-version tests.
+- tests/test_suitability_assessment.py — negative/wrong-type freshness-policy tests and assessment repository idempotency/tenant/authority tests.
+
+This adapter is deliberately NOT durable, multi-process safe, authenticated or production eligible. It uses a process-local RLock only. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. PostgreSQL 16 persistence, real identity/authorization, customer data, production suitability and live execution remain disabled.
+
+The implementation was extended after the first draft with canonical audit-payload binding, matching actor/time checks, appeal-to-separate-re-review tests, replay mutation rejection and negative timedelta coverage. Exact-head CI is pending; no local test result is claimed. Do not mark the adapter tests as passed until exact-head CI and test logs are inspected. No PR merge has been performed.
+
+
+The first exact-head PR #416 run on 724d2df0cf23dc625852bc2b4e8b5b3bbf37d4e0 exposed one test defect in the appeal audit-chain fixture: the appeal event was generated from a fresh genesis chain instead of extending the prior decision event. CI reported 1,328 passed, 1 failed, 186 skipped; both NEXORA CI and Security failed on that same test. The fixture was corrected to append the appeal event to the stored prior chain in commit f5bd88a40302cdf13ac01efc7087146632094dd8. The rerun on the new exact head is pending. This was a test-fixture failure, not evidence that the underlying P3 production gate is satisfied or that the in-memory adapter is production-ready.
+
+
+Further P3 adapter review identified that initial assessment/review creation also needed to persist its first audit chain atomically. The adapter now stores the assessment's validated audit chain with its idempotency receipt and creates a deterministic, snapshot-bound pending-review audit event in the same process-local critical section as the new review case. Review decision and appeal events extend that chain with sequence/hash continuity. Tests now assert creation audit persistence, decision/appeal sequence continuity, CAS concurrency and separate re-review aggregate behavior. These are still in-memory thread-level tests only; PostgreSQL 16 durability is not implemented.
+
+The prior green exact-head run at 3c6807a98a9dd62e36915b67ed158c1602650db3 validated 1,329 passed, 186 skipped, zero failures in NEXORA CI, including 104 P3/Suitability test cases with zero failures/errors; Security, PostgreSQL integration, S3, R2 and worker smoke also succeeded. That run predates the additional atomic creation-audit changes above and is not final evidence for the newest adapter code. Re-run all applicable workflows on the current head before considering this implementation slice complete.
+
+
+The first run after atomic initial-audit persistence, on e0912fc2f43d1009ee4d9a64d92eb12c57ec754d, reported 1,325 passed, 4 failed and 186 skipped. All four failures were test assertions/fixtures that still assumed the review audit chain began with the decision event; the new adapter correctly includes the pending-case creation event first. The concurrent CAS fixture also needed to build decision events on top of that creation event. Tests and expected chain lengths were corrected in commit d60f0f79c9ccf00d0492543832681dc4c7f3a1a0. Exact-head rerun is pending; no adapter acceptance is claimed.

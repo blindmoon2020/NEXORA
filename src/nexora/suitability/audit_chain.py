@@ -84,7 +84,7 @@ def append_audit_event(events: tuple[AuditEvent, ...], *, event_id: str,
                        tenant_id: str, aggregate_id: str, event_type: str,
                        actor_ref: str, occurred_at: datetime,
                        payload_sha256: str) -> tuple[AuditEvent, ...]:
-    """Return a new tenant-scoped chain; never mutate or rewrite prior events."""
+    """Return a new tenant-and-aggregate-scoped chain; never rewrite prior events."""
     if not isinstance(events, tuple) or any(not isinstance(item, AuditEvent) for item in events):
         raise TypeError("events_must_be_immutable_tuple_of_AuditEvent")
     for field, value in (("event_id", event_id), ("tenant_id", tenant_id),
@@ -102,6 +102,8 @@ def append_audit_event(events: tuple[AuditEvent, ...], *, event_id: str,
     if events:
         if any(item.tenant_id != tenant_id for item in events):
             raise ValueError("audit_chain_tenant_mismatch")
+        if any(item.aggregate_id != aggregate_id for item in events):
+            raise ValueError("audit_chain_aggregate_mismatch")
         if occurred_at < events[-1].occurred_at:
             raise ValueError("audit_event_time_must_be_monotonic")
         previous_hash = events[-1].event_hash
@@ -124,6 +126,7 @@ def verify_audit_chain(events: tuple[AuditEvent, ...]) -> tuple[bool, str | None
         return False, "events_must_be_immutable_tuple_of_AuditEvent"
     seen: set[str] = set()
     tenant_id: str | None = None
+    aggregate_id: str | None = None
     previous_hash = GENESIS_HASH
     previous_time: datetime | None = None
     for expected_sequence, event in enumerate(events, start=1):
@@ -136,6 +139,10 @@ def verify_audit_chain(events: tuple[AuditEvent, ...]) -> tuple[bool, str | None
             tenant_id = event.tenant_id
         elif event.tenant_id != tenant_id:
             return False, "audit_chain_tenant_mismatch"
+        if aggregate_id is None:
+            aggregate_id = event.aggregate_id
+        elif event.aggregate_id != aggregate_id:
+            return False, "audit_chain_aggregate_mismatch"
         if event.previous_hash != previous_hash:
             return False, "audit_previous_hash_mismatch"
         if previous_time is not None and event.occurred_at < previous_time:

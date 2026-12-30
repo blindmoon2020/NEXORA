@@ -7,6 +7,7 @@ import pytest
 from nexora.suitability.assessment import AssessmentStatus, _payload_digest, assess_suitability
 from nexora.suitability.audit_chain import append_audit_event, verify_audit_chain
 from nexora.suitability.contradictions import EvidenceAssertion
+from nexora.suitability.repository import IdempotencyConflict, InvalidTenantScope, SyntheticSuitabilityRepository
 from nexora.suitability.governance import (
     ConsentRecord, EvidenceRecord, EvidenceState, PolicyApproval, PolicyLifecycle, PolicyVersion,
 )
@@ -74,6 +75,71 @@ def test_valid_synthetic_snapshot_only_routes_to_human_review_and_audits():
     assert result.review_case.evidence_ids == ("evidence-1",)
     assert verify_audit_chain(result.audit_events) == (True, None)
     assert result.audit_events[0].event_type.endswith("pending_human_review")
+
+
+def test_missing_evidence_freshness_policy_fails_closed():
+    result = assess(
+        max_evidence_age=None,
+        evidence=(evidence(observed_at=NOW - timedelta(days=365)),),
+    )
+    assert result.status is AssessmentStatus.BLOCKED_EVIDENCE_INVALID
+    assert result.reason_codes == ("evidence_freshness_policy_missing",)
+    assert result.review_case is None
+    assert result.is_investment_recommendation is False
+    assert result.allocation_authorized is False
+    assert result.execution_authorized is False
+
+
+@pytest.mark.parametrize("invalid_age", [timedelta(seconds=-1), -1, "7 days", 7])
+def test_invalid_evidence_freshness_policy_is_rejected(invalid_age):
+    with pytest.raises(ValueError, match="max_evidence_age"):
+        assess(max_evidence_age=invalid_age)
+
+
+def test_assessment_repository_idempotency_tenant_scope_and_authority():
+    repository = SyntheticSuitabilityRepository()
+    result = assess()
+    digest = hashlib.sha256(b"synthetic assessment command").hexdigest()
+    stored = repository.create_assessment_idempotent(
+        tenant_id="tenant-a",
+        idempotency_key="assessment-create-001",
+        request_sha256=digest,
+        assessment=result,
+    )
+    replay = repository.create_assessment_idempotent(
+        tenant_id="tenant-a",
+        idempotency_key="assessment-create-001",
+        request_sha256=digest,
+        assessment=result,
+    )
+    assert stored == replay
+    assert repository.get_assessment(
+        tenant_id="tenant-a", assessment_id=result.assessment_id
+    ) == result
+    assert repository.get_assessment(
+        tenant_id="other-tenant", assessment_id=result.assessment_id
+    ) is None
+    assert repository.get_audit_chain(
+        tenant_id="tenant-a", aggregate_id=result.assessment_id
+    ) == result.audit_events
+    assert stored.is_investment_recommendation is False
+    assert stored.allocation_authorized is False
+    assert stored.execution_authorized is False
+
+    with pytest.raises(IdempotencyConflict, match="different_request"):
+        repository.create_assessment_idempotent(
+            tenant_id="tenant-a",
+            idempotency_key="assessment-create-001",
+            request_sha256=hashlib.sha256(b"changed command").hexdigest(),
+            assessment=result,
+        )
+    with pytest.raises(InvalidTenantScope):
+        repository.create_assessment_idempotent(
+            tenant_id="other-tenant",
+            idempotency_key="assessment-create-002",
+            request_sha256=digest,
+            assessment=result,
+        )
 
 
 @pytest.mark.parametrize("changes", [
@@ -348,8 +414,15 @@ def test_assessment_result_rejects_invalid_or_missing_audit_chain():
 def test_assessment_result_binds_initial_audit_payload_digest_to_canonical_snapshot():
     result = assess()
     expected = _payload_digest(
-        result.status, result.policy_id, result.policy_version,
-        result.evidence_ids, result.reason_codes,
+        assessment_id=result.assessment_id,
+        tenant_id=result.tenant_id,
+        subject_id=result.subject_id,
+        purpose=result.purpose,
+        status=result.status,
+        policy_id=result.policy_id,
+        policy_version=result.policy_version,
+        evidence_ids=result.evidence_ids,
+        reasons=result.reason_codes,
     )
     assert result.audit_events[0].payload_sha256 == expected
 
@@ -367,6 +440,17 @@ def test_assessment_result_binds_initial_audit_payload_digest_to_canonical_snaps
     with pytest.raises(ValueError, match="assessment_audit_chain_payload_digest_mismatch"):
         replace(result, audit_events=mismatched_chain)
 
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [("subject_id", "synthetic-other-subject"), ("purpose", "synthetic-other-purpose")],
+)
+def test_blocked_assessment_audit_digest_binds_subject_and_purpose(field, replacement):
+    result = assess(max_evidence_age=None)
+    assert result.review_case is None
+    with pytest.raises(ValueError, match="assessment_audit_chain_payload_digest_mismatch"):
+        replace(result, **{field: replacement})
 
 def test_assessment_result_rejects_audit_chain_from_another_tenant():
     from nexora.suitability.audit_chain import append_audit_event

@@ -1,0 +1,117 @@
+name: NEXORA P3 Suitability Evidence
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "src/nexora/suitability/**"
+      - "tests/test_suitability_*.py"
+      - ".github/workflows/p3-suitability-evidence.yml"
+  push:
+    branches: ["main", "feat/p3-synthetic-repository-adapter-2026-12-30"]
+    paths:
+      - "src/nexora/suitability/**"
+      - "tests/test_suitability_*.py"
+      - ".github/workflows/p3-suitability-evidence.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p3-evidence-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  p3-suitability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,security]"
+      - name: Prepare evidence directory
+        run: mkdir -p artifacts/p3
+      - name: Run focused P3 suitability suite
+        run: |
+          python -m pytest -ra --junitxml=artifacts/p3/p3-suitability-junit.xml \
+            tests/test_suitability_governance.py \
+            tests/test_suitability_assessment.py \
+            tests/test_suitability_properties_and_audit.py \
+            tests/test_suitability_repository.py \
+            tests/test_suitability_lifecycle_integration.py
+      - name: Build P3 evidence manifest
+        if: always()
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(".")
+          report = root / "artifacts/p3/p3-suitability-junit.xml"
+          tests = [
+              "tests/test_suitability_governance.py",
+              "tests/test_suitability_assessment.py",
+              "tests/test_suitability_properties_and_audit.py",
+              "tests/test_suitability_repository.py",
+              "tests/test_suitability_lifecycle_integration.py",
+          ]
+          sources = sorted(str(p) for p in pathlib.Path("src/nexora/suitability").rglob("*.py"))
+          result = {"tests": None, "failures": None, "errors": None, "skipped": None}
+          if report.is_file():
+              xml = ET.parse(report).getroot()
+              suites = ([xml] if xml.tag == "testsuite" else []) + xml.findall(".//testsuite")
+              result = {
+                  key: sum(int(suite.attrib.get(key, 0)) for suite in suites)
+                  for key in ("tests", "failures", "errors", "skipped")
+              }
+          def digest(path):
+              return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+          manifest = {
+              "evidence_schema": "nexora.p3.suitability.v1",
+              "tested_head_sha": os.environ.get("GITHUB_SHA"),
+              "pull_request_head_sha": os.environ.get("PR_HEAD_SHA"),
+              "workflow_run_id": os.environ.get("GITHUB_RUN_ID"),
+              "workflow_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "python_version": os.sys.version,
+              "scope": "synthetic-only P3 domain, governance, audit, repository contract and lifecycle tests",
+              "result": result,
+              "test_files": {p: digest(p) for p in tests if pathlib.Path(p).is_file()},
+              "source_files": {p: digest(p) for p in sources},
+              "junit_sha256": digest(report) if report.is_file() else None,
+              "limitations": [
+                  "in-memory adapter only; no durable or multi-process guarantee",
+                  "no production identity or authorization boundary",
+                  "no real investor data or customer-facing suitability",
+                  "not an independent security approval",
+              ],
+          }
+          pathlib.Path("artifacts/p3/p3-evidence-manifest.json").write_text(
+              json.dumps(manifest, sort_keys=True, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Upload P3 evidence bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nexora-p3-suitability-evidence
+          path: artifacts/p3/
+          if-no-files-found: warn
+          retention-days: 30
