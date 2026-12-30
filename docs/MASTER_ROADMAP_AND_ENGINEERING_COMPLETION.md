@@ -616,3 +616,14 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 PR #420 head 9c38a50bb2baed14a14eaef17500976fea86f585 passed NEXORA CI run 52735386940: Full suite 1,532 collected / 1,345 passed / 0 failed / 0 errors / 187 skipped; focused P4 suite 70/70 passed; Provider Contract + HTTPS suite 31/31 passed; real PostgreSQL 16 Data Gateway integration 1/1 passed. Artifact manifests and JUnit SHA-256 digests were independently checked and recorded in the Data Gateway audit report.
 
 P4 remains OPEN / NOT ACCEPTED. The provider-neutral contract is a foundation, not a named-provider adapter. Data Rights review remains PREPARED / NOT REVIEWED / NOT APPROVED because no independent reviewer is assigned. No live feed or production data use is authorized.
+
+## P4 provider onboarding status — 2026-12-30
+
+- Owner reports ECB and Eurostat access working; World Bank owner-side access remains untested; FRED registration is complete but the API key has not been verified or collected.
+- Research-environment smoke check confirmed a public World Bank GDP API request returns JSON. This is not owner-machine, CI or production connectivity evidence.
+- Candidate scope: ECB daily USD/EUR reference rate `EXR.D.USD.EUR.SP00.A`; Eurostat current HICP dataset `prc_hicp_minr` (the older `prc_hicp_midx` is no longer updated); World Bank WDI `NY.GDP.MKTP.CD` for USA.
+- ECB/Eurostat/World Bank terms contain attribution and third-party/source-specific conditions. FRED is not admitted pending API terms, series-owner rights and eligibility review.
+- No named provider adapter or deterministic provider-specific conformance suite has been implemented in this work item. No exact series has a complete rights decision or independent sign-off.
+- **P4 remains OPEN / NOT ACCEPTED.** Production ingestion, customer display, redistribution, external-AI processing and execution-price use remain disabled.
+
+Evidence register: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
