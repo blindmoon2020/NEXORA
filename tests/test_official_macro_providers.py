@@ -21,12 +21,23 @@ def ecb_payload():
     return {
         "data": {
             "dataSets": [{"series": {"0:0:0:0:0": {
-                "observations": {"0": [1.17, "A"], "1": [None], "2": [1.18]}
+                # Measure, DECIMALS attribute index, OBS_STATUS attribute index.
+                "observations": {"0": [1.17, 0, 0], "1": [None], "2": [1.18]}
             }}}],
-            "structure": {"dimensions": {"observation": [{
-                "id": "TIME_PERIOD",
-                "values": [{"id": "2026-12-28"}, {"id": "2026-12-29"}, {"id": "2026-12-30"}],
-            }]}}
+            "structure": {
+                "dimensions": {"observation": [{
+                    "id": "TIME_PERIOD",
+                    "values": [{"id": "2026-12-28"}, {"id": "2026-12-29"}, {"id": "2026-12-30"}],
+                }]},
+                "measures": {"observation": [{"id": "OBS_VALUE"}]},
+                "attributes": {"observation": [
+                    {"id": "DECIMALS", "values": [{"id": "2"}, {"id": "4"}]},
+                    {"id": "OBS_STATUS", "values": [
+                        {"id": "A", "name": "Normal value"},
+                        {"id": "E", "name": "Estimated value"},
+                    ]},
+                ]},
+            },
         }
     }
 
@@ -57,14 +68,23 @@ def wb_payload(page=1, pages=2, rows=None):
     return [{"page": page, "pages": pages, "per_page": 1, "total": 2}, rows]
 
 
-def test_ecb_sdmx_parser_preserves_decimal_status_and_omits_missing_values():
+def test_ecb_sdmx_parser_resolves_coded_status_and_omits_missing_values():
     result = parse_ecb_sdmx_json(ecb_payload(), retrieved_at=FETCHED)
     assert len(result) == 2
     assert result[0].value == Decimal("1.17")
+    # OBS_STATUS is the second observation attribute, not raw_value[1].
     assert result[0].status == "A"
     assert result[1].period == "2026-12-30"
+    assert result[1].status is None
     assert result[0].retrieved_at == FETCHED
     assert result[0].identity.startswith("ecb:EXR:")
+
+
+def test_ecb_parser_rejects_out_of_range_observation_status_index():
+    payload = ecb_payload()
+    payload["data"]["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]["0"] = [1.17, 0, 99]
+    with pytest.raises(ProviderContractError, match="OBS_STATUS index"):
+        parse_ecb_sdmx_json(payload)
 
 
 def test_ecb_parser_rejects_unexpected_multiple_series_and_invalid_period():
