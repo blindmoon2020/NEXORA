@@ -17,7 +17,7 @@ This document freezes service boundaries and invariants before implementation. I
 - P3 and Portfolio cannot bypass the independent Risk Gate. A suitability result or portfolio proposal is never an order or execution approval.
 
 ### Common envelope
-Commands and queries carry contract_version (initially 1.0), request_id, timezone-aware occurred_at, trusted principal_context, trusted tenant_context and optional trace_context. State-changing commands also require idempotency_key scoped to tenant + operation + contract version. Trusted contexts are created server-side, never deserialized from client-controlled fields.
+Commands and queries carry contract_version (initially 1.0.0), request_id, timezone-aware occurred_at, trusted principal_context, trusted tenant_context and optional trace_context. State-changing commands also require idempotency_key scoped to tenant + operation + contract version. Trusted contexts are created server-side, never deserialized from client-controlled fields.
 
 Responses include request_id, contract_version, stable status, opaque resource references and server timestamp. External event time, publication time and processing time remain distinct.
 
@@ -55,7 +55,7 @@ Store references and digests, not raw evidence payloads, unless a separately app
 ### State machine
 Assessment outcomes: BLOCKED_POLICY_NOT_APPROVED, BLOCKED_NO_VALID_CONSENT, BLOCKED_EVIDENCE_INVALID, CONFLICT_REQUIRES_REVIEW, PENDING_HUMAN_REVIEW.
 
-Review transitions are explicit and versioned: pending → approved/rejected; rejected → appealed; appealed → re-review pending; re-review pending → approved/rejected. Invalid transitions, stale versions, duplicate event IDs and replayed commands fail closed.
+Review transitions are explicit and versioned: pending → approved/rejected; approved/rejected → appealed. An appeal does not mutate the original decision; it creates a separate linked re-review case in PENDING state, with prior_case_id set and all prior decision-makers excluded. The original case and its decision remain immutable. Invalid transitions, stale versions, duplicate event IDs and replayed commands fail closed.
 
 ### Mandatory P3 tests
 - missing, negative, wrong-type and expired freshness policy;
@@ -74,10 +74,19 @@ Review transitions are explicit and versioned: pending → approved/rejected; re
 - ConsentRepository.get_current(tenant, subject_ref, purpose, policy_ref)
 - EvidenceRepository.get_snapshot(tenant, evidence_refs)
 - AssessmentRepository.create_idempotent(tenant, request_digest, snapshot)
-- ReviewRepository.compare_and_swap(tenant, case_id, expected_version, next_state)
+- ReviewRepository.compare_and_swap(tenant, case_id, expected_version, next_state, audit_event, expected_audit_sequence)
 - AuditRepository.append_once(tenant, aggregate_id, expected_sequence, event)
 
-These are logical signatures, not current implemented Python APIs. Every method enforces trusted tenant scope. A future durable adapter requires PostgreSQL 16 transaction, concurrency, rollback, crash and replay evidence. Production adapter stays disabled until P2 is accepted.
+These are logical signatures; the synthetic implementation is deliberately limited to an in-memory adapter:
+- SyntheticSuitabilityRepository.create_assessment_idempotent(...)
+- SyntheticSuitabilityRepository.get_assessment(...)
+- SyntheticSuitabilityRepository.create_review_case_idempotent(...)
+- SyntheticSuitabilityRepository.compare_and_swap_review(..., audit_event, expected_audit_sequence)
+- SyntheticSuitabilityRepository.append_audit_once(...)
+
+The adapter uses a process-local lock and provides thread-level contract tests only. It is not durable, multi-process safe, authenticated or suitable for production. Review transition audit digests bind the canonical immutable case snapshot; audit actor and timestamp must match the decision/appeal event. The adapter is a test seam, not a substitute for PostgreSQL 16.
+
+Every production repository method must derive tenant scope from trusted authenticated context. A future durable adapter requires PostgreSQL 16 transaction, concurrency, rollback, crash, replay and independent Security review evidence. Production adapter stays disabled until P2 is accepted.
 
 ## 3. Data Gateway service
 
