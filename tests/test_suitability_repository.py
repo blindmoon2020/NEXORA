@@ -263,9 +263,9 @@ def test_review_transition_requires_matching_audit_event_and_version():
         request_sha256=REQUEST_DIGEST, case=case,
     )
     rejected = decide(case)
-    wrong_event = audit_event(
-        case_id=case.case_id, event_id="review-event-001",
-        case=rejected,
+    wrong_event = replace(
+        audit_event(case_id=case.case_id, event_id="review-event-001", case=rejected),
+        event_type="suitability.review.approved",
     )
     with pytest.raises(RepositoryContractError, match="event_type_mismatch"):
         repository.compare_and_swap_review(
@@ -275,7 +275,7 @@ def test_review_transition_requires_matching_audit_event_and_version():
 
     correct_event = audit_event(
         case_id=case.case_id, event_id="review-event-002",
-        state=rejected.state,
+        case=rejected,
     )
     repository.compare_and_swap_review(
         tenant_id=TENANT, case_id=case.case_id, expected_version=1,
