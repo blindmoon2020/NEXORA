@@ -1,3 +1,19 @@
+# Verified status update — 2026-12-30 (PostgreSQL rights Trust Registry implementation started)
+
+**Branch:** `feat/p4-postgres-rights-trust-registry-2026-12-30`  
+**Parent PR:** [#422](https://github.com/blindmoon2020/NEXORA/pull/422)  
+**Status:** implementation in progress; no merge; P4 remains OPEN / NOT ACCEPTED.
+
+- Added PostgreSQL migration `0037_durable_rights_trust_registry.sql` with append-only public trust keys, exact-scope signed approvals/revisions, separate key/approval revocations, active-approval view and a globally serialized SHA-256 audit chain.
+- Added SECURITY DEFINER registry operations requiring signed `data_rights:admin` context. Direct application-role DML is revoked.
+- Added transaction-scoped exact-scope advisory locking and row-level share/update locking so approval creation and revocation serialize with an in-flight active approval lookup. The caller must retain the same transaction through Ed25519 verification and protected storage write.
+- Added a PostgreSQL 16 integration test for durable registration, approval, key revocation, fail-closed lookup, audit hash continuity and append-only trigger behavior; CI now selects this test.
+- Added ADR `docs/architecture/P4_POSTGRES_RIGHTS_TRUST_REGISTRY_ADR_2026-12-30.md`.
+
+**Not yet complete:** Python PostgreSQL adapter and connection to `AuthenticatedRightsGate`/storage transaction, multi-session race tests, off-host audit-head anchoring, exact-head CI evidence and independent Security/Database/Legal review. Database hash-chain controls are tamper-evident against application roles, not immutable against PostgreSQL superusers or host administrators. No real rights approvals or production ingestion are authorized.
+
+---
+
 # Verified status update — 2026-12-30 (P4 provider live smoke / PR #422)
 
 **Validated code head:** `42b5219dff68a8e8020725f2d8c5fb976893dd91`  
