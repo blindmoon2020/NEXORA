@@ -136,7 +136,7 @@ jobs:
       - name: Install PostgreSQL integration dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,postgres]"
+          python -m pip install -e ".[dev,postgres,security]"
       - name: Confirm PostgreSQL server major version
         run: |
           python - <<'PY'
@@ -152,7 +152,8 @@ jobs:
           mkdir -p artifacts
           python -u -m pytest -vv -s -ra --tb=short \
             --junitxml=artifacts/data-gateway-postgres16-junit.xml \
-            tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention
+            tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention \
+            tests/test_postgres_integration.py::test_postgres16_signed_rights_gate_denies_before_real_storage_write
       - name: Create PostgreSQL 16 exact-head evidence manifest
         if: always()
         run: |
