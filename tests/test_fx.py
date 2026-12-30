@@ -1,4 +1,5 @@
 import pytest
+from decimal import Decimal
 
 from nexora.data.fx import (
     FxConversionError, FxConversionService, FxProviderRegistry, FxQuote,
@@ -32,8 +33,8 @@ def test_fx_conversion_uses_conservative_ask_and_preserves_provenance():
         100, from_currency="EUR", to_currency="USD", now_ts=1_000,
         max_age_seconds=30, max_spread_bps=20,
     )
-    assert result.rate == pytest.approx(1.081)
-    assert result.converted_amount == pytest.approx(108.1)
+    assert result.rate == Decimal("1.081")
+    assert result.converted_amount == Decimal("108.100")
     assert result.provider_id == "primary"
     assert result.event_ts == 990
     assert result.attempts[-1].accepted
@@ -44,7 +45,7 @@ def test_same_currency_conversion_is_identity_without_external_provider():
         50, from_currency="USD", to_currency="USD", now_ts=1_000
     )
     assert result.rate == 1
-    assert result.converted_amount == 50
+    assert result.converted_amount == Decimal("50")
     assert result.provider_id == "identity"
 
 
@@ -88,10 +89,10 @@ def test_fx_service_rejects_missing_provider_and_never_uses_default_rate():
 
 
 def test_fx_service_rejects_overflow_and_invalid_inputs():
-    provider = FakeFxProvider("primary", quote("primary", bid=1e308, ask=1e308))
+    provider = FakeFxProvider("primary", quote("primary", bid="1.0", ask="1.1"))
     with pytest.raises(FxConversionError):
         service(provider).convert_for_risk(
-            1e308, from_currency="EUR", to_currency="USD", now_ts=1_000
+            "1e999999", from_currency="EUR", to_currency="USD", now_ts=1_000
         )
     with pytest.raises(ValueError):
         service().convert_for_risk(True, from_currency="EUR", to_currency="USD", now_ts=1_000)
@@ -104,3 +105,48 @@ def test_fx_quote_rejects_invalid_prices_and_time_order():
         FxQuote("EUR", "USD", "x", 10, 9, 1.0, 1.1)
     with pytest.raises(ValueError):
         FxQuote("EUR", "USD", "x", 9, 10, 1.1, 1.0)
+
+def test_fx_conversion_matches_independent_decimal_reference_exactly():
+    from decimal import localcontext
+
+    bid = Decimal("1.234500000001")
+    ask = Decimal("1.234700000009")
+    amount = Decimal("9876543210.123456789")
+    quote_value = FxQuote("EUR", "USD", "primary", 990, 995, bid, ask)
+    result = service(FakeFxProvider("primary", quote_value)).convert_for_risk(
+        amount, from_currency="EUR", to_currency="USD", now_ts=1_000,
+        max_age_seconds=30, max_spread_bps=Decimal("2"),
+    )
+    with localcontext() as context:
+        context.prec = 40
+        midpoint = (bid + ask) / Decimal("2")
+        expected_spread = (ask - bid) / midpoint * Decimal("10000")
+        expected_amount = amount * ask
+    assert result.rate == ask
+    assert result.amount == amount
+    assert result.converted_amount == expected_amount
+    assert result.spread_bps == expected_spread
+    assert result.converted_amount == result.amount * result.rate
+
+
+def test_fx_decimal_input_validation_rejects_negative_nonfinite_and_boolean_values():
+    fx = service(FakeFxProvider("primary", quote("primary")))
+    for invalid in (-1, Decimal("-0.01"), True, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            fx.convert_for_risk(
+                invalid, from_currency="EUR", to_currency="USD", now_ts=1_000
+            )
+
+
+def test_fx_decimal_conversion_does_not_apply_implicit_currency_rounding():
+    precise = Decimal("0.000000000123456789")
+    provider = FakeFxProvider(
+        "primary",
+        FxQuote("EUR", "USD", "primary", 990, 995,
+                Decimal("1.000000000001"), Decimal("1.000000000009")),
+    )
+    result = service(provider).convert_for_risk(
+        precise, from_currency="EUR", to_currency="USD", now_ts=1_000,
+    )
+    assert result.converted_amount == precise * Decimal("1.000000000009")
+    assert result.converted_amount.as_tuple().exponent < -2
