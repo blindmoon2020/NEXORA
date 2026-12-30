@@ -80,6 +80,14 @@ def test_ecb_sdmx_parser_resolves_coded_status_and_omits_missing_values():
     assert result[0].identity.startswith("ecb:EXR:")
 
 
+def test_ecb_parser_supports_implicit_single_obs_value_measure():
+    payload = ecb_payload()
+    del payload["data"]["structure"]["measures"]
+    result = parse_ecb_sdmx_json(payload, retrieved_at=FETCHED)
+    assert result[0].value == Decimal("1.17")
+    assert result[0].status == "A"
+
+
 def test_ecb_parser_rejects_out_of_range_observation_status_index():
     payload = ecb_payload()
     payload["data"]["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]["0"] = [1.17, 0, 99]
