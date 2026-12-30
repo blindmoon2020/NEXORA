@@ -189,3 +189,33 @@ Dedicated PostgreSQL 16 Data Gateway PR run [52727967682](https://github.com/bli
 - Manifest \`tested_head_sha\` = \`a22f48554a03afc26e7ae45ef80dac4d3e0e4ab7\`; \`tested_merge_sha\` and \`workflow_sha\` = \`98fd983be69eec98365dbb6263b2da0280cc57c9\`. The JUnit hash matches the artifact's extracted test file.
 
 PostgreSQL 16 Integration PR run [52727967727](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967727) completed successfully. The Data Gateway test passed. The 10-minute worker soak and its recovery-metrics validator were skipped on this focused feature branch by design; no worker-soak acceptance is claimed.
+
+## 8. Provider contract conformance and Data Rights review preparation — 2026-12-30
+
+**Branch:** feat/p4-provider-contract-conformance-2026-12-30  
+**Validation status:** implementation added; exact-head CI pending at the time of this report update.
+
+### DG-05 — Provider-neutral operational contract implementation
+
+Added a provider-neutral contract runner and deterministic tests:
+- Normalized immutable page envelope with schema version, request ID, continuation cursor and explicit partial-page marker.
+- Cursor-loop, repeated request ID, duplicate record, empty continuation page, unsupported schema and maximum-page rejection.
+- Bounded retry budget for adapter-classified transient failures.
+- Numeric or HTTP-date Retry-After parsing in HTTPS transport; 429, 500, 502, 503 and 504 are exposed as typed retryable provider errors. Permanent client errors are not retried.
+- Circuit breaker with threshold, open interval, single half-open recovery probe and cooldown restart after a failed recovery probe.
+- Stable record identity is mandatory to detect duplicates across pages.
+
+The generic runner is deliberately network-agnostic. It does not silently repair partial or stale data and does not create an actual provider adapter. Each future provider adapter must map its response schema and HTTP errors to this contract and pass the same conformance suite before onboarding. No live provider is connected.
+
+### DG-01 — Independent Data Rights review packet
+
+Prepared:
+- docs/audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md
+
+The packet specifies series-level evidence, purpose-separated permissions, reviewer independence, authority and conflict declarations, captured terms/metadata hashes, authenticated approval reference, revalidation and sign-off responsibilities.
+
+**Status remains NOT REVIEWED / NOT APPROVED.** No independent reviewer is assigned. The current manifest boolean third_party_rights_verified is supplied metadata and is not an authenticated reviewer signature. Synthetic OECD-like test identifiers and terms references are not legal evidence and do not establish any conclusion about OECD licensing.
+
+### Release boundary
+
+Provider contract implementation and tests do not authorize any data source. Keep live ingestion, customer display, redistribution, external-AI processing and production storage disabled until exact provider/dataset/series/territory/purpose review and authenticated independent Data, Security and qualified Legal/Compliance approval are recorded. The review packet is preparation only; it is not an independent review.
