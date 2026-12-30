@@ -71,7 +71,7 @@ def parse_ecb_sdmx_json(
     retrieved_at: datetime | None = None,
     source_url: str = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A",
 ) -> tuple[ProviderObservation, ...]:
-    """Parse one ECB SDMX-JSON series; missing observations are omitted, never imputed."""
+    """Parse one ECB SDMX-JSON series and resolve coded observation attributes."""
     try:
         dataset = payload["data"]["dataSets"][0]
         structure = payload["data"]["structure"]
@@ -84,24 +84,66 @@ def parse_ecb_sdmx_json(
         if len(series_map) != 1:
             raise ProviderContractError("ECB response must contain exactly one requested series")
         observations = next(iter(series_map.values()))["observations"]
-    except (KeyError, IndexError, StopIteration, TypeError) as exc:
+
+        measures = structure.get("measures", {}).get("observation", [])
+        if not isinstance(measures, list) or len(measures) != 1:
+            raise ProviderContractError("ECB response must define exactly one observation measure")
+        observation_attributes = structure.get("attributes", {}).get("observation", [])
+        if not isinstance(observation_attributes, list):
+            raise ProviderContractError("ECB observation attributes metadata is invalid")
+        status_attribute_index = next(
+            (index for index, item in enumerate(observation_attributes)
+             if isinstance(item, dict) and item.get("id") == "OBS_STATUS"),
+            None,
+        )
+        status_component = (
+            observation_attributes[status_attribute_index]
+            if status_attribute_index is not None else None
+        )
+        status_codes = status_component.get("values") if status_component else None
+        if status_codes is not None and not isinstance(status_codes, list):
+            raise ProviderContractError("ECB OBS_STATUS code list is invalid")
+    except ProviderContractError:
+        raise
+    except (KeyError, IndexError, StopIteration, TypeError, AttributeError) as exc:
         raise ProviderContractError("ECB SDMX-JSON structure is unsupported") from exc
+
     fetched = _retrieved_at(retrieved_at)
     output = []
     for raw_index, raw_value in observations.items():
         try:
             index = int(raw_index)
             period = periods[index]["id"]
+            if not isinstance(raw_value, list) or not raw_value:
+                raise ValueError("observation must be a non-empty array")
             value = raw_value[0]
-            status = raw_value[1] if len(raw_value) > 1 and raw_value[1] else None
             date.fromisoformat(period)
         except (ValueError, TypeError, IndexError, KeyError) as exc:
             raise ProviderContractError("ECB observation has invalid period or value shape") from exc
         if value is None:
             continue
+
+        status = None
+        if status_attribute_index is not None:
+            value_position = len(measures) + status_attribute_index
+            if len(raw_value) > value_position and raw_value[value_position] is not None:
+                raw_status = raw_value[value_position]
+                if status_codes is not None:
+                    if (isinstance(raw_status, bool) or not isinstance(raw_status, int)
+                            or not 0 <= raw_status < len(status_codes)):
+                        raise ProviderContractError("ECB OBS_STATUS index is outside its code list")
+                    status_entry = status_codes[raw_status]
+                    if not isinstance(status_entry, dict) or not isinstance(status_entry.get("id"), str):
+                        raise ProviderContractError("ECB OBS_STATUS code entry is invalid")
+                    status = status_entry["id"]
+                elif isinstance(raw_status, str):
+                    status = raw_status
+                else:
+                    raise ProviderContractError("ECB OBS_STATUS value is invalid")
+
         output.append(ProviderObservation(
             "ecb", "EXR", series_id, period, _decimal(value, field="ECB value"),
-            "USD per EUR", source_url, fetched, str(status) if status is not None else None,
+            "USD per EUR", source_url, fetched, status,
         ))
     return tuple(sorted(output, key=lambda item: item.period))
 
@@ -163,7 +205,6 @@ def parse_eurostat_jsonstat(
         fetched = _retrieved_at(retrieved_at)
         status_map = payload.get("status", {})
         output = []
-        # Iterate all positions but emit only the explicitly selected non-time dimensions.
         selected_positions = []
         for dim_id, codes in zip(ids, indexes):
             if dim_id == time_id:
@@ -181,7 +222,6 @@ def parse_eurostat_jsonstat(
                 dim_id: indexes[i][coordinates[i]] for i, dim_id in enumerate(ids)
             }
             period = dimension_codes[time_id]
-            # JSON-stat time periods may be annual, quarterly or monthly.
             if not isinstance(period, str) or not period.strip():
                 raise ProviderContractError("Eurostat period is invalid")
             unit = dimension_codes.get("unit", "unspecified")
