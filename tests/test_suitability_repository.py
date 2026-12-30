@@ -100,6 +100,10 @@ def test_review_create_is_idempotent_and_tenant_scoped():
     assert first.version == 1
     assert repository.get_review_case(tenant_id=TENANT, case_id=case.case_id) == first
     assert repository.get_review_case(tenant_id="other-tenant", case_id=case.case_id) is None
+    creation_chain = repository.get_audit_chain(tenant_id=TENANT, aggregate_id=case.case_id)
+    assert len(creation_chain) == 1
+    assert creation_chain[0].event_type == "suitability.review.pending"
+    assert verify_audit_chain(creation_chain) == (True, None)
 
 
 def test_idempotency_key_reuse_with_different_digest_is_rejected():
