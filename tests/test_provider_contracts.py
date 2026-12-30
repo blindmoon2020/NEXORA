@@ -52,11 +52,14 @@ def test_provider_contract_walks_all_pages_and_accepts_explicit_partial_page():
 
 def test_provider_contract_rejects_repeated_cursor_and_duplicate_records():
     repeated = runner()
+    calls = [0]
+
+    def repeated_cursor(_cursor):
+        calls[0] += 1
+        return page(({"id": str(calls[0])},), f"request-{calls[0]}", "same")
+
     with pytest.raises(ProviderContractError, match="pagination cursor"):
-        repeated.fetch_all(
-            lambda cursor: page(({"id": "a"},), f"request-{cursor}", "same"),
-            identity=lambda item: item["id"],
-        )
+        repeated.fetch_all(repeated_cursor, identity=lambda item: item["id"])
 
     duplicate = runner()
     responses = {
@@ -81,8 +84,11 @@ def test_provider_contract_rejects_schema_drift_and_duplicate_request_ids(bad_pa
 
 
 def test_provider_contract_rejects_empty_continuation_and_page_limit():
-    with pytest.raises(ValueError, match="empty page"):
-        page((), "request-1", "next")
+    with pytest.raises(ProviderContractError, match="empty page"):
+        runner().fetch_all(
+            lambda _cursor: page((), "request-1", "next"),
+            identity=lambda item: item["id"],
+        )
 
     pages = {
         None: page(({"id": "a"},), "request-1", "c1"),
