@@ -5070,3 +5070,179 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
                VALUES (%s,%s,%s,true,NULL)""",
             (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )
+
+
+def test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention(postgres):
+    """Exercise the real PG16 SECURITY DEFINER ingestion path and entitlement gates."""
+    import psycopg
+    from decimal import Decimal
+
+    connection = postgres
+    now = datetime.now(timezone.utc)
+    tenant_valid, tenant_expired, tenant_unlicensed = uuid4(), uuid4(), uuid4()
+    for tenant_id, label in (
+        (tenant_valid, "market-valid"),
+        (tenant_expired, "market-expired"),
+        (tenant_unlicensed, "market-unlicensed"),
+    ):
+        _create_test_tenant(connection, tenant_id, label=label)
+
+    instrument_id = uuid4()
+    symbol = f"PG16_FX_{instrument_id.hex[:10].upper()}"
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','USD')""",
+        (instrument_id, symbol),
+    )
+
+    # Active, valid retention for the accepted tenant.
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'pg16-test-provider',ARRAY[%s],ARRAY['research'],true,
+                   'DE',%s,%s,%s,%s)""",
+        (tenant_valid, symbol, now - timedelta(hours=1),
+         now + timedelta(hours=1), now + timedelta(minutes=30), "a" * 64),
+    )
+    # The row is valid now but its retention window has already expired.
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'pg16-test-provider',ARRAY[%s],ARRAY['research'],true,
+                   'DE',%s,%s,%s,%s)""",
+        (tenant_expired, symbol, now - timedelta(days=2),
+         now + timedelta(hours=1), now - timedelta(days=1), "b" * 64),
+    )
+
+    # PostgreSQL itself rejects unbounded retention after migration 0008.
+    with pytest.raises(psycopg.errors.NotNullViolation):
+        connection.execute(
+            """INSERT INTO nexora.data_entitlements
+               (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+                territory_code,valid_from,valid_until,retention_until,agreement_hash)
+               VALUES (%s,'pg16-test-provider',ARRAY[%s],ARRAY['research'],true,
+                       'DE',%s,%s,NULL,%s)""",
+            (tenant_unlicensed, symbol, now - timedelta(minutes=1),
+             now + timedelta(hours=1), "c" * 64),
+        )
+
+    observed_at = now - timedelta(minutes=2)
+    fetched_at = now - timedelta(minutes=1)
+    args = (
+        observed_at, uuid4(), instrument_id, "1m", "pg16-test-provider",
+        fetched_at, Decimal("1.1000000000"), Decimal("1.2000000000"),
+        Decimal("1.0000000000"), Decimal("1.1500000000"),
+        Decimal("25.0000000000"),
+    )
+
+    # Runtime role has EXECUTE on the fixed ingestion function, not direct
+    # table access. A signed tenant context and market_data:write are required.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_valid),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:write",),
+        signing_key=_tenant_test_key(tenant_valid),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute("SELECT * FROM nexora.data_entitlements").fetchall()
+    connection.execute("ROLLBACK")
+
+    # The database function independently enforces the write scope.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_valid),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:read",),
+        signing_key=_tenant_test_key(tenant_valid),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """SELECT nexora.ingest_market_observation(
+                 %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            args,
+        ).fetchone()
+    connection.execute("ROLLBACK")
+
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_valid),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:write",),
+        signing_key=_tenant_test_key(tenant_valid),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    accepted = connection.execute(
+        """SELECT nexora.ingest_market_observation(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        args,
+    ).fetchone()[0]
+    assert accepted is True
+    connection.execute("COMMIT")
+
+    stored = connection.execute(
+        """SELECT tenant_id,open,high,low,close,volume,provenance
+           FROM nexora.market_observations
+           WHERE tenant_id=%s AND observation_id=%s""",
+        (tenant_valid, args[1]),
+    ).fetchone()
+    assert stored is not None
+    assert stored[0] == tenant_valid
+    assert stored[1:6] == (
+        Decimal("1.1000000000"), Decimal("1.2000000000"),
+        Decimal("1.0000000000"), Decimal("1.1500000000"),
+        Decimal("25.0000000000"),
+    )
+    assert stored[6]["agreement_hash"] == "a" * 64
+    assert stored[6]["purpose"] == "research"
+
+    # An otherwise valid entitlement with expired retention is fail-closed.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_expired),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:write",),
+        signing_key=_tenant_test_key(tenant_expired),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    expired_args = (observed_at, uuid4(), *args[2:])
+    rejected = connection.execute(
+        """SELECT nexora.ingest_market_observation(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        expired_args,
+    ).fetchone()[0]
+    assert rejected is None
+    connection.execute("COMMIT")
+
+    # A tenant with no entitlement cannot borrow the valid tenant's licence.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_unlicensed),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:write",),
+        signing_key=_tenant_test_key(tenant_unlicensed),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    unlicensed_args = (observed_at, uuid4(), *args[2:])
+    rejected = connection.execute(
+        """SELECT nexora.ingest_market_observation(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        unlicensed_args,
+    ).fetchone()[0]
+    assert rejected is None
+    connection.execute("COMMIT")
+
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.market_observations WHERE observation_id IN (%s,%s)",
+        (expired_args[1], unlicensed_args[1]),
+    ).fetchone()[0] == 0

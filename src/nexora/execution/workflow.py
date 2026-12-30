@@ -6,6 +6,7 @@ from enum import Enum
 import hashlib
 import json
 import math
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from nexora.data.fx import FxConversionResult
@@ -55,15 +56,17 @@ def paper_decision_digest(
         "decision_units": decision_units, "risk_amount": risk_amount,
         "risk_reason": risk_reason,
         "unit_value_multiplier": unit_value_multiplier,
-        "quote_to_account_fx": quote_to_account_fx,
+        "quote_to_account_fx": str(quote_to_account_fx) if isinstance(quote_to_account_fx, Decimal) else quote_to_account_fx,
         "fx_conversion": None if fx_conversion is None else {
             "from_currency": fx_conversion.from_currency,
             "to_currency": fx_conversion.to_currency,
-            "rate": fx_conversion.rate,
+            "amount": str(fx_conversion.amount),
+            "converted_amount": str(fx_conversion.converted_amount),
+            "rate": str(fx_conversion.rate),
             "provider_id": fx_conversion.provider_id,
             "event_ts": fx_conversion.event_ts,
             "received_ts": fx_conversion.received_ts,
-            "spread_bps": fx_conversion.spread_bps,
+            "spread_bps": str(fx_conversion.spread_bps),
         },
         "risk_state": {
             "day_start_equity": state.day_start_equity,
@@ -167,7 +170,16 @@ class PaperExecutionWorkflow:
                 if fx_conversion.spread_bps > fx_max_spread_bps:
                     return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
                                            "FX conversion spread exceeds configured limit", None)
-                if not math.isclose(float(quote_to_account_fx), float(fx_conversion.rate), rel_tol=1e-12, abs_tol=1e-12):
+                try:
+                    supplied_fx_rate = (
+                        quote_to_account_fx
+                        if isinstance(quote_to_account_fx, Decimal)
+                        else Decimal(str(quote_to_account_fx))
+                    )
+                except (InvalidOperation, ValueError, TypeError):
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX rate does not match the approved conversion evidence", None)
+                if not supplied_fx_rate.is_finite() or supplied_fx_rate != fx_conversion.rate:
                     return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
                                            "FX rate does not match the approved conversion evidence", None)
         elif fx_conversion is not None:
@@ -186,7 +198,12 @@ class PaperExecutionWorkflow:
             symbol=symbol, side=side, entry=entry, stop=stop, equity=equity,
             state=state, volatility_scalar=volatility_scalar, now_ts=now_ts,
             unit_value_multiplier=unit_value_multiplier,
-            quote_to_account_fx=quote_to_account_fx,
+            # RiskGate is currently float-based. Keep the FX evidence Decimal
+            # in the approval digest, and make this precision boundary explicit.
+            quote_to_account_fx=float(
+                fx_conversion.rate if quote_currency is not None and quote_currency != account_currency
+                and fx_conversion is not None else quote_to_account_fx
+            ),
         )
         if not decision.approved:
             return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK, decision.reason, None)
@@ -319,8 +336,16 @@ class PostgresPaperExecutionWorkflow:
                 if fx_conversion.spread_bps > fx_max_spread_bps:
                     return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
                                            "FX conversion spread exceeds configured limit", None)
-                if not math.isclose(float(quote_to_account_fx), float(fx_conversion.rate),
-                                    rel_tol=1e-12, abs_tol=1e-12):
+                try:
+                    supplied_fx_rate = (
+                        quote_to_account_fx
+                        if isinstance(quote_to_account_fx, Decimal)
+                        else Decimal(str(quote_to_account_fx))
+                    )
+                except (InvalidOperation, ValueError, TypeError):
+                    return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
+                                           "FX rate does not match approved conversion evidence", None)
+                if not supplied_fx_rate.is_finite() or supplied_fx_rate != fx_conversion.rate:
                     return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK,
                                            "FX rate does not match approved conversion evidence", None)
         elif fx_conversion is not None:
@@ -336,7 +361,12 @@ class PostgresPaperExecutionWorkflow:
             symbol=symbol, side=side, entry=entry, stop=stop, equity=equity,
             state=state, volatility_scalar=volatility_scalar, now_ts=now_ts,
             unit_value_multiplier=unit_value_multiplier,
-            quote_to_account_fx=quote_to_account_fx,
+            # The current RiskGate contract is float-based; preserve Decimal
+            # FX evidence in the approval digest and convert only at this boundary.
+            quote_to_account_fx=float(
+                fx_conversion.rate if quote_currency is not None and quote_currency != account_currency
+                and fx_conversion is not None else quote_to_account_fx
+            ),
         )
         if not decision.approved:
             return PaperSubmission(order_id, SubmissionStatus.REJECTED_BY_RISK, decision.reason, None)

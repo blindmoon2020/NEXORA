@@ -113,3 +113,79 @@ This document records static inspection only. No test execution is claimed by th
 - Keep provider fixtures synthetic until exact rights, provenance and security evidence is approved.
 - Continue with demonstrated hardening and reproducible tests only; no paid data service is introduced.
 - P3 remains internally verified for synthetic engineering only on PR #416 head `399fa28adf3f95a96d8eaacac392a72325e1cca7`; independent human review and P2 production identity/authorization remain open.
+
+
+## 6. Follow-up engineering evidence — 2026-12-30
+
+**Implementation head reviewed:** \`947d9f359274386256f38f4d6901926668a777e8\`  
+**Scope:** source changes and CI evidence for the Data Gateway PostgreSQL path and direct FX Decimal conversion. This remains an engineering review, not independent legal, compliance, security or quantitative sign-off.
+
+### DG-02 — PostgreSQL retention and tenant enforcement
+
+- Dedicated Data Gateway PostgreSQL 16 run: [52727626289](https://github.com/blindmoon2020/NEXORA/actions/runs/52727626289).
+- PostgreSQL server major version was checked as 16 before executing the integration test.
+- JUnit: **1 test, 0 failures, 0 errors, 0 skipped**; runtime 0.700 s.
+- Test exercises the real \`nexora.ingest_market_observation\` SECURITY DEFINER function, signed tenant context, \`market_data:write\`, denied direct entitlement SELECT, active entitlement, persisted provenance, expired retention, cross-tenant non-reuse and NOT NULL retention.
+- Artifact ID: \`18230953959\`; ZIP SHA-256: \`834244baacdfaca4ad2de0597d06d8d16c06466a08121617945f68cdda8373f8\`.
+- Manifest \`tested_head_sha\` and \`workflow_sha\` both equal the implementation head above; manifest JUnit hash matches the extracted JUnit SHA-256.
+
+The general PostgreSQL 16 worker workflow now correctly skips worker-soak evidence validation when the 10-minute worker suite is intentionally skipped on focused feature branches. Both push run [52727626325](https://github.com/blindmoon2020/NEXORA/actions/runs/52727626325) and PR run [52727635288](https://github.com/blindmoon2020/NEXORA/actions/runs/52727635288) completed successfully; the Data Gateway PostgreSQL 16 test passed, while the separate worker soak and its metrics validation were skipped by design. This is **not** evidence that the worker soak passed.
+
+### DG-03 — Direct FX Decimal reference, direction and rounding
+
+- FX quote bid/ask, input amount, selected rate, converted amount and spread are normalized to \`Decimal\`; spread and conversion use a 40-digit local context.
+- Direct-pair direction is explicit: \`asset\` uses bid (liquidation value), \`liability\` uses ask (cover cost). Amounts remain absolute; the selected direction is retained in the result. The default remains \`liability\` to preserve the previous ask-side behavior.
+- Spread acceptance is inclusive at the configured maximum; a quote is rejected only when spread is greater than the configured maximum. An exact-boundary reference test and just-below-boundary rejection test were added.
+- The conversion path does not infer currency minor units or silently round. \`quantize_fx_amount\` requires explicit decimal places and a named Decimal rounding mode; tests cover HALF_EVEN, HALF_UP, DOWN and UP.
+- The new direction, spread-boundary and explicit-rounding tests are included in the full test suite. The focused P4 job was subsequently expanded to include \`tests/test_fx.py\`; its exact-head rerun is required before final acceptance.
+- The direction convention is an engineering contract, not yet an independently approved NEXORA accounting policy. Quant/Risk must confirm the treatment of signed positions, liabilities, fees, and cross rates before production use.
+- No implicit currency-rounding policy has been selected. Currency-specific scale, cash rounding, accounting rounding and exposure-conservative rounding remain distinct policy decisions.
+
+### DG-05 — Provider operational contracts: disposition
+
+The inspected provider boundary remains a minimal \`fetch_candles(...)\` protocol returning a sequence. The HTTPS transport provides useful security controls (TLS verification, host allowlist, redirect rejection, response-size cap and JSON content-type checks), but it is a transport primitive, not a complete provider adapter.
+
+| Contract capability | Evidence in current implementation | Audit disposition |
+|---|---|---|
+| Endpoint allowlist, TLS and redirect rejection | \`HttpsJsonTransport\` and TLS integration tests | Implemented at transport layer |
+| Response-size and JSON validation | Bounded read and content-type/JSON checks | Implemented at transport layer |
+| Pagination/cursors and partial pages | No provider-neutral pagination contract | Open |
+| Rate-limit handling and Retry-After | No retry/backoff contract | Open |
+| Retry budget, idempotency and outage recovery | No generic provider resilience policy | Open |
+| Duplicate-page detection and schema version/drift | No provider contract suite covering these cases | Open |
+| Circuit breaker/failover semantics | FX has explicit provider priority; market-data gateway has no equivalent operational contract | Open |
+
+No provider-specific adapter, live endpoint or paid data source is enabled by this PR. These missing operational capabilities must be implemented and tested against a named provider contract before onboarding a feed; generic retries must never convert stale, partial or duplicated responses into accepted observations.
+
+### DG-01 / DG-04 / DG-06 — Data Rights and source provenance: disposition
+
+- Rights authorization is fail-closed and exact-match on provider, dataset, series, territory, purpose, validity and revalidation deadline.
+- Storage, display, redistribution and external-AI permissions are separate; unapproved, conditional, unverified, expired or revalidation-due manifests are rejected.
+- Terms and metadata hashes provide byte-level consistency only. They do not prove the identity or authority of the reviewer, authenticate the source, or establish that a licence legally permits a particular use.
+- The manifest's \`third_party_rights_verified\` flag is supplied metadata; it is not an independently verified legal attestation.
+- No terms-of-use interpretation, third-party-rights determination, territory clearance, redistribution permission or external-AI permission is granted by this engineering audit.
+
+**Release gate:** keep real public-series and commercial-provider ingestion disabled until an authorized reviewer records exact evidence for provider, dataset, series, territory, intended use, storage/display/redistribution/AI permissions, attribution, retention, expiry and revalidation; obtain qualified Legal/Compliance and independent Data/Security review. Public accessibility and synthetic test fixtures are not a substitute.
+
+### 7. Overall disposition
+
+The PostgreSQL 16 Data Gateway integration and direct FX Decimal engineering tests have reproducible CI evidence on the implementation head cited above. Provider operational contracts and independent Data Rights verification are **not complete**. P4 is not approved for production or customer-facing use; research-only synthetic testing remains the permitted scope. The open worker soak is a separate acceptance item and is not covered by the focused feature-branch runs.
+
+
+### Exact-head consolidated CI confirmation — head \`a22f48554a03afc26e7ae45ef80dac4d3e0e4ab7\`
+
+- Full CI PR run [52727967617](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967617): success; both \`test\` and \`portfolio-optimizer\` jobs passed.
+- Full-suite JUnit: **1,511 collected; 1,324 passed; 0 failed; 0 errors; 187 skipped**. The skips are optional/integration/browser tests not enabled by this generic CI job; they are not counted as passing PostgreSQL tests.
+- Focused P4 JUnit: **70 passed; 0 failed; 0 skipped**. This run explicitly includes \`tests/test_fx.py\`, including asset/liability side, exact spread threshold, and rounding policy tests.
+- Artifact ID \`18231786140\`; ZIP SHA-256 \`7a39d92ca2fb4c2d1cee4778367b14fd2c66b45f4b2a2c97d5f484235216556e\`.
+- Full-suite JUnit SHA-256: \`e777d6f819c63cf7f267692c332d632840c9313a0cb0444127551846c09b2e77\`.
+- Focused JUnit SHA-256: \`d06482b29aea3961637555facfe2ee1ded3b5ccb45af256fcd1f207b0381a5f2\`.
+- Manifest \`tested_head_sha\` matches the exact implementation head. \`workflow_sha\` is the GitHub PR merge ref SHA \`98fd983be69eec98365dbb6263b2da0280cc57c9\`; both are recorded separately and the manifest file hashes match the downloaded JUnit files.
+
+Dedicated PostgreSQL 16 Data Gateway PR run [52727967682](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967682) also succeeded on that same head:
+- PostgreSQL major version check: success.
+- Data Gateway integration: **1 passed; 0 failed; 0 errors; 0 skipped**.
+- Artifact ID \`18231126577\`; ZIP SHA-256 \`3a3c62af5967ca3eaf57ebeb728302aa80d42ad56d80914585a6e2301d932e3d\`.
+- Manifest \`tested_head_sha\` = \`a22f48554a03afc26e7ae45ef80dac4d3e0e4ab7\`; \`tested_merge_sha\` and \`workflow_sha\` = \`98fd983be69eec98365dbb6263b2da0280cc57c9\`. The JUnit hash matches the artifact's extracted test file.
+
+PostgreSQL 16 Integration PR run [52727967727](https://github.com/blindmoon2020/NEXORA/actions/runs/52727967727) completed successfully. The Data Gateway test passed. The 10-minute worker soak and its recovery-metrics validator were skipped on this focused feature branch by design; no worker-soak acceptance is claimed.
