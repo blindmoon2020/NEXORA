@@ -177,8 +177,16 @@ class SyntheticSuitabilityRepository:
             raise TypeError("assessment_must_be_AssessmentResult")
         if assessment.tenant_id != tenant_id:
             raise InvalidTenantScope("assessment_tenant_scope_mismatch")
+        if not verify_audit_chain(assessment.audit_events)[0]:
+            raise RepositoryContractError("assessment_audit_chain_invalid")
+        if any(
+            event.tenant_id != tenant_id or event.aggregate_id != assessment.assessment_id
+            for event in assessment.audit_events
+        ):
+            raise InvalidTenantScope("assessment_audit_chain_scope_mismatch")
         idem_key = (tenant_id, "create_assessment", contract_version, idempotency_key)
         resource_key = (tenant_id, assessment.assessment_id)
+        audit_key = (tenant_id, assessment.assessment_id)
         with self._lock:
             previous = self._assessment_idempotency.get(idem_key)
             if previous is not None:
@@ -188,9 +196,20 @@ class SyntheticSuitabilityRepository:
                 return old_result
             if resource_key in self._assessments:
                 raise IdempotencyConflict("assessment_id_already_exists")
-            # Both records become visible while holding one lock.
+            if audit_key in self._audit_chains:
+                raise IdempotencyConflict("assessment_audit_chain_already_exists")
+            for event in assessment.audit_events:
+                indexed = self._audit_event_index.get((tenant_id, event.event_id))
+                if indexed is not None:
+                    raise IdempotencyConflict("assessment_audit_event_id_already_used")
+            # Assessment, idempotency receipt and original audit chain commit together.
             self._assessments[resource_key] = assessment
             self._assessment_idempotency[idem_key] = (request_sha256, assessment)
+            self._audit_chains[audit_key] = assessment.audit_events
+            for event in assessment.audit_events:
+                self._audit_event_index[(tenant_id, event.event_id)] = (
+                    assessment.assessment_id, event.event_hash, event,
+                )
             return assessment
 
     def get_assessment(self, *, tenant_id: str, assessment_id: str) -> AssessmentResult | None:
@@ -204,7 +223,8 @@ class SyntheticSuitabilityRepository:
 
     def create_review_case_idempotent(
         self, *, tenant_id: str, idempotency_key: str, request_sha256: str,
-        case: ReviewCase, contract_version: str = "1.0.0",
+        case: ReviewCase, audit_event: AuditEvent,
+        expected_audit_sequence: int = 0, contract_version: str = "1.0.0",
     ) -> VersionedReviewCase:
         self._validate_common(
             tenant_id=tenant_id, idempotency_key=idempotency_key,
@@ -216,20 +236,53 @@ class SyntheticSuitabilityRepository:
             raise InvalidTenantScope("review_case_tenant_scope_mismatch")
         if case.state is not ReviewCaseState.PENDING:
             raise RepositoryContractError("new_review_case_must_be_pending")
+        if not isinstance(audit_event, AuditEvent):
+            raise TypeError("audit_event_must_be_AuditEvent")
+        if audit_event.tenant_id != tenant_id or audit_event.aggregate_id != case.case_id:
+            raise InvalidTenantScope("review_case_creation_audit_scope_mismatch")
+        if audit_event.event_type != "suitability.review.pending":
+            raise RepositoryContractError("review_case_creation_audit_event_type_mismatch")
+        if audit_event.actor_ref != case.created_by or audit_event.occurred_at != case.created_at:
+            raise RepositoryContractError("review_case_creation_audit_actor_or_time_mismatch")
+        if audit_event.payload_sha256 != self.review_case_payload_sha256(case):
+            raise RepositoryContractError("review_case_creation_audit_payload_mismatch")
+        if type(expected_audit_sequence) is not int or expected_audit_sequence < 0:
+            raise ValueError("expected_audit_sequence_must_be_non_negative_integer")
         idem_key = (tenant_id, "create_review_case", contract_version, idempotency_key)
         resource_key = (tenant_id, case.case_id)
+        audit_key = (tenant_id, case.case_id)
+        event_key = (tenant_id, audit_event.event_id)
         with self._lock:
             previous = self._review_idempotency.get(idem_key)
             if previous is not None:
                 old_digest, old_result = previous
                 if old_digest != request_sha256:
                     raise IdempotencyConflict("idempotency_key_reused_with_different_request")
+                if old_result.case != case:
+                    raise IdempotencyConflict("idempotent_review_case_snapshot_mismatch")
                 return old_result
-            if resource_key in self._reviews:
+            if resource_key in self._reviews or audit_key in self._audit_chains:
                 raise IdempotencyConflict("review_case_id_already_exists")
+            if len(self._audit_chains.get(audit_key, ())) != expected_audit_sequence:
+                raise StaleVersion("review_creation_audit_sequence_mismatch")
+            if event_key in self._audit_event_index:
+                raise IdempotencyConflict("audit_event_id_already_used")
+            new_chain = append_audit_event(
+                (), event_id=audit_event.event_id, tenant_id=tenant_id,
+                aggregate_id=case.case_id, event_type=audit_event.event_type,
+                actor_ref=audit_event.actor_ref, occurred_at=audit_event.occurred_at,
+                payload_sha256=audit_event.payload_sha256,
+            )
+            if new_chain[-1] != audit_event:
+                raise RepositoryContractError("review_creation_audit_chain_position_or_hash_mismatch")
             stored = VersionedReviewCase(version=1, case=case)
+            # Review aggregate, idempotency receipt and creation audit commit together.
             self._reviews[resource_key] = stored
             self._review_idempotency[idem_key] = (request_sha256, stored)
+            self._audit_chains[audit_key] = new_chain
+            self._audit_event_index[event_key] = (
+                case.case_id, audit_event.event_hash, audit_event,
+            )
             return stored
 
     def get_review_case(self, *, tenant_id: str, case_id: str) -> VersionedReviewCase | None:
