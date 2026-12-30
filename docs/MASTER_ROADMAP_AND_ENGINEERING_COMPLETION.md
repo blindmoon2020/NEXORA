@@ -639,3 +639,12 @@ Evidence register: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVI
 - Exact-head CI for the new branch is pending. **P4 remains OPEN / NOT ACCEPTED.**
 
 Evidence: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
+
+### Latest provider onboarding validation update — 2026-12-30
+
+- Owner confirmed World Bank GDP API JSON is displayed successfully in their browser.
+- PR #422 first CI attempt found one test-double mismatch: 1,352 passed, 1 failed, 187 skipped. Corrected the fake transport to satisfy the concrete HTTPS transport contract.
+- Verified official Eurostat HICP dimensions use `coicop18`; corrected adapter request and test fixtures accordingly. Tightened World Bank nested metadata validation.
+- Latest PR #422 head: `50a1040078dc42f85270f5a940cf0d45bc760297`. Fresh exact-head CI is not available yet; validation remains pending.
+- FRED remains excluded; API-key readiness is not a data licence or commercial-use approval.
+- P4 remains OPEN / NOT ACCEPTED.
