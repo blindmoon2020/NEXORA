@@ -169,6 +169,19 @@ def assess_suitability(
             None, audit_events, as_of, actor_ref,
         )
 
+    # Freshness is a mandatory P3 gate. A missing policy must never silently
+    # disable stale-evidence checks; keep the outcome blocked until an explicit
+    # policy-derived maximum age is supplied.
+    if max_evidence_age is None:
+        return _build_result(
+            assessment_id, tenant_id, subject_id, purpose,
+            AssessmentStatus.BLOCKED_EVIDENCE_INVALID, selected.policy_id, selected.version,
+            evidence_ids, ("evidence_freshness_policy_missing",), None,
+            audit_events, as_of, actor_ref,
+        )
+    if not isinstance(max_evidence_age, timedelta) or max_evidence_age < timedelta(0):
+        raise ValueError("max_evidence_age must be a non-negative timedelta")
+
     missing = set(selected.required_evidence_types) - {x.evidence_type for x in evidence}
     evidence_reasons = ["required_evidence_type_missing"] if missing else []
     for item in evidence:
