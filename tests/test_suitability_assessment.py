@@ -414,8 +414,15 @@ def test_assessment_result_rejects_invalid_or_missing_audit_chain():
 def test_assessment_result_binds_initial_audit_payload_digest_to_canonical_snapshot():
     result = assess()
     expected = _payload_digest(
-        result.status, result.policy_id, result.policy_version,
-        result.evidence_ids, result.reason_codes,
+        assessment_id=result.assessment_id,
+        tenant_id=result.tenant_id,
+        subject_id=result.subject_id,
+        purpose=result.purpose,
+        status=result.status,
+        policy_id=result.policy_id,
+        policy_version=result.policy_version,
+        evidence_ids=result.evidence_ids,
+        reasons=result.reason_codes,
     )
     assert result.audit_events[0].payload_sha256 == expected
 
@@ -433,6 +440,17 @@ def test_assessment_result_binds_initial_audit_payload_digest_to_canonical_snaps
     with pytest.raises(ValueError, match="assessment_audit_chain_payload_digest_mismatch"):
         replace(result, audit_events=mismatched_chain)
 
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [("subject_id", "synthetic-other-subject"), ("purpose", "synthetic-other-purpose")],
+)
+def test_blocked_assessment_audit_digest_binds_subject_and_purpose(field, replacement):
+    result = assess(max_evidence_age=None)
+    assert result.review_case is None
+    with pytest.raises(ValueError, match="assessment_audit_chain_payload_digest_mismatch"):
+        replace(result, **{field: replacement})
 
 def test_assessment_result_rejects_audit_chain_from_another_tenant():
     from nexora.suitability.audit_chain import append_audit_event
