@@ -292,3 +292,9 @@ These documents distinguish repository engineering from independent operational 
 
 - [NEXORA Product and Architecture Decision Register](docs/architecture/PRODUCT_AND_ARCHITECTURE_DECISIONS_2026-12-22.md)
 - The authoritative remaining-work sequence and acceptance gates are in the [Master Roadmap](docs/MASTER_ROADMAP_AND_ENGINEERING_COMPLETION.md).
+
+## P4 provider onboarding — 2026-12-30
+
+Owner-reported access: ECB and Eurostat working; World Bank not yet tested by the owner; FRED registration complete. A public World Bank GDP API request was independently observed returning JSON from the research environment, but owner-machine and CI access are not yet established. The current Eurostat HICP dataset is `prc_hicp_minr`; the older `prc_hicp_midx` dataset is marked no longer updated. ECB and Eurostat reuse policies have dataset/third-party exceptions; World Bank datasets may also have upstream restrictions. FRED is not admitted for NEXORA pending exact series-owner rights and terms review. No source is approved for production, customer display, redistribution, external-AI processing or execution pricing.
+
+See [P4 Provider Onboarding and Data Rights Status](docs/data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md). P4 remains OPEN; provider adapters, exact series entitlement records and independent Data/Security/Legal review remain outstanding.

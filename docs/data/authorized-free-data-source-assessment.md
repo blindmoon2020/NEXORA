@@ -43,3 +43,15 @@
 - FRED legal terms: https://fred.stlouisfed.org/legal/
 
 **Status:** rights assessment documented; no commercial market-price provider approved; no production/Staging price feed authorized.
+
+## Provider-specific onboarding follow-up — 2026-12-30
+
+The current observed status and candidate series are maintained in [P4 Provider Onboarding and Data Rights Status](P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
+
+Important corrections:
+- Eurostat's older `prc_hicp_midx` HICP dataset is marked no longer updated and replaced by `prc_hicp_minr`; new integration work must use the current dataset and verify exact dimensions.
+- ECB's candidate `EXR.D.USD.EUR.SP00.A` is a daily reference rate, not executable bid/ask pricing.
+- World Bank's `NY.GDP.MKTP.CD` endpoint returned JSON in a research-environment smoke check; the owner has not yet tested it locally. World Bank's default CC BY 4.0 position has third-party dataset/indicator exceptions.
+- FRED account registration does not authorize commercial NEXORA use. FRED's general content licence is personal/non-commercial, series owners may impose additional restrictions, and API applications for other users have additional terms. Keep FRED unadmitted pending exact series rights and eligibility review.
+
+No provider or series is approved for production by this update. Terms capture/hash, exact series-level decisions, provider adapters and independent Data/Security/Legal sign-off remain open.
