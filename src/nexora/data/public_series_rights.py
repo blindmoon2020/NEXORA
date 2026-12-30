@@ -246,4 +246,5 @@ def authorize_authenticated_public_series_use(
         purpose=purpose,
         will_store=will_store,
         now_ts=now_ts,
+        will_backup=will_backup,
     )
