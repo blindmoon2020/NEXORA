@@ -23,7 +23,7 @@ def _tenant_test_key(tenant_id):
 TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
 TEST_CONTEXT_SCOPES = (
     "api:rate-limit", "audit:write", "market_data:read",
-    "outbox:quarantine:release", "paper_accounting:write",
+    "outbox:quarantine:release", "data_rights:admin", "paper_accounting:write",
     "paper_order:create", "portfolio:read", "research:write",
 )
 
@@ -96,6 +96,21 @@ def postgres():
         FOR EACH ROW EXECUTE FUNCTION public.nexora_test_provision_tenant_context_key();
     """)
     connection.execute("GRANT USAGE ON SCHEMA nexora_private TO nexora_runtime_test")
+    connection.execute("""
+        GRANT EXECUTE ON FUNCTION nexora_private.register_rights_trust_key(
+            text,bytea,text,text,text[],boolean,bigint,bigint
+        ) TO nexora_runtime_test;
+        GRANT EXECUTE ON FUNCTION nexora_private.record_rights_approval(
+            text,text,text,text,char,integer,char,text,text,text,text,boolean,bigint,text,bytea,bytea
+        ) TO nexora_runtime_test;
+        GRANT EXECUTE ON FUNCTION nexora_private.revoke_rights_trust_key(text,text),
+            nexora_private.revoke_rights_approval(text,text) TO nexora_runtime_test;
+        GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(
+            text,text,text,char,char,bigint
+        ) TO nexora_runtime_test;
+        GRANT SELECT ON nexora_private.active_rights_approvals,
+            nexora_private.rights_audit_events TO nexora_runtime_test;
+    """)
     connection.execute("GRANT EXECUTE ON FUNCTION nexora_private.current_tenant_id(), nexora_private.current_subject_id(), nexora_private.current_has_scope(text) TO nexora_runtime_test")
     connection.execute(
         """GRANT EXECUTE ON FUNCTION nexora_private.establish_tenant_context(
@@ -5359,3 +5374,98 @@ def test_postgres16_signed_rights_gate_denies_before_real_storage_write(postgres
     with pytest.raises(PublicSeriesRightsError, match="rights_signing_key_revoked"):
         build_store(attestation).append(**args)
     assert connection.execute("SELECT count(*) FROM nexora_rights_gate_probe").fetchone()[0] == 1
+
+
+def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres):
+    """Signed-scope writes persist in PG16; revocation and audit share one transaction."""
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="rights-registry")
+    _tenant_transaction(connection, tenant_id)
+
+    key_id = f"synthetic-key-{uuid4().hex}"
+    approval_id = f"synthetic-approval-{uuid4().hex}"
+    public_key = b"p" * 32
+    signing_payload = b'{"synthetic":true,"schema_version":1}'
+    signature = b"s" * 64
+    manifest_hash = "a" * 64
+
+    connection.execute(
+        """SELECT nexora_private.register_rights_trust_key(
+            %s,%s,%s,%s,%s,%s,%s,%s
+        )""",
+        (key_id, public_key, "synthetic-reviewer", "NEXORA test authority",
+         ["data_rights"], True, 100, 1000),
+    )
+    connection.execute(
+        """SELECT nexora_private.record_rights_approval(
+            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+        )""",
+        (approval_id, "synthetic-provider", "synthetic-dataset", "SERIES.DE.TEST",
+         "DE", 1, manifest_hash, "synthetic-reviewer", "NEXORA test authority",
+         "data_rights", "TEST-REVIEW-001", False, 200, key_id,
+         signing_payload, signature),
+    )
+    active = connection.execute(
+        """SELECT approval_id,revision,manifest_sha256
+             FROM nexora_private.active_rights_approvals
+            WHERE provider_id='synthetic-provider'
+              AND dataset_id='synthetic-dataset'
+              AND series_key='SERIES.DE.TEST' AND territory_code='DE'"""
+    ).fetchone()
+    assert active == (approval_id, 1, manifest_hash)
+    locked = connection.execute(
+        """SELECT approval_id,revision,manifest_sha256,key_id,public_key,
+                  signing_payload,signature
+             FROM nexora_private.lock_active_rights_approval(
+                 %s,%s,%s,%s,%s,%s)""",
+        ("synthetic-provider", "synthetic-dataset", "SERIES.DE.TEST",
+         "DE", manifest_hash, 300),
+    ).fetchone()
+    assert locked == (approval_id, 1, manifest_hash, key_id, public_key,
+                      signing_payload, signature)
+
+    connection.execute(
+        "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
+        (key_id, "synthetic_test_revocation"),
+    )
+    assert connection.execute(
+        "SELECT count(*) FROM nexora_private.active_rights_approvals WHERE approval_id=%s",
+        (approval_id,),
+    ).fetchone()[0] == 0
+    denied_after_revoke = connection.execute(
+        """SELECT approval_id FROM nexora_private.lock_active_rights_approval(
+            %s,%s,%s,%s,%s,%s)""",
+        ("synthetic-provider", "synthetic-dataset", "SERIES.DE.TEST",
+         "DE", manifest_hash, 300),
+    ).fetchone()
+    assert denied_after_revoke is None
+
+    events = connection.execute(
+        """SELECT event_id,event_type,actor_subject,object_id,event_payload,
+                  previous_event_sha256,event_sha256,
+                  encode(public.digest(
+                    convert_to(previous_event_sha256::text,'UTF8') ||
+                    convert_to(jsonb_build_object(
+                        'event_type',event_type,'actor_subject',actor_subject,
+                        'object_id',object_id,'event_payload',event_payload,
+                        'previous_event_sha256',previous_event_sha256::text
+                    )::text,'UTF8'),'sha256'),'hex')
+             FROM nexora_private.rights_audit_events ORDER BY event_id"""
+    ).fetchall()
+    assert [row[1] for row in events[-3:]] == [
+        "trust_key_registered", "approval_recorded", "trust_key_revoked"
+    ]
+    assert all(row[6] == row[7] for row in events)
+    assert all(events[i][5] == events[i-1][6] for i in range(1,len(events)))
+    connection.execute("COMMIT")
+
+    # The table owner is still blocked by the append-only trigger.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_rights_registry_owner")
+    with pytest.raises(Exception, match="append-only"):
+        connection.execute(
+            "UPDATE nexora_private.rights_audit_events SET object_id='tampered' WHERE event_id=%s",
+            (events[0][0],),
+        )
+    connection.execute("ROLLBACK")
