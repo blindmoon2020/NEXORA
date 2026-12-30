@@ -290,3 +290,85 @@ def test_review_transition_requires_matching_audit_event_and_version():
             tenant_id=TENANT, case_id=case.case_id, expected_version=1,
             next_case=rejected, audit_event=stale_event, expected_audit_sequence=1,
         )
+
+def test_appeal_preserves_original_decision_and_creates_separate_rereview_case():
+    from nexora.suitability.review import create_re_review_case, submit_appeal
+
+    repository = SyntheticSuitabilityRepository()
+    original = pending_case()
+    repository.create_review_case_idempotent(
+        tenant_id=TENANT, idempotency_key="create-original",
+        request_sha256=REQUEST_DIGEST, case=original,
+    )
+    rejected = decide(original)
+    decision_event = audit_event(
+        case_id=original.case_id, event_id="decision-event-001",
+        case=rejected,
+    )
+    rejected_stored = repository.compare_and_swap_review(
+        tenant_id=TENANT, case_id=original.case_id, expected_version=1,
+        next_case=rejected, audit_event=decision_event, expected_audit_sequence=0,
+    )
+
+    appealed = submit_appeal(
+        rejected_stored.case,
+        appeal_id="synthetic-appeal-001",
+        appellant_id="synthetic-subject-001",
+        rationale="Synthetic appeal.",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    appeal_event = audit_event(
+        case_id=original.case_id, event_id="appeal-event-001",
+        case=appealed,
+    )
+    appealed_stored = repository.compare_and_swap_review(
+        tenant_id=TENANT, case_id=original.case_id, expected_version=2,
+        next_case=appealed, audit_event=appeal_event, expected_audit_sequence=1,
+    )
+
+    rereview = create_re_review_case(
+        appealed_stored.case,
+        appealed_stored.case.appeal_event,
+        case_id="synthetic-review-002",
+        created_by="synthetic-review-coordinator",
+        created_at=NOW + timedelta(minutes=3),
+    )
+    rereview_stored = repository.create_review_case_idempotent(
+        tenant_id=TENANT, idempotency_key="create-rereview",
+        request_sha256=hashlib.sha256(b"synthetic rereview").hexdigest(),
+        case=rereview,
+    )
+
+    assert rejected_stored.case.state is ReviewCaseState.REJECTED
+    assert appealed_stored.case.state is ReviewCaseState.APPEALED
+    assert appealed_stored.case.decision_event == rejected_stored.case.decision_event
+    assert rereview_stored.version == 1
+    assert rereview_stored.case.state is ReviewCaseState.PENDING
+    assert rereview_stored.case.prior_case_id == original.case_id
+    assert rereview_stored.case.excluded_reviewer_ids == ("synthetic-reviewer-001",)
+    assert len(repository.get_audit_chain(tenant_id=TENANT, aggregate_id=original.case_id)) == 2
+
+
+def test_replayed_transition_cannot_change_snapshot_behind_same_event_id():
+    repository = SyntheticSuitabilityRepository()
+    case = pending_case()
+    repository.create_review_case_idempotent(
+        tenant_id=TENANT, idempotency_key="create-001",
+        request_sha256=REQUEST_DIGEST, case=case,
+    )
+    rejected = decide(case)
+    event = audit_event(case_id=case.case_id, event_id="review-event-001", case=rejected)
+    repository.compare_and_swap_review(
+        tenant_id=TENANT, case_id=case.case_id, expected_version=1,
+        next_case=rejected, audit_event=event, expected_audit_sequence=0,
+    )
+    altered_decision = replace(
+        rejected.decision_event, rationale="Altered synthetic rationale."
+    )
+    altered_case = replace(rejected, decision_event=altered_decision)
+    with pytest.raises(RepositoryContractError, match="audit_payload_does_not_bind"):
+        repository.compare_and_swap_review(
+            tenant_id=TENANT, case_id=case.case_id, expected_version=1,
+            next_case=altered_case, audit_event=event, expected_audit_sequence=0,
+        )
+
