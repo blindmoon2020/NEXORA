@@ -32,10 +32,10 @@ def ecb_payload():
 
 
 def eurostat_payload():
-    ids = ["freq", "unit", "geo", "coicop", "time"]
+    ids = ["freq", "unit", "geo", "coicop18", "time"]
     codes = {
         "freq": ["M"], "unit": ["I15"], "geo": ["DE"],
-        "coicop": ["CP00"], "time": ["2026-10", "2026-11"],
+        "coicop18": ["CP00"], "time": ["2026-10", "2026-11"],
     }
     return {
         "version": "2.0", "class": "dataset", "id": ids, "size": [1, 1, 1, 1, 2],
@@ -78,7 +78,7 @@ def test_ecb_parser_rejects_unexpected_multiple_series_and_invalid_period():
 
 def test_eurostat_jsonstat_parser_maps_flat_dimensions_and_status():
     result = parse_eurostat_jsonstat(
-        eurostat_payload(), filters={"geo": "DE", "unit": "I15", "coicop": "CP00"},
+        eurostat_payload(), filters={"geo": "DE", "unit": "I15", "coicop18": "CP00"},
         retrieved_at=FETCHED,
     )
     assert [item.period for item in result] == ["2026-10", "2026-11"]
@@ -98,7 +98,7 @@ def test_eurostat_parser_rejects_invalid_dimensions_and_unknown_filter():
 def test_eurostat_parser_supports_sparse_values_and_omits_nulls():
     payload = eurostat_payload()
     payload["value"] = {"0": 100.1}
-    result = parse_eurostat_jsonstat(payload, filters={"geo": "DE", "unit": "I15", "coicop": "CP00"})
+    result = parse_eurostat_jsonstat(payload, filters={"geo": "DE", "unit": "I15", "coicop18": "CP00"})
     assert len(result) == 1
     assert result[0].period == "2026-10"
 
@@ -152,6 +152,6 @@ def test_official_client_validates_input_before_network():
     with pytest.raises(ValueError, match="last_n"):
         client.fetch_ecb_usd_eur(last_n=0)
     with pytest.raises(ValueError, match="geo"):
-        client.fetch_eurostat_hicp(geo="", unit="I15", coicop="CP00")
+        client.fetch_eurostat_hicp(geo="", unit="I15", coicop18="CP00")
     with pytest.raises(ValueError, match="country_code"):
         client.fetch_world_bank_gdp(country_code="US")
