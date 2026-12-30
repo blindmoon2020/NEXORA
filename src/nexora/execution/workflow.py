@@ -55,7 +55,7 @@ def paper_decision_digest(
         "decision_units": decision_units, "risk_amount": risk_amount,
         "risk_reason": risk_reason,
         "unit_value_multiplier": unit_value_multiplier,
-        "quote_to_account_fx": quote_to_account_fx,
+        "quote_to_account_fx": str(quote_to_account_fx) if isinstance(quote_to_account_fx, Decimal) else quote_to_account_fx,
         "fx_conversion": None if fx_conversion is None else {
             "from_currency": fx_conversion.from_currency,
             "to_currency": fx_conversion.to_currency,
