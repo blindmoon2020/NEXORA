@@ -631,3 +631,19 @@ This is a normative architecture contract, not a claim that the corresponding se
 6. Authenticated tenant-scoped Dashboard API integration.
 
 P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. P3 production persistence, real investor data, customer-facing suitability and live execution remain disabled. Data-rights approval must be exact-series and purpose-specific; quantitative and Risk sign-off must be independent. No stage is accepted by documentation or green CI alone.
+
+
+## 2026-12-30 — P3 contract review and synthetic repository adapter
+
+PR #415 was retargeted to use PR #414's engineering branch as its base. This makes it a properly stacked documentation PR rather than repeating the P3 source changes from #414 in its diff. PR #415 remains Draft/open/unmerged. Its exact head aee1bbffa19219ad7fe2dbcf10d60e70618c3714 had nine successful pull_request workflows: NEXORA CI, Portfolio Optimizer, PostgreSQL Integration, PostgreSQL 16 Integration, Security, Browser E2E, Local R2, S3-compatible backup, OIDC verification and Stage 7 Worker Smoke. NEXORA CI reported 1,315 passed, 186 skipped and 2 warnings; the Portfolio Optimizer job reported 6 passed. Dedicated PG16 workflows succeeded, but this is not evidence that a P3 PostgreSQL repository exists.
+
+Contract review corrected the P3 review lifecycle: an appeal preserves the original approved/rejected decision and creates a separate linked re-review case; it does not mutate the old case into a new pending review. Contract version is explicitly 1.0.0. Review audit payloads must bind the canonical case snapshot and actor/time.
+
+A follow-on implementation branch feat/p3-synthetic-repository-adapter-2026-12-30 was created from PR #415 head. It adds:
+- src/nexora/suitability/repository.py — process-local, lock-protected SyntheticSuitabilityRepository for test contracts only; idempotent assessment/review creation, tenant-scoped lookups, optimistic review compare-and-swap, audit append-once, replay receipts and canonical review snapshot digest binding.
+- tests/test_suitability_repository.py — synthetic idempotency, cross-tenant denial, immutable case identity, audit replay, CAS concurrency, event binding and stale-version tests.
+- tests/test_suitability_assessment.py — negative/wrong-type freshness-policy tests and assessment repository idempotency/tenant/authority tests.
+
+This adapter is deliberately NOT durable, multi-process safe, authenticated or production eligible. It uses a process-local RLock only. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. PostgreSQL 16 persistence, real identity/authorization, customer data, production suitability and live execution remain disabled.
+
+Latest implementation branch head at documentation update: 4c7ac2fbfb7299794ed71cadea90b99187de464a. No CI run or local test result was available at the time of this update. Do not mark the adapter tests as passed until exact-head CI and test logs are inspected. No PR merge has been performed.
