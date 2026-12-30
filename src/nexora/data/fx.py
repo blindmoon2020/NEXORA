@@ -1,17 +1,24 @@
-"""Timestamped, allowlisted FX conversion for risk calculations.
+"""Timestamped, allowlisted FX conversion using Decimal arithmetic.
 
 Only explicit direct currency pairs are accepted. Missing, stale, future-dated,
 wide-spread or inconsistent quotes fail closed; no synthetic fallback is used.
+All financial inputs and outputs are normalized to Decimal. Legacy float inputs
+are accepted through Decimal(str(value)) to avoid importing their binary
+representation into subsequent calculations; callers should pass Decimal.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, localcontext
 import math
 import re
 from typing import Mapping, Protocol, Sequence
 
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
+_FX_PRECISION = 40
+_FX_SCALE = Decimal("10000")
+_Number = Decimal | int | float | str
 
 
 def _currency(name: str, value: str) -> None:
@@ -24,11 +31,23 @@ def _timestamp(name: str, value: int) -> None:
         raise ValueError(f"{name} must be a non-negative integer")
 
 
-def _positive(name: str, value: float) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be numeric")
-    if not math.isfinite(float(value)) or value <= 0:
-        raise ValueError(f"{name} must be finite and positive")
+def _decimal(name: str, value: _Number, *, non_negative: bool = False,
+             positive: bool = False) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int, float, str)):
+        raise ValueError(f"{name} must be a Decimal-compatible numeric value")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    try:
+        result = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"{name} must be a valid decimal number") from exc
+    if not result.is_finite():
+        raise ValueError(f"{name} must be finite")
+    if positive and result <= 0:
+        raise ValueError(f"{name} must be positive")
+    if non_negative and result < 0:
+        raise ValueError(f"{name} must be non-negative")
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,8 +57,8 @@ class FxQuote:
     provider_id: str
     event_ts: int
     received_ts: int
-    bid: float
-    ask: float
+    bid: Decimal
+    ask: Decimal
 
     def __post_init__(self) -> None:
         _currency("base_currency", self.base_currency)
@@ -52,10 +71,12 @@ class FxQuote:
         _timestamp("received_ts", self.received_ts)
         if self.event_ts > self.received_ts:
             raise ValueError("FX event timestamp cannot exceed receive timestamp")
-        _positive("bid", self.bid)
-        _positive("ask", self.ask)
-        if self.bid > self.ask:
+        bid = _decimal("bid", self.bid, positive=True)
+        ask = _decimal("ask", self.ask, positive=True)
+        if bid > ask:
             raise ValueError("FX bid cannot exceed ask")
+        object.__setattr__(self, "bid", bid)
+        object.__setattr__(self, "ask", ask)
 
 
 class FxRateProvider(Protocol):
@@ -78,13 +99,13 @@ class FxConversionAttempt:
 class FxConversionResult:
     from_currency: str
     to_currency: str
-    amount: float
-    converted_amount: float
-    rate: float
+    amount: Decimal
+    converted_amount: Decimal
+    rate: Decimal
     provider_id: str
     event_ts: int
     received_ts: int
-    spread_bps: float
+    spread_bps: Decimal
     attempts: tuple[FxConversionAttempt, ...]
 
     def __post_init__(self) -> None:
@@ -92,27 +113,25 @@ class FxConversionResult:
         _currency("to_currency", self.to_currency)
         if not isinstance(self.provider_id, str) or not self.provider_id.strip():
             raise ValueError("provider_id must be a non-empty string")
-        for name, value in (("amount", self.amount), ("converted_amount", self.converted_amount)):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"{name} must be numeric")
-            if not math.isfinite(float(value)) or value < 0:
-                raise ValueError(f"{name} must be finite and non-negative")
-        _positive("rate", self.rate)
+        amount = _decimal("amount", self.amount, non_negative=True)
+        converted = _decimal("converted_amount", self.converted_amount, non_negative=True)
+        rate = _decimal("rate", self.rate, positive=True)
+        spread = _decimal("spread_bps", self.spread_bps, non_negative=True)
         _timestamp("event_ts", self.event_ts)
         _timestamp("received_ts", self.received_ts)
         if self.event_ts > self.received_ts:
             raise ValueError("FX result event timestamp cannot exceed receive timestamp")
-        if isinstance(self.spread_bps, bool) or not isinstance(self.spread_bps, (int, float)):
-            raise ValueError("spread_bps must be numeric")
-        if not math.isfinite(float(self.spread_bps)) or self.spread_bps < 0:
-            raise ValueError("spread_bps must be finite and non-negative")
         if not isinstance(self.attempts, tuple):
             raise ValueError("attempts must be an immutable tuple")
-        if not math.isclose(
-            float(self.converted_amount), float(self.amount) * float(self.rate),
-            rel_tol=1e-12, abs_tol=1e-12,
-        ):
-            raise ValueError("converted_amount must match amount multiplied by rate")
+        with localcontext() as context:
+            context.prec = _FX_PRECISION
+            expected = amount * rate
+        if converted != expected:
+            raise ValueError("converted_amount must exactly match Decimal amount multiplied by rate")
+        object.__setattr__(self, "amount", amount)
+        object.__setattr__(self, "converted_amount", converted)
+        object.__setattr__(self, "rate", rate)
+        object.__setattr__(self, "spread_bps", spread)
 
 
 class FxConversionError(RuntimeError):
@@ -145,9 +164,11 @@ class FxProviderRegistry:
 class FxConversionService:
     """Priority fallback with freshness and spread gates for risk conversion.
 
-    The accepted conversion rate is the direct-pair ask, deliberately
-    conservative for sizing risk in the account currency. Inverse-pair
-    discovery and synthetic/default rates are intentionally not supported.
+    For positive, absolute exposure sizing in a direct from/to pair, the ask is
+    used as the conservative account-currency conversion side. This API does not
+    encode long/short or asset/liability direction and does not quantize to a
+    currency minor unit; callers must apply a separately approved accounting or
+    exposure-side rounding policy. Inverse-pair discovery is not supported.
     """
 
     def __init__(self, registry: FxProviderRegistry, *, provider_priority: Sequence[str]):
@@ -160,32 +181,26 @@ class FxConversionService:
 
     def convert_for_risk(
         self,
-        amount: float,
+        amount: _Number,
         *,
         from_currency: str,
         to_currency: str,
         now_ts: int,
         max_age_seconds: int = 30,
-        max_spread_bps: float = 25.0,
+        max_spread_bps: _Number = Decimal("25"),
     ) -> FxConversionResult:
         _currency("from_currency", from_currency)
         _currency("to_currency", to_currency)
         _timestamp("now_ts", now_ts)
         if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds < 1:
             raise ValueError("max_age_seconds must be a positive integer")
-        if isinstance(max_spread_bps, bool) or not isinstance(max_spread_bps, (int, float)):
-            raise ValueError("max_spread_bps must be numeric")
-        if not math.isfinite(float(max_spread_bps)) or max_spread_bps < 0:
-            raise ValueError("max_spread_bps must be finite and non-negative")
-        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
-            raise ValueError("amount must be numeric")
-        if not math.isfinite(float(amount)) or amount < 0:
-            raise ValueError("amount must be finite and non-negative")
+        spread_limit = _decimal("max_spread_bps", max_spread_bps, non_negative=True)
+        amount_decimal = _decimal("amount", amount, non_negative=True)
 
         if from_currency == to_currency:
             return FxConversionResult(
-                from_currency, to_currency, float(amount), float(amount), 1.0,
-                "identity", now_ts, now_ts, 0.0, (),
+                from_currency, to_currency, amount_decimal, amount_decimal,
+                Decimal("1"), "identity", now_ts, now_ts, Decimal("0"), (),
             )
 
         attempts: list[FxConversionAttempt] = []
@@ -205,18 +220,19 @@ class FxConversionService:
                     raise ValueError("FX quote is future-dated")
                 if now_ts - quote.event_ts > max_age_seconds:
                     raise ValueError("FX quote is stale")
-                midpoint = (quote.bid + quote.ask) / 2.0
-                spread_bps = (quote.ask - quote.bid) / midpoint * 10_000.0
-                if not math.isfinite(spread_bps) or spread_bps > max_spread_bps:
-                    raise ValueError("FX quote spread exceeds configured limit")
-                # Ask is used to avoid understating account-currency risk.
-                rate = float(quote.ask)
-                converted = float(amount) * rate
-                if not math.isfinite(converted):
-                    raise ValueError("converted risk amount overflowed")
+                with localcontext() as context:
+                    context.prec = _FX_PRECISION
+                    midpoint = (quote.bid + quote.ask) / Decimal("2")
+                    spread_bps = (quote.ask - quote.bid) / midpoint * _FX_SCALE
+                    if not spread_bps.is_finite() or spread_bps > spread_limit:
+                        raise ValueError("FX quote spread exceeds configured limit")
+                    rate = quote.ask
+                    converted = amount_decimal * rate
+                if not converted.is_finite():
+                    raise ValueError("converted risk amount is not finite")
                 attempts.append(FxConversionAttempt(provider_id, True, "accepted"))
                 return FxConversionResult(
-                    from_currency, to_currency, float(amount), converted, rate,
+                    from_currency, to_currency, amount_decimal, converted, rate,
                     provider_id, quote.event_ts, quote.received_ts, spread_bps,
                     tuple(attempts),
                 )
