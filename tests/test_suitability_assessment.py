@@ -90,7 +90,7 @@ def test_missing_evidence_freshness_policy_fails_closed():
     assert result.execution_authorized is False
 
 
-@pytest.mark.parametrize("invalid_age", [-1, "7 days", 7])
+@pytest.mark.parametrize("invalid_age", [timedelta(seconds=-1), -1, "7 days", 7])
 def test_invalid_evidence_freshness_policy_is_rejected(invalid_age):
     with pytest.raises(ValueError, match="max_evidence_age"):
         assess(max_evidence_age=invalid_age)
