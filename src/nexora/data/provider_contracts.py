@@ -141,11 +141,13 @@ class ProviderContractRunner(Generic[T]):
             self._probe_in_flight = False
 
     def _failure(self) -> None:
+        now = self._monotonic()
         with self._lock:
             self._failures += 1
             self._probe_in_flight = False
-            if self._failures >= self.policy.failure_threshold and self._opened_at is None:
-                self._opened_at = self._monotonic()
+            if self._failures >= self.policy.failure_threshold:
+                # A failed half-open probe restarts the full recovery interval.
+                self._opened_at = now
 
     def _fetch_page(self, fetch_page: Callable[[str | None], ProviderPage[T]],
                     cursor: str | None) -> ProviderPage[T]:
