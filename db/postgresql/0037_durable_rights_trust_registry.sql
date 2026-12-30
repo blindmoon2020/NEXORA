@@ -393,14 +393,15 @@ BEGIN
       FROM nexora_private.rights_approvals AS a
      WHERE a.provider_id=p_provider_id AND a.dataset_id=p_dataset_id
        AND a.series_key=p_series_key AND a.territory_code=p_territory_code
-       AND a.manifest_sha256=p_manifest_sha256
-       AND NOT EXISTS (
-           SELECT 1 FROM nexora_private.rights_approval_revocations r
-            WHERE r.approval_id=a.approval_id
-       )
      ORDER BY a.revision DESC LIMIT 1
      FOR SHARE;
-    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT FOUND OR v_approval.manifest_sha256<>p_manifest_sha256
+       OR EXISTS (
+           SELECT 1 FROM nexora_private.rights_approval_revocations r
+            WHERE r.approval_id=v_approval.approval_id
+       ) THEN
+        RETURN;
+    END IF;
     SELECT * INTO v_key FROM nexora_private.rights_trust_keys
      WHERE key_id=v_approval.key_id FOR SHARE;
     IF NOT FOUND OR EXISTS (
