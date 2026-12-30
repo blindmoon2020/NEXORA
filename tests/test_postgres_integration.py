@@ -5433,6 +5433,13 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
         "SELECT count(*) FROM nexora_private.active_rights_approvals WHERE approval_id=%s",
         (approval_id,),
     ).fetchone()[0] == 0
+    denied_after_revoke = connection.execute(
+        """SELECT approval_id FROM nexora_private.lock_active_rights_approval(
+            %s,%s,%s,%s,%s,%s)""",
+        ("synthetic-provider", "synthetic-dataset", "SERIES.DE.TEST",
+         "DE", manifest_hash, 300),
+    ).fetchone()
+    assert denied_after_revoke is None
 
     events = connection.execute(
         """SELECT event_id,event_type,actor_subject,object_id,event_payload,
@@ -5451,7 +5458,7 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
     ]
     assert all(row[6] == row[7] for row in events)
     assert all(events[i][5] == events[i-1][6] for i in range(1,len(events)))
-    connection.execute("ROLLBACK")
+    connection.execute("COMMIT")
 
     # The table owner is still blocked by the append-only trigger.
     connection.execute("BEGIN")
