@@ -12,7 +12,7 @@
 |---|---|---|---|
 | ECB | Website/API marked working | Official series catalogue identifies `EXR.D.USD.EUR.SP00.A`; current public reuse policy reviewed | Candidate for reference-rate research; no adapter or production use approved |
 | Eurostat | Website/API marked working | Official API documentation and current HICP dataset metadata reviewed | Candidate for macro research; use current dataset `prc_hicp_minr`, not retired `prc_hicp_midx` |
-| World Bank | Not tested by owner | Public API endpoint was successfully opened from the research environment and returned JSON for US GDP | Endpoint smoke check passed outside the owner's machine; owner-side access remains untested |
+| World Bank | Owner confirmed API JSON displayed successfully in browser | Public API endpoint returned JSON for US GDP in both the research environment and the owner's browser | Owner-side browser smoke check passed; automated adapter/CI connectivity remains untested |
 | FRED | Account registration reported complete | Official API and general terms reviewed; API key value/status not inspected | Registered only; key not verified; not admitted for NEXORA pending rights and eligibility review |
 
 A browser/API result from the research environment does not prove availability from the owner's computer, GitHub Actions, or a future NEXORA deployment. No credentials were requested, collected, or stored.
@@ -51,7 +51,7 @@ A browser/API result from the research environment does not prove availability f
 
 **Proposed attribution:** use the Eurostat dataset DOI/datacode and access date as required by its reuse guidance. Preserve flags, unit, frequency, geography, classification, time period and dataset structure/version.
 
-**Open specification:** select exact geography, indicator, unit/base year and COICOP category before creating a series-level entitlement record. Do not treat the whole dataset as one approved series.
+**Open specification:** select exact geography, unit/base year and COICOP 2018 category (`coicop18`) before creating a series-level entitlement record. Do not treat the whole dataset as one approved series.
 
 ### 2.3 World Bank — GDP current US dollars
 
@@ -86,7 +86,7 @@ FRED requires an API key for API requests. Its general content licence is limite
 | Gate | ECB | Eurostat | World Bank | FRED |
 |---|---|---|---|---|
 | Public endpoint identified | YES | YES | YES | YES |
-| Access smoke from owner's machine | USER-REPORTED WORKING | USER-REPORTED WORKING | NOT TESTED | NOT TESTED |
+| Access smoke from owner's machine | USER-REPORTED WORKING | USER-REPORTED WORKING | CONFIRMED JSON IN BROWSER | NOT TESTED |
 | Research-environment endpoint evidence | Catalogue/series identified | API guide + current dataset identified | JSON response received | Terms/API docs reviewed only |
 | Exact series selected | Candidate selected | Dataset selected; exact dimensions pending | Candidate selected | No |
 | Terms captured and hashed in repository | PENDING | PENDING | PENDING | PENDING |
@@ -126,7 +126,7 @@ Synthetic fixtures remain the default for CI. Public access and successful HTTP 
 A read-only adapter foundation has now been added in `src/nexora/data/official_macro_providers.py`:
 
 - ECB SDMX-JSON parser for the candidate daily USD/EUR reference series.
-- Eurostat JSON-stat 2.0 parser for current HICP dataset `prc_hicp_minr`, requiring explicit `geo`, `unit` and `coicop` filters.
+- Eurostat JSON-stat 2.0 parser for current HICP dataset `prc_hicp_minr`, requiring explicit `geo`, `unit` and `coicop18` filters.
 - World Bank V2 JSON parser for WDI GDP indicator `NY.GDP.MKTP.CD`, with country/indicator validation and pagination metadata mapped to the provider-neutral `ProviderPage`.
 - Read-only HTTPS client restricted to the three official provider hosts, using the existing TLS-verifying, redirect-rejecting and response-size-bounded transport.
 - Financial/statistical values are normalized to finite `Decimal`; missing values are omitted, not imputed. Provider status flags and retrieval timestamps are preserved.
@@ -138,4 +138,4 @@ Deterministic fixtures were added in `tests/test_official_macro_providers.py` an
 
 **FRED remains excluded.** The owner's statement that an API key is ready does not verify the key or grant commercial rights. Do not request the key in chat, add it to code, or configure a GitHub secret until exact FRED series rights, account/API eligibility and intended product use have been reviewed.
 
-Owner-confirmed World Bank browser JSON smoke check is now recorded as successful on the owner's machine. It is not a provider adapter integration test or CI connectivity proof.
+Owner-confirmed World Bank browser JSON smoke check is successful on the owner's machine. It is not a provider adapter integration test or CI connectivity proof.
