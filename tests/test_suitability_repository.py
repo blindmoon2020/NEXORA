@@ -46,12 +46,12 @@ def audit_event(*, case_id, event_id, state=None, case=None, occurred_at=None, p
     if case is not None:
         state = case.state
         payload_sha256 = SyntheticSuitabilityRepository.review_case_payload_sha256(case)
-        if case.decision_event is not None:
-            actor_ref = case.decision_event.reviewer_id
-            occurred_at = case.decision_event.occurred_at
-        elif case.appeal_event is not None:
+        if case.state is ReviewCaseState.APPEALED and case.appeal_event is not None:
             actor_ref = case.appeal_event.appellant_id
             occurred_at = case.appeal_event.occurred_at
+        elif case.decision_event is not None:
+            actor_ref = case.decision_event.reviewer_id
+            occurred_at = case.decision_event.occurred_at
         else:
             raise ValueError("case_requires_decision_or_appeal_event")
     else:
