@@ -69,7 +69,15 @@ class AssessmentResult:
         if self.audit_events[0].event_type != expected_event_type:
             raise ValueError("assessment_audit_chain_status_event_mismatch")
         expected_payload_sha256 = _payload_digest(
-            self.status, self.policy_id, self.policy_version, self.evidence_ids, self.reason_codes
+            assessment_id=self.assessment_id,
+            tenant_id=self.tenant_id,
+            subject_id=self.subject_id,
+            purpose=self.purpose,
+            status=self.status,
+            policy_id=self.policy_id,
+            policy_version=self.policy_version,
+            evidence_ids=self.evidence_ids,
+            reasons=self.reason_codes,
         )
         if self.audit_events[0].payload_sha256 != expected_payload_sha256:
             raise ValueError("assessment_audit_chain_payload_digest_mismatch")
@@ -106,11 +114,21 @@ def _aware(value: datetime) -> None:
         raise ValueError("as_of_must_be_timezone_aware")
 
 
-def _payload_digest(status: AssessmentStatus, policy_id: str, policy_version: str,
-                    evidence_ids: tuple[str, ...], reasons: tuple[str, ...]) -> str:
+def _payload_digest(
+    *, assessment_id: str, tenant_id: str, subject_id: str, purpose: str,
+    status: AssessmentStatus, policy_id: str, policy_version: str,
+    evidence_ids: tuple[str, ...], reasons: tuple[str, ...],
+) -> str:
     payload = {
-        "status": status.value, "policy_id": policy_id, "policy_version": policy_version,
-        "evidence_ids": list(evidence_ids), "reason_codes": list(reasons),
+        "assessment_id": assessment_id,
+        "tenant_id": tenant_id,
+        "subject_id": subject_id,
+        "purpose": purpose,
+        "status": status.value,
+        "policy_id": policy_id,
+        "policy_version": policy_version,
+        "evidence_ids": list(evidence_ids),
+        "reason_codes": list(reasons),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -238,7 +256,17 @@ def _build_result(assessment_id: str, tenant_id: str, subject_id: str, purpose: 
         tenant_id=tenant_id, aggregate_id=assessment_id,
         event_type=f"suitability.assessment.{status.value}", actor_ref=actor_ref,
         occurred_at=as_of,
-        payload_sha256=_payload_digest(status, policy_id, policy_version, evidence_ids, reasons),
+        payload_sha256=_payload_digest(
+            assessment_id=assessment_id,
+            tenant_id=tenant_id,
+            subject_id=subject_id,
+            purpose=purpose,
+            status=status,
+            policy_id=policy_id,
+            policy_version=policy_version,
+            evidence_ids=evidence_ids,
+            reasons=reasons,
+        ),
     )
     return AssessmentResult(
         assessment_id=assessment_id, tenant_id=tenant_id, subject_id=subject_id,
