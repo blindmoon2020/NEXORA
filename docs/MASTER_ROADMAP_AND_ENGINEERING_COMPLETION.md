@@ -602,3 +602,16 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 2026-12-30 — P3 and core investment services continuation
+
+A dedicated engineering branch and Draft PR [#414](https://github.com/blindmoon2020/NEXORA/pull/414) were opened to sequence the next product work. The branch adds:
+- `docs/architecture/P3_AND_CORE_INVESTMENT_SERVICES_IMPLEMENTATION_PLAN_2026-12-30.md`
+- `docs/audits/CORE_SERVICE_SOURCE_AUDIT_2026-12-30.md`
+
+The targeted source audit reviewed P3 Suitability, Data Gateway, Portfolio/Risk, Paper Execution/Accounting and the static Dashboard. It confirms existing domain primitives and fail-closed boundaries, but also records that P3 production identity/persistence, exact-series independent data-rights approval, quantitative numerical cross-check, independent Risk approval, full PostgreSQL execution/accounting recovery evidence and authenticated API-backed Dashboard remain open.
+
+P3 synthetic engineering remains accepted only within its previously recorded scope. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. Real investor data, customer-facing suitability, production suitability persistence and live trading remain disabled.
+
+The ordered work packages are P3 synthetic hardening → P3 repository/service contract → Data Gateway → Portfolio → independent Risk Gate → Paper Execution → Accounting → authenticated synthetic Dashboard. Each requires exact-head tests and independent domain review. PR #414 is documentation-only at this point; CI and review are pending. No implementation or production acceptance is claimed by this checkpoint.
