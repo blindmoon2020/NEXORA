@@ -19,8 +19,7 @@ FETCHED = datetime(2026, 12, 30, tzinfo=timezone.utc)
 
 def ecb_payload():
     return {
-        "data": {
-            "dataSets": [{"series": {"0:0:0:0:0": {
+        "dataSets": [{"series": {"0:0:0:0:0": {
                 # Measure, DECIMALS attribute index, OBS_STATUS attribute index.
                 "observations": {"0": [1.17, 0, 0], "1": [None], "2": [1.18]}
             }}}],
@@ -37,8 +36,7 @@ def ecb_payload():
                         {"id": "E", "name": "Estimated value"},
                     ]},
                 ]},
-            },
-        }
+            }
     }
 
 
@@ -62,7 +60,8 @@ def eurostat_payload():
 def wb_payload(page=1, pages=2, rows=None):
     if rows is None:
         rows = [{
-            "country": {"id": "USA"}, "indicator": {"id": "NY.GDP.MKTP.CD", "value": "GDP"},
+            "country": {"id": "US", "value": "United States"}, "countryiso3code": "USA",
+            "indicator": {"id": "NY.GDP.MKTP.CD", "value": "GDP"},
             "date": "2025", "value": 30500000000000, "obs_status": "",
         }]
     return [{"page": page, "pages": pages, "per_page": 1, "total": 2}, rows]
@@ -155,11 +154,11 @@ def test_world_bank_parser_returns_bounded_page_for_contract_runner():
 
 def test_world_bank_parser_rejects_wrong_country_indicator_and_pagination():
     row = wb_payload()[1][0].copy()
-    row["country"] = {"id": "DEU"}
+    row["countryiso3code"] = "DEU"
     with pytest.raises(ProviderContractError, match="country"):
         parse_world_bank_json(wb_payload(rows=[row]), country_code="USA",
                               indicator_code="NY.GDP.MKTP.CD", source_url="https://example.test")
-    row["country"] = {"id": "USA"}
+    row["countryiso3code"] = "USA"
     row["indicator"] = {"id": "SP.POP.TOTL"}
     with pytest.raises(ProviderContractError, match="indicator"):
         parse_world_bank_json(wb_payload(rows=[row]), country_code="USA",
