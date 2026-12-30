@@ -30,7 +30,6 @@ class Resolver:
             agreement_hash="c" * 64,
             status=EntitlementStatus.ACTIVE,
             allow_storage=True,
-        storage_retention_until_ts=800,
         )
 
 
