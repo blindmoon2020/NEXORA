@@ -8,9 +8,13 @@ from __future__ import annotations
 import json
 import math
 import ssl
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from .provider_contracts import ProviderRequestError
+
 from urllib.request import (
     HTTPRedirectHandler,
     HTTPSHandler,
@@ -111,6 +115,30 @@ class HttpsJsonTransport:
         except HTTPError as exc:
             if 300 <= exc.code < 400:
                 raise ValueError("provider redirects are not followed") from exc
+            if exc.code in {429, 500, 502, 503, 504}:
+                retry_after = None
+                raw_retry_after = exc.headers.get("Retry-After")
+                if raw_retry_after:
+                    try:
+                        retry_after = float(raw_retry_after)
+                    except ValueError:
+                        try:
+                            retry_at = parsedate_to_datetime(raw_retry_after)
+                            if retry_at.tzinfo is None:
+                                retry_at = retry_at.replace(tzinfo=timezone.utc)
+                            retry_after = max(
+                                0.0, (retry_at - datetime.now(timezone.utc)).total_seconds()
+                            )
+                        except (TypeError, ValueError, OverflowError) as parse_error:
+                            raise ValueError("provider returned an invalid Retry-After header") from parse_error
+                    if not math.isfinite(retry_after) or retry_after < 0:
+                        raise ValueError("provider returned an invalid Retry-After header")
+                raise ProviderRequestError(
+                    f"provider returned retryable HTTP status {exc.code}",
+                    retryable=True,
+                    retry_after_seconds=retry_after,
+                    status_code=exc.code,
+                ) from exc
             raise ValueError(f"provider HTTP request failed with status {exc.code}") from exc
         except URLError as exc:
             raise ValueError("provider HTTPS request failed") from exc
