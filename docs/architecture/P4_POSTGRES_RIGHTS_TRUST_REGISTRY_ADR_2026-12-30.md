@@ -60,3 +60,16 @@ The current test covers persistence, active lookup, key revocation, audit hash c
 ## Decision
 
 Keep PR #422 and this follow-on PR Draft/open/unmerged until the Python transaction adapter, PostgreSQL 16 concurrency tests, full CI, Security review, Database review and qualified Legal/Data review are complete. P4 remains OPEN / NOT ACCEPTED.
+
+
+## Verification update — 2026-12-30
+
+Corrected tested code head: `8d57993916fa8fd27ad53b95fbba2c4bd2d91994`. GitHub Actions [run 52756598677](https://github.com/blindmoon2020/NEXORA/actions/runs/52756598677) completed successfully with all 3 jobs passing:
+
+- Full suite: 1,375 passed, 189 skipped, 2 warnings.
+- Focused P4 regression: 70 passed.
+- Provider contract tests: 44 passed.
+- PostgreSQL 16.16 integration: 3 passed, including the new durable rights registry test.
+- PostgreSQL evidence artifact ID `18244120514`, SHA-256 `81b4f71e57fe79fa1f7971a20ba4821abb43612ef98ead29d9e8d9a93dcd948a`.
+
+The first PG16 attempt exposed an ambiguous `key_id` reference in the PL/pgSQL lookup function. The query was qualified with alias `k`; the corrected head passed. The Python transaction-aware adapter, explicit two-session race tests, and off-host audit anchoring remain outstanding. This CI result is synthetic integration evidence, not independent security certification or production acceptance.
