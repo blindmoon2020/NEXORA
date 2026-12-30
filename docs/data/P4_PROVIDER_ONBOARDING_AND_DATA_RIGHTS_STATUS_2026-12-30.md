@@ -120,3 +120,22 @@ Until the exact series, territory, intended purpose and permissions are approved
 Synthetic fixtures remain the default for CI. Public access and successful HTTP responses are not legal approval.
 
 **Overall status:** source onboarding discovery started; no provider/series is approved for production. P4 remains OPEN.
+
+## 7. Provider adapter implementation — 2026-12-30 follow-up
+
+A read-only adapter foundation has now been added in `src/nexora/data/official_macro_providers.py`:
+
+- ECB SDMX-JSON parser for the candidate daily USD/EUR reference series.
+- Eurostat JSON-stat 2.0 parser for current HICP dataset `prc_hicp_minr`, requiring explicit `geo`, `unit` and `coicop` filters.
+- World Bank V2 JSON parser for WDI GDP indicator `NY.GDP.MKTP.CD`, with country/indicator validation and pagination metadata mapped to the provider-neutral `ProviderPage`.
+- Read-only HTTPS client restricted to the three official provider hosts, using the existing TLS-verifying, redirect-rejecting and response-size-bounded transport.
+- Financial/statistical values are normalized to finite `Decimal`; missing values are omitted, not imputed. Provider status flags and retrieval timestamps are preserved.
+- The HTTPS transport now accepts standards-based `application/*+json` media types, required for SDMX-JSON responses.
+
+Deterministic fixtures were added in `tests/test_official_macro_providers.py` and wired into the Provider Contract CI step. No live external provider call is part of deterministic CI. Exact-head CI is pending for this branch; implementation is not declared tested until that run completes.
+
+**Important limitations:** this is a parser/client foundation, not a production ingestion workflow. It does not write to PostgreSQL, assign entitlements, prove exact-series third-party rights, or authorize storage, customer display, redistribution, external-AI processing or trading. Eurostat dimension filters must be checked against the live dataset metadata before selecting a concrete series. The ECB series is reference-only, not execution pricing.
+
+**FRED remains excluded.** The owner's statement that an API key is ready does not verify the key or grant commercial rights. Do not request the key in chat, add it to code, or configure a GitHub secret until exact FRED series rights, account/API eligibility and intended product use have been reviewed.
+
+Owner-confirmed World Bank browser JSON smoke check is now recorded as successful on the owner's machine. It is not a provider adapter integration test or CI connectivity proof.
