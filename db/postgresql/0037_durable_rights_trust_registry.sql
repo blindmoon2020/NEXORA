@@ -18,6 +18,12 @@ $roles$;
 ALTER ROLE nexora_rights_registry_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT
     NOCREATEROLE NOCREATEDB NOREPLICATION;
 
+
+GRANT USAGE ON SCHEMA nexora_private TO nexora_rights_registry_owner;
+GRANT EXECUTE ON FUNCTION nexora_private.current_subject_id(),
+    nexora_private.current_has_scope(text)
+TO nexora_rights_registry_owner;
+
 CREATE TABLE IF NOT EXISTS nexora_private.rights_trust_keys (
     key_id text PRIMARY KEY CHECK (key_id ~ '^[A-Za-z0-9._-]{1,128}$'),
     public_key bytea NOT NULL CHECK (octet_length(public_key)=32),
