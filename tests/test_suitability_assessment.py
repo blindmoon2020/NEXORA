@@ -76,6 +76,19 @@ def test_valid_synthetic_snapshot_only_routes_to_human_review_and_audits():
     assert result.audit_events[0].event_type.endswith("pending_human_review")
 
 
+def test_missing_evidence_freshness_policy_fails_closed():
+    result = assess(
+        max_evidence_age=None,
+        evidence=(evidence(observed_at=NOW - timedelta(days=365)),),
+    )
+    assert result.status is AssessmentStatus.BLOCKED_EVIDENCE_INVALID
+    assert result.reason_codes == ("evidence_freshness_policy_missing",)
+    assert result.review_case is None
+    assert result.is_investment_recommendation is False
+    assert result.allocation_authorized is False
+    assert result.execution_authorized is False
+
+
 @pytest.mark.parametrize("changes", [
     {"policies": (policy(lifecycle=PolicyLifecycle.DRAFT),)},
     {"policies": ()},
