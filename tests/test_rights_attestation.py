@@ -12,6 +12,8 @@ from nexora.data.public_series_rights import (
 )
 from nexora.data.rights_attestation import (
     ActiveRightsApproval,
+    AuthenticatedRightsGate,
+    RightsApprovalBinding,
     RightsAttestationError,
     RightsTrustKey,
     RightsTrustRegistry,
@@ -218,3 +220,24 @@ def test_storage_and_backup_retention_are_explicit_and_expire_closed():
     assert authorize(
         expired_backup, expired_attestation, expired_registry, will_backup=True
     ).reason == "backup_retention_expired"
+
+
+
+def test_authenticated_gate_requires_exact_provider_dataset_series_and_territory_binding():
+    item = manifest()
+    attestation, registry, _ = signed_fixture(item)
+    gate = AuthenticatedRightsGate({
+        (item.provider_id, item.dataset_id, item.series_key, "DE"):
+            RightsApprovalBinding(item, attestation, "DE")
+    }, registry)
+    gate.authorize(
+        provider_id=item.provider_id, dataset_id=item.dataset_id,
+        series_key=item.series_key, territory="DE",
+        purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=300,
+    )
+    with pytest.raises(RightsAttestationError, match="rights_approval_not_found"):
+        gate.authorize(
+            provider_id=item.provider_id, dataset_id=item.dataset_id,
+            series_key="OTHER.SERIES", territory="DE",
+            purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=300,
+        )
