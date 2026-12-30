@@ -5153,6 +5153,24 @@ def test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention(po
         connection.execute("SELECT * FROM nexora.data_entitlements").fetchall()
     connection.execute("ROLLBACK")
 
+    # The database function independently enforces the write scope.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_valid),
+        subject_id="pg16-market-writer",
+        scopes=("market_data:read",),
+        signing_key=_tenant_test_key(tenant_valid),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        connection.execute(
+            """SELECT nexora.ingest_market_observation(
+                 %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            args,
+        ).fetchone()
+    connection.execute("ROLLBACK")
+
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
     establish_tenant_context(
