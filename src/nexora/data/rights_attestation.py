@@ -9,10 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from enum import Enum
 import hashlib
+import re
 import json
 import threading
 from typing import Protocol
 
+from .entitlements import DataUsePurpose
 from .public_series_rights import PublicSeriesRightsManifest
 
 
@@ -280,6 +282,8 @@ def verify_rights_approval(
         raise RightsAttestationError("rights_signing_key_revoked")
     if not key.valid_from_ts <= now_ts < key.valid_until_ts:
         raise RightsAttestationError("rights_signing_key_outside_validity")
+    if not key.valid_from_ts <= attestation.issued_at_ts < key.valid_until_ts:
+        raise RightsAttestationError("attestation_issued_outside_key_validity")
     if not key.independent_reviewer:
         raise RightsAttestationError("reviewer_not_independent")
     if (key.reviewer_id, key.organization) != (
@@ -329,7 +333,7 @@ class RightsApprovalBinding:
             raise TypeError("manifest must be PublicSeriesRightsManifest")
         if not isinstance(self.attestation, RightsApprovalAttestation):
             raise TypeError("attestation must be RightsApprovalAttestation")
-        if not isinstance(self.territory, str) or len(self.territory) != 2 or not self.territory.isupper():
+        if not isinstance(self.territory, str) or not re.fullmatch(r"[A-Z]{2}", self.territory):
             raise ValueError("territory must be an uppercase ISO alpha-2 code")
 
 
@@ -374,7 +378,7 @@ class AuthenticatedRightsGate:
         dataset_id: str,
         series_key: str,
         territory: str,
-        purpose,
+        purpose: DataUsePurpose,
         will_store: bool,
         now_ts: int,
         will_backup: bool = False,
