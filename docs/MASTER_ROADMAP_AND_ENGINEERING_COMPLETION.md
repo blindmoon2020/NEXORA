@@ -610,3 +610,9 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - This is a reusable contract foundation, not a completed named-provider adapter or evidence of live-provider acceptance. Provider-specific mapping, real terms review and source verification remain open.
 - Prepared the Data Rights independent review packet at docs/audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md. No independent reviewer has been assigned and no production series is approved.
 - P4 remains OPEN / NOT ACCEPTED. Synthetic CI cannot substitute for authenticated Data Rights, qualified Legal/Compliance, independent Data/Security or Quant review. No live provider, customer display, redistribution or external-AI use is enabled.
+
+### Exact-head verification — 2026-12-30
+
+PR #420 head 9c38a50bb2baed14a14eaef17500976fea86f585 passed NEXORA CI run 52735386940: Full suite 1,532 collected / 1,345 passed / 0 failed / 0 errors / 187 skipped; focused P4 suite 70/70 passed; Provider Contract + HTTPS suite 31/31 passed; real PostgreSQL 16 Data Gateway integration 1/1 passed. Artifact manifests and JUnit SHA-256 digests were independently checked and recorded in the Data Gateway audit report.
+
+P4 remains OPEN / NOT ACCEPTED. The provider-neutral contract is a foundation, not a named-provider adapter. Data Rights review remains PREPARED / NOT REVIEWED / NOT APPROVED because no independent reviewer is assigned. No live feed or production data use is authorized.
