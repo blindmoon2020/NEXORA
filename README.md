@@ -305,3 +305,8 @@ A read-only adapter/parser foundation is under validation for ECB SDMX-JSON, Eur
 See [provider onboarding and rights status](docs/data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
 
 Owner-side World Bank access is now confirmed by the user: the GDP API endpoint displayed JSON in their browser. The official-provider adapter PR #422 is Draft; its first CI attempt found one test-double mismatch (1,352 passed / 1 failed / 187 skipped). The test double and Eurostat `coicop18` dimension were corrected. Fresh exact-head CI for corrected head `50a1040078dc42f85270f5a940cf0d45bc760297` is not yet available; no passing result is claimed.
+
+
+### Latest P4 rights-control status — 2026-12-30
+
+PR #422 includes read-only ECB, Eurostat and World Bank adapters with successful live smoke and exact-head CI evidence recorded in the PR. This proves technical connectivity and parser behavior only. The existing `PublicSeriesRightsManifest` is an in-memory policy primitive; its `APPROVED` enum and `third_party_rights_verified` boolean are caller-supplied and are not an authenticated independent review. The proposed [Authenticated Data Rights Gate ADR](docs/architecture/P4_AUTHENTICATED_DATA_RIGHTS_GATE_ADR_2026-12-30.md) records the required detached-signature/trust-registry design. It is **PROPOSED — NOT IMPLEMENTED — NOT APPROVED**. PR #422 remains Draft/open/unmerged; no real-provider ingestion, persistent storage, customer display, redistribution, external-AI processing, backup retention or execution-price use is authorized. P4 remains OPEN / NOT ACCEPTED.
