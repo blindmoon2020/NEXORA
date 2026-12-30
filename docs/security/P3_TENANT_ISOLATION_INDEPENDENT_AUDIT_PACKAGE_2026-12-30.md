@@ -133,7 +133,7 @@ P3 synthetic engineering may proceed only within its stated synthetic boundary a
 
 P2 Issue #337 remains open. Production acceptance requires separate recorded approvals and evidence. Data Gateway real-source integration must separately establish source rights/entitlements, provenance, freshness, temporal correctness and independent Data/Quant review. Portfolio integration follows Data Gateway acceptance and independent numerical/risk validation.
 
-**Current disposition:** audit package prepared; independent sign-off is pending; production use is prohibited.
+**Current disposition:** synthetic P3 focused CI and exact-head CI were green on `dd5a13bba7cac57128219ccafcf306016f0ab2fb`; independent human sign-off is unavailable/pending; production use is prohibited.
 
 
 ## 8. Implementation review finding — assessment audit snapshot binding
@@ -144,4 +144,11 @@ A corrective change has been committed in the P3 branch:
 - The canonical assessment digest now includes assessment ID, tenant ID, subject ID, purpose, status, exact policy ID/version, evidence IDs and reason codes.
 - Regression tests mutate subject and purpose on a blocked assessment and require construction to fail with `assessment_audit_chain_payload_digest_mismatch`.
 
-This finding is considered **code-corrected, CI verification pending** until the focused P3 suite and full exact-head workflows pass on the final commit. The independent reviewer must still verify the diff, test behavior and compatibility implications. Existing persisted records (if any) are not migrated by this synthetic-only change; the adapter has no durable state.
+This finding is **code-corrected and CI-verified** on the exact head recorded in the PR evidence. The test suite includes blocked-assessment subject/purpose mutation regressions. Independent human verification and compatibility review remain outstanding. Existing persisted records (if any) are not migrated by this synthetic-only change; the adapter has no durable state.
+
+
+## 9. Assistant adversarial source review — aggregate-scoped audit chains
+
+A subsequent adversarial source review identified that the generic audit-chain primitive enforced tenant consistency but did not enforce aggregate consistency when extending or verifying a chain. Although AssessmentResult and repository paths had additional aggregate checks, the primitive's own contract was incomplete.
+
+The P3 branch now rejects append attempts when any existing event belongs to a different aggregate and the verifier reports `audit_chain_aggregate_mismatch` for mixed-aggregate chains. A focused negative regression test covers cross-aggregate append rejection. This is an implementation-author/assistant review, **not an independent human security approval**. Exact-head CI must be rerun after these changes.
