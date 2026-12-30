@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from itertools import product
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol
+
+from .entitlements import DataUsePurpose
 from urllib.parse import urlencode
 
 from .https_transport import HttpsJsonTransport
@@ -305,8 +307,16 @@ def parse_world_bank_json(
     return ProviderPage(tuple(output), "world-bank-v2-json-v1", request_id, next_cursor)
 
 
+class ProviderRightsGate(Protocol):
+    def authorize(
+        self, *, provider_id: str, dataset_id: str, series_key: str,
+        territory: str, purpose: DataUsePurpose, will_store: bool,
+        now_ts: int, will_backup: bool = False,
+    ) -> None: ...
+
+
 class OfficialMacroDataClient:
-    """Read-only allowlisted HTTP client for ECB, Eurostat and World Bank APIs."""
+    """Read-only allowlisted HTTP client; signed rights are required before every GET."""
 
     _HOSTS = (
         "data-api.ecb.europa.eu",
@@ -314,22 +324,60 @@ class OfficialMacroDataClient:
         "api.worldbank.org",
     )
 
-    def __init__(self, transport: HttpsJsonTransport):
+    def __init__(
+        self, transport: HttpsJsonTransport, *,
+        rights_gate: ProviderRightsGate | None = None,
+        territory: str | None = None,
+    ):
         if not isinstance(transport, HttpsJsonTransport):
             raise TypeError("HttpsJsonTransport is required")
+        if rights_gate is not None and not callable(getattr(rights_gate, "authorize", None)):
+            raise TypeError("rights_gate must provide authorize()")
+        if territory is not None and (
+            not isinstance(territory, str) or len(territory) != 2 or not territory.isupper()
+        ):
+            raise ValueError("territory must be an uppercase ISO alpha-2 code")
+        if rights_gate is not None and territory is None:
+            raise ValueError("territory is required when a rights gate is configured")
         self._transport = transport
+        self._rights_gate = rights_gate
+        self._territory = territory
 
     @classmethod
-    def create(cls, *, timeout_seconds: float = 8.0, max_response_bytes: int = 5_000_000):
-        return cls(HttpsJsonTransport(
-            allowed_hosts=cls._HOSTS,
-            timeout_seconds=timeout_seconds,
-            max_response_bytes=max_response_bytes,
-        ))
+    def create(
+        cls, *, timeout_seconds: float = 8.0, max_response_bytes: int = 5_000_000,
+        rights_gate: ProviderRightsGate | None = None, territory: str | None = None,
+    ):
+        return cls(
+            HttpsJsonTransport(
+                allowed_hosts=cls._HOSTS,
+                timeout_seconds=timeout_seconds,
+                max_response_bytes=max_response_bytes,
+            ),
+            rights_gate=rights_gate,
+            territory=territory,
+        )
+
+    def _authorize_fetch(self, *, provider_id: str, dataset_id: str, series_key: str) -> None:
+        if self._rights_gate is None or self._territory is None:
+            raise PermissionError("authenticated_data_rights_gate_required")
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        self._rights_gate.authorize(
+            provider_id=provider_id,
+            dataset_id=dataset_id,
+            series_key=series_key,
+            territory=self._territory,
+            purpose=DataUsePurpose.RESEARCH,
+            will_store=False,
+            now_ts=now_ts,
+        )
 
     def fetch_ecb_usd_eur(self, *, last_n: int = 100) -> tuple[ProviderObservation, ...]:
         if isinstance(last_n, bool) or not isinstance(last_n, int) or not 1 <= last_n <= 5000:
             raise ValueError("last_n must be between 1 and 5000")
+        self._authorize_fetch(
+            provider_id="ecb", dataset_id="EXR", series_key="D.USD.EUR.SP00.A"
+        )
         url = (
             "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?"
             + urlencode({"lastNObservations": last_n, "format": "jsondata"})
@@ -347,6 +395,10 @@ class OfficialMacroDataClient:
                 raise ValueError(f"{name} must be a normalized non-empty code")
         if since is not None and (not isinstance(since, str) or not since.strip()):
             raise ValueError("since must be a non-empty period")
+        self._authorize_fetch(
+            provider_id="eurostat", dataset_id="prc_hicp_minr",
+            series_key=f"geo={geo};unit={unit};coicop18={coicop18}",
+        )
         params = {"lang": "EN", "geo": geo, "unit": unit, "coicop18": coicop18}
         if since:
             params["sinceTimePeriod"] = since
@@ -373,6 +425,10 @@ class OfficialMacroDataClient:
                 raise ValueError(f"{name} is outside allowed bounds")
         if (start_year is None) != (end_year is None):
             raise ValueError("start_year and end_year must be provided together")
+        self._authorize_fetch(
+            provider_id="world_bank", dataset_id="WDI",
+            series_key=f"country={country};indicator=NY.GDP.MKTP.CD",
+        )
         params = {"format": "json", "page": page, "per_page": per_page}
         if start_year is not None:
             if (isinstance(start_year, bool) or isinstance(end_year, bool)
