@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from itertools import product
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping
 
 from .entitlements import DataUsePurpose
+from .rights_attestation import AuthenticatedRightsGate
 from urllib.parse import urlencode
 
 from .https_transport import HttpsJsonTransport
@@ -307,14 +308,6 @@ def parse_world_bank_json(
     return ProviderPage(tuple(output), "world-bank-v2-json-v1", request_id, next_cursor)
 
 
-class ProviderRightsGate(Protocol):
-    def authorize(
-        self, *, provider_id: str, dataset_id: str, series_key: str,
-        territory: str, purpose: DataUsePurpose, will_store: bool,
-        now_ts: int, will_backup: bool = False,
-    ) -> None: ...
-
-
 class OfficialMacroDataClient:
     """Read-only allowlisted HTTP client; signed rights are required before every GET."""
 
@@ -326,27 +319,32 @@ class OfficialMacroDataClient:
 
     def __init__(
         self, transport: HttpsJsonTransport, *,
-        rights_gate: ProviderRightsGate | None = None,
+        rights_gate: AuthenticatedRightsGate | None = None,
         territory: str | None = None,
+        clock: Callable[[], int] | None = None,
     ):
         if not isinstance(transport, HttpsJsonTransport):
             raise TypeError("HttpsJsonTransport is required")
-        if rights_gate is not None and not callable(getattr(rights_gate, "authorize", None)):
-            raise TypeError("rights_gate must provide authorize()")
+        if rights_gate is not None and type(rights_gate) is not AuthenticatedRightsGate:
+            raise TypeError("rights_gate must be an AuthenticatedRightsGate")
         if territory is not None and (
             not isinstance(territory, str) or len(territory) != 2 or not territory.isupper()
         ):
             raise ValueError("territory must be an uppercase ISO alpha-2 code")
         if rights_gate is not None and territory is None:
             raise ValueError("territory is required when a rights gate is configured")
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
         self._transport = transport
         self._rights_gate = rights_gate
         self._territory = territory
+        self._clock = clock or (lambda: int(datetime.now(timezone.utc).timestamp()))
 
     @classmethod
     def create(
         cls, *, timeout_seconds: float = 8.0, max_response_bytes: int = 5_000_000,
-        rights_gate: ProviderRightsGate | None = None, territory: str | None = None,
+        rights_gate: AuthenticatedRightsGate | None = None, territory: str | None = None,
+        clock: Callable[[], int] | None = None,
     ):
         return cls(
             HttpsJsonTransport(
@@ -356,12 +354,13 @@ class OfficialMacroDataClient:
             ),
             rights_gate=rights_gate,
             territory=territory,
+            clock=clock,
         )
 
     def _authorize_fetch(self, *, provider_id: str, dataset_id: str, series_key: str) -> None:
         if self._rights_gate is None or self._territory is None:
             raise PermissionError("authenticated_data_rights_gate_required")
-        now_ts = int(datetime.now(timezone.utc).timestamp())
+        now_ts = self._clock()
         self._rights_gate.authorize(
             provider_id=provider_id,
             dataset_id=dataset_id,
