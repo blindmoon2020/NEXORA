@@ -146,9 +146,36 @@ def test_reviewer_identity_role_and_conflict_must_match_trust_registry():
 def test_unknown_key_and_non_independent_reviewer_are_denied():
     item = manifest()
     attestation, registry, _ = signed_fixture(item)
-    registry._keys.clear()
+    empty_registry = RightsTrustRegistry()
     with pytest.raises(RightsAttestationError, match="rights_signing_key_unknown"):
-        verify_rights_approval(item, attestation, registry, now_ts=300)
+        verify_rights_approval(item, attestation, empty_registry, now_ts=300)
+
+    from cryptography.hazmat.primitives import serialization
+    from rights_attestation_support import signed_fixture as make_signed
+
+    item2 = manifest()
+    attestation2, _, private_key = make_signed(item2, key_id="non-independent-key")
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    untrusted = RightsTrustRegistry()
+    untrusted.add_key(RightsTrustKey(
+        key_id="non-independent-key", public_key=public_key,
+        reviewer_id=attestation2.reviewer_id,
+        organization=attestation2.reviewer_organization,
+        authorized_roles=frozenset({"data_rights_reviewer", "data_rights:approve"}),
+        valid_from_ts=0, valid_until_ts=10_000, independent_reviewer=False,
+    ))
+    untrusted.activate_approval(
+        item2.provider_id, item2.dataset_id, item2.series_key,
+        ActiveRightsApproval(
+            attestation2.approval_id, attestation2.revision,
+            rights_manifest_sha256(item2),
+        ),
+    )
+    with pytest.raises(RightsAttestationError, match="reviewer_not_independent"):
+        verify_rights_approval(item2, attestation2, untrusted, now_ts=300)
 
 
 def test_approval_revision_cannot_be_downgraded_or_reactivated_after_revocation():
@@ -166,3 +193,28 @@ def test_approval_revision_cannot_be_downgraded_or_reactivated_after_revocation(
             item.provider_id, item.dataset_id, item.series_key,
             ActiveRightsApproval(attestation.approval_id, 3, digest),
         )
+
+
+
+def test_storage_and_backup_retention_are_explicit_and_expire_closed():
+    item = manifest(storage_retention_until_ts=250)
+    attestation, registry, _ = signed_fixture(item)
+    assert authorize(item, attestation, registry, now_ts=300).reason == "storage_retention_expired"
+
+    no_backup = manifest()
+    no_backup_attestation, no_backup_registry, _ = signed_fixture(no_backup)
+    assert authorize(
+        no_backup, no_backup_attestation, no_backup_registry, will_backup=True
+    ).reason == "backup_right_missing"
+
+    backup = manifest(allow_backup=True, backup_retention_until_ts=700)
+    backup_attestation, backup_registry, _ = signed_fixture(backup)
+    assert authorize(
+        backup, backup_attestation, backup_registry, will_backup=True
+    ).allowed
+
+    expired_backup = manifest(allow_backup=True, backup_retention_until_ts=250)
+    expired_attestation, expired_registry, _ = signed_fixture(expired_backup)
+    assert authorize(
+        expired_backup, expired_attestation, expired_registry, will_backup=True
+    ).reason == "backup_retention_expired"
