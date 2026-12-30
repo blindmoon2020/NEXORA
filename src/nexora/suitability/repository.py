@@ -223,7 +223,7 @@ class SyntheticSuitabilityRepository:
 
     def create_review_case_idempotent(
         self, *, tenant_id: str, idempotency_key: str, request_sha256: str,
-        case: ReviewCase, audit_event: AuditEvent,
+        case: ReviewCase, audit_event: AuditEvent | None = None,
         expected_audit_sequence: int = 0, contract_version: str = "1.0.0",
     ) -> VersionedReviewCase:
         self._validate_common(
@@ -236,6 +236,13 @@ class SyntheticSuitabilityRepository:
             raise InvalidTenantScope("review_case_tenant_scope_mismatch")
         if case.state is not ReviewCaseState.PENDING:
             raise RepositoryContractError("new_review_case_must_be_pending")
+        if audit_event is None:
+            audit_event = append_audit_event(
+                (), event_id=f"{case.case_id}:created", tenant_id=tenant_id,
+                aggregate_id=case.case_id, event_type="suitability.review.pending",
+                actor_ref=case.created_by, occurred_at=case.created_at,
+                payload_sha256=self.review_case_payload_sha256(case),
+            )[-1]
         if not isinstance(audit_event, AuditEvent):
             raise TypeError("audit_event_must_be_AuditEvent")
         if audit_event.tenant_id != tenant_id or audit_event.aggregate_id != case.case_id:
