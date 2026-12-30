@@ -698,3 +698,41 @@ Source inspection of the existing P4 rights implementation found that `PublicSer
 - **Status: PROPOSED — NOT IMPLEMENTED — NOT APPROVED.** No real reviewer or production trust key exists. Synthetic ephemeral keys only for future tests.
 - Next implementation gate: build the verifier and make it mandatory before provider fetch and all persistence/output boundaries, then run negative, replay, revocation, key-rotation, concurrency and PostgreSQL 16 tests.
 - PR #422 remains Draft/open/unmerged. P4 remains OPEN / NOT ACCEPTED; no production use is enabled.
+
+
+## 2026-12-30 — P4 Authenticated Data Rights Gate implementation
+
+**Validated code head before documentation-only updates:** `f877b852089adfa48fb2f4da712933d8fb859954`.  
+**PR #422:** Draft / open / unmerged.
+
+### Completed reference-code controls
+
+- Added `RightsApprovalAttestation` with deterministic canonical signing payload and manifest SHA-256 binding.
+- Added detached Ed25519 verification, trust-key identity/organization/role/independence/validity checks, key revocation, approval revocation, active approval revision and replay/supersession rejection.
+- Added exact provider/dataset/series/territory `AuthenticatedRightsGate`.
+- Made signed approval mandatory in the generic public-series data gateway and persistence wrapper.
+- Made official ECB, Eurostat and World Bank GET methods fail closed before network I/O if no signed gate is configured.
+- Added explicit storage retention and separate backup permission/retention to the signed rights manifest.
+- Added negative tests for missing attestation/registry, invalid signature, hash drift, expiry/revalidation, replay, revoked approval, revoked key, unauthorized reviewer role, conflict of interest, non-independent reviewer, missing backup rights and retention expiry.
+- Paused automatic live provider smoke. It is manual/opt-in only and must not be enabled without a real approved signed rights context.
+
+### Exact-head CI evidence
+
+GitHub Actions [run 52754285428](https://github.com/blindmoon2020/NEXORA/actions/runs/52754285428), tested head `f877b852089adfa48fb2f4da712933d8fb859954`:
+- Full suite: **1,374 passed, 188 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant: **70 passed**.
+- Provider contract suite: **43 passed**.
+- PostgreSQL 16 `server_version_num=160016`: **2 passed**, including a real temporary-table storage delegate test proving invalid signatures and revoked keys cannot cause a database write.
+- Full-suite artifact ID `18242311913`, SHA-256 `992ddee56116b796d70fb8b7193f74836477d6cc46a67b4a9cad844676fffaa3`.
+- PostgreSQL 16 artifact ID `18240729654`, SHA-256 `81c9457ac528f9ddfdef2b4f7984c99cb351ea85d7f7bfdf749db840d62a3c8a`.
+
+### Still open — production acceptance blockers
+
+1. Replace the in-memory reference Trust Registry with durable, separately administered PostgreSQL/control-plane storage.
+2. Add immutable trust-key/approval/revocation audit records and recovery/backup evidence.
+3. Make approval and revocation state atomic with protected fetch/storage transactions; current reference verification does not hold a transactional revocation lease.
+4. Provision production trust roots and key custody outside source control; no real private key or independent reviewer exists.
+5. Obtain independent Data/Provenance, Security/Privacy and qualified Legal/Compliance review for each exact series, territory and use.
+6. Verify customer display, redistribution, external-AI, backup and downstream export endpoints all enforce the signed gate.
+
+**Status:** reference implementation and exact-head CI PASS; durable production Trust Registry and independent approvals OPEN. P4 remains OPEN / NOT ACCEPTED. No production provider ingestion, customer display, redistribution, external-AI processing, backup retention or execution-price use is enabled.
