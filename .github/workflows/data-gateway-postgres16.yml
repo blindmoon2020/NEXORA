@@ -68,8 +68,12 @@ jobs:
           import hashlib, json, os
           from pathlib import Path
           files = sorted(Path("artifacts").glob("*"))
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          pull_request = event.get("pull_request") or {}
           manifest = {
               "workflow_sha": os.environ["GITHUB_SHA"],
+              "tested_head_sha": pull_request.get("head", {}).get("sha") or os.environ["GITHUB_SHA"],
+              "tested_merge_sha": os.environ["GITHUB_SHA"] if pull_request else None,
               "workflow_run_id": os.environ["GITHUB_RUN_ID"],
               "files": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                         for p in files if p.is_file()},
