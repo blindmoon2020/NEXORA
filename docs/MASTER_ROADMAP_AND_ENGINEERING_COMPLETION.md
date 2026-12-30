@@ -1,3 +1,39 @@
+# Verified status update — 2026-12-30 (P4 provider live smoke / PR #422)
+
+**Validated code head:** `42b5219dff68a8e8020725f2d8c5fb976893dd91`  
+**PR:** [#422 — read-only official provider adapters](https://github.com/blindmoon2020/NEXORA/pull/422), Draft / open / unmerged.
+
+## Verified technical evidence
+
+- Added bounded, read-only live smoke checks for ECB, Eurostat and World Bank. Exact-head live workflow [52751245682](https://github.com/blindmoon2020/NEXORA/actions/runs/52751245682) passed all three providers.
+- ECB `EXR/D.USD.EUR.SP00.A`: 10 observations; latest period 2026-12-29.
+- Eurostat `prc_hicp_minr`, Germany / annual rate of change / all-items (`DE / RCH_A / TOTAL)): 35 observations; latest period 2026-11.
+- World Bank WDI GDP `NY.GDP.MKTP.CD`, Germany (`DEU`): 6 observations; latest period 2025.
+- Smoke artifact ID `18240619681`; SHA-256 `e5bfb08662805149e2c6e1628d0d9c627779c7955f8d96f6e3792671fa2ea081`.
+- Exact-head PR CI [52751253751](https://github.com/blindmoon2020/NEXORA/actions/runs/52751253751): all 3 jobs successful; 1,360 passed, 187 skipped, 2 warnings; focused P4 regression 70 passed; provider contract suite 42 passed.
+- PostgreSQL 16 Data Gateway: `server_version_num=160016`; tenant-scope/retention integration 1/1 passed. Evidence artifact ID `18240103954`.
+- PostgreSQL 16 Integration workflow [52751245867](https://github.com/blindmoon2020/NEXORA/actions/runs/52751245867) succeeded, but Outbox recovery instrumentation, recovery-metric validation and Worker evidence upload were skipped. Do not treat this as Worker Recovery/Soak acceptance.
+
+## Corrective findings from live responses
+
+- ECB current SDMX-JSON response uses top-level `dataSets` and `structure`; parser now accepts this and the nested envelope variant.
+- Eurostat current HICP all-items category is `TOTAL`, not legacy `CP00`.
+- World Bank V2 country metadata requires comparing the request's ISO-3 code with `countryiso3code`, not `country.id`.
+- The first live smoke failed closed, and these mismatches were corrected before the successful run. Full details and artifact evidence: [Provider Live Smoke record](data/PROVIDER_LIVE_SMOKE_2026-12-30.md).
+
+## Current acceptance state
+
+P4 remains **OPEN / NOT ACCEPTED**. Live endpoint connectivity and fixture/CI success do not establish licensing, redistribution rights, customer display permission, or production suitability. Exact series-level rights review and independent Security/Data review remain outstanding. ECB reference rates remain research/reference-only, not execution prices. FRED remains excluded; no key was collected. No production ingestion, customer-facing use, external-AI processing, or live trading is enabled.
+
+## Next ordered actions
+
+1. Complete exact series-level source-rights register and documented usage scope for each selected ECB, Eurostat and World Bank series.
+2. Obtain independent Data/Security review; if no qualified reviewer is available, retain the gate as open.
+3. Expand PostgreSQL/tenant isolation and Worker recovery/soak evidence separately from this provider smoke.
+4. Only after rights and independent controls are approved, propose a separately reviewed ingestion design; do not enable production writes from this smoke workflow.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
