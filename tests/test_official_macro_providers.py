@@ -44,7 +44,7 @@ def eurostat_payload():
     ids = ["freq", "unit", "geo", "coicop18", "time"]
     codes = {
         "freq": ["M"], "unit": ["I15"], "geo": ["DE"],
-        "coicop18": ["CP00"], "time": ["2026-10", "2026-11"],
+        "coicop18": ["TOTAL"], "time": ["2026-10", "2026-11"],
     }
     return {
         "version": "2.0", "class": "dataset", "id": ids, "size": [1, 1, 1, 1, 2],
@@ -79,9 +79,15 @@ def test_ecb_sdmx_parser_resolves_coded_status_and_omits_missing_values():
     assert result[0].identity.startswith("ecb:EXR:")
 
 
+def test_ecb_parser_accepts_nested_data_envelope_variant():
+    payload = {"data": ecb_payload()}
+    result = parse_ecb_sdmx_json(payload, retrieved_at=FETCHED)
+    assert len(result) == 2
+
+
 def test_ecb_parser_supports_implicit_single_obs_value_measure():
     payload = ecb_payload()
-    del payload["data"]["structure"]["measures"]
+    del payload["structure"]["measures"]
     result = parse_ecb_sdmx_json(payload, retrieved_at=FETCHED)
     assert result[0].value == Decimal("1.17")
     assert result[0].status == "A"
@@ -89,14 +95,14 @@ def test_ecb_parser_supports_implicit_single_obs_value_measure():
 
 def test_ecb_parser_rejects_out_of_range_observation_status_index():
     payload = ecb_payload()
-    payload["data"]["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]["0"] = [1.17, 0, 99]
+    payload["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]["0"] = [1.17, 0, 99]
     with pytest.raises(ProviderContractError, match="OBS_STATUS index"):
         parse_ecb_sdmx_json(payload)
 
 
 def test_ecb_parser_rejects_unexpected_multiple_series_and_invalid_period():
     payload = ecb_payload()
-    payload["data"]["dataSets"][0]["series"]["second"] = {"observations": {"0": [1.0]}}
+    payload["dataSets"][0]["series"]["second"] = {"observations": {"0": [1.0]}}
     with pytest.raises(ProviderContractError, match="exactly one"):
         parse_ecb_sdmx_json(payload)
     with pytest.raises(ProviderContractError):
@@ -105,7 +111,7 @@ def test_ecb_parser_rejects_unexpected_multiple_series_and_invalid_period():
 
 def test_eurostat_jsonstat_parser_maps_flat_dimensions_and_status():
     result = parse_eurostat_jsonstat(
-        eurostat_payload(), filters={"geo": "DE", "unit": "I15", "coicop18": "CP00"},
+        eurostat_payload(), filters={"geo": "DE", "unit": "I15", "coicop18": "TOTAL"},
         retrieved_at=FETCHED,
     )
     assert [item.period for item in result] == ["2026-10", "2026-11"]
@@ -125,7 +131,7 @@ def test_eurostat_parser_rejects_invalid_dimensions_and_unknown_filter():
 def test_eurostat_parser_supports_sparse_values_and_omits_nulls():
     payload = eurostat_payload()
     payload["value"] = {"0": 100.1}
-    result = parse_eurostat_jsonstat(payload, filters={"geo": "DE", "unit": "I15", "coicop18": "CP00"})
+    result = parse_eurostat_jsonstat(payload, filters={"geo": "DE", "unit": "I15", "coicop18": "TOTAL"})
     assert len(result) == 1
     assert result[0].period == "2026-10"
 
