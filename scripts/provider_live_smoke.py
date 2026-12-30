@@ -76,7 +76,7 @@ def run_smoke(*, client: OfficialMacroDataClient | None = None,
     checks = (
         ("ecb", lambda: client.fetch_ecb_usd_eur(last_n=10), "daily", 14),
         ("eurostat", lambda: client.fetch_eurostat_hicp(
-            geo="DE", unit="RCH_A", coicop18="CP00", since="2024-01",
+            geo="DE", unit="RCH_A", coicop18="TOTAL", since="2024-01",
         ), "monthly", 180),
         ("world_bank", lambda: client.fetch_world_bank_gdp(
             country_code="DEU", start_year=2020, end_year=today.year, page=1, per_page=20,
