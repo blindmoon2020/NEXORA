@@ -402,8 +402,8 @@ BEGIN
        ) THEN
         RETURN;
     END IF;
-    SELECT * INTO v_key FROM nexora_private.rights_trust_keys
-     WHERE key_id=v_approval.key_id FOR SHARE;
+    SELECT k.* INTO v_key FROM nexora_private.rights_trust_keys AS k
+     WHERE k.key_id=v_approval.key_id FOR SHARE OF k;
     IF NOT FOUND OR EXISTS (
         SELECT 1 FROM nexora_private.rights_key_revocations r WHERE r.key_id=v_approval.key_id
     ) OR p_now_ts<v_key.valid_from_ts OR p_now_ts>=v_key.valid_until_ts
