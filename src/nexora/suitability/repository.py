@@ -9,7 +9,8 @@ production adapter.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+import hashlib
+import json
 import re
 from threading import RLock
 
@@ -94,6 +95,45 @@ class SyntheticSuitabilityRepository:
             raise ValueError("unsupported_contract_version")
         if not isinstance(request_sha256, str) or not _SHA256_RE.fullmatch(request_sha256):
             raise ValueError("request_sha256_must_be_lowercase_sha256")
+
+    @staticmethod
+    def review_case_payload_sha256(case: ReviewCase) -> str:
+        """Canonical digest binding every immutable and decision-bearing case field."""
+        if not isinstance(case, ReviewCase):
+            raise TypeError("case_must_be_ReviewCase")
+        decision = case.decision_event
+        appeal = case.appeal_event
+        payload = {
+            "case_id": case.case_id,
+            "tenant_id": case.tenant_id,
+            "subject_id": case.subject_id,
+            "purpose": case.purpose,
+            "policy_id": case.policy_id,
+            "policy_version": case.policy_version,
+            "evidence_ids": list(case.evidence_ids),
+            "created_by": case.created_by,
+            "created_at": case.created_at.isoformat(),
+            "prior_case_id": case.prior_case_id,
+            "excluded_reviewer_ids": list(case.excluded_reviewer_ids),
+            "evidence_correction_actor_ids": list(case.evidence_correction_actor_ids),
+            "state": case.state.value,
+            "decision": None if decision is None else {
+                "reviewer_id": decision.reviewer_id,
+                "reviewer_role": decision.reviewer_role,
+                "decision": decision.decision.value,
+                "rationale": decision.rationale,
+                "occurred_at": decision.occurred_at.isoformat(),
+            },
+            "appeal": None if appeal is None else {
+                "appeal_id": appeal.appeal_id,
+                "case_id": appeal.case_id,
+                "appellant_id": appeal.appellant_id,
+                "rationale": appeal.rationale,
+                "occurred_at": appeal.occurred_at.isoformat(),
+            },
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     @staticmethod
     def _assert_immutable_review_identity(before: ReviewCase, after: ReviewCase) -> None:
@@ -223,6 +263,18 @@ class SyntheticSuitabilityRepository:
             raise InvalidTenantScope("review_audit_scope_mismatch")
         if audit_event.event_type != f"suitability.review.{next_case.state.value}":
             raise RepositoryContractError("review_audit_event_type_mismatch")
+        if audit_event.payload_sha256 != self.review_case_payload_sha256(next_case):
+            raise RepositoryContractError("review_audit_payload_does_not_bind_case_snapshot")
+        if next_case.decision_event is not None and (
+            audit_event.actor_ref != next_case.decision_event.reviewer_id
+            or audit_event.occurred_at != next_case.decision_event.occurred_at
+        ):
+            raise RepositoryContractError("review_audit_actor_or_time_mismatch")
+        if next_case.appeal_event is not None and (
+            audit_event.actor_ref != next_case.appeal_event.appellant_id
+            or audit_event.occurred_at != next_case.appeal_event.occurred_at
+        ):
+            raise RepositoryContractError("appeal_audit_actor_or_time_mismatch")
 
         transition_digest = audit_event.event_hash
         receipt_key = (tenant_id, case_id, audit_event.event_id)
