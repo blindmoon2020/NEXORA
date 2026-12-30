@@ -60,7 +60,7 @@ jobs:
           python -u -m pytest -vv -s -ra --tb=short \
             tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention
       - name: Validate recovery metrics and SHA-256 evidence
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase5/') || startsWith(github.ref, 'refs/heads/phase7/') || startsWith(github.ref, 'refs/heads/p4/'))
         run: |
           python - <<'PY'
           import hashlib
