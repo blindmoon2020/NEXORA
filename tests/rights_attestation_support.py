@@ -45,7 +45,7 @@ def signed_fixture(manifest, *, approval_id="synthetic-approval-1", revision=1,
         conflict_of_interest_declared=False,
         issued_at_ts=issued_at_ts,
         key_id=key_id,
-        signature=b"\\x00" * 64,
+        signature=b"\x00" * 64,
     )
     attestation = replace(unsigned, signature=private_key.sign(unsigned.signing_payload()))
     registry.activate_approval(
@@ -56,5 +56,5 @@ def signed_fixture(manifest, *, approval_id="synthetic-approval-1", revision=1,
 
 
 def resign_attestation(attestation, private_key, **changes):
-    unsigned = replace(attestation, signature=b"\\x00" * 64, **changes)
+    unsigned = replace(attestation, signature=b"\x00" * 64, **changes)
     return replace(unsigned, signature=private_key.sign(unsigned.signing_payload()))
