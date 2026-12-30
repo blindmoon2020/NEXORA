@@ -209,3 +209,52 @@ def test_official_client_denies_every_valid_series_fetch_without_signed_rights_g
     with pytest.raises(PermissionError, match="authenticated_data_rights_gate_required"):
         client.fetch_world_bank_gdp(country_code="DEU")
     assert transport.calls == 0
+
+
+def test_official_client_accepts_only_concrete_exact_series_signed_gate():
+    from nexora.data.https_transport import HttpsJsonTransport
+    from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision
+    from nexora.data.rights_attestation import (
+        AuthenticatedRightsGate, RightsApprovalBinding,
+    )
+    from rights_attestation_support import signed_fixture
+
+    item = PublicSeriesRightsManifest(
+        provider_id="ecb", dataset_id="EXR", series_key="D.USD.EUR.SP00.A",
+        source_owner="European Central Bank",
+        source_url="https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A",
+        terms_url="https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html",
+        licence_id="SYNTHETIC-TEST-ONLY", licence_version="test-v1",
+        terms_sha256="a" * 64, metadata_sha256="b" * 64,
+        attribution_text="Synthetic test fixture; not a rights approval.",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({__import__("nexora.data.entitlements", fromlist=["DataUsePurpose"]).DataUsePurpose.RESEARCH}),
+        valid_from_ts=100, valid_until_ts=1000, revalidate_at_ts=900,
+        third_party_rights_verified=True, decision=RightsDecision.APPROVED,
+    )
+    attestation, registry, _ = signed_fixture(item)
+    gate = AuthenticatedRightsGate({
+        ("ecb", "EXR", "D.USD.EUR.SP00.A", "DE"):
+            RightsApprovalBinding(item, attestation, "DE")
+    }, registry)
+
+    class FixtureTransport(HttpsJsonTransport):
+        def __init__(self):
+            self.calls = 0
+        def get_json(self, *_args, **_kwargs):
+            self.calls += 1
+            return ecb_payload()
+
+    transport = FixtureTransport()
+    client = OfficialMacroDataClient(
+        transport, rights_gate=gate, territory="DE", clock=lambda: 300
+    )
+    assert client.fetch_ecb_usd_eur(last_n=1)
+    assert transport.calls == 1
+
+    class PermissiveCallback:
+        def authorize(self, **_kwargs):
+            return None
+
+    with pytest.raises(TypeError, match="AuthenticatedRightsGate"):
+        OfficialMacroDataClient(transport, rights_gate=PermissiveCallback(), territory="DE")
