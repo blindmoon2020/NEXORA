@@ -47,6 +47,11 @@ jobs:
             tests/test_multi_asset_quant_benchmark.py \
             tests/test_independent_quant_reference.py \
             tests/test_p4_external_reference_reproduction.py
+      - name: Run provider contract conformance tests
+        run: |
+          python -m pytest -ra --junitxml=artifacts/provider-contract-junit.xml \
+            tests/test_provider_contracts.py \
+            tests/test_https_data_gateway_transport.py
       - name: Create test evidence manifest
         if: always()
         run: |
