@@ -74,11 +74,10 @@ jobs:
           result = {"tests": None, "failures": None, "errors": None, "skipped": None}
           if report.is_file():
               xml = ET.parse(report).getroot()
+              suites = ([xml] if xml.tag == "testsuite" else []) + xml.findall(".//testsuite")
               result = {
-                  "tests": int(xml.attrib.get("tests", 0)),
-                  "failures": int(xml.attrib.get("failures", 0)),
-                  "errors": int(xml.attrib.get("errors", 0)),
-                  "skipped": int(xml.attrib.get("skipped", 0)),
+                  key: sum(int(suite.attrib.get(key, 0)) for suite in suites)
+                  for key in ("tests", "failures", "errors", "skipped")
               }
           def digest(path):
               return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
