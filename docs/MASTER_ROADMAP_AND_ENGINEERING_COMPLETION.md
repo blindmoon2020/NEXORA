@@ -606,7 +606,7 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 
 ## 2026-12-30 — P3 and core investment services continuation
 
-A dedicated engineering branch and Draft PR [#414](https://github.com/blindmoon2020/NEXORA/pull/414) were opened to sequence the next product work. The branch adds:
+A dedicated engineering branch and PR [#414](https://github.com/blindmoon2020/NEXORA/pull/414) were opened to sequence the next product work. PR #414 is open and marked ready for review (not merged). The branch adds:
 - `docs/architecture/P3_AND_CORE_INVESTMENT_SERVICES_IMPLEMENTATION_PLAN_2026-12-30.md`
 - `docs/audits/CORE_SERVICE_SOURCE_AUDIT_2026-12-30.md`
 
@@ -614,4 +614,20 @@ The targeted source audit reviewed P3 Suitability, Data Gateway, Portfolio/Risk,
 
 P3 synthetic engineering remains accepted only within its previously recorded scope. P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. Real investor data, customer-facing suitability, production suitability persistence and live trading remain disabled.
 
-The ordered work packages are P3 synthetic hardening → P3 repository/service contract → Data Gateway → Portfolio → independent Risk Gate → Paper Execution → Accounting → authenticated synthetic Dashboard. Each requires exact-head tests and independent domain review. PR #414 now also contains a narrowly scoped P3 fail-closed code change: `assess_suitability` blocks when no maximum evidence age is supplied, with a regression test covering a one-year-old evidence record and hard-false authority flags. Exact-head CI and review are pending; no test pass or production acceptance is claimed.
+The ordered work packages are P3 synthetic hardening → P3 repository/service contract → Data Gateway → Portfolio → independent Risk Gate → Paper Execution → Accounting → authenticated synthetic Dashboard. Each requires exact-head tests and independent domain review. PR #414 now also contains a narrowly scoped P3 fail-closed code change: `assess_suitability` blocks when no maximum evidence age is supplied, with a regression test covering a one-year-old evidence record and hard-false authority flags. The final PR head is 4405cd3d4e5d65760c12bcfbd11194afa1a31a61. Its pull_request workflows completed successfully: NEXORA CI (1,315 passed, 186 skipped, 2 warnings; focused P4 suite 49 passed), PostgreSQL 16 worker recovery, Local R2, S3 object-lock, Browser E2E, Security, Stage 7 worker smoke, PostgreSQL backup/PITR integration and OIDC verification. The generic suite skipped PostgreSQL tests without NEXORA_TEST_POSTGRES_DSN; the dedicated PostgreSQL workflows are separate and do not establish P3 durable-adapter acceptance. PR #414 remains unmerged and independent review is pending.
+
+
+## 2026-12-30 — P3, Data Gateway and Portfolio service contracts
+
+A follow-on branch, feat/core-service-contracts-2026-12-30, was created from PR #414 head 4405cd3d4e5d65760c12bcfbd11194afa1a31a61. It adds:
+- docs/architecture/CORE_SERVICE_CONTRACTS_V1_2026-12-30.md — versioned logical contracts for P3, Data Gateway and Portfolio, including trust boundaries, request/response envelope, error taxonomy, idempotency, tenant scope, audit invariants, state machines, DTO snapshots, required tests and release gates.
+
+This is a normative architecture contract, not a claim that the corresponding service adapters or endpoints have been implemented. The repository interfaces are logical signatures pending code implementation and tests. The next implementation sequence is:
+1. P3 focused adversarial tests and synthetic repository adapter.
+2. Data Gateway provider/rights/temporal/FX contract tests, then fixes for demonstrated defects.
+3. Portfolio immutable proposal DTOs and independent numerical reference tests.
+4. Risk Gate independence and bypass tests.
+5. Paper Execution and Accounting crash/replay/reconciliation.
+6. Authenticated tenant-scoped Dashboard API integration.
+
+P2 Issue #337 remains OPEN / NOT ACCEPTED FOR PRODUCTION. P3 production persistence, real investor data, customer-facing suitability and live execution remain disabled. Data-rights approval must be exact-series and purpose-specific; quantitative and Risk sign-off must be independent. No stage is accepted by documentation or green CI alone.
