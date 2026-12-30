@@ -188,3 +188,24 @@ def test_official_client_validates_input_before_network():
         client.fetch_eurostat_hicp(geo="", unit="I15", coicop18="CP00")
     with pytest.raises(ValueError, match="country_code"):
         client.fetch_world_bank_gdp(country_code="US")
+
+
+def test_official_client_denies_every_valid_series_fetch_without_signed_rights_gate():
+    from nexora.data.https_transport import HttpsJsonTransport
+
+    class NeverTransport(HttpsJsonTransport):
+        calls = 0
+        def get_json(self, *_args, **_kwargs):
+            self.calls += 1
+            raise AssertionError("provider I/O must not occur without a verified rights approval")
+
+    transport = NeverTransport.__new__(NeverTransport)
+    transport.calls = 0
+    client = OfficialMacroDataClient(transport)
+    with pytest.raises(PermissionError, match="authenticated_data_rights_gate_required"):
+        client.fetch_ecb_usd_eur(last_n=10)
+    with pytest.raises(PermissionError, match="authenticated_data_rights_gate_required"):
+        client.fetch_eurostat_hicp(geo="DE", unit="RCH_A", coicop18="TOTAL")
+    with pytest.raises(PermissionError, match="authenticated_data_rights_gate_required"):
+        client.fetch_world_bank_gdp(country_code="DEU")
+    assert transport.calls == 0
