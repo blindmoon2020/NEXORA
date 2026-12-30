@@ -686,3 +686,15 @@ Evidence: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOA
 - Latest PR #422 head: `50a1040078dc42f85270f5a940cf0d45bc760297`. Fresh exact-head CI is not available yet; validation remains pending.
 - FRED remains excluded; API-key readiness is not a data licence or commercial-use approval.
 - P4 remains OPEN / NOT ACCEPTED.
+
+
+## 2026-12-30 — Authenticated Data Rights Gate design finding
+
+Source inspection of the existing P4 rights implementation found that `PublicSeriesRightsManifest.decision` and `third_party_rights_verified` are caller-supplied fields. They support a fail-closed policy check but do not authenticate the reviewer or bind an independent decision to the exact terms/metadata evidence. They must not be treated as independent approval.
+
+- Added proposed ADR: [Authenticated Data Rights Gate](architecture/P4_AUTHENTICATED_DATA_RIGHTS_GATE_ADR_2026-12-30.md).
+- Updated [Data Rights independent review packet](audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md).
+- Proposed design: mandatory detached Ed25519 attestation verified against a separately administered trust registry; exact source/dataset/series/terms/metadata/territory/purpose binding; explicit storage and backup permissions and retention; reviewer identity/authority/conflict declaration; expiry, revalidation and revocation.
+- **Status: PROPOSED — NOT IMPLEMENTED — NOT APPROVED.** No real reviewer or production trust key exists. Synthetic ephemeral keys only for future tests.
+- Next implementation gate: build the verifier and make it mandatory before provider fetch and all persistence/output boundaries, then run negative, replay, revocation, key-rotation, concurrency and PostgreSQL 16 tests.
+- PR #422 remains Draft/open/unmerged. P4 remains OPEN / NOT ACCEPTED; no production use is enabled.
