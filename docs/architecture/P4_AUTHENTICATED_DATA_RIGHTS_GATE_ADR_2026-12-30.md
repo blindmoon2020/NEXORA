@@ -1,7 +1,7 @@
 # P4 Architecture Decision — Authenticated Data Rights Gate
 
 **Date:** 2026-12-30  
-**Status:** PROPOSED — NOT IMPLEMENTED — NOT APPROVED  
+**Status:** REFERENCE IMPLEMENTATION PRESENT — PRODUCTION GATE NOT ACCEPTED — NO RIGHTS APPROVAL  
 **Scope:** Exact-series public statistical data rights for ECB, Eurostat and World Bank adapters.  
 **Related:** PR #422; `docs/audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md`.
 
@@ -11,7 +11,7 @@ NEXORA must distinguish an engineering manifest from an independently authentica
 
 **Finding:** a caller able to construct an `APPROVED` manifest and set `third_party_rights_verified=True` can satisfy the current in-memory gate. The existing gate therefore must not be represented as an authenticated independent approval or as sufficient production authorization.
 
-This ADR proposes a second, mandatory verification boundary. Until it is implemented, reviewed and activated with a trusted key registry, all real-provider rights remain unapproved. Synthetic fixtures may continue to test the existing primitive.
+This ADR specifies a second, mandatory verification boundary. A reference implementation is now present in the P4 branch. Until a durable, separately administered production trust registry is deployed and independently reviewed, all real-provider rights remain unapproved. Synthetic fixtures test cryptographic behavior only; they are not real approvals.
 
 ## 2. Default-deny rule
 
@@ -110,3 +110,40 @@ Also test concurrent revocation, key rotation, replay of superseded approvals, c
 8. Obtain independent Security/Data and qualified Legal/Compliance review before any real series approval or production use.
 
 **No approval is granted by this ADR.** PR #422 must remain Draft/open/unmerged while this control and the external reviews are outstanding. P4 remains OPEN / NOT ACCEPTED; no production ingestion, customer display, redistribution, external-AI processing, backup retention or execution-price use is enabled.
+
+
+## 9. Implementation report — 2026-12-30
+
+**Validated branch head:** `f877b852089adfa48fb2f4da712933d8fb859954`  
+**PR:** [#422](https://github.com/blindmoon2020/NEXORA/pull/422), Draft / open / unmerged.
+
+### Implemented in the reference code
+
+- `src/nexora/data/rights_attestation.py`: immutable `RightsApprovalAttestation`, deterministic canonical JSON payload, SHA-256 digest of every rights-bearing manifest field, Ed25519 verification, reviewer/key identity and role checks, key validity, approval revision, replay/supersession detection and revocation.
+- `RightsTrustRegistry`: thread-safe in-memory reference registry supporting trusted public keys, active approval revisions, key revocation and approval revocation. This is **not durable production trust storage**.
+- `AuthenticatedRightsGate`: exact provider/dataset/series/territory lookup and default-deny authorization.
+- `PublicSeriesDataGateway` and `PublicSeriesCandleStore`: require signed approval before provider fetch and persistence.
+- `OfficialMacroDataClient`: ECB, Eurostat and World Bank GET methods reject requests before network I/O when no authenticated rights gate is supplied.
+- `PublicSeriesRightsManifest`: explicit storage retention and separate backup permission/retention. Expired or missing permissions deny.
+- The automatic live-provider smoke workflow is now manual/opt-in and is not run while no approved rights context exists. This prevents a connectivity test from silently continuing to collect provider series without an approved collection purpose.
+
+### Exact-head verification
+
+GitHub Actions run [52754285428](https://github.com/blindmoon2020/NEXORA/actions/runs/52754285428), exact tested head `f877b852089adfa48fb2f4da712933d8fb859954`:
+
+- Full test suite: **1,374 passed, 188 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant regression: **70 passed**.
+- Provider contract suite: **43 passed**.
+- PostgreSQL 16: `server_version_num=160016`; **2 integration tests passed**, including a real PostgreSQL temporary-table write boundary proving invalid signatures and revoked keys do not reach the storage delegate.
+- Full-suite evidence artifact ID `18242311913`, SHA-256 `992ddee56116b796d70fb8b7193f74836477d6cc46a67b4a9cad844676fffaa3`.
+- PostgreSQL 16 evidence artifact ID `18240729654`, SHA-256 `81c9457ac528f9ddfdef2b4f7984c99cb351ea85d7f7bfdf749db840d62a3c8a`.
+
+### Outstanding production controls
+
+1. Replace the in-memory reference registry with a durable, separately administered PostgreSQL/control-plane registry; add least-privilege administration, immutable audit records, backup/restore and key-rotation evidence.
+2. Make key/approval/revocation state checks atomic with the protected fetch or database write; the current reference implementation checks state immediately before the boundary but does not hold a transactional revocation lease across the operation.
+3. Add deployment provisioning and operational controls for trust roots, reviewer onboarding, key custody and emergency revocation. No private key or production trust root is present in GitHub.
+4. Obtain independent Data/Security and qualified Legal/Compliance review. No reviewer has been assigned and no actual rights approval exists.
+5. Add explicit approval-boundary tests for customer display, redistribution, external-AI transfer, backup creation, tenant scope and ECB's no-transaction-pricing restriction at every relevant service endpoint.
+
+**Disposition:** implementation steps 1–5 have a tested reference-code implementation; PostgreSQL 16 validates the storage boundary using synthetic fixtures. A durable production Trust Registry and atomic revocation/write control remain outstanding. This does not constitute legal approval, independent certification, production acceptance or permission to ingest real provider data. PR #422 remains Draft/open/unmerged and P4 remains OPEN / NOT ACCEPTED.
