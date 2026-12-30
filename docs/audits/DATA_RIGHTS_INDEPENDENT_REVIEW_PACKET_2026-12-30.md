@@ -156,3 +156,15 @@ FRED remains excluded. API-key possession or registration is not a licence deter
 | Product owner | PENDING | PENDING | — | — |
 
 **Release rule:** Until the required independent sign-offs are recorded, rights status remains unapproved for production use. This packet prepares the review; it does not complete or substitute for it.
+
+
+## 9. Engineering control gap and proposed authenticated gate — 2026-12-30
+
+The current `PublicSeriesRightsManifest` is an immutable in-memory policy object, but its `decision` enum and `third_party_rights_verified` boolean are caller-supplied. They do not authenticate the reviewer, prove delegated authority, or prove that the reviewer signed the exact terms and metadata digests. The current gateway/store wrappers therefore provide a useful policy check, but **must not be treated as an authenticated independent approval control**.
+
+A separate architecture decision record now specifies the required control:
+[Authenticated Data Rights Gate ADR](../architecture/P4_AUTHENTICATED_DATA_RIGHTS_GATE_ADR_2026-12-30.md).
+
+Proposed enforcement requires a detached Ed25519 signature over a canonical approval record, verified against a separately administered trust registry. The signed record must bind the exact provider/dataset/series, terms and metadata hashes, territory, reviewer authority, per-purpose permissions, storage/backup permissions, retention limits, validity, revalidation and revocation state. The verifier must be mandatory at fetch and persistence boundaries; missing or unverifiable attestations must deny.
+
+**Implementation status:** PROPOSED — NOT IMPLEMENTED. No production trust key, reviewer attestation or independent approval exists. Synthetic ephemeral signing keys may be used for tests only. Until the verifier is implemented and independently reviewed, the existing manifest's approval fields remain non-authoritative metadata and all real-provider rights remain unapproved.
