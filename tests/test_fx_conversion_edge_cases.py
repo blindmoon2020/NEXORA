@@ -91,7 +91,7 @@ def test_fx_conversion_rejects_future_quote_and_overflow():
                     1_700_000_001, 1.09, 1.10)
     with pytest.raises(FxConversionError):
         service_for(valid).convert_for_risk(
-            1e308, from_currency="EUR", to_currency="USD",
+            Decimal("9.9e999999"), from_currency="EUR", to_currency="USD",
             now_ts=1_700_000_002, max_age_seconds=5,
         )
 
