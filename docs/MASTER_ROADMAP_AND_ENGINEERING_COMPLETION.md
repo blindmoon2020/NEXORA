@@ -1,3 +1,41 @@
+# Verified status update — 2026-12-30 (P4 provider live smoke / PR #422)
+
+**Validated code head:** `42b5219dff68a8e8020725f2d8c5fb976893dd91`  
+**PR:** [#422 — read-only official provider adapters](https://github.com/blindmoon2020/NEXORA/pull/422), Draft / open / unmerged.
+
+## Verified technical evidence
+
+- Added bounded, read-only live smoke checks for ECB, Eurostat and World Bank. Exact-head live workflow [52751245682](https://github.com/blindmoon2020/NEXORA/actions/runs/52751245682) passed all three providers.
+- ECB `EXR/D.USD.EUR.SP00.A`: 10 observations; latest period 2026-12-29.
+- Eurostat `prc_hicp_minr`, Germany / annual rate of change / all-items (`DE / RCH_A / TOTAL)): 35 observations; latest period 2026-11.
+- World Bank WDI GDP `NY.GDP.MKTP.CD`, Germany (`DEU`): 6 observations; latest period 2025.
+- Smoke artifact ID `18240619681`; SHA-256 `e5bfb08662805149e2c6e1628d0d9c627779c7955f8d96f6e3792671fa2ea081`.
+- Updated the exact-series Data Rights review packet with official terms and metadata evidence for the selected ECB, Eurostat and World Bank series. It remains **PREPARED — NOT REVIEWED — NOT APPROVED**; no legal or independent sign-off is claimed.
+- Preliminary terms evidence: ECB public ESCB statistics reuse is free with source attribution and unmodified statistics, subject to disclaimers and third-party exclusions; its FX reference rates are information-only and transaction use is strongly discouraged. Eurostat generally permits commercial/non-commercial reuse of statistical data with attribution, subject to dataset-level and third-party exceptions; Germany is an EU Member State. World Bank WDI GDP page displays CC BY 4.0, while indicator metadata lists country official statistics, OECD and World Bank sources; upstream/series-specific rights still require reviewer confirmation.
+- Exact-head PR CI [52751253751](https://github.com/blindmoon2020/NEXORA/actions/runs/52751253751): all 3 jobs successful; 1,360 passed, 187 skipped, 2 warnings; focused P4 regression 70 passed; provider contract suite 42 passed.
+- PostgreSQL 16 Data Gateway: `server_version_num=160016`; tenant-scope/retention integration 1/1 passed. Evidence artifact ID `18240103954`.
+- PostgreSQL 16 Integration workflow [52751245867](https://github.com/blindmoon2020/NEXORA/actions/runs/52751245867) succeeded, but Outbox recovery instrumentation, recovery-metric validation and Worker evidence upload were skipped. Do not treat this as Worker Recovery/Soak acceptance.
+
+## Corrective findings from live responses
+
+- ECB current SDMX-JSON response uses top-level `dataSets` and `structure`; parser now accepts this and the nested envelope variant.
+- Eurostat current HICP all-items category is `TOTAL`, not legacy `CP00`.
+- World Bank V2 country metadata requires comparing the request's ISO-3 code with `countryiso3code`, not `country.id`.
+- The first live smoke failed closed, and these mismatches were corrected before the successful run. Full details and artifact evidence: [Provider Live Smoke record](data/PROVIDER_LIVE_SMOKE_2026-12-30.md).
+
+## Current acceptance state
+
+P4 remains **OPEN / NOT ACCEPTED**. Live endpoint connectivity and fixture/CI success do not establish licensing, redistribution rights, customer display permission, or production suitability. Exact series-level rights review and independent Security/Data review remain outstanding. ECB reference rates remain research/reference-only, not execution prices. FRED remains excluded; no key was collected. No production ingestion, customer-facing use, external-AI processing, or live trading is enabled.
+
+## Next ordered actions
+
+1. Complete exact series-level source-rights register and documented usage scope for each selected ECB, Eurostat and World Bank series.
+2. Obtain independent Data/Security review; if no qualified reviewer is available, retain the gate as open.
+3. Expand PostgreSQL/tenant isolation and Worker recovery/soak evidence separately from this provider smoke.
+4. Only after rights and independent controls are approved, propose a separately reviewed ingestion design; do not enable production writes from this smoke workflow.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
@@ -627,3 +665,74 @@ P4 remains OPEN / NOT ACCEPTED. The provider-neutral contract is a foundation, n
 - **P4 remains OPEN / NOT ACCEPTED.** Production ingestion, customer display, redistribution, external-AI processing and execution-price use remain disabled.
 
 Evidence register: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
+
+## P4 official macro adapter implementation — 2026-12-30
+
+- Added read-only parsers/client foundation for ECB SDMX-JSON, Eurostat JSON-stat 2.0 HICP, and World Bank V2 WDI GDP.
+- Values normalize to finite Decimal; provider status flags and retrieval timestamps are preserved; null observations are omitted rather than imputed.
+- Provider-specific deterministic fixtures are wired into the Provider Contract CI step. No live external calls are part of deterministic CI.
+- Owner confirmed World Bank API JSON works in their browser. This is not adapter/CI/production connectivity evidence.
+- FRED remains excluded despite owner-reported API-key readiness, pending exact series rights and eligibility review. No key was collected or stored.
+- No PostgreSQL ingestion, production entitlement or customer data use is enabled by this adapter foundation.
+- Exact-head CI for the new branch is pending. **P4 remains OPEN / NOT ACCEPTED.**
+
+Evidence: [P4 Provider Onboarding and Data Rights Status](data/P4_PROVIDER_ONBOARDING_AND_DATA_RIGHTS_STATUS_2026-12-30.md).
+
+### Latest provider onboarding validation update — 2026-12-30
+
+- Owner confirmed World Bank GDP API JSON is displayed successfully in their browser.
+- PR #422 first CI attempt found one test-double mismatch: 1,352 passed, 1 failed, 187 skipped. Corrected the fake transport to satisfy the concrete HTTPS transport contract.
+- Verified official Eurostat HICP dimensions use `coicop18`; corrected adapter request and test fixtures accordingly. Tightened World Bank nested metadata validation.
+- Latest PR #422 head: `50a1040078dc42f85270f5a940cf0d45bc760297`. Fresh exact-head CI is not available yet; validation remains pending.
+- FRED remains excluded; API-key readiness is not a data licence or commercial-use approval.
+- P4 remains OPEN / NOT ACCEPTED.
+
+
+## 2026-12-30 — Authenticated Data Rights Gate design finding
+
+Source inspection of the existing P4 rights implementation found that `PublicSeriesRightsManifest.decision` and `third_party_rights_verified` are caller-supplied fields. They support a fail-closed policy check but do not authenticate the reviewer or bind an independent decision to the exact terms/metadata evidence. They must not be treated as independent approval.
+
+- Added proposed ADR: [Authenticated Data Rights Gate](architecture/P4_AUTHENTICATED_DATA_RIGHTS_GATE_ADR_2026-12-30.md).
+- Updated [Data Rights independent review packet](audits/DATA_RIGHTS_INDEPENDENT_REVIEW_PACKET_2026-12-30.md).
+- Proposed design: mandatory detached Ed25519 attestation verified against a separately administered trust registry; exact source/dataset/series/terms/metadata/territory/purpose binding; explicit storage and backup permissions and retention; reviewer identity/authority/conflict declaration; expiry, revalidation and revocation.
+- **Status: PROPOSED — NOT IMPLEMENTED — NOT APPROVED.** No real reviewer or production trust key exists. Synthetic ephemeral keys only for future tests.
+- Next implementation gate: build the verifier and make it mandatory before provider fetch and all persistence/output boundaries, then run negative, replay, revocation, key-rotation, concurrency and PostgreSQL 16 tests.
+- PR #422 remains Draft/open/unmerged. P4 remains OPEN / NOT ACCEPTED; no production use is enabled.
+
+
+## 2026-12-30 — P4 Authenticated Data Rights Gate implementation
+
+**Validated code head before documentation-only updates:** `b381c1e3cf599b945cd9c859cc8123208c9e228f`.  
+**PR #422:** Draft / open / unmerged.
+
+### Completed reference-code controls
+
+- Added `RightsApprovalAttestation` with deterministic canonical signing payload and manifest SHA-256 binding.
+- Added detached Ed25519 verification, trust-key identity/organization/role/independence/validity checks, key revocation, approval revocation, active approval revision and replay/supersession rejection.
+- Added exact provider/dataset/series/territory `AuthenticatedRightsGate`.
+- Made signed approval mandatory in the generic public-series data gateway and persistence wrapper.
+- Made official ECB, Eurostat and World Bank GET methods require the concrete `AuthenticatedRightsGate` type and fail closed before network I/O if missing or replaced by an arbitrary callback.
+- Added explicit storage retention and separate backup permission/retention to the signed rights manifest.
+- Added negative tests for missing attestation/registry, invalid signature, hash drift, expiry/revalidation, replay, revoked approval, revoked key, unauthorized reviewer role, conflict of interest, non-independent reviewer, missing backup rights and retention expiry.
+- Paused automatic live provider smoke. It is manual/opt-in only and must not be enabled without a real approved signed rights context.
+
+### Exact-head CI evidence
+
+GitHub Actions [run 52754765147](https://github.com/blindmoon2020/NEXORA/actions/runs/52754765147), tested head `b381c1e3cf599b945cd9c859cc8123208c9e228f`:
+- Full suite: **1,375 passed, 188 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant: **70 passed**.
+- Provider contract suite: **44 passed**.
+- PostgreSQL 16 `server_version_num=160016`: **2 passed**, including a real temporary-table storage delegate test proving invalid signatures and revoked keys cannot cause a database write.
+- Full-suite artifact ID `18242826030`, SHA-256 `400d7f2a871371d0b44ff2057a7f955e20a9ef202e655c13ebba7c8ab2e3ce1a`.
+- PostgreSQL 16 artifact ID `18242747831`, SHA-256 `00bf7335ac8dd9bddd7eb523e69e97194746b9dd0357a485868bba16549e0175`.
+
+### Still open — production acceptance blockers
+
+1. Replace the in-memory reference Trust Registry with durable, separately administered PostgreSQL/control-plane storage.
+2. Add immutable trust-key/approval/revocation audit records and recovery/backup evidence.
+3. Make approval and revocation state atomic with protected fetch/storage transactions; current reference verification does not hold a transactional revocation lease.
+4. Provision production trust roots and key custody outside source control; no real private key or independent reviewer exists.
+5. Obtain independent Data/Provenance, Security/Privacy and qualified Legal/Compliance review for each exact series, territory and use.
+6. Verify customer display, redistribution, external-AI, backup and downstream export endpoints all enforce the signed gate.
+
+**Status:** reference implementation and exact-head CI PASS; durable production Trust Registry and independent approvals OPEN. P4 remains OPEN / NOT ACCEPTED. No production provider ingestion, customer display, redistribution, external-AI processing, backup retention or execution-price use is enabled.

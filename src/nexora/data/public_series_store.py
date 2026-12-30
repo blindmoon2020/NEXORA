@@ -6,7 +6,7 @@ from nexora.data.temporal_integrity import TemporalCandleRecord, validate_tempor
 from nexora.data.public_series_rights import (
     PublicSeriesRightsError,
     PublicSeriesRightsManifest,
-    authorize_public_series_use,
+    authorize_authenticated_public_series_use,
 )
 
 
@@ -17,6 +17,9 @@ class PublicSeriesCandleStore:
         self,
         store: EntitlementAwareCandleStore,
         manifest: PublicSeriesRightsManifest,
+        *,
+        attestation: object,
+        trust_registry: object,
     ) -> None:
         if not isinstance(store, EntitlementAwareCandleStore):
             raise TypeError("EntitlementAwareCandleStore is required")
@@ -24,6 +27,8 @@ class PublicSeriesCandleStore:
             raise TypeError("PublicSeriesRightsManifest is required")
         self.store = store
         self.manifest = manifest
+        self.attestation = attestation
+        self.trust_registry = trust_registry
 
     def append(
         self,
@@ -41,8 +46,10 @@ class PublicSeriesCandleStore:
         now_ts: int,
         temporal_observations: tuple,
     ) -> int:
-        decision = authorize_public_series_use(
+        decision = authorize_authenticated_public_series_use(
             self.manifest,
+            attestation=self.attestation,
+            trust_registry=self.trust_registry,
             provider_id=source,
             dataset_id=dataset_id,
             series_key=series_key,

@@ -5246,3 +5246,116 @@ def test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention(po
         "SELECT count(*) FROM nexora.market_observations WHERE observation_id IN (%s,%s)",
         (expired_args[1], unlicensed_args[1]),
     ).fetchone()[0] == 0
+
+
+def test_postgres16_signed_rights_gate_denies_before_real_storage_write(postgres):
+    """Exercise the signed rights wrapper against a real PostgreSQL 16 table."""
+    from dataclasses import replace
+
+    from nexora.data.entitlements import (
+        DataEntitlement, DataUsePurpose, EntitlementAwareCandleStore, EntitlementStatus,
+    )
+    from nexora.data.models import Candle
+    from nexora.data.public_series_rights import (
+        PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision,
+    )
+    from nexora.data.public_series_store import PublicSeriesCandleStore
+    from nexora.data.temporal_integrity import TemporalObservation, candle_payload_sha256
+    from rights_attestation_support import signed_fixture
+
+    connection = postgres
+    connection.execute("DROP TABLE IF EXISTS pg_temp.nexora_rights_gate_probe")
+    connection.execute(
+        "CREATE TEMP TABLE nexora_rights_gate_probe (payload text NOT NULL)"
+    )
+
+    manifest = PublicSeriesRightsManifest(
+        provider_id="synthetic-pg-provider",
+        dataset_id="SYNTHETIC_PG_DATASET",
+        series_key="DE.PG.TEST",
+        source_owner="Synthetic Test Owner",
+        source_url="https://data.example.test/pg",
+        terms_url="https://data.example.test/terms",
+        licence_id="SYNTHETIC-PG-TEST",
+        licence_version="test-v1",
+        terms_sha256="a" * 64,
+        metadata_sha256="b" * 64,
+        attribution_text="Synthetic PostgreSQL integration fixture only.",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=0,
+        valid_until_ts=1000,
+        revalidate_at_ts=900,
+        third_party_rights_verified=True,
+        decision=RightsDecision.APPROVED,
+        allow_storage=True,
+        storage_retention_until_ts=800,
+    )
+    attestation, registry, _ = signed_fixture(manifest, issued_at_ts=100)
+
+    class Resolver:
+        def resolve(self, **_kwargs):
+            return DataEntitlement(
+                tenant_id="pg-rights-test-tenant",
+                provider_id="synthetic-pg-provider",
+                territory_code="DE",
+                instrument_scope=frozenset({"SYNTH"}),
+                purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+                valid_from_ts=0,
+                valid_until_ts=1000,
+                retention_until_ts=800,
+                agreement_hash="c" * 64,
+                status=EntitlementStatus.ACTIVE,
+                allow_storage=True,
+            )
+
+    class PgStore:
+        def append(self, *_args, **_kwargs):
+            raise AssertionError("provenance-bound storage must use append_with_provenance")
+
+        def append_with_provenance(
+            self, instrument, timeframe, candles, *, source, fetched_at,
+            tenant_id, temporal_observations,
+        ):
+            connection.execute(
+                "INSERT INTO nexora_rights_gate_probe(payload) VALUES (%s)",
+                (f"{tenant_id}:{source}:{instrument}:{timeframe}:{fetched_at}:{len(temporal_observations)}",),
+            )
+            return len(candles)
+
+    def build_store(signed):
+        tenant_store = EntitlementAwareCandleStore(PgStore(), Resolver())
+        return PublicSeriesCandleStore(
+            tenant_store, manifest, attestation=signed, trust_registry=registry
+        )
+
+    candle = Candle(100, 100, 101, 99, 100)
+    observation = TemporalObservation(
+        source_id="synthetic-pg-provider",
+        series_id="SYNTHETIC_PG_DATASET:DE.PG.TEST",
+        instrument_id="SYNTH",
+        event_ts=100, published_ts=100, revision_ts=100,
+        received_ts=251, ingested_ts=252, valuation_ts=100,
+        revision_id="synthetic-pg-rights-1",
+        payload_sha256=candle_payload_sha256(candle),
+    )
+    args = dict(
+        instrument="SYNTH", timeframe="1d", candles=(candle,),
+        dataset_id="SYNTHETIC_PG_DATASET", series_key="DE.PG.TEST",
+        territory="DE", source="synthetic-pg-provider", fetched_at=250,
+        bearer_token="synthetic-token", tenant_id="pg-rights-test-tenant",
+        now_ts=300, temporal_observations=(observation,),
+    )
+
+    invalid = replace(attestation, signature=b"z" * 64)
+    with pytest.raises(PublicSeriesRightsError, match="rights_signature_invalid"):
+        build_store(invalid).append(**args)
+    assert connection.execute("SELECT count(*) FROM nexora_rights_gate_probe").fetchone()[0] == 0
+
+    assert build_store(attestation).append(**args) == 1
+    assert connection.execute("SELECT count(*) FROM nexora_rights_gate_probe").fetchone()[0] == 1
+
+    registry.revoke_key(attestation.key_id, revoked_at_ts=280)
+    with pytest.raises(PublicSeriesRightsError, match="rights_signing_key_revoked"):
+        build_store(attestation).append(**args)
+    assert connection.execute("SELECT count(*) FROM nexora_rights_gate_probe").fetchone()[0] == 1

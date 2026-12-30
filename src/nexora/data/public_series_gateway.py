@@ -6,7 +6,7 @@ from nexora.data.gateway import GatewayResult
 from nexora.data.public_series_rights import (
     PublicSeriesRightsError,
     PublicSeriesRightsManifest,
-    authorize_public_series_use,
+    authorize_authenticated_public_series_use,
 )
 
 
@@ -17,6 +17,9 @@ class PublicSeriesDataGateway:
         self,
         gateway: EntitlementAwareDataGateway,
         manifest: PublicSeriesRightsManifest,
+        *,
+        attestation: object,
+        trust_registry: object,
     ) -> None:
         if not isinstance(gateway, EntitlementAwareDataGateway):
             raise TypeError("EntitlementAwareDataGateway is required")
@@ -24,6 +27,8 @@ class PublicSeriesDataGateway:
             raise TypeError("PublicSeriesRightsManifest is required")
         self.gateway = gateway
         self.manifest = manifest
+        self.attestation = attestation
+        self.trust_registry = trust_registry
 
     def fetch(
         self,
@@ -42,8 +47,10 @@ class PublicSeriesDataGateway:
         now_ts: int,
         expected_interval_seconds: int,
     ) -> GatewayResult:
-        decision = authorize_public_series_use(
+        decision = authorize_authenticated_public_series_use(
             self.manifest,
+            attestation=self.attestation,
+            trust_registry=self.trust_registry,
             provider_id=self.gateway.gateway.source,
             dataset_id=dataset_id,
             series_key=series_key,

@@ -51,6 +51,9 @@ class PublicSeriesRightsManifest:
     allow_display: bool = False
     allow_redistribution: bool = False
     allow_external_ai: bool = False
+    allow_backup: bool = False
+    storage_retention_until_ts: int | None = None
+    backup_retention_until_ts: int | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -94,9 +97,38 @@ class PublicSeriesRightsManifest:
             raise TypeError("third_party_rights_verified must be a strict boolean")
         if not isinstance(self.decision, RightsDecision):
             raise TypeError("decision must be RightsDecision")
-        for name in ("allow_storage", "allow_display", "allow_redistribution", "allow_external_ai"):
+        for name in (
+            "allow_storage", "allow_display", "allow_redistribution",
+            "allow_external_ai", "allow_backup",
+        ):
             if type(getattr(self, name)) is not bool:
                 raise TypeError(f"{name} must be a strict boolean")
+        for name, value in (
+            ("storage_retention_until_ts", self.storage_retention_until_ts),
+            ("backup_retention_until_ts", self.backup_retention_until_ts),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be None or a non-negative integer")
+        if self.allow_storage and self.storage_retention_until_ts is None:
+            raise ValueError("storage permission requires an explicit retention deadline")
+        if self.storage_retention_until_ts is not None and (
+            self.storage_retention_until_ts <= self.valid_from_ts
+            or self.storage_retention_until_ts > self.valid_until_ts
+        ):
+            raise ValueError("storage retention deadline must be within manifest validity")
+        if self.allow_backup and (
+            not self.allow_storage or self.backup_retention_until_ts is None
+        ):
+            raise ValueError("backup permission requires storage permission and an explicit retention deadline")
+        if not self.allow_backup and self.backup_retention_until_ts is not None:
+            raise ValueError("backup retention deadline requires backup permission")
+        if self.backup_retention_until_ts is not None and (
+            self.backup_retention_until_ts <= self.valid_from_ts
+            or self.backup_retention_until_ts > self.valid_until_ts
+        ):
+            raise ValueError("backup retention deadline must be within manifest validity")
         if self.allow_display and DataUsePurpose.DISPLAY not in self.purpose_scope:
             raise ValueError("display permission requires DISPLAY purpose")
         if self.allow_redistribution and DataUsePurpose.REDISTRIBUTION not in self.purpose_scope:
@@ -121,6 +153,7 @@ def authorize_public_series_use(
     purpose: DataUsePurpose,
     will_store: bool,
     now_ts: int,
+    will_backup: bool = False,
 ) -> PublicSeriesRightsAuthorization:
     """Authorize one exact series and use; no fuzzy dataset/provider matching."""
     if not isinstance(manifest, PublicSeriesRightsManifest):
@@ -135,8 +168,10 @@ def authorize_public_series_use(
         raise ValueError("territory must be an uppercase ISO alpha-2 code")
     if not isinstance(purpose, DataUsePurpose):
         raise TypeError("purpose must be DataUsePurpose")
-    if type(will_store) is not bool:
-        raise TypeError("will_store must be a strict boolean")
+    if type(will_store) is not bool or type(will_backup) is not bool:
+        raise TypeError("will_store and will_backup must be strict booleans")
+    if will_backup and not will_store:
+        raise ValueError("backup requires persistent storage")
     if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
         raise ValueError("now_ts must be a non-negative integer")
 
@@ -164,4 +199,52 @@ def authorize_public_series_use(
         return PublicSeriesRightsAuthorization(False, "external_ai_right_missing")
     if will_store and not manifest.allow_storage:
         return PublicSeriesRightsAuthorization(False, "storage_right_missing")
+    if will_store and (
+        manifest.storage_retention_until_ts is None
+        or now_ts >= manifest.storage_retention_until_ts
+    ):
+        return PublicSeriesRightsAuthorization(False, "storage_retention_expired")
+    if will_backup and not manifest.allow_backup:
+        return PublicSeriesRightsAuthorization(False, "backup_right_missing")
+    if will_backup and (
+        manifest.backup_retention_until_ts is None
+        or now_ts >= manifest.backup_retention_until_ts
+    ):
+        return PublicSeriesRightsAuthorization(False, "backup_retention_expired")
     return PublicSeriesRightsAuthorization(True, "public_series_use_authorized")
+
+
+def authorize_authenticated_public_series_use(
+    manifest: PublicSeriesRightsManifest,
+    *,
+    attestation: object,
+    trust_registry: object,
+    provider_id: str,
+    dataset_id: str,
+    series_key: str,
+    territory: str,
+    purpose: DataUsePurpose,
+    will_store: bool,
+    now_ts: int,
+    will_backup: bool = False,
+) -> PublicSeriesRightsAuthorization:
+    """Require a signed, active reviewer attestation before policy authorization."""
+    from .rights_attestation import RightsAttestationError, verify_rights_approval
+
+    try:
+        verify_rights_approval(
+            manifest, attestation, trust_registry, now_ts=now_ts
+        )
+    except RightsAttestationError as exc:
+        return PublicSeriesRightsAuthorization(False, str(exc))
+    return authorize_public_series_use(
+        manifest,
+        provider_id=provider_id,
+        dataset_id=dataset_id,
+        series_key=series_key,
+        territory=territory,
+        purpose=purpose,
+        will_store=will_store,
+        now_ts=now_ts,
+        will_backup=will_backup,
+    )

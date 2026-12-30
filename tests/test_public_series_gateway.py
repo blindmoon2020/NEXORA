@@ -14,6 +14,7 @@ from nexora.data.gateway import DataGateway
 from nexora.data.models import Candle
 from nexora.data.temporal_integrity import TemporalCandleRecord, TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_gateway import PublicSeriesDataGateway
+from rights_attestation_support import signed_fixture
 from nexora.data.public_series_rights import PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision
 
 
@@ -85,6 +86,7 @@ def rights_manifest(**overrides):
         third_party_rights_verified=True,
         decision=RightsDecision.APPROVED,
         allow_storage=True,
+        storage_retention_until_ts=800,
     )
     values.update(overrides)
     return PublicSeriesRightsManifest(**values)
@@ -94,7 +96,10 @@ def make_gateway(manifest):
     provider = Provider()
     raw = DataGateway(provider, source="oecd-statistics", max_age_seconds=120)
     entitled = EntitlementAwareDataGateway(raw, Resolver())
-    return PublicSeriesDataGateway(entitled, manifest), provider
+    attestation, registry, _ = signed_fixture(manifest, issued_at_ts=100)
+    return PublicSeriesDataGateway(
+        entitled, manifest, attestation=attestation, trust_registry=registry
+    ), provider
 
 
 def fetch(gateway, **overrides):

@@ -13,6 +13,7 @@ from nexora.data.models import Candle
 from nexora.data.temporal_integrity import TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision, PublicSeriesRightsError
 from nexora.data.public_series_store import PublicSeriesCandleStore
+from rights_attestation_support import signed_fixture
 
 
 class Resolver:
@@ -68,6 +69,7 @@ def rights_manifest(**overrides):
         third_party_rights_verified=True,
         decision=RightsDecision.APPROVED,
         allow_storage=True,
+        storage_retention_until_ts=800,
     )
     values.update(overrides)
     return PublicSeriesRightsManifest(**values)
@@ -76,7 +78,10 @@ def rights_manifest(**overrides):
 def make_store(manifest):
     delegate = Store()
     tenant_store = EntitlementAwareCandleStore(delegate, Resolver())
-    return PublicSeriesCandleStore(tenant_store, manifest), delegate
+    attestation, registry, _ = signed_fixture(manifest)
+    return PublicSeriesCandleStore(
+        tenant_store, manifest, attestation=attestation, trust_registry=registry
+    ), delegate
 
 
 def append(store, **overrides):
@@ -140,6 +145,10 @@ def test_public_series_storage_fails_closed_when_delegate_cannot_persist_provena
             raise AssertionError("legacy append must not be called for provenance-bound series")
 
     tenant_store = EntitlementAwareCandleStore(LegacyStore(), Resolver())
-    store = PublicSeriesCandleStore(tenant_store, rights_manifest())
+    manifest = rights_manifest()
+    attestation, registry, _ = signed_fixture(manifest)
+    store = PublicSeriesCandleStore(
+        tenant_store, manifest, attestation=attestation, trust_registry=registry
+    )
     with pytest.raises(TypeError, match="append_with_provenance"):
         append(store)
