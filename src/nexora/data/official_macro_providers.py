@@ -425,10 +425,6 @@ class OfficialMacroDataClient:
                 raise ValueError(f"{name} is outside allowed bounds")
         if (start_year is None) != (end_year is None):
             raise ValueError("start_year and end_year must be provided together")
-        self._authorize_fetch(
-            provider_id="world_bank", dataset_id="WDI",
-            series_key=f"country={country};indicator=NY.GDP.MKTP.CD",
-        )
         params = {"format": "json", "page": page, "per_page": per_page}
         if start_year is not None:
             if (isinstance(start_year, bool) or isinstance(end_year, bool)
@@ -436,6 +432,10 @@ class OfficialMacroDataClient:
                     or not 1800 <= start_year <= end_year <= 2200):
                 raise ValueError("year range is invalid")
             params["date"] = f"{start_year}:{end_year}"
+        self._authorize_fetch(
+            provider_id="world_bank", dataset_id="WDI",
+            series_key=f"country={country};indicator=NY.GDP.MKTP.CD",
+        )
         url = (
             f"https://api.worldbank.org/v2/country/{country}/indicator/NY.GDP.MKTP.CD?"
             + urlencode(params)
