@@ -12,13 +12,31 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
 import math
 import re
-from typing import Mapping, Protocol, Sequence
+from typing import Literal, Mapping, Protocol, Sequence
 
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 _FX_PRECISION = 40
 _FX_SCALE = Decimal("10000")
 _Number = Decimal | int | float | str
+FxConversionDirection = Literal["asset", "liability"]
+_FX_ROUNDING_MODES = {
+    "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN",
+    "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP", "ROUND_05UP",
+}
+
+
+def quantize_fx_amount(amount: _Number, *, decimal_places: int, rounding_mode: str) -> Decimal:
+    """Apply an explicit caller-selected quantization policy; never inferred by FX."""
+    value = _decimal("amount", amount, non_negative=True)
+    if isinstance(decimal_places, bool) or not isinstance(decimal_places, int) or not 0 <= decimal_places <= 18:
+        raise ValueError("decimal_places must be an integer between 0 and 18")
+    if rounding_mode not in _FX_ROUNDING_MODES:
+        raise ValueError("rounding_mode must be an explicit supported Decimal rounding mode")
+    quantum = Decimal(1).scaleb(-decimal_places)
+    with localcontext() as context:
+        context.prec = max(_FX_PRECISION, len(value.as_tuple().digits) + decimal_places + 4)
+        return value.quantize(quantum, rounding=rounding_mode)
 
 
 def _currency(name: str, value: str) -> None:
@@ -107,6 +125,7 @@ class FxConversionResult:
     received_ts: int
     spread_bps: Decimal
     attempts: tuple[FxConversionAttempt, ...]
+    conversion_direction: FxConversionDirection = "liability"
 
     def __post_init__(self) -> None:
         _currency("from_currency", self.from_currency)
@@ -123,6 +142,8 @@ class FxConversionResult:
             raise ValueError("FX result event timestamp cannot exceed receive timestamp")
         if not isinstance(self.attempts, tuple):
             raise ValueError("attempts must be an immutable tuple")
+        if self.conversion_direction not in ("asset", "liability"):
+            raise ValueError("conversion_direction must be 'asset' or 'liability'")
         with localcontext() as context:
             context.prec = _FX_PRECISION
             expected = amount * rate
@@ -164,11 +185,11 @@ class FxProviderRegistry:
 class FxConversionService:
     """Priority fallback with freshness and spread gates for risk conversion.
 
-    For positive, absolute exposure sizing in a direct from/to pair, the ask is
-    used as the conservative account-currency conversion side. This API does not
-    encode long/short or asset/liability direction and does not quantize to a
-    currency minor unit; callers must apply a separately approved accounting or
-    exposure-side rounding policy. Inverse-pair discovery is not supported.
+    Asset balances use bid (liquidation value); liability balances use ask
+    (cover cost). Amounts are absolute and direction is preserved in the result.
+    Conversion never quantizes implicitly; callers must explicitly apply a
+    currency precision and rounding mode with quantize_fx_amount. Inverse-pair
+    discovery is not supported.
     """
 
     def __init__(self, registry: FxProviderRegistry, *, provider_priority: Sequence[str]):
@@ -188,6 +209,7 @@ class FxConversionService:
         now_ts: int,
         max_age_seconds: int = 30,
         max_spread_bps: _Number = Decimal("25"),
+        conversion_direction: FxConversionDirection = "liability",
     ) -> FxConversionResult:
         _currency("from_currency", from_currency)
         _currency("to_currency", to_currency)
@@ -195,12 +217,15 @@ class FxConversionService:
         if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds < 1:
             raise ValueError("max_age_seconds must be a positive integer")
         spread_limit = _decimal("max_spread_bps", max_spread_bps, non_negative=True)
+        if conversion_direction not in ("asset", "liability"):
+            raise ValueError("conversion_direction must be 'asset' or 'liability'")
         amount_decimal = _decimal("amount", amount, non_negative=True)
 
         if from_currency == to_currency:
             return FxConversionResult(
                 from_currency, to_currency, amount_decimal, amount_decimal,
                 Decimal("1"), "identity", now_ts, now_ts, Decimal("0"), (),
+                conversion_direction,
             )
 
         attempts: list[FxConversionAttempt] = []
@@ -226,7 +251,7 @@ class FxConversionService:
                     spread_bps = (quote.ask - quote.bid) / midpoint * _FX_SCALE
                     if not spread_bps.is_finite() or spread_bps > spread_limit:
                         raise ValueError("FX quote spread exceeds configured limit")
-                    rate = quote.ask
+                    rate = quote.bid if conversion_direction == "asset" else quote.ask
                     converted = amount_decimal * rate
                 if not converted.is_finite():
                     raise ValueError("converted risk amount is not finite")
@@ -234,7 +259,7 @@ class FxConversionService:
                 return FxConversionResult(
                     from_currency, to_currency, amount_decimal, converted, rate,
                     provider_id, quote.event_ts, quote.received_ts, spread_bps,
-                    tuple(attempts),
+                    tuple(attempts), conversion_direction,
                 )
             except Exception as exc:
                 # Exception text may contain vendor URLs or credentials.
