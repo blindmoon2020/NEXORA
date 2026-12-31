@@ -6044,11 +6044,14 @@ def test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end(p
     connection.execute("COMMIT")
 
     class Provider:
-        def fetch_temporal_candles(self, instrument, timeframe, start_ts, end_ts, *, series_id):
-            candles = (
+        def fetch_candles(self, instrument, timeframe, start_ts, end_ts):
+            return (
                 Candle(now_ts - 120, 1.1000, 1.1010, 1.0990, 1.1005, 10),
                 Candle(now_ts - 60, 1.1005, 1.1020, 1.1000, 1.1015, 12),
             )
+
+        def fetch_temporal_candles(self, instrument, timeframe, start_ts, end_ts, *, series_id):
+            candles = self.fetch_candles(instrument, timeframe, start_ts, end_ts)
             return tuple(
                 TemporalCandleRecord(
                     candle,
