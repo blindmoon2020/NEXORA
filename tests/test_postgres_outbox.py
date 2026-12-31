@@ -3690,3 +3690,106 @@ def test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition(
                    WHERE tenant_id=%s AND event_id=%s""",
                 (tenant_id, event_id),
             ).fetchone() == (0,)
+
+
+
+def test_worker_claim_rejects_identity_mismatch_with_existing_signed_context():
+    """A worker cannot change the signed subject while a tenant transaction is active."""
+    t = tenant()
+    event = "worker-binding-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="worker.binding",
+                    payload={"event_id": event}, occurred_at=start)
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(
+                conn, t, subject_id="verified-worker-identity",
+                scopes=("outbox:worker",),
+            )
+            with pytest.raises(PermissionError, match="cannot switch authenticated subject"):
+                claim(
+                    conn, tenant_id=t, worker_id="spoofed-worker-id",
+                    now=start + timedelta(seconds=1), lease_seconds=10, limit=1,
+                )
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            row = conn.execute(
+                "SELECT state, worker_id FROM nexora.transactional_outbox "
+                "WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()
+            assert row == ("pending", None)
+
+
+def test_outbox_audit_preserves_worker_subject_separately_from_database_principal():
+    """Audit provenance must not confuse a worker subject with its DB login."""
+    t = tenant()
+    event = "actor-provenance-" + uuid.uuid4().hex
+    start = now()
+    worker_subject = "audit-provenance-worker"
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="audit.provenance",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(
+                conn, tenant_id=t, worker_id=worker_subject,
+                now=start + timedelta(seconds=1), lease_seconds=20, limit=1,
+            )[0]
+            acknowledge(conn, lease, now=start + timedelta(seconds=2))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            rows = conn.execute(
+                "SELECT action, worker_id, actor_principal "
+                "FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s "
+                "ORDER BY audit_id",
+                (t, event),
+            ).fetchall()
+    assert [row[0] for row in rows] == ["claimed", "delivered"]
+    assert [row[1] for row in rows] == [worker_subject, worker_subject]
+    assert [row[2] for row in rows] == ["nexora_worker_ci", "nexora_worker_ci"]
+    assert all(row[1] != row[2] for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("connect", "runtime_role"),
+    [
+        (db, "nexora_runtime"),
+        (db_ops, "nexora_operations_runtime"),
+    ],
+)
+def test_worker_and_operations_roles_cannot_truncate_audit_or_disable_triggers(
+    connect, runtime_role,
+):
+    """Least-privilege roles cannot bypass append-only guards with TRUNCATE/DDL."""
+    protected_tables = (
+        "nexora.outbox_audit",
+        "nexora.outbox_inbox",
+        "nexora.outbox_quarantine",
+        "nexora.transactional_outbox",
+    )
+    with connect() as conn:
+        with conn.transaction():
+            assert conn.execute("SELECT current_user").fetchone()[0] == runtime_role
+            for index, table in enumerate(protected_tables):
+                savepoint = f"truncate_guard_{index}"
+                conn.execute(f"SAVEPOINT {savepoint}")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(f"TRUNCATE TABLE {table}")
+                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+
+            conn.execute("SAVEPOINT disable_trigger_guard")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    "ALTER TABLE nexora.outbox_audit DISABLE TRIGGER ALL"
+                )
+            conn.execute("ROLLBACK TO SAVEPOINT disable_trigger_guard")
+            conn.execute("RELEASE SAVEPOINT disable_trigger_guard")
