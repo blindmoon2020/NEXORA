@@ -5070,3 +5070,31 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
                VALUES (%s,%s,%s,true,NULL)""",
             (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )
+
+
+def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline(postgres, tmp_path):
+    """Capture a read-only catalog snapshot after provisioning least-privilege roles."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    role_script = Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8")
+    postgres.execute(role_script)
+
+    module_path = Path("ops/staging/free/p5_catalog_audit.py")
+    spec = importlib.util.spec_from_file_location("nexora_p5_catalog_audit", module_path)
+    assert spec is not None and spec.loader is not None
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+
+    snapshot = audit.build_snapshot(postgres)
+    findings = audit.invariant_findings(snapshot)
+    snapshot["automated_invariant_findings"] = findings
+    output = tmp_path / "p5-tenant-isolation-catalog.json"
+    output.write_text(json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\\n", encoding="utf-8")
+
+    assert snapshot["server"]["server_version"].startswith("16.")
+    assert len(snapshot["tenant_owned_tables"]) > 0
+    assert len(snapshot["rls_policies"]) > 0
+    assert len(snapshot["security_definer_functions"]) > 0
+    assert findings == []
