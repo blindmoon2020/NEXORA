@@ -5471,7 +5471,7 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
     connection.execute("ROLLBACK")
 
 
-def _register_synthetic_postgres_rights(connection, manifest, attestation, public_key):
+def _register_synthetic_postgres_rights(connection, manifest, attestation, public_key, *, key_valid_from_ts=0, key_valid_until_ts=10_000):
     from nexora.data.rights_attestation import rights_manifest_sha256
 
     connection.execute(
@@ -5481,7 +5481,7 @@ def _register_synthetic_postgres_rights(connection, manifest, attestation, publi
             attestation.key_id, public_key, attestation.reviewer_id,
             attestation.reviewer_organization,
             ["data_rights_reviewer", "data_rights:approve"],
-            True, 0, 10_000,
+            True, key_valid_from_ts, key_valid_until_ts,
         ),
     )
     connection.execute(
@@ -5660,7 +5660,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
     _tenant_transaction(connection, tenant_id)
-    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key)
+    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key, key_valid_from_ts=now_ts - 3600, key_valid_until_ts=now_ts + 3600)
     connection.execute("COMMIT")
 
     # Begin the protected write on the actual market-data runtime role.
@@ -5799,7 +5799,7 @@ def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
         encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
     _tenant_transaction(connection, tenant_id)
-    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key)
+    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key, key_valid_from_ts=now_ts - 3600, key_valid_until_ts=now_ts + 3600)
     connection.execute("COMMIT")
 
     class Verifier:
