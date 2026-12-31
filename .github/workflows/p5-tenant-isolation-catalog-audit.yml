@@ -59,8 +59,20 @@ jobs:
             tests/test_postgres_integration.py::test_postgres_portfolio_store_and_api_are_tenant_isolated \
             tests/test_postgres_integration.py::test_approval_rls_hides_other_tenant_approval \
             tests/test_postgres_integration.py::test_tenant_context_key_material_cannot_be_reused_across_tenants \
-            tests/test_postgres_integration.py::test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline \
             tests/test_p5_catalog_audit.py
+      - name: Capture catalog after test fixture teardown
+        if: success()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import psycopg
+          with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as connection:
+              connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+          PY
+          python ops/staging/free/p5_catalog_audit.py \
+            --output artifacts/p5-tenant-isolation-catalog.json \
+            --assert-invariants
       - name: Verify and summarize catalog evidence
         if: always() && hashFiles('artifacts/p5-tenant-isolation-catalog.json') != ''
         run: |
@@ -81,6 +93,8 @@ jobs:
               "rls_policies": len(data["rls_policies"]),
               "security_definer_functions": len(data["security_definer_functions"]),
               "triggers": len(data["triggers"]),
+              "unique_trigger_functions": len(data["trigger_functions"]),
+              "security_definer_trigger_functions": sum(bool(row["security_definer"]) for row in data["trigger_functions"]),
               "runtime_role_memberships": len(data["runtime_role_memberships"]),
               "automated_invariant_findings": data["automated_invariant_findings"],
               "sha256": actual,
