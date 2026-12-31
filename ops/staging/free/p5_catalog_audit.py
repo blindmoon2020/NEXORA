@@ -318,6 +318,14 @@ def invariant_findings(snapshot: dict) -> list[str]:
             findings.append(
                 f"security_definer_public_execute:{row['schema_name']}.{row['function_name']}"
             )
+        if not row.get("definition"):
+            findings.append(
+                f"security_definer_definition_missing:{row['schema_name']}.{row['function_name']}"
+            )
+        elif _has_dynamic_sql_candidate(row["definition"]):
+            findings.append(
+                f"security_definer_dynamic_sql_requires_review:{row['schema_name']}.{row['function_name']}"
+            )
         if row["owner"] in RUNTIME_ROLES:
             findings.append(
                 f"runtime_role_owns_security_definer:{row['owner']}:{row['function_name']}"
