@@ -111,6 +111,8 @@ def schema():
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
+        conn.execute("DROP TRIGGER IF EXISTS nexora_outbox_test_key ON nexora.tenants")
+        conn.execute("DROP FUNCTION IF EXISTS public.nexora_outbox_test_provision_key()")
     for key, value in previous_context_env.items():
         if value is None:
             os.environ.pop(key, None)
