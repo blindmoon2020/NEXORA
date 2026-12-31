@@ -7,11 +7,11 @@ PR: #427 (Draft; not merged)
 
 The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and captured the live catalog, SECURITY DEFINER source definitions, trigger-function definitions, trigger DDL, owners, ACLs and function settings.
 
-- Workflow: [P5 Tenant Isolation Catalog Audit — run 52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697287)
-- Result: **29 passed, 0 failed** in 1.51 seconds.
-- Artifact: 18327100365
-- Artifact ZIP SHA-256: `2f17008b390c567fae318cbbda86640acf21b8a98a5b67b91b804a80093f1240`
-- Catalog JSON SHA-256: `5b5d5f848640231dbafcfe021bc4e6feac25b4b6a25822b05e96ccba7ad179ae`
+- Workflow: [P5 Tenant Isolation Catalog Audit — run 52957710133](https://github.com/blindmoon2020/NEXORA/actions/runs/52957710133)
+- Result: **29 passed, 0 failed** in 1.75 seconds.
+- Artifact: 18325888337
+- Artifact ZIP SHA-256: `0033fa9374c2822f03fcabebb4931267eac8bef15f89758d28131851618617e8`
+- Catalog JSON SHA-256: `fdc237180b16c21595cd0c8e4fba85565cfac5ba9924b29f46e4a20585163771`
 - The collector writes a `.json.sha256` sidecar; the workflow independently reads and verifies it before upload.
 - Database: PostgreSQL 16.16, database `nexora_test`.
 
@@ -83,7 +83,7 @@ Across the 30 functions:
 5. **Paper fill scope:** added a negative PostgreSQL test proving the fill routine rejects a signed context without `paper_order:fill`.
 5. **Read-only key resolution:** a regression test creates two tenants sharing a key ID but using distinct key material and verifies both read-only contexts resolve correctly. Migration 0028 already binds lookup to both key ID and tenant ID; the new test confirms this behavior.
 
-The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. The clean post-teardown run 52956697287 passed 29/29 tests and verified the SHA-256 sidecar.
+The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. The clean post-teardown latest-head run 52957710133 passed 29/29 tests and verified the SHA-256 sidecar.
 
 ## 3. Trigger review — all 50 application triggers
 
