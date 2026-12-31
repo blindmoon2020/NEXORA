@@ -12,6 +12,7 @@ from uuid import UUID
 
 from nexora.storage.postgres import PostgresTenantDatabase
 from .entitlements import DataUsePurpose
+from .postgres_rights_registry import PostgresRightsTrustRegistry
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +251,84 @@ class PostgresMarketObservationWriter:
                     raise PermissionError(
                         "no active storage entitlement covers this tenant, provider, "
                         "instrument, territory and observation timestamp"
+                    )
+                if row[0] is True:
+                    inserted += 1
+                elif row[0] is not False:
+                    raise RuntimeError("market ingestion function returned an invalid result")
+        return inserted
+
+
+    def append_batch_with_rights(
+        self,
+        observations: tuple[PostgresMarketObservation, ...],
+        *,
+        bearer_token: str,
+        tenant_id: str,
+        now_ts: int,
+        manifest,
+        attestation,
+        territory: str,
+        rights_registry: PostgresRightsTrustRegistry,
+    ) -> int:
+        """Authorize and persist in one tenant transaction on the same connection.
+
+        The registry's PostgreSQL row locks remain held until every observation
+        has been inserted and this method's transaction commits or rolls back.
+        """
+        if not isinstance(rights_registry, PostgresRightsTrustRegistry):
+            raise TypeError("PostgresRightsTrustRegistry is required")
+        if not isinstance(observations, tuple) or not observations:
+            raise ValueError("observations must be a non-empty immutable tuple")
+        if len(observations) > 1000:
+            raise ValueError("observation batch cannot exceed 1000 rows")
+        if any(not isinstance(item, PostgresMarketObservation) for item in observations):
+            raise TypeError("observations must contain PostgresMarketObservation values")
+        if not isinstance(bearer_token, str) or not bearer_token.strip():
+            raise ValueError("trusted bearer_token is required")
+        try:
+            tenant_uuid = UUID(tenant_id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("tenant_id must be a UUID") from exc
+        if isinstance(now_ts, bool) or not isinstance(now_ts, int) or now_ts < 0:
+            raise ValueError("now_ts must be a non-negative Unix timestamp")
+        if any(item.fetched_at > datetime.fromtimestamp(now_ts, tz=timezone.utc)
+               for item in observations):
+            raise ValueError("market observation cannot be fetched in the future")
+        if any(item.source_id != manifest.provider_id for item in observations):
+            raise ValueError("every observation source must match the approved provider")
+
+        inserted = 0
+        with self._database.tenant_transaction(
+            bearer_token=bearer_token,
+            requested_tenant_id=str(tenant_uuid),
+            now_ts=now_ts,
+        ) as (connection, principal):
+            if principal.tenant_id != str(tenant_uuid):
+                raise PermissionError("authenticated tenant does not match requested tenant")
+            if "market_data:write" not in principal.scopes:
+                raise PermissionError("market_data:write scope is required")
+
+            # This SELECT obtains transaction-scoped SHARE locks on both the
+            # exact approval and its signing key. Do not move it outside this
+            # transaction or use a second pooled connection for the inserts.
+            rights_registry.authorize(
+                connection, manifest, attestation,
+                territory=territory, now_ts=now_ts,
+            )
+            for item in observations:
+                result = connection.execute(
+                    self._INSERT,
+                    (
+                        item.observed_at, item.observation_id, item.instrument_id,
+                        item.interval_code, item.source_id, item.fetched_at,
+                        item.open, item.high, item.low, item.close, item.volume,
+                    ),
+                )
+                row = result.fetchone()
+                if row is None or row[0] is None:
+                    raise PermissionError(
+                        "no active tenant storage entitlement covers this observation"
                     )
                 if row[0] is True:
                     inserted += 1

@@ -5469,3 +5469,228 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
             (events[0][0],),
         )
     connection.execute("ROLLBACK")
+
+
+def _register_synthetic_postgres_rights(connection, manifest, attestation, public_key):
+    from nexora.data.rights_attestation import rights_manifest_sha256
+
+    connection.execute(
+        """SELECT nexora_private.register_rights_trust_key(
+            %s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            attestation.key_id, public_key, attestation.reviewer_id,
+            attestation.reviewer_organization,
+            ["data_rights_reviewer", "data_rights:approve"],
+            True, 0, 10_000,
+        ),
+    )
+    connection.execute(
+        """SELECT nexora_private.record_rights_approval(
+            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            attestation.approval_id, manifest.provider_id, manifest.dataset_id,
+            manifest.series_key, next(iter(manifest.allowed_territories)),
+            attestation.revision, rights_manifest_sha256(manifest),
+            attestation.reviewer_id, attestation.reviewer_organization,
+            attestation.reviewer_role, attestation.review_reference,
+            attestation.conflict_of_interest_declared, attestation.issued_at_ts,
+            attestation.key_id, attestation.signing_payload(), attestation.signature,
+        ),
+    )
+
+
+def _synthetic_rights_manifest():
+    from nexora.data.entitlements import DataUsePurpose
+    from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision
+
+    return PublicSeriesRightsManifest(
+        provider_id="synthetic-pg-provider",
+        dataset_id="SYNTHETIC_PG_DATASET",
+        series_key="DE.PG.ATOMIC.TEST",
+        source_owner="Synthetic test owner",
+        source_url="https://data.example.test/synthetic",
+        terms_url="https://data.example.test/terms",
+        licence_id="SYNTHETIC-TEST-ONLY",
+        licence_version="test-v1",
+        terms_sha256="a" * 64,
+        metadata_sha256="b" * 64,
+        attribution_text="Synthetic test fixture; not a real licence approval.",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=0,
+        valid_until_ts=1_000,
+        revalidate_at_ts=900,
+        third_party_rights_verified=True,
+        decision=RightsDecision.APPROVED,
+        allow_storage=True,
+        storage_retention_until_ts=800,
+    )
+
+
+def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revocation(postgres):
+    """Real PG16 rows are locked and cryptographic/policy checks fail closed."""
+    from dataclasses import replace
+
+    from nexora.data.entitlements import DataUsePurpose
+    from nexora.data.public_series_rights import (
+        PublicSeriesRightsManifest, authorize_public_series_use,
+    )
+    from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
+    from rights_attestation_support import signed_fixture, resign_attestation
+
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="rights-python-adapter")
+    manifest = _synthetic_rights_manifest()
+    valid, _, private_key = signed_fixture(manifest, issued_at_ts=200)
+    bad = replace(valid, signature=b"z" * 64)
+
+    _tenant_transaction(connection, tenant_id)
+    _register_synthetic_postgres_rights(
+        connection, manifest, bad, private_key.public_key().public_bytes(
+            encoding=__import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"]).Encoding.Raw,
+            format=__import__("cryptography.hazmat.primitives.serialization", fromlist=["PublicFormat"]).PublicFormat.Raw,
+        ),
+    )
+    registry = PostgresRightsTrustRegistry()
+    with pytest.raises(PermissionError, match="rights_signature_invalid"):
+        registry.authorize(connection, manifest, bad, territory="DE", now_ts=300)
+
+    # A new signed revision supersedes the bad test revision without mutating it.
+    valid_v2 = resign_attestation(
+        valid, private_key, approval_id="synthetic-pg-valid-revision-2", revision=2
+    )
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    public_key = private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
+    )
+    from nexora.data.rights_attestation import rights_manifest_sha256
+    connection.execute(
+        """SELECT nexora_private.record_rights_approval(
+            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            valid_v2.approval_id, manifest.provider_id, manifest.dataset_id,
+            manifest.series_key, "DE", valid_v2.revision,
+            rights_manifest_sha256(manifest), valid_v2.reviewer_id,
+            valid_v2.reviewer_organization, valid_v2.reviewer_role,
+            valid_v2.review_reference, False, valid_v2.issued_at_ts,
+            valid_v2.key_id, valid_v2.signing_payload(), valid_v2.signature,
+        ),
+    )
+    registry.authorize(connection, manifest, valid_v2, territory="DE", now_ts=300)
+
+    changed_manifest = replace(manifest, attribution_text="changed after signature")
+    with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
+        registry.authorize(connection, changed_manifest, valid_v2, territory="DE", now_ts=300)
+
+    # The cryptographic approval can still be read, but the use-policy gate
+    # rejects the expired/revalidation-due manifest.
+    registry.authorize(connection, manifest, valid_v2, territory="DE", now_ts=950)
+    expired = authorize_public_series_use(
+        manifest, provider_id=manifest.provider_id, dataset_id=manifest.dataset_id,
+        series_key=manifest.series_key, territory="DE",
+        purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=950,
+    )
+    assert expired.allowed is False
+    assert expired.reason == "rights_revalidation_due"
+
+    connection.execute(
+        "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
+        (valid_v2.key_id, "synthetic_test_revocation"),
+    )
+    with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
+        registry.authorize(connection, manifest, valid_v2, territory="DE", now_ts=300)
+    connection.execute("COMMIT")
+
+
+def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(postgres):
+    """A real second PG16 connection cannot revoke a key during a locked write."""
+    import threading
+    import time
+
+    psycopg = pytest.importorskip("psycopg")
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
+    from rights_attestation_support import signed_fixture
+
+    dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="rights-race")
+    manifest = _synthetic_rights_manifest()
+    attestation, _, private_key = signed_fixture(manifest, issued_at_ts=200)
+    public_key = private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
+    )
+
+    _tenant_transaction(connection, tenant_id)
+    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key)
+    registry = PostgresRightsTrustRegistry()
+    registry.authorize(connection, manifest, attestation, territory="DE", now_ts=300)
+
+    # This represents the protected write: it is deliberately issued only
+    # after the rights lock, and it shares the transaction that owns the lock.
+    portfolio_id = uuid4()
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Rights-locked synthetic write','EUR')""",
+        (tenant_id, portfolio_id),
+    )
+
+    second = psycopg.connect(dsn, autocommit=True)
+    try:
+        _tenant_transaction(second, tenant_id)
+        backend_pid = second.execute("SELECT pg_backend_pid()").fetchone()[0]
+        started = threading.Event()
+        finished = threading.Event()
+        errors = []
+
+        def revoke():
+            started.set()
+            try:
+                second.execute(
+                    "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
+                    (attestation.key_id, "concurrency_test"),
+                )
+            except Exception as exc:  # surfaced in the main test thread
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=revoke, daemon=True)
+        worker.start()
+        assert started.wait(timeout=2)
+        deadline = time.monotonic() + 5
+        observed_lock_wait = False
+        while time.monotonic() < deadline:
+            state = connection.execute(
+                "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s",
+                (backend_pid,),
+            ).fetchone()
+            if state and state[0] == "Lock":
+                observed_lock_wait = True
+                break
+            if finished.is_set():
+                break
+            time.sleep(0.02)
+        assert observed_lock_wait, "revocation did not block on the active rights row lock"
+
+        connection.execute("COMMIT")
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert not errors
+        second.execute("COMMIT")
+        assert connection.execute(
+            "SELECT count(*) FROM nexora.portfolios WHERE portfolio_id=%s",
+            (portfolio_id,),
+        ).fetchone()[0] == 1
+
+        _tenant_transaction(connection, tenant_id)
+        with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
+            registry.authorize(
+                connection, manifest, attestation, territory="DE", now_ts=300
+            )
+        connection.execute("ROLLBACK")
+    finally:
+        second.close()

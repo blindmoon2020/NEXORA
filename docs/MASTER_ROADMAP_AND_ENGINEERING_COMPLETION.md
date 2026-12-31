@@ -1,3 +1,19 @@
+# P4 implementation update — 2026-12-31 (Python PostgreSQL rights adapter; validation pending)
+
+**Implementation branch:** `feat/p4-postgres-rights-python-atomic-storage-2026-12-31`  
+**Parent:** PR [#424](https://github.com/blindmoon2020/NEXORA/pull/424), still Draft / open / unmerged.  
+**Status:** code and PostgreSQL 16 integration tests added; exact-head CI has not yet run. No acceptance claim is made.
+
+- Added `PostgresRightsTrustRegistry`, which calls the durable exact-scope lock function on a caller-owned PostgreSQL transaction connection and verifies the returned public key, approval revision, reviewer provenance, signed payload and Ed25519 signature.
+- Extended migration 0037's locked approval result to return reviewer authorized roles and independence metadata. Approval recording now requires both the assigned reviewer role and the explicit `data_rights:approve` authority.
+- Added `PostgresMarketObservationWriter.append_batch_with_rights`: the rights lookup and observation inserts use the same authenticated tenant transaction and the same connection. Approval/key SHARE locks are retained until commit or rollback.
+- Added PG16 integration coverage for invalid signature rejection, manifest hash drift, revalidation expiry and trust-key revocation. Added a two-connection test that checks key revocation blocks while an authorized transaction retains the key lock.
+- These are synthetic test-only reviewer/key/manifest fixtures. They are not legal approval or production rights evidence.
+
+**Validation still required:** run exact-head PostgreSQL 16 and full CI; fix any failures; verify actual append_batch_with_rights against a real market-observation entitlement; inspect concurrency evidence and artifacts. The existing `PublicSeriesCandleStore` path has not yet been fully migrated to this new transaction-aware writer. No production ingestion is authorized. P4 remains OPEN / NOT ACCEPTED.
+
+---
+
 # Verified status update — 2026-12-30 (PostgreSQL rights Trust Registry PG16 verification)
 
 **Tested code head:** `8d57993916fa8fd27ad53b95fbba2c4bd2d91994`  
