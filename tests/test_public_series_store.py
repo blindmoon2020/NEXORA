@@ -12,7 +12,7 @@ from nexora.data.entitlements import (
 from nexora.data.models import Candle
 from nexora.data.temporal_integrity import TemporalObservation, candle_payload_sha256
 from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision, PublicSeriesRightsError
-from nexora.data.public_series_store import PublicSeriesCandleStore
+from nexora.data.public_series_store import SyntheticPublicSeriesCandleStore as PublicSeriesCandleStore
 from rights_attestation_support import signed_fixture
 
 
