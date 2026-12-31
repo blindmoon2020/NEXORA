@@ -5959,9 +5959,8 @@ def test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end(p
     )
     from nexora.data.gateway import DataGateway
     from nexora.data.models import Candle
-    from nexora.data.postgres_public_series import (
-        PostgresPublicSeriesCandleStore, PostgresPublicSeriesIngestion,
-    )
+    from nexora.data.postgres_public_series import PostgresPublicSeriesIngestion
+    from nexora.data.public_series_store import PublicSeriesCandleStore
     from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
     from nexora.data.postgres_store import PostgresMarketObservation, PostgresMarketObservationWriter
     from nexora.data.public_series_gateway import PublicSeriesDataGateway
@@ -6145,7 +6144,7 @@ def test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end(p
     )
     writer = PostgresMarketObservationWriter(database)
     pg_registry = PostgresRightsTrustRegistry()
-    pg_store = PostgresPublicSeriesCandleStore(
+    pg_store = PublicSeriesCandleStore(
         writer, instrument_ids={symbol: instrument_id}, rights_registry=pg_registry,
     )
     ingestion = PostgresPublicSeriesIngestion(
