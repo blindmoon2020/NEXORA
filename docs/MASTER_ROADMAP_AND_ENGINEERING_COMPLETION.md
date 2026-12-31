@@ -1,3 +1,77 @@
+# P4 provider-to-PostgreSQL atomic path — exact-head verification (2026-12-31)
+
+**Latest implementation/test head:** `77051979b7b581763a7eba128b6742b4b55edaeb`  
+**PR:** [#426](https://github.com/blindmoon2020/NEXORA/pull/426), Draft / open / unmerged.  
+**Parent:** [#425](https://github.com/blindmoon2020/NEXORA/pull/425), Draft / open / unmerged.
+
+## Completed engineering changes
+
+- `PostgresPublicSeriesCandleStore` converts the validated provider result into a deterministic immutable PostgreSQL observation batch. It requires temporal provenance, an explicit trusted instrument UUID mapping, Decimal OHLCV values, and exact provider/manifest identity.
+- `PostgresPublicSeriesIngestion.fetch_and_store` composes the existing `PublicSeriesDataGateway` with the transaction-aware PostgreSQL writer.
+- The public import `nexora.data.public_series_store.PublicSeriesCandleStore` now resolves to the atomic PostgreSQL adapter. The former in-memory wrapper is renamed `SyntheticPublicSeriesCandleStore` and is retained only for synthetic unit/integration fixtures; it is no longer the production-facing class.
+- The authoritative signed approval lookup, trust-key/approval row locks, rights-policy check, tenant entitlement and each storage call run on one authenticated PostgreSQL transaction and connection through `append_batch_with_rights`.
+- Real PG16 end-to-end test covers provider fetch → public store API → atomic writer → actual market-observation table; it verifies two real rows, identical replay with zero additional rows, rollback when a later batch row lacks entitlement, and denial after approval revocation.
+
+## Exact-head verification
+
+- NEXORA CI pull-request run [52925536991](https://github.com/blindmoon2020/NEXORA/actions/runs/52925536991): **3/3 jobs successful**.
+- NEXORA CI push run [52925543003](https://github.com/blindmoon2020/NEXORA/actions/runs/52925543003): **3/3 jobs successful**.
+- Full suite: **1,379 passed, 193 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant regression: **70 passed**.
+- Provider contract suite: **44 passed**.
+- Real PostgreSQL **16.16** Data Gateway workflow [52925536960](https://github.com/blindmoon2020/NEXORA/actions/runs/52925536960): **2 passed in 0.63s** (existing tenant/retention integration plus new public-series atomic end-to-end test).
+- PostgreSQL 16 Integration workflow [52925536959](https://github.com/blindmoon2020/NEXORA/actions/runs/52925536959): successful. Its Worker Outbox/Soak path is not counted here; that path is conditionally skipped on this feature branch.
+- Exact-head Data Gateway evidence artifact ID `18314045567`; ZIP SHA-256 `099ad1cd73c822803a40bd0779852e0b006d5917a3f22cade12aafaf28941226`.
+
+## Remaining acceptance gates — P4 is not production accepted
+
+- Real trust roots, legally qualified exact-series provider rights attestations and approved operational reviewer identities are not provisioned; automated fixtures remain synthetic only.
+- Independent Security, Database and qualified Legal/Data review is not available/recorded.
+- Off-host signed audit-head anchoring is still required; the database hash chain does not protect against a privileged database/host administrator.
+- Production entitlement/instrument mappings, operational staging and end-to-end monitoring/incident evidence remain unapproved.
+- No production ingestion, redistribution, external-AI processing, customer display, backup retention or execution-price use is authorized.
+
+**Status:** atomic provider-to-PostgreSQL engineering path implemented and exact-head CI/PG16 E2E passed. **P4 remains OPEN / NOT ACCEPTED** until the independent and legal/operational gates above are met. Do not merge this stacked Draft PR without review/approval.
+
+---
+
+# P4 provider-to-PostgreSQL atomic ingestion — implementation submitted for CI (2026-12-31)
+
+**Branch:** `feat/p4-public-series-atomic-gateway-2026-12-31`  
+**Parent:** PR [#425](https://github.com/blindmoon2020/NEXORA/pull/425), still Draft/open/unmerged.  
+**Status:** implementation committed; exact-head CI and real PostgreSQL 16 end-to-end verification are pending. This is not acceptance evidence.
+
+## Added implementation
+
+- Added `PostgresPublicSeriesCandleStore` in `src/nexora/data/postgres_public_series.py`. It accepts only a validated `GatewayResult`, requires temporal provenance, checks provider/manifest identity, and rejects missing instrument UUID mappings.
+- Converts validated OHLCV values to `Decimal` using their string representation; preserves UTC event/fetch timestamps and accepted quality status.
+- Creates deterministic observation UUIDs from tenant, exact provider/dataset/series/instrument/timeframe/event identity and payload digest, so an identical retry uses the same observation identity.
+- Sends the complete immutable batch only to `PostgresMarketObservationWriter.append_batch_with_rights`, with the PostgreSQL trust registry, manifest and attestation. The writer performs the authoritative signed approval lookup, rights-policy check, tenant entitlement enforcement and storage under one caller-authenticated PostgreSQL transaction/connection.
+- Added `PostgresPublicSeriesIngestion.fetch_and_store` to compose the existing `PublicSeriesDataGateway` with this atomic writer path. Storage is mandatory; the orchestration refuses `will_store=False`.
+- Added focused adapter tests for Decimal conversion, deterministic replay identity, missing instrument mapping and missing temporal provenance.
+
+## Verification update — exact source/test head `4c059317490b944584090cc4f8c608d444b25908`
+
+- NEXORA CI [run 52923434985](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434985): **3/3 jobs successful**; the full test-suite step, focused P4 regression, provider contracts and Data Gateway PostgreSQL 16 integration steps all completed successfully.
+- PostgreSQL 16 Integration [run 52923434927](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434927): workflow successful and the Data Gateway tenant/entitlement integration step passed. Worker Outbox recovery instrumentation, recovery-metric validation and Worker evidence upload were skipped; this is not Worker Recovery/Soak acceptance.
+- Separate Data Gateway PostgreSQL 16 workflow [run 52923434938](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434938): successful.
+- Full-suite artifact ID `18311424867`; Data Gateway PostgreSQL 16 artifact ID `18312204374`.
+
+**Important scope of this evidence:** the new adapter unit tests were included in the successful full test-suite job. The PostgreSQL 16 workflows above did not yet exercise this new adapter end-to-end from Provider Gateway through the actual PostgreSQL write. That dedicated integration test remains required.
+
+## Verification still required
+
+- Run the new unit tests and full CI on the exact PR head.
+- Add/execute a real PostgreSQL 16 end-to-end test that drives Provider Gateway output through this adapter into `nexora.market_observations`, including rejection and rollback cases.
+- Prove replay behavior against the actual database uniqueness/ingestion function, not only deterministic UUID generation.
+- Audit all callers and disable/remove any production-capable legacy path through `PublicSeriesCandleStore` that can persist without the PostgreSQL transaction-aware writer. The legacy wrapper is not yet removed by this change.
+- Confirm the configured instrument UUID mapping is provisioned from trusted reference data; no guessed symbols or IDs are allowed.
+- Independent Security/Database/qualified Legal-Data review, real trust roots and exact-series legal approvals, and off-host signed audit-head anchoring remain outstanding.
+
+**P4 remains OPEN / NOT ACCEPTED.** No production ingestion, redistribution, customer display, external-AI processing, backup retention or execution-price use is authorized.
+
+---
+
 # P4 verified implementation update — 2026-12-31 (PostgreSQL rights adapter and atomic storage)
 
 **Tested source/test head:** `94f473df1fd5d22275934a33439de27b1e1f0c8d`  

@@ -10,8 +10,8 @@ from nexora.data.public_series_rights import (
 )
 
 
-class PublicSeriesCandleStore:
-    """Require exact series rights before the tenant-entitlement storage boundary."""
+class SyntheticPublicSeriesCandleStore:
+    """Test-only in-memory rights wrapper; never use for production persistence."""
 
     def __init__(
         self,
@@ -80,3 +80,11 @@ class PublicSeriesCandleStore:
             territory=territory,
             temporal_observations=temporal_observations,
         )
+
+
+# Production public-series persistence is exclusively the transaction-aware
+# PostgreSQL implementation. Keep the former in-memory adapter explicitly named
+# SyntheticPublicSeriesCandleStore for isolated tests only.
+from nexora.data.postgres_public_series import (
+    PostgresPublicSeriesCandleStore as PublicSeriesCandleStore,
+)
