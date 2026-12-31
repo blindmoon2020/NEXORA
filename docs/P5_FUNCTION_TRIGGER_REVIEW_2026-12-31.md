@@ -7,11 +7,11 @@ PR: #427 (Draft; not merged)
 
 The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and captured the live catalog, SECURITY DEFINER source definitions, trigger-function definitions, trigger DDL, owners, ACLs and function settings.
 
-- Workflow: [P5 Tenant Isolation Catalog Audit — run 52955139920](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191)
-- Result: **25 passed, 0 failed** in 1.74 seconds.
-- Artifact: 18326260386
-- Artifact ZIP SHA-256: `da4feb46ffdb6b482bd29057cede70a5f1539219e1b29479f9b5d41e027cfbae`
-- Catalog JSON SHA-256: `0b0e6d4d63f510f487c2e341b12d093c57c239d8aa6cf37cf2a8786c9280e3f9`
+- Workflow: [P5 Tenant Isolation Catalog Audit — run 52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697287)
+- Result: **29 passed, 0 failed** in 1.51 seconds.
+- Artifact: 18327100365
+- Artifact ZIP SHA-256: `2f17008b390c567fae318cbbda86640acf21b8a98a5b67b91b804a80093f1240`
+- Catalog JSON SHA-256: `5b5d5f848640231dbafcfe021bc4e6feac25b4b6a25822b05e96ccba7ad179ae`
 - Database: PostgreSQL 16.16, database `nexora_test`.
 
 The snapshot contains:
@@ -26,7 +26,7 @@ The snapshot contains:
 
 ### Test-fixture correction
 
-The earlier 51-trigger count included a temporary test-only trigger, `nexora_test_tenant_context_key`, and its helper function in `public`. The PostgreSQL fixture now drops both hooks in its module teardown. The catalog is no longer captured from inside the test process: the workflow waits for pytest to exit (thereby running fixture teardown), then starts a separate read-only collector process against the same PostgreSQL service. The collector does not filter or subtract fixture rows. It records the actual post-teardown catalog: **50 application triggers**, not 51. The workflow fails if either test hook remains. The collector also deduplicates all trigger functions and records every attached trigger reference, full source definition, owner, schema, SECURITY DEFINER flag and function settings.
+The earlier 51-trigger count included a temporary test-only trigger, `nexora_test_tenant_context_key`, and its helper function in `public`. The PostgreSQL fixture now drops both hooks in its module teardown. The catalog is no longer captured from inside the test process: the workflow waits for pytest to exit (thereby running fixture teardown), then starts a separate collector process against the same PostgreSQL service. The collector does not filter or subtract fixture rows. The verified post-teardown artifact records **50 application triggers**, not 51, and contains neither test hook. The workflow fails if either test hook remains. The collector also deduplicates all trigger functions and records every attached trigger reference, full source definition, owner, schema, SECURITY DEFINER flag and function settings.
 
 ## 2. SECURITY DEFINER review — all 30 active functions
 
@@ -82,7 +82,7 @@ Across the 30 functions:
 5. **Paper fill scope:** added a negative PostgreSQL test proving the fill routine rejects a signed context without `paper_order:fill`.
 5. **Read-only key resolution:** a regression test creates two tenants sharing a key ID but using distinct key material and verifies both read-only contexts resolve correctly. Migration 0028 already binds lookup to both key ID and tenant ID; the new test confirms this behavior.
 
-The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. See run 52955139920.
+The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. The clean post-teardown run 52956697287 passed 29/29 tests and verified the SHA-256 sidecar.
 
 ## 3. Trigger review — all 50 application triggers
 
@@ -188,6 +188,6 @@ The code/catalog review is materially stronger, but it is not independent produc
 2. **Truncation and privileged administration:** row-level immutable triggers do not stop a table owner or sufficiently privileged administrator from disabling triggers or truncating tables without a statement-level guard. The private retention/revocation ledgers and egress audit have explicit TRUNCATE guards; other audit tables still rely on least-privilege ACLs, external immutable anchoring and privileged-operation controls.
 3. **Deployment evidence:** this snapshot is from ephemeral PostgreSQL 16.16 CI. A deployed Staging catalog/ACL snapshot and operational witness are still required.
 4. **Independent review:** Security, Database and Operations sign-off has not been obtained. No reviewer is being represented as having approved this work.
-5. **Recovery evidence:** the separate PostgreSQL 16 crash/recovery workflow is being rerun on this PR. Its result must be recorded separately from the focused 24-test P5 suite.
+5. **Recovery evidence:** the separate PostgreSQL 16 crash/recovery workflow is being rerun on this PR. Its result must be recorded separately from the focused 29-test P5 suite.
 
 **Status: P5 OPEN / NOT ACCEPTED.** This document records a detailed code/catalog review and regression evidence, not production readiness. Do not merge PR #427 until the remaining evidence and approvals are available.
