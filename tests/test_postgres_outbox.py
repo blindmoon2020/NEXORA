@@ -2122,7 +2122,7 @@ def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deli
                     """INSERT INTO nexora.paper_order_lifecycle_events
                        (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
                         actor_subject,reason,payload_sha256,occurred_at)
-                       VALUES (%s,%s,%s,%s,%s,'paper-event-test',%s,%s,%s)""",
+                       VALUES (%s,%s,%s,%s,%s,'outbox-test-service',%s,%s,%s)""",
                     (t, lifecycle_id, order_id, event_type,
                      f"paper-event-handler-lifecycle-{index}",
                      f"source-backed {event_type} event",
@@ -2234,7 +2234,7 @@ def _seed_four_paper_event_sources(tenant_id):
                     """INSERT INTO nexora.paper_order_lifecycle_events
                        (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
                         actor_subject,reason,payload_sha256,occurred_at)
-                       VALUES (%s,%s,%s,%s,%s,'paper-security-test',%s,%s,%s)""",
+                       VALUES (%s,%s,%s,%s,%s,'outbox-test-service',%s,%s,%s)""",
                     (tenant_id, lifecycle_id, order_id, event_type,
                      f"paper-security-lifecycle-{index}-{uuid4().hex}",
                      f"source-backed {event_type} event",
@@ -2257,7 +2257,7 @@ def _seed_four_paper_event_sources(tenant_id):
                 "lifecycle_event_id": str(lifecycle_ids[index]),
                 "order_id": str(order_ids[index + 1]),
                 "event_type": event_type,
-                "actor_subject": "paper-security-test",
+                "actor_subject": "outbox-test-service",
                 "reason": f"source-backed {event_type} event",
                 "occurred_at": now_at + timedelta(milliseconds=index),
             }
