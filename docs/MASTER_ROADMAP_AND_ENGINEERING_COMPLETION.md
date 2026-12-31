@@ -13,6 +13,15 @@
 - Added `PostgresPublicSeriesIngestion.fetch_and_store` to compose the existing `PublicSeriesDataGateway` with this atomic writer path. Storage is mandatory; the orchestration refuses `will_store=False`.
 - Added focused adapter tests for Decimal conversion, deterministic replay identity, missing instrument mapping and missing temporal provenance.
 
+## Verification update — exact source/test head `4c059317490b944584090cc4f8c608d444b25908`
+
+- NEXORA CI [run 52923434985](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434985): **3/3 jobs successful**; the full test-suite step, focused P4 regression, provider contracts and Data Gateway PostgreSQL 16 integration steps all completed successfully.
+- PostgreSQL 16 Integration [run 52923434927](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434927): workflow successful and the Data Gateway tenant/entitlement integration step passed. Worker Outbox recovery instrumentation, recovery-metric validation and Worker evidence upload were skipped; this is not Worker Recovery/Soak acceptance.
+- Separate Data Gateway PostgreSQL 16 workflow [run 52923434938](https://github.com/blindmoon2020/NEXORA/actions/runs/52923434938): successful.
+- Full-suite artifact ID `18311424867`; Data Gateway PostgreSQL 16 artifact ID `18312204374`.
+
+**Important scope of this evidence:** the new adapter unit tests were included in the successful full test-suite job. The PostgreSQL 16 workflows above did not yet exercise this new adapter end-to-end from Provider Gateway through the actual PostgreSQL write. That dedicated integration test remains required.
+
 ## Verification still required
 
 - Run the new unit tests and full CI on the exact PR head.
