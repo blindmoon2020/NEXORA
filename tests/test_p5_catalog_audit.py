@@ -138,6 +138,25 @@ def test_tenant_trigger_audit_rejects_non_security_definer_outside_trusted_schem
     )
 
 
+def test_tenant_trigger_audit_rejects_leftover_test_fixture_trigger():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [_trigger(trigger_name="nexora_test_leftover")]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(finding.startswith("test_fixture_trigger_remains:") for finding in findings)
+
+
+def test_trigger_function_inventory_rejects_dynamic_sql_candidate():
+    snapshot = _snapshot()
+    row = _trigger(trigger_function_definition="CREATE FUNCTION x() RETURNS trigger AS $ BEGIN EXECUTE 'SELECT 1'; RETURN NEW; END $ LANGUAGE plpgsql")
+    snapshot["triggers"] = [row]
+    snapshot["trigger_functions"] = AUDIT.trigger_function_inventory([row])
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("tenant_trigger_function_dynamic_sql_requires_review:")
+        for finding in findings
+    )
+
+
 def test_trigger_function_inventory_deduplicates_shared_trigger_functions():
     first = _trigger(trigger_name="first_guard")
     second = _trigger(trigger_name="second_guard", table_name="other_rows")
