@@ -5604,39 +5604,78 @@ def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revoca
 
 
 def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(postgres):
-    """A real second PG16 connection cannot revoke a key during a locked write."""
+    """A second PG16 connection cannot revoke a key during a real market-data write."""
     import threading
     import time
+    from decimal import Decimal
 
     psycopg = pytest.importorskip("psycopg")
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
+    from nexora.security.tenant_context import establish_tenant_context
     from rights_attestation_support import signed_fixture
 
     dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
     connection = postgres
-    tenant_id = uuid4()
+    tenant_id, instrument_id, observation_id = uuid4(), uuid4(), uuid4()
     _create_test_tenant(connection, tenant_id, label="rights-race")
+    symbol = f"PG16_RACE_{instrument_id.hex[:10].upper()}"
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, symbol),
+    )
+    epoch = datetime.fromtimestamp(0, tz=timezone.utc)
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'synthetic-pg-provider',ARRAY[%s],ARRAY['research'],true,
+                   'DE',%s,%s,%s,%s)""",
+        (
+            tenant_id, symbol, epoch, datetime.fromtimestamp(1000, tz=timezone.utc),
+            datetime.fromtimestamp(800, tz=timezone.utc), "e" * 64,
+        ),
+    )
+
     manifest = _synthetic_rights_manifest()
-    attestation, _, private_key = signed_fixture(manifest, approval_id=f"synthetic-pg-race-{uuid4().hex}", key_id=f"synthetic-pg-race-key-{uuid4().hex}", issued_at_ts=200)
+    attestation, _, private_key = signed_fixture(
+        manifest,
+        approval_id=f"synthetic-pg-race-{uuid4().hex}",
+        key_id=f"synthetic-pg-race-key-{uuid4().hex}",
+        issued_at_ts=200,
+    )
     public_key = private_key.public_key().public_bytes(
         encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
-
     _tenant_transaction(connection, tenant_id)
     _register_synthetic_postgres_rights(connection, manifest, attestation, public_key)
+    connection.execute("COMMIT")
+
+    # Begin the protected write on the actual market-data runtime role.
+    connection.execute("BEGIN")
+    connection.execute("SET LOCAL ROLE nexora_market_data_runtime")
+    establish_tenant_context(
+        connection, tenant_id=str(tenant_id), subject_id="pg16-rights-race-writer",
+        scopes=("market_data:write",), signing_key=_tenant_test_key(tenant_id),
+        key_id=TEST_CONTEXT_KEY_ID,
+    )
     registry = PostgresRightsTrustRegistry()
     registry.authorize(connection, manifest, attestation, territory="DE", now_ts=300)
-
-    # This represents the protected write: it is deliberately issued only
-    # after the rights lock, and it shares the transaction that owns the lock.
-    portfolio_id = uuid4()
-    connection.execute(
-        """INSERT INTO nexora.portfolios
-           (tenant_id,portfolio_id,name,base_currency)
-           VALUES (%s,%s,'Rights-locked synthetic write','EUR')""",
-        (tenant_id, portfolio_id),
-    )
+    accepted = connection.execute(
+        """SELECT nexora.ingest_market_observation(
+             %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            datetime.fromtimestamp(100, tz=timezone.utc), observation_id,
+            instrument_id, "1m", manifest.provider_id,
+            datetime.fromtimestamp(200, tz=timezone.utc),
+            Decimal("1.1000000000"), Decimal("1.2000000000"),
+            Decimal("1.0000000000"), Decimal("1.1500000000"),
+            Decimal("25.0000000000"),
+        ),
+    ).fetchone()[0]
+    assert accepted is True
 
     second = psycopg.connect(dsn, autocommit=True)
     try:
@@ -5653,7 +5692,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
                     "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
                     (attestation.key_id, "concurrency_test"),
                 )
-            except Exception as exc:  # surfaced in the main test thread
+            except Exception as exc:
                 errors.append(exc)
             finally:
                 finished.set()
@@ -5681,10 +5720,11 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         assert not worker.is_alive()
         assert not errors
         second.execute("COMMIT")
-        assert connection.execute(
-            "SELECT count(*) FROM nexora.portfolios WHERE portfolio_id=%s",
-            (portfolio_id,),
-        ).fetchone()[0] == 1
+        stored = connection.execute(
+            "SELECT tenant_id,source_id FROM nexora.market_observations WHERE observation_id=%s",
+            (observation_id,),
+        ).fetchone()
+        assert stored == (tenant_id, manifest.provider_id)
 
         _tenant_transaction(connection, tenant_id)
         with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
@@ -5694,7 +5734,6 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         connection.execute("ROLLBACK")
     finally:
         second.close()
-
 
 def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
     """Exercise the Python writer, rights lock and real ingestion function on PG16."""
