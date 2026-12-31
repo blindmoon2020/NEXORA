@@ -248,8 +248,8 @@ def build_snapshot(connection) -> dict:
 
 def _has_dynamic_sql_candidate(definition: str) -> bool:
     """Conservative lexical screen; candidates require manual review, not auto execution."""
-    source = re.sub(r"--[^\\n]*|/\\*.*?\\*/", " ", definition or "", flags=re.DOTALL)
-    return bool(re.search(r"\\bEXECUTE\\b|\\bformat\\s*\\(", source, flags=re.IGNORECASE))
+    source = re.sub(r"--[^\n]*|/\*.*?\*/", " ", definition or "", flags=re.DOTALL)
+    return bool(re.search(r"\bEXECUTE\b|\bformat\s*\(", source, flags=re.IGNORECASE))
 
 
 def invariant_findings(snapshot: dict) -> list[str]:
