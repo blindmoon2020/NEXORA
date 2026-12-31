@@ -339,3 +339,26 @@ Evidence artifact:
 - Artifact ID: `18315020769`.
 
 **Evidence boundary:** these results are reproducible ephemeral PostgreSQL 16 CI tests. They do not establish deployed Staging configuration, production availability/RPO/RTO, external durability, or independent Security/Database/Operations acceptance. Review of SECURITY DEFINER business logic and Trigger transition semantics, deployed catalog/ACL evidence, and independent review remain open. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 20. P5 SECURITY DEFINER search-path schema trust gate — 2026-12-31
+
+**Tested commit:** `81f3b9d0b264bde43fa6e2323466debcd9ed4513`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52933883299](https://github.com/blindmoon2020/NEXORA/actions/runs/52933883299)
+
+The catalog collector now records schema owners and CREATE grantees for non-system schemas. For each SECURITY DEFINER function it resolves every schema in the configured `search_path` after `pg_catalog` and fails closed if a schema is missing, owned by a runtime role, or grants CREATE to PUBLIC or an application runtime role. This closes a blind spot in the earlier check, which verified only that the first search-path entry was `pg_catalog`.
+
+Negative-path unit coverage:
+- PUBLIC CREATE on a referenced schema is rejected.
+- Runtime-role CREATE grants are rejected.
+- Runtime-role schema ownership is rejected.
+- Unresolved search-path schemas are rejected.
+- A pinned path to a non-writable schema is accepted.
+
+**Result:** 12 passed in 0.70s on PostgreSQL 16.16; dedicated P5 workflow and NEXORA CI succeeded; catalog evidence SHA verification succeeded; 0 automated invariant findings. The 12 tests comprise the six P5 database adversarial/catalog tests and six SECURITY DEFINER search-path invariant tests.
+
+- Evidence artifact ID: `18317650583`.
+- Artifact ZIP SHA-256: `85bb6061270fefa9846ce9a99bd105e4aecef4616acfcea790ae3e0e0d5d2cbe`.
+- Catalog snapshot schema version: 2.
+
+**Scope:** This is catalog-level validation of search-path schema trust and CREATE grants. It does not replace manual review of all 30 function bodies, dynamic SQL at migration time, trigger transition semantics, all table/column/sequence ACLs, or deployed Staging state. P5 remains OPEN / NOT ACCEPTED.
