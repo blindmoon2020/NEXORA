@@ -667,3 +667,14 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - First full PR-code PostgreSQL 16 run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049): 75 passed / 3 failed in 651 seconds. Failures were stale paper lifecycle test actor fixtures, not a rollback of the signed-subject trigger guard.
 - Updated the outbox integration fixtures to use the signed tenant subject `outbox-test-service`.
 - Full reruns are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037). Current-code Crash/Recovery acceptance remains pending.
+
+
+### P5 execution continuation — 2026-12-31 (latest)
+
+- Clean catalog workflow [52958818623](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818623) completed **29/29 passed** on PostgreSQL 16.16; artifact ID `18326024407`; ZIP SHA-256 `8370633b947d34929d724920ec38e12df508c62b5546b8646128c3e1b0627840`; catalog JSON SHA-256 `d0d6eac17485eaaeb1ae7ebebeb812bb2d39077622124a3d9e5a4830761d688c`.
+- Catalog reconciliation: 50 enabled application triggers, 28 unique trigger functions, 6 SECURITY DEFINER trigger functions, 0 fixture rows; all 28 definitions captured and 50 trigger attachments accounted for.
+- Full source semantics and residuals are recorded in `docs/P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md`.
+- Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) is still in progress at the PostgreSQL 16 outbox test step; no artifact is available and no result is claimed.
+- Commit `61c64dba614e4632644e2f7715d9ec9b52306f05` adds three negative PostgreSQL tests for signed-subject mismatch after context establishment, distinct worker-subject/DB-principal audit attribution, and runtime/operations TRUNCATE/trigger-disable denial. The tests have not yet run on PostgreSQL 16; the earlier Crash/Recovery run does not include this commit.
+- **Identity boundary remains open:** the new mismatch test covers an already-established signed context only. Initial worker identity binding when no context exists still requires a trusted worker-to-subject mapping; passing `worker_id` into context establishment is not independent authentication.
+- **Current P5 decision:** OPEN / NOT ACCEPTED. Continue two-tenant and crash/recovery validation, privileged-owner controls, signed evidence provenance, external audit anchoring, and independent review. Do not merge PR #427.
