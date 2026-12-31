@@ -635,3 +635,11 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - Recovery metrics JSON SHA-256: `7d21d0dcfdc0d78a1e65970aa858e9ebd8605893b2e510338cab7f36d13a086b`; artifact ID `18315020769`.
 
 **Still open:** detailed SECURITY DEFINER business-logic/dynamic-SQL review, Trigger transition semantics, complete private/partition ACL review, deployed Staging catalog/ACL evidence, external audit anchoring and independent Security/Database/Operations review. CI evidence is not production certification. **P5 remains OPEN / NOT ACCEPTED.**
+
+
+## 0E. P5 SECURITY DEFINER search-path trust gate — 2026-12-31
+
+- The P5 catalog collector now resolves SECURITY DEFINER `search_path` entries and records schema owners/CREATE grantees. It rejects missing schemas, runtime-owned schemas and CREATE grants to PUBLIC/runtime roles.
+- Six negative-path unit tests cover PUBLIC/runtime CREATE, runtime ownership, unresolved schemas and safe pinned paths.
+- Dedicated P5 PG16 run [52933883299](https://github.com/blindmoon2020/NEXORA/actions/runs/52933883299): **12 passed in 0.70s**, zero automated catalog findings; artifact ID `18317650583`, ZIP SHA-256 `85bb6061270fefa9846ce9a99bd105e4aecef4616acfcea790ae3e0e0d5d2cbe`.
+- Remaining manual source review of all 30 SECURITY DEFINER bodies and 51 triggers, full ACL inventory, deployed Staging evidence and independent review remains open. P5 is still OPEN / NOT ACCEPTED.
