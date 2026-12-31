@@ -1571,6 +1571,7 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
 # PostgreSQL atomic paper accounting acceptance (migration 0009).
 
 def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(postgres):
+    import psycopg
     from decimal import Decimal
 
     connection = postgres
@@ -1633,7 +1634,7 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
     _tenant_transaction(connection, tenant_id, scopes=scopes_without_fill)
     try:
         with pytest.raises(
-            __import__("psycopg").errors.InsufficientPrivilege,
+            psycopg.errors.InsufficientPrivilege,
             match="paper_order:fill scope is required",
         ):
             connection.execute(
