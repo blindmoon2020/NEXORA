@@ -399,6 +399,9 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(raw)
     digest = hashlib.sha256(raw).hexdigest()
+    output.with_suffix(output.suffix + ".sha256").write_text(
+        f"{digest}  {output.name}\\n", encoding="utf-8"
+    )
     print(f"catalog_snapshot={output}")
     print(f"catalog_snapshot_sha256={digest}")
     print(f"tenant_owned_tables={len(snapshot['tenant_owned_tables'])}")
