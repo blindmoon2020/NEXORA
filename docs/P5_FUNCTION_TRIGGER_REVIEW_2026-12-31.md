@@ -36,7 +36,7 @@ Across the 30 functions:
 - All have a pinned `search_path` beginning with `pg_catalog`.
 - None grants EXECUTE to PUBLIC.
 - No function is owned by one of the four runtime roles.
-- No active definition contains dynamic SQL (`EXECUTE`/dynamic `format()`).
+- No dynamic-SQL candidate (`EXECUTE`/dynamic `format()`) was detected in any of the 30 SECURITY DEFINER or 28 trigger-function definitions; the collector fails closed when one is found.
 - No active definition reads the mutable legacy `nexora.tenant_id` GUC.
 - All tenant-sensitive entry points use the signed tenant-context helpers or are trigger-only helpers whose parent guard and RLS path enforce the tenant.
 
