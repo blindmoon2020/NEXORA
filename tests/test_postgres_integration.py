@@ -5351,3 +5351,76 @@ def test_membership_lifecycle_audit_helper_binds_tenant_and_actor(postgres):
             )
     finally:
         connection.execute("ROLLBACK")
+
+
+def test_paper_order_lifecycle_trigger_binds_actor_to_signed_subject(postgres):
+    """A lifecycle event cannot forge its actor while preserving the tenant context."""
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id, order_id, lifecycle_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    _create_test_tenant(connection, tenant_id, label="lifecycle-actor")
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency,active)
+           VALUES (%s,%s,'fx','USD',true)""",
+        (instrument_id, f"P5{uuid4().hex[:10].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Lifecycle actor portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    decision_hash = hashlib.sha256(b"p5-lifecycle-actor-approval").hexdigest()
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','approver',%s,'paper_order:cancel','mfa',%s,%s)""",
+        (
+            tenant_id, approval_id,
+            hashlib.sha256(b"p5-lifecycle-actor-nonce").hexdigest(),
+            decision_hash, now - timedelta(seconds=1), now + timedelta(minutes=5),
+        ),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,idempotency_key,
+            decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,'p5-lifecycle-order-001',%s,'buy',1,'accepted')""",
+        (tenant_id, order_id, portfolio_id, instrument_id, approval_id, decision_hash),
+    )
+
+    _tenant_transaction(
+        connection, tenant_id, subject_id="signed-lifecycle-actor"
+    )
+    try:
+        connection.execute("SET LOCAL ROLE nexora")
+        with pytest.raises(
+            psycopg.errors.InsufficientPrivilege,
+            match="paper-order lifecycle actor must match signed tenant subject",
+        ):
+            connection.execute(
+                """INSERT INTO nexora.paper_order_lifecycle_events
+                   (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
+                    actor_subject,reason,payload_sha256)
+                   VALUES (%s,%s,%s,'cancelled','p5-lifecycle-event-001',
+                           'forged-lifecycle-actor','test',%s)""",
+                (tenant_id, lifecycle_id, order_id, "a" * 64),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_order_lifecycle_events
+            WHERE tenant_id=%s AND lifecycle_event_id=%s""",
+        (tenant_id, lifecycle_id),
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.transactional_outbox
+            WHERE tenant_id=%s AND event_id=%s""",
+        (tenant_id, lifecycle_id.hex),
+    ).fetchone()[0] == 0
