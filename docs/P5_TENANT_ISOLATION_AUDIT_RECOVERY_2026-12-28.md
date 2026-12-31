@@ -241,3 +241,45 @@ Review note: `approve_membership_governance_request(uuid,text)` validates that t
 - The PostgreSQL 16 recovery job is synthetic CI evidence. The event-rate and latency figures are not production performance claims; the test does not establish production RPO/RTO, remote backup durability, KMS key recovery or an independent restore witness.
 
 **P5 decision:** CI source-level evidence is green for this documentation correction. P5 remains OPEN / NOT ACCEPTED because no deployed Staging catalog/ACL snapshot or independent Security/Database/Operations witness has been reviewed.
+
+
+## 16. P5 continuation — read-only PostgreSQL 16 catalog audit — 2026-12-31
+
+**Audit branch:** `audit/p5-tenant-isolation-integrity-2026-12-31`  
+**Base main SHA:** `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52926424146](https://github.com/blindmoon2020/NEXORA/actions/runs/52926424146)
+
+### New audit tooling
+
+- Added `ops/staging/free/p5_catalog_audit.py`, a read-only PostgreSQL catalog collector. It emits no passwords, DSNs, secrets or tenant business rows.
+- Captures PostgreSQL version/database/audit role, four runtime-role attributes, role memberships, every `nexora` tenant-owned table, RLS policies and expressions, SECURITY DEFINER function owners/settings/EXECUTE grants, triggers, and runtime table grants.
+- Automated invariants fail closed when a runtime role is missing, SUPERUSER/BYPASSRLS/INHERIT is enabled, a runtime role has a role membership, a tenant-owned table lacks ENABLE+FORCE RLS or a policy, a runtime role owns a tenant table, or a policy still relies on the mutable legacy tenant GUC.
+- Added a dedicated PostgreSQL 16.16 workflow and integration test. The test applies the reviewed staging role script only to an ephemeral CI database, then collects a catalog snapshot.
+
+### Verified synthetic PG16 result
+
+- P5 catalog workflow: **success**.
+- Test: **1 passed in 0.79s**.
+- PostgreSQL: **16.16**.
+- Tenant-owned tables inspected: **37**.
+- RLS policies inspected: **37**.
+- SECURITY DEFINER functions inventoried: **30**.
+- Triggers inventoried: **51**.
+- Runtime-role memberships: **0**.
+- Automated invariant findings: **0**.
+- Evidence artifact ID: `18313611878`.
+- Artifact ZIP SHA-256: `5a69bff061652a8ef12e443562032b7a277dbcd48fa16d9d1f15789cef2e0b91`.
+- Catalog JSON SHA-256: `b3e913acf60a394232af6a800bc4d5034ad51f7da9011c4a6cfee8bd23249fc1`.
+
+### Evidence boundary and next audit work
+
+This is a reproducible catalog check against an ephemeral PostgreSQL 16.16 database after repository migrations and the staging role script. It is **not** a deployed Staging catalog snapshot, a two-tenant attack simulation, a privileged-host threat test, or an independent Security/Database review.
+
+Next source/audit tasks:
+1. Review all 30 inventoried SECURITY DEFINER functions for fixed search_path, owner, PUBLIC EXECUTE, and role-specific grants; record exceptions and remediate only demonstrated gaps.
+2. Expand the tenant-table inventory to protected/private schemas and partition-child access boundaries; distinguish private owner-only metadata from public tenant relations.
+3. Run explicit two-tenant read/write denial tests and forged/missing/expired context tests under the actual least-privilege API/runtime roles, including pooled connection reuse.
+4. Extend the P5 evidence run to Outbox lease fencing, stale-token rejection, audit-chain append/replay/tamper, and crash/recovery on PostgreSQL 16.
+5. Obtain a deployed Staging catalog/ACL snapshot and independent Security and Database/Operations review.
+
+**P5 remains OPEN / NOT ACCEPTED.** Zero findings in this narrow automated invariant set do not constitute full tenant-isolation acceptance or independent review. P2/P3 production acceptance gates remain open. P4's atomic public-series path has exact-head CI and PG16 end-to-end evidence in PR #426, but P4 itself remains OPEN / NOT ACCEPTED pending legal rights, independent review and off-host audit anchoring. No upstream gate is waived by this P5 branch.
