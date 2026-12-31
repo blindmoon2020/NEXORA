@@ -60,7 +60,8 @@ jobs:
           mkdir -p artifacts
           python -u -m pytest -vv -s -ra --tb=short \
             --junitxml=artifacts/data-gateway-postgres16-junit.xml \
-            tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention
+            tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention \\
+            tests/test_postgres_integration.py::test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end
       - name: Create exact-head evidence manifest
         if: always()
         run: |
