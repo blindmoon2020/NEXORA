@@ -37,6 +37,7 @@ def _snapshot(*, schema_owner="nexora_security_owner", create_grantees=()):
                 "owner": "nexora_security_owner",
                 "function_settings": "search_path=pg_catalog,nexora_private",
                 "execute_grants": [],
+                "definition": "CREATE FUNCTION nexora.unit_test_function() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
             }
         ],
         "triggers": [],
@@ -196,5 +197,18 @@ def test_tenant_trigger_audit_rejects_runtime_owned_trigger_function():
     findings = AUDIT.invariant_findings(snapshot)
     assert any(
         finding.startswith("runtime_role_owns_tenant_trigger_function:")
+        for finding in findings
+    )
+
+
+def test_security_definer_inventory_flags_dynamic_sql_candidate():
+    snapshot = _snapshot()
+    snapshot["security_definer_functions"][0]["definition"] = (
+        "CREATE FUNCTION nexora.unit_test_function() RETURNS void "
+        "LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('SELECT %I', 'x'); END $$"
+    )
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("security_definer_dynamic_sql_requires_review:")
         for finding in findings
     )
