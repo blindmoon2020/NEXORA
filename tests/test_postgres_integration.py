@@ -5530,11 +5530,10 @@ def _synthetic_rights_manifest():
 def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revocation(postgres):
     """Real PG16 rows are locked and cryptographic/policy checks fail closed."""
     from dataclasses import replace
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
     from nexora.data.entitlements import DataUsePurpose
-    from nexora.data.public_series_rights import (
-        PublicSeriesRightsManifest, authorize_public_series_use,
-    )
+    from nexora.data.public_series_rights import authorize_public_series_use
     from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
     from rights_attestation_support import signed_fixture, resign_attestation
 
@@ -5546,12 +5545,10 @@ def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revoca
     bad = replace(valid, signature=b"z" * 64)
 
     _tenant_transaction(connection, tenant_id)
-    _register_synthetic_postgres_rights(
-        connection, manifest, bad, private_key.public_key().public_bytes(
-            encoding=__import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"]).Encoding.Raw,
-            format=__import__("cryptography.hazmat.primitives.serialization", fromlist=["PublicFormat"]).PublicFormat.Raw,
-        ),
+    public_key = private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
+    _register_synthetic_postgres_rights(connection, manifest, bad, public_key)
     registry = PostgresRightsTrustRegistry()
     with pytest.raises(PermissionError, match="rights_signature_invalid"):
         registry.authorize(connection, manifest, bad, territory="DE", now_ts=300)
@@ -5559,10 +5556,6 @@ def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revoca
     # A new signed revision supersedes the bad test revision without mutating it.
     valid_v2 = resign_attestation(
         valid, private_key, approval_id="synthetic-pg-valid-revision-2", revision=2
-    )
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-    public_key = private_key.public_key().public_bytes(
-        encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
     from nexora.data.rights_attestation import rights_manifest_sha256
     connection.execute(
