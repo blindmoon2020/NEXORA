@@ -220,3 +220,20 @@ The code/catalog review is materially stronger, but it is not independent produc
 5. **Recovery evidence:** the separate PostgreSQL 16 outbox crash/recovery workflow is still running at [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645). Its result must be recorded separately from the focused 29-test P5 suite. A different broad PostgreSQL integration run [52958818599](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818599) failed because a test attempted SET ROLE nexora before that role existed; its metrics validator also expected two drills but only the logical backup drill was recorded. This is a test setup/coverage failure, not a passing recovery result.
 
 **Status: P5 OPEN / NOT ACCEPTED.** This document records a detailed code/catalog review and regression evidence, not production readiness. Do not merge PR #427 until the remaining evidence and approvals are available.
+
+
+## 8. PostgreSQL 16 negative-test additions — pending execution
+
+Commit: `61c64dba614e4632644e2f7715d9ec9b52306f05`
+
+Three tests were added to `tests/test_postgres_outbox.py`:
+
+1. `test_worker_claim_rejects_identity_mismatch_with_existing_signed_context` — verifies that a transaction with an established signed tenant subject cannot claim a lease under a different worker subject, and that the event remains pending.
+2. `test_outbox_audit_preserves_worker_subject_separately_from_database_principal` — verifies the audit record keeps the worker subject in `worker_id` and the PostgreSQL login in `actor_principal`, without conflating the two identities.
+3. `test_worker_and_operations_roles_cannot_truncate_audit_or_disable_triggers` — negative checks for TRUNCATE on the transactional outbox/audit/inbox/quarantine tables and for disabling audit triggers, under both worker and operations runtime roles.
+
+**Execution status:** these three additions have not yet been run on PostgreSQL 16. No passing result is claimed. The existing Crash/Recovery run 52958818645 was started against the earlier source commit and cannot validate these new tests.
+
+**Important residual boundary:** test 1 proves that an already-established signed subject cannot be switched within a transaction. It does not yet prove that the initial `worker_id` supplied to `claim()` is independently authenticated when no tenant context exists. The current call path supplies `worker_id` as the subject when establishing a new context; a deployment-level worker identity registry or trusted connection-bound identity is still required to close that initial self-assertion gap. The actor-provenance test likewise preserves the distinction between worker subject and DB login but does not itself provide an external signature for the worker identity.
+
+The privileged-role tests cover the two application runtime roles only. They do not make PostgreSQL owner/superuser actions impossible; privileged-path controls and off-host audit anchoring remain separate requirements.
