@@ -133,10 +133,13 @@ def postgres():
         connection.close()
 
 
-def _tenant_transaction(connection, tenant_id):
+def _tenant_transaction(
+    connection, tenant_id, *, scopes=TEST_CONTEXT_SCOPES,
+    subject_id="postgres-integration-test",
+):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    _bind_test_tenant(connection, tenant_id)
+    _bind_test_tenant(connection, tenant_id, scopes=scopes, subject_id=subject_id)
 
 
 
@@ -5269,3 +5272,81 @@ def test_readonly_tenant_context_resolves_key_by_tenant_when_key_ids_repeat(post
             ).fetchone()[0] == str(tenant_id)
         finally:
             connection.execute("ROLLBACK")
+
+
+def test_paper_account_initialization_binds_actor_and_scope_to_signed_context(postgres):
+    """A paper account cannot be initialized under a forged actor or missing scope."""
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_id, label="paper-account-actor")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Actor binding portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+
+    _tenant_transaction(connection, tenant_id)
+    try:
+        with pytest.raises(psycopg.errors.RaiseException, match="signed subject"):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'forged-subject')",
+                (portfolio_id,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    scopes_without_initialize = tuple(
+        scope for scope in TEST_CONTEXT_SCOPES if scope != "paper_account:initialize"
+    )
+    _tenant_transaction(
+        connection, tenant_id, scopes=scopes_without_initialize,
+        subject_id="authorized-subject",
+    )
+    try:
+        with pytest.raises(
+            psycopg.errors.RaiseException,
+            match="paper_account:initialize scope is required",
+        ):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'authorized-subject')",
+                (portfolio_id,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_accounting_accounts
+            WHERE tenant_id=%s AND portfolio_id=%s""",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == 0
+
+
+def test_membership_lifecycle_audit_helper_binds_tenant_and_actor(postgres):
+    """The private audit writer cannot accept another tenant or a forged actor."""
+    import psycopg
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="audit-helper-a")
+    _create_test_tenant(connection, tenant_b, label="audit-helper-b")
+
+    _tenant_transaction(
+        connection, tenant_a, subject_id="signed-audit-actor"
+    )
+    try:
+        connection.execute("SET LOCAL ROLE nexora_security_owner")
+        with pytest.raises(
+            psycopg.errors.RaiseException,
+            match="audit writer arguments do not match signed tenant context",
+        ):
+            connection.execute(
+                """SELECT nexora_private.write_membership_lifecycle_audit(
+                    %s,'forged-actor','target','test_event','security_incident',
+                    %s,NULL,'{}'::jsonb)""",
+                (tenant_b, uuid4()),
+            )
+    finally:
+        connection.execute("ROLLBACK")
