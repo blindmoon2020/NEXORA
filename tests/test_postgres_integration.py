@@ -5542,7 +5542,7 @@ def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revoca
     tenant_id = uuid4()
     _create_test_tenant(connection, tenant_id, label="rights-python-adapter")
     manifest = _synthetic_rights_manifest()
-    valid, _, private_key = signed_fixture(manifest, issued_at_ts=200)
+    valid, _, private_key = signed_fixture(manifest, approval_id=f"synthetic-pg-adapter-{uuid4().hex}", key_id=f"synthetic-pg-adapter-key-{uuid4().hex}", issued_at_ts=200)
     bad = replace(valid, signature=b"z" * 64)
 
     _tenant_transaction(connection, tenant_id)
@@ -5618,7 +5618,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
     tenant_id = uuid4()
     _create_test_tenant(connection, tenant_id, label="rights-race")
     manifest = _synthetic_rights_manifest()
-    attestation, _, private_key = signed_fixture(manifest, issued_at_ts=200)
+    attestation, _, private_key = signed_fixture(manifest, approval_id=f"synthetic-pg-race-{uuid4().hex}", key_id=f"synthetic-pg-race-key-{uuid4().hex}", issued_at_ts=200)
     public_key = private_key.public_key().public_bytes(
         encoding=Encoding.Raw, format=PublicFormat.Raw,
     )
@@ -5744,7 +5744,7 @@ def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
         storage_retention_until_ts=now_ts + 1800,
     )
     attestation, _, private_key = signed_fixture(
-        manifest, approval_id="synthetic-pg-writer-approval", issued_at_ts=now_ts - 60
+        manifest, approval_id=f"synthetic-pg-writer-approval-{uuid4().hex}", key_id=f"synthetic-pg-writer-key-{uuid4().hex}", issued_at_ts=now_ts - 60
     )
     public_key = private_key.public_key().public_bytes(
         encoding=Encoding.Raw, format=PublicFormat.Raw,
