@@ -83,3 +83,73 @@ def test_security_definer_search_path_rejects_unresolved_schema():
         finding.startswith("security_definer_search_path_schema_unresolved:")
         for finding in findings
     )
+
+
+def _trigger(**overrides):
+    row = {
+        "schema_name": "nexora",
+        "table_name": "tenant_rows",
+        "trigger_name": "tenant_rows_guard",
+        "enabled_state": "O",
+        "trigger_function_schema": "nexora",
+        "trigger_function_name": "guard_tenant_rows",
+        "trigger_function_identity_arguments": "",
+        "trigger_function_settings": "search_path=pg_catalog,nexora",
+        "trigger_function_owner": "nexora_security_owner",
+        "trigger_function_security_definer": True,
+        "definition": "CREATE TRIGGER tenant_rows_guard ...",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_tenant_trigger_audit_accepts_enabled_trusted_security_definer():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [_trigger()]
+    assert AUDIT.invariant_findings(snapshot) == []
+
+
+def test_tenant_trigger_audit_rejects_security_definer_outside_trusted_schema():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [
+        _trigger(trigger_function_schema="public")
+    ]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("tenant_trigger_security_definer_outside_trusted_schema:")
+        for finding in findings
+    )
+
+
+def test_tenant_trigger_audit_rejects_unpinned_security_definer_search_path():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [
+        _trigger(trigger_function_settings="search_path=public,nexora")
+    ]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("tenant_trigger_security_definer_search_path_unpinned:")
+        for finding in findings
+    )
+
+
+def test_tenant_trigger_audit_rejects_disabled_trigger():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [_trigger(enabled_state="D")]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("tenant_trigger_not_enabled:")
+        for finding in findings
+    )
+
+
+def test_tenant_trigger_audit_rejects_runtime_owned_trigger_function():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [
+        _trigger(trigger_function_owner="nexora_api_runtime")
+    ]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("runtime_role_owns_tenant_trigger_function:")
+        for finding in findings
+    )
