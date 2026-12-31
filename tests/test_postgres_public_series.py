@@ -148,3 +148,9 @@ def test_atomic_public_series_store_rejects_missing_temporal_provenance(monkeypa
             bearer_token="test-token", tenant_id="00000000-0000-0000-0000-000000000456",
             now_ts=200,
         )
+
+
+def test_public_series_store_public_entrypoint_is_the_atomic_postgres_adapter():
+    from nexora.data.public_series_store import PublicSeriesCandleStore
+
+    assert PublicSeriesCandleStore is atomic.PostgresPublicSeriesCandleStore
