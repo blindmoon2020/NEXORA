@@ -1,0 +1,152 @@
+# P5 — SECURITY DEFINER and Trigger Source Review
+Date: 2026-12-31  
+Branch: `audit/p5-tenant-isolation-integrity-2026-12-31`  
+PR: #427 (Draft; not merged)
+
+## 1. Evidence and scope
+
+The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and captured the live catalog, SECURITY DEFINER source definitions, trigger-function definitions, trigger DDL, owners, ACLs and function settings.
+
+- Workflow: [P5 Tenant Isolation Catalog Audit — run 52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191)
+- Result: **24 passed, 0 failed** in 0.80 seconds.
+- Artifact: 18324134734
+- Artifact ZIP SHA-256: `810c64c38a5404b0c4751d63ddac0af93f7ecf7aad7db415502617512c3b9411`
+- Catalog JSON SHA-256: `a51d51d29ad6593b1fcfb83d60a86636ae1779c7255c3d95de174f0cbf61e9a8`
+- Database: PostgreSQL 16.16, database `nexora_test`.
+
+The snapshot contains:
+- 4 runtime roles; 0 runtime-role memberships.
+- 37 tenant-owned relations, all with RLS enabled and FORCE RLS; 37 RLS policies.
+- 10 private tenant metadata tables; no runtime ownership or direct runtime table grants.
+- 30 active SECURITY DEFINER functions.
+- 50 enabled triggers across `nexora` and `nexora_private`.
+- 28 distinct trigger functions, 6 of them SECURITY DEFINER.
+- 0 automated invariant findings.
+
+### Test-fixture correction
+
+The earlier 51-trigger count included a temporary test-only trigger, `nexora_test_tenant_context_key`, and its helper function in `public`. The PostgreSQL fixture now drops both after the integration tests, and the in-test catalog assertion explicitly excludes only this known test fixture while it is still active. The post-teardown catalog artifact contains **50 application triggers**, not 51. The collector was also expanded to inventory SECURITY DEFINER functions attached to tenant-table triggers even when their function schema is outside the normal application schemas; such external trigger functions fail closed.
+
+## 2. SECURITY DEFINER review — all 30 active functions
+
+Every function below was read from the live PostgreSQL catalog using `pg_get_functiondef`, not inferred only from migration text.
+
+Across the 30 functions:
+- All have a pinned `search_path` beginning with `pg_catalog`.
+- None grants EXECUTE to PUBLIC.
+- No function is owned by one of the four runtime roles.
+- No active definition contains dynamic SQL (`EXECUTE`/dynamic `format()`).
+- No active definition reads the mutable legacy `nexora.tenant_id` GUC.
+- All tenant-sensitive entry points use the signed tenant-context helpers or are trigger-only helpers whose parent guard and RLS path enforce the tenant.
+
+| # | Function | Owner | Review summary |
+|---:|---|---|---|
+| 1 | nexora.append_outbox_audit_transition | nexora_security_owner | Serializes tenant audit-chain appends, checks transition mapping and payload/lease evidence, chains previous and current hashes. Actor field currently records the DB session principal; see residual attribution note below. |
+| 2 | nexora.enqueue_paper_fill_outbox | nexora_paper_execution_owner | Tenant-bound fill event, canonical payload digest and idempotent outbox insert/conflict verification. |
+| 3 | nexora.enqueue_paper_order_lifecycle_outbox | nexora_paper_execution_owner | Tenant-bound lifecycle event and idempotent outbox insert; now also requires event actor to equal signed tenant subject. |
+| 4 | nexora.ingest_market_observation | nexora_market_data_owner | Requires signed tenant context and market-ingestion scope; locks and validates active entitlement, territory, provider, retention, timestamps and observation values before idempotent storage. |
+| 5 | nexora.initialize_paper_account | nexora_paper_execution_owner | Tenant-bound, idempotent account initialization; now checks `paper_account:initialize` and binds supplied audit actor to signed subject. |
+| 6 | nexora.record_paper_fill_and_accounting | nexora_paper_execution_owner | Requires `paper_order:fill`; locks order/account/position, validates numeric and time bounds, rejects conflicting replay, and atomically writes fill, accounting, audit hash and position/cash effects. |
+| 7 | nexora.release_quarantined_outbox_after_attestation | nexora_security_owner | Trigger-only requeue on attested quarantine release; complementary BEFORE triggers validate the release state, actor, scope and evidence. |
+| 8 | nexora.verify_paper_accounting_audit | nexora_paper_execution_owner | Tenant-scoped read-only verification of the accounting hash chain, fill correspondence and head/count consistency. Application service additionally enforces audit-read scope; keep EXECUTE restricted to the dedicated owner. |
+| 9 | nexora_private.accept_membership_invitation | nexora_security_owner | Verifies invitation token digest, target subject, expiry, approval state and active policy; locks and consumes invitation once, then creates membership and audit evidence. |
+| 10 | nexora_private.approve_membership_governance_request | nexora_security_owner | Requires independent active admin/MFA, locks request and target, verifies canonical stored request digest and version/policy state before role change; one-time approval. |
+| 11 | nexora_private.approve_membership_invitation | nexora_security_owner | Requires active admin/MFA independent from inviter; validates pending invitation, expiry and policy, then records approval. |
+| 12 | nexora_private.cancel_membership_invitation | nexora_security_owner | Tenant-scoped cancellation by inviter or authorized admin with MFA, reason and correlation evidence; prevents replay. |
+| 13 | nexora_private.change_membership_state | nexora_security_owner | Locks membership, checks expected version and admin scope, prevents unsafe last-admin removal, updates state and revokes relevant sessions with audit evidence. |
+| 14 | nexora_private.create_membership_invitation | nexora_security_owner | Requires authorized admin/MFA, validates target/role/policy/expiry and idempotency; rejects existing memberships and unauthorized role grants. |
+| 15 | nexora_private.current_has_scope | nexora_security_owner | Returns scope only from the verified signed transaction context; fail-closed on absent context. |
+| 16 | nexora_private.current_subject_id | nexora_security_owner | Returns subject only from verified signed tenant context. |
+| 17 | nexora_private.current_tenant_id | nexora_security_owner | Returns tenant only from verified signed tenant context. |
+| 18 | nexora_private.establish_tenant_context | nexora_security_owner | Enforces one context per backend/transaction using transaction-scoped advisory lock and delegates validated assertion binding. |
+| 19 | nexora_private.establish_tenant_context_legacy | nexora_security_owner | Internal compatibility implementation; validates HMAC, tenant-bound key, freshness, backend PID, transaction ID, nonce and one-context invariant; owner-only EXECUTE. |
+| 20 | nexora_private.guard_tenant_context_key_tenant | nexora_security_owner | Trigger guard prevents tenant/key identity mutation after key creation. |
+| 21 | nexora_private.is_token_revoked | nexora_security_owner | Internal global token-revocation lookup; owner-only EXECUTE and no caller-controlled tenant bypass. |
+| 22 | nexora_private.purge_expired_verified_token_sessions | nexora_security_owner | Requires tenant context, cleanup scope and approved retention policy; bounded `SKIP LOCKED` cleanup with immutable cleanup audit evidence. |
+| 23 | nexora_private.register_verified_token_session | nexora_security_owner | Binds session to verified tenant/subject, locks active membership, validates token metadata, registers idempotently and checks revocation state. |
+| 24 | nexora_private.reject_tenant_context_key_retirement_mutation | nexora_security_owner | Trigger-only fail-closed rejection of direct key-retirement mutation. |
+| 25 | nexora_private.request_membership_role_change | nexora_security_owner | Requires active admin/MFA, blocks self-change, locks target and policy, validates expected version and stores canonical request digest. |
+| 26 | nexora_private.review_membership_recovery_case | nexora_security_owner | Requires independent active reviewer/MFA, validates pending case and expiry, records one-time decision and audit evidence. |
+| 27 | nexora_private.revoke_token | nexora_security_owner | Tenant-scoped admin/MFA revocation; locks target session, checks membership/session binding and records immutable revocation evidence. |
+| 28 | nexora_private.submit_membership_recovery_case | nexora_security_owner | Requires eligible member and recovery scope; validates evidence digest, reason and expiry, and prevents duplicate active cases. |
+| 29 | nexora_private.verified_tenant_context | nexora_security_owner | Verifies signed assertion, backend PID, transaction ID, tenant-bound key, HMAC and canonical scopes; no mutable legacy GUC trust. |
+| 30 | nexora_private.write_membership_lifecycle_audit | nexora_security_owner | Now rejects a tenant or actor argument that differs from the verified signed context before writing audit evidence. |
+
+### Function-level changes made during this review
+
+1. **Paper account initialization:** added database-side `paper_account:initialize` scope enforcement and required `p_actor_subject = current_subject_id()`.
+2. **Paper fill accounting:** added database-side `paper_order:fill` scope enforcement.
+3. **Membership audit helper:** added checks binding both `p_tenant` and `p_actor` to the signed context.
+4. **Paper lifecycle outbox trigger function:** added a check binding `NEW.actor_subject` to the signed tenant subject in both the original migration and the final schema-version migration.
+5. **Read-only key resolution:** a regression test creates two tenants sharing a key ID but using distinct key material and verifies both read-only contexts resolve correctly. Migration 0028 already binds lookup to both key ID and tenant ID; the new test confirms this behavior.
+
+The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. See run 52954304191.
+
+## 3. Trigger review — all 50 application triggers
+
+All 50 triggers are enabled in PostgreSQL state `O` (origin). Their trigger functions are in trusted application schemas `nexora` or `nexora_private`; all six SECURITY DEFINER trigger functions have pinned search paths, non-runtime owners and no PUBLIC EXECUTE. The collector now validates these properties rather than merely counting trigger rows.
+
+| # | Relation | Trigger | Event / control |
+|---:|---|---|---|
+| 1 | nexora.audit_events | trg_audit_events_immutable | BEFORE UPDATE/DELETE — immutable audit event. |
+| 2 | nexora.backup_restore_evidence | backup_restore_evidence_immutable | BEFORE UPDATE/DELETE — immutable recovery evidence. |
+| 3 | nexora.corporate_action_revisions | corporate_action_revisions_immutable | BEFORE UPDATE/DELETE — immutable corporate-action revision. |
+| 4 | nexora.dataset_snapshots | dataset_snapshots_immutable | BEFORE UPDATE/DELETE — immutable dataset snapshot. |
+| 5 | nexora.egress_audit_events | egress_audit_no_truncate | BEFORE TRUNCATE — blocks audit truncation. |
+| 6 | nexora.egress_audit_events | egress_audit_no_update_delete | BEFORE UPDATE/DELETE — blocks audit mutation. |
+| 7 | nexora.human_approvals | trg_approval_consumption_only | BEFORE UPDATE — one-time consume/revoke transition. |
+| 8 | nexora.managed_keys | managed_key_transition_guard | BEFORE UPDATE/DELETE — constrained managed-key lifecycle. |
+| 9 | nexora.model_decisions | trg_model_decisions_immutable | BEFORE UPDATE/DELETE — immutable model decision. |
+| 10 | nexora.outbox_audit | outbox_audit_no_update_delete | BEFORE UPDATE/DELETE — immutable outbox audit chain. |
+| 11 | nexora.outbox_inbox | outbox_inbox_immutable | BEFORE UPDATE/DELETE — immutable inbox result. |
+| 12 | nexora.outbox_inbox | outbox_inbox_worker_scope | BEFORE INSERT — requires worker scope and tenant context. |
+| 13 | nexora.outbox_quarantine | outbox_quarantine_immutable | BEFORE UPDATE/DELETE — immutable quarantine metadata; constrained release fields. |
+| 14 | nexora.outbox_quarantine | outbox_quarantine_release_outbox | AFTER UPDATE OF released_at — requeues only attested dead event. |
+| 15 | nexora.outbox_quarantine | outbox_quarantine_validate_insert | BEFORE INSERT — verifies dead event, attempts and payload evidence. |
+| 16 | nexora.outbox_quarantine | outbox_quarantine_worker_scope | BEFORE INSERT — requires worker/quarantine-release scope. |
+| 17 | nexora.paper_accounting_accounts | paper_account_currency_guard | BEFORE INSERT/UPDATE — account currency must match tenant portfolio. |
+| 18 | nexora.paper_accounting_audit | paper_accounting_audit_immutable | BEFORE UPDATE/DELETE — immutable accounting audit. |
+| 19 | nexora.paper_accounting_fills | paper_accounting_fills_immutable | BEFORE UPDATE/DELETE — immutable accounting fill. |
+| 20 | nexora.paper_fills | paper_fills_enqueue_outbox | AFTER INSERT — emits idempotent paper-fill outbox event. |
+| 21 | nexora.paper_fills | trg_paper_fills_immutable | BEFORE UPDATE/DELETE — immutable fill. |
+| 22 | nexora.paper_order_lifecycle_events | paper_order_lifecycle_enqueue_outbox | AFTER INSERT — emits idempotent lifecycle outbox event; actor must match signed subject. |
+| 23 | nexora.paper_order_lifecycle_events | paper_order_lifecycle_immutable | BEFORE UPDATE/DELETE — immutable lifecycle event. |
+| 24 | nexora.paper_orders | trg_paper_order_transition | BEFORE UPDATE — constrains legal order-state transitions. |
+| 25 | nexora.paper_reconciliation_runs | paper_reconciliation_immutable | BEFORE UPDATE/DELETE — immutable reconciliation evidence. |
+| 26 | nexora.point_in_time_universe | point_in_time_universe_immutable | BEFORE UPDATE/DELETE — immutable point-in-time universe. |
+| 27 | nexora.reconciliation_breaks | reconciliation_break_transition_guard | BEFORE UPDATE/DELETE — constrained break lifecycle. |
+| 28 | nexora.research_experiment_evaluations | experiment_evaluations_immutable | BEFORE UPDATE/DELETE — immutable evaluation evidence. |
+| 29 | nexora.research_experiment_registrations | experiment_registrations_immutable | BEFORE UPDATE/DELETE — immutable experiment registration. |
+| 30 | nexora.risk_snapshots | risk_state_snapshot_immutable | BEFORE UPDATE/DELETE — immutable risk snapshot. |
+| 31 | nexora.risk_state_audit | risk_state_audit_immutable | BEFORE UPDATE/DELETE — immutable risk audit. |
+| 32 | nexora.risk_state_audit | risk_state_audit_insert_guard | BEFORE INSERT — validates audit/head version and snapshot linkage. |
+| 33 | nexora.risk_state_heads | risk_state_head_transition_guard | BEFORE INSERT/UPDATE/DELETE — monotonic head and audit linkage. |
+| 34 | nexora.tenant_control_state | tenant_control_state_transition_guard | BEFORE UPDATE/DELETE — constrained tenant control-state transition. |
+| 35 | nexora.transactional_outbox | transactional_outbox_append_audit | AFTER UPDATE — appends hash-chained transition evidence. |
+| 36 | nexora.transactional_outbox | transactional_outbox_guard_transition | BEFORE UPDATE — validates legal lease/state transition. |
+| 37 | nexora.transactional_outbox | transactional_outbox_worker_scope | BEFORE UPDATE — requires worker or approved release scope. |
+| 38 | nexora_private.identity_session_cleanup_audit | identity_session_cleanup_audit_no_truncate | BEFORE TRUNCATE — blocks cleanup-audit truncation. |
+| 39 | nexora_private.identity_session_cleanup_audit | identity_session_cleanup_audit_no_update_delete | BEFORE UPDATE/DELETE — immutable cleanup audit. |
+| 40 | nexora_private.identity_session_retention_policies | identity_session_retention_policy_no_truncate | BEFORE TRUNCATE — blocks retention-policy truncation. |
+| 41 | nexora_private.identity_session_retention_policies | identity_session_retention_policy_no_update_delete | BEFORE UPDATE/DELETE — immutable retention policy history. |
+| 42 | nexora_private.identity_session_retention_policies | identity_session_retention_policy_version_guard | BEFORE INSERT — serializes monotonic policy versions. |
+| 43 | nexora_private.membership_lifecycle_audit | membership_lifecycle_audit_no_truncate | BEFORE TRUNCATE — blocks membership-audit truncation. |
+| 44 | nexora_private.membership_lifecycle_audit | membership_lifecycle_audit_no_update_delete | BEFORE UPDATE/DELETE — immutable membership audit. |
+| 45 | nexora_private.revoked_tokens | revoked_tokens_no_truncate | BEFORE TRUNCATE — blocks token-revocation truncation. |
+| 46 | nexora_private.revoked_tokens | revoked_tokens_no_update_delete | BEFORE UPDATE/DELETE — immutable global token revocations. |
+| 47 | nexora_private.tenant_context_key_retirements | tenant_context_key_retirement_immutable | BEFORE UPDATE/DELETE — immutable key-retirement evidence. |
+| 48 | nexora_private.tenant_context_keys | tenant_context_key_tenant_immutable | BEFORE UPDATE OF tenant_id/key_id — prevents key identity rebinding. |
+| 49 | nexora_private.tenant_revoked_tokens | tenant_revoked_tokens_no_truncate | BEFORE TRUNCATE — blocks tenant-revocation truncation. |
+| 50 | nexora_private.tenant_revoked_tokens | tenant_revoked_tokens_no_update_delete | BEFORE UPDATE/DELETE — immutable tenant token revocations. |
+
+## 4. Residual findings and acceptance boundary
+
+The code/catalog review is materially stronger, but it is not independent production acceptance.
+
+1. **Outbox actor attribution:** `append_outbox_audit_transition` currently records `session_user` as the actor principal. This is a database session identity, not necessarily the signed tenant subject. It is not a tenant-isolation bypass, but the audit schema should explicitly distinguish database/service principal from the authenticated tenant actor if human attribution is required.
+2. **Truncation and privileged administration:** row-level immutable triggers do not stop a table owner or sufficiently privileged administrator from disabling triggers or truncating tables without a statement-level guard. The private retention/revocation ledgers and egress audit have explicit TRUNCATE guards; other audit tables still rely on least-privilege ACLs, external immutable anchoring and privileged-operation controls.
+3. **Deployment evidence:** this snapshot is from ephemeral PostgreSQL 16.16 CI. A deployed Staging catalog/ACL snapshot and operational witness are still required.
+4. **Independent review:** Security, Database and Operations sign-off has not been obtained. No reviewer is being represented as having approved this work.
+5. **Recovery evidence:** the separate PostgreSQL 16 crash/recovery workflow is being rerun on this PR. Its result must be recorded separately from the focused 24-test P5 suite.
+
+**Status: P5 OPEN / NOT ACCEPTED.** This document records a detailed code/catalog review and regression evidence, not production readiness. Do not merge PR #427 until the remaining evidence and approvals are available.
