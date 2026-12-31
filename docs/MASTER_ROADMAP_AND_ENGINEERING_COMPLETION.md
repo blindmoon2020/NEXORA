@@ -678,3 +678,18 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - Commit `61c64dba614e4632644e2f7715d9ec9b52306f05` adds three negative PostgreSQL tests for signed-subject mismatch after context establishment, distinct worker-subject/DB-principal audit attribution, and runtime/operations TRUNCATE/trigger-disable denial. The tests have not yet run on PostgreSQL 16; the earlier Crash/Recovery run does not include this commit.
 - **Identity boundary remains open:** the new mismatch test covers an already-established signed context only. Initial worker identity binding when no context exists still requires a trusted worker-to-subject mapping; passing `worker_id` into context establishment is not independent authentication.
 - **Current P5 decision:** OPEN / NOT ACCEPTED. Continue two-tenant and crash/recovery validation, privileged-owner controls, signed evidence provenance, external audit anchoring, and independent review. Do not merge PR #427.
+
+
+### Exact-head CI launched for current P5 branch head — 2026-12-31
+
+Current branch head: `7682d3cc44332c6c4213584720231e8f522f1f3e`.
+
+- PostgreSQL 16 Integration [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951) — running; the job is still initializing its PostgreSQL service. This workflow includes the outbox crash/recovery instrumentation and is the first exact-head execution that can validate the newly added negative tests.
+- P5 Tenant Isolation Catalog Audit [52959914691](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914691) — running; PostgreSQL service initialization in progress.
+- NEXORA CI [52959914669](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914669) — queued.
+- Worker Soak [52959914653](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914653) — pending.
+- Security Checks [52959914720](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914720) — queued.
+- S3-Compatible Backup Integration [52959914677](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914677) — queued.
+- Local R2 Integration [52959914746](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914746) — completed successfully; no artifact was returned by the artifact listing.
+
+The older Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) remains in progress on an earlier source commit and has no artifact yet. It is tracked separately and is not substituted for exact-head validation. No current-head PostgreSQL result or SHA-256 is claimed until the new run completes and its artifact is independently verified.
