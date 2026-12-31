@@ -1,10 +1,9 @@
 # P4 verified implementation update — 2026-12-31 (PostgreSQL rights adapter and atomic storage)
 
-**Tested code head:** `b4681bcde418d3c9fd7d9dbe3d48cd846d7c664e`  
-**Latest branch head (documentation-only follow-up):** `56ffd34e07473a31d65103192858d08476ad0d02`  
+**Tested source/test head:** `94f473df1fd5d22275934a33439de27b1e1f0c8d`  
 **Implementation branch:** `feat/p4-postgres-rights-python-atomic-storage-2026-12-31`  
 **PR:** [#425](https://github.com/blindmoon2020/NEXORA/pull/425), Draft / open / unmerged; stacked on PR #424.  
-**NEXORA CI:** [run 52921016844](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818093) — **3/3 jobs successful**.
+**NEXORA CI:** [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818093) — **3/3 jobs successful**.
 
 ## Verified test evidence
 
@@ -12,12 +11,12 @@
 - Focused P4 temporal/FX/Quant regression: **70 passed**.
 - Provider contract suite: **44 passed**.
 - Real PostgreSQL **16.16** Data Gateway suite: **6 passed** in 0.64s.
-- Separate PostgreSQL 16 Integration workflow [run 52921016824](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818204): successful.
-- Separate Data Gateway PostgreSQL 16 workflow [run 52921016822](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818103): successful.
+- Separate PostgreSQL 16 Integration workflow [run 52921281045](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818204): successful.
+- Separate Data Gateway PostgreSQL 16 workflow [run 52921281087](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818103): successful.
 
 Evidence artifacts from the exact tested head:
-- Data Gateway PostgreSQL 16 artifact ID `18311771960`; SHA-256 `206b841f84edee72d45bb4f9cb9387c5131a8684d7a82542a8c626a212be88a5`.
-- Full P4 CI evidence artifact ID `18311955652`; SHA-256 `472a6749a76963251b8309f3efb715e41fe28093eb22de590ed0374fba6ed693`.
+- Data Gateway PostgreSQL 16 artifact ID `18311013156`; SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`.
+- Full P4 CI evidence artifact ID `18312070818`; SHA-256 `4ea38d4b1180e465c154665677bd7995aae755f6c58b30f4821e7397a803a4be`.
 
 ## Implemented and tested
 

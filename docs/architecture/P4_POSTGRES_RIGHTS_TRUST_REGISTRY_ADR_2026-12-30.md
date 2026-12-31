@@ -55,7 +55,7 @@ The integration test must prove:
 - UPDATE/DELETE/TRUNCATE are rejected, including when acting as table owner;
 - concurrent approval/revocation versus lookup is serialized before the protected storage write.
 
-The exact tested head `b4681bcde418d3c9fd7d9dbe3d48cd846d7c664e` passed six real PostgreSQL 16.16 Data Gateway tests: invalid signature, manifest drift, rights revalidation/expiry, expired trust-key validity, key revocation, same-transaction writer persistence and a two-connection revocation-versus-market-write race. The full CI run 52921016844 on the latest documentation-only branch head passed 3/3 jobs (1,375 passed, 192 skipped, 2 warnings; focused P4 70 passed; provider contracts 44 passed). The PG16 evidence artifact is `18311771960` with SHA-256 `206b841f84edee72d45bb4f9cb9387c5131a8684d7a82542a8c626a212be88a5`.
+The exact tested head `b4681bcde418d3c9fd7d9dbe3d48cd846d7c664e` passed six real PostgreSQL 16.16 Data Gateway tests: invalid signature, manifest drift, rights revalidation/expiry, expired trust-key validity, key revocation, same-transaction writer persistence and a two-connection revocation-versus-market-write race. The full CI run 52921281093 on tested source/test head `94f473df1fd5d22275934a33439de27b1e1f0c8d` on the latest documentation-only branch head passed 3/3 jobs (1,375 passed, 192 skipped, 2 warnings; focused P4 70 passed; provider contracts 44 passed). The PG16 evidence artifact is `18311013156` with SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`.
 
 ## Decision
 
