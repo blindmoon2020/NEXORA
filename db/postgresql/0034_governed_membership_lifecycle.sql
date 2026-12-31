@@ -180,6 +180,13 @@ DECLARE
     v_key_id text;
     v_hash text;
 BEGIN
+    IF p_tenant IS NULL
+       OR p_tenant IS DISTINCT FROM nexora_private.current_tenant_id()::uuid
+       OR p_actor IS DISTINCT FROM nexora_private.current_subject_id() THEN
+        RAISE EXCEPTION 'audit writer arguments do not match signed tenant context'
+            USING ERRCODE='42501';
+    END IF;
+
     SELECT context.nonce, context.key_id
       INTO v_nonce, v_key_id
       FROM nexora_private.tenant_contexts AS context
