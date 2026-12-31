@@ -44,7 +44,7 @@ jobs:
       - name: Install PostgreSQL integration dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,postgres]"
+          python -m pip install -e ".[dev,postgres,security]"
       - name: Confirm PostgreSQL server major version
         run: |
           python - <<'PY'
