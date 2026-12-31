@@ -650,3 +650,12 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - Added PostgreSQL 16 adversarial checks proving that a forged legacy `nexora.tenant_id` GUC cannot authorize RLS access and an expired, otherwise correctly signed tenant context is rejected.
 - Dedicated P5 workflow [52934854325](https://github.com/blindmoon2020/NEXORA/actions/runs/52934854325): **14 passed in 0.96s**, 0 automated catalog findings; artifact ID `18317900734`, ZIP SHA-256 `b81c161fba5f4de0bc382b8478199f8b492f478e2205f322dfa7d6231ca00ef2`.
 - P5 synthetic CI now covers missing, forged, expired and cross-tenant context cases. Deployed Staging evidence, complete source/ACL review, external audit anchoring and independent Security/Database/Operations acceptance remain open.
+
+
+## 0G. P5 detailed function/trigger review — 2026-12-31
+
+- Added `docs/P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md` with a live-catalog review of all 30 SECURITY DEFINER functions and all 50 application triggers.
+- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **24 passed, 0 failed**; artifact ID `18324134734`, ZIP SHA-256 `810c64c38a5404b0c4751d63ddac0af93f7ecf7aad7db415502617512c3b9411`.
+- Catalog: 37 tenant relations/37 RLS policies; 10 private tenant tables; 30 SECURITY DEFINER functions; 50 enabled application triggers; 28 distinct trigger functions; 0 runtime-role memberships; 0 automated findings.
+- Fixed database-side signed actor/scope checks for paper-account initialization, paper fills, membership audit writes and paper-order lifecycle events. Removed test-only key-provisioning trigger contamination and expanded trigger-function catalog checks.
+- P5 is still OPEN / NOT ACCEPTED pending the full crash/recovery rerun, deployed Staging evidence, external immutable audit anchoring and independent review.
