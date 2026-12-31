@@ -51,7 +51,8 @@ jobs:
             tests/test_postgres_integration.py::test_postgres_portfolio_store_and_api_are_tenant_isolated \
             tests/test_postgres_integration.py::test_approval_rls_hides_other_tenant_approval \
             tests/test_postgres_integration.py::test_tenant_context_key_material_cannot_be_reused_across_tenants \
-            tests/test_postgres_integration.py::test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline
+            tests/test_postgres_integration.py::test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline \\
+            tests/test_p5_catalog_audit.py
       - name: Verify and summarize catalog evidence
         if: always() && hashFiles('artifacts/p5-tenant-isolation-catalog.json') != ''
         run: |
