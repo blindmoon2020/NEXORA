@@ -7,11 +7,12 @@ PR: #427 (Draft; not merged)
 
 The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and captured the live catalog, SECURITY DEFINER source definitions, trigger-function definitions, trigger DDL, owners, ACLs and function settings.
 
-- Workflow: [P5 Tenant Isolation Catalog Audit — run 52957710133](https://github.com/blindmoon2020/NEXORA/actions/runs/52957710133)
-- Result: **29 passed, 0 failed** in 1.75 seconds.
-- Artifact: 18325888337
-- Artifact ZIP SHA-256: `0033fa9374c2822f03fcabebb4931267eac8bef15f89758d28131851618617e8`
-- Catalog JSON SHA-256: `fdc237180b16c21595cd0c8e4fba85565cfac5ba9924b29f46e4a20585163771`
+- Workflow: [P5 Tenant Isolation Catalog Audit — run 52958818623](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818623)
+- Result: **29 passed, 0 failed** in 0.98 seconds.
+- Artifact: 18326024407
+- Artifact ZIP SHA-256: `8370633b947d34929d724920ec38e12df508c62b5546b8646128c3e1b0627840`
+- Catalog JSON SHA-256: `d0d6eac17485eaaeb1ae7ebebeb812bb2d39077622124a3d9e5a4830761d688c`
+- Artifact ZIP was downloaded and independently re-hashed; the embedded JSON sidecar was independently compared with SHA-256 of the extracted JSON bytes.
 - The collector writes a `.json.sha256` sidecar; the workflow independently reads and verifies it before upload.
 - Database: PostgreSQL 16.16, database `nexora_test`.
 
@@ -144,7 +145,7 @@ All 50 triggers are enabled in PostgreSQL state `O` (origin). Their trigger func
 
 ## 4. Trigger-function source inventory — all 28 unique functions
 
-The updated collector (current branch head; CI rerun pending) builds a canonical, deduplicated `trigger_functions` array keyed by schema, function name and identity arguments. Each entry includes the full `pg_get_functiondef` result, owner, function settings, SECURITY DEFINER flag and every trigger that invokes it. Repeated use of a shared guard is therefore not mistaken for multiple distinct functions.
+The collector builds a canonical, deduplicated `trigger_functions` array keyed by schema, function name and identity arguments. Each entry includes the full `pg_get_functiondef` result, owner, function settings, SECURITY DEFINER flag and every trigger that invokes it. Repeated use of a shared guard is therefore not mistaken for multiple distinct functions.
 
 | # | Qualified trigger function | SECURITY DEFINER | Main responsibility |
 |---:|---|:---:|---|
@@ -177,9 +178,36 @@ The updated collector (current branch head; CI rerun pending) builds a canonical
 | 27 | `nexora_private.reject_tenant_revocation_mutation` | No | Tenant token revocation immutability |
 | 28 | `nexora_private.require_outbox_worker_scope` | No | Signed worker-scope enforcement |
 
-The updated automated trigger-function invariants now fail closed when a trigger points outside the trusted `nexora`/`nexora_private` schemas, when a trigger function is owned by a runtime role, when a SECURITY DEFINER trigger function lacks a pinned `pg_catalog`-first search path, or when its source definition is absent from the inventory. The unit suite also verifies deduplication when one function is attached to multiple triggers.
+The automated trigger-function invariants now fail closed when a trigger points outside the trusted `nexora`/`nexora_private` schemas, when a trigger function is owned by a runtime role, when a SECURITY DEFINER trigger function lacks a pinned `pg_catalog`-first search path, or when its source definition is absent from the inventory. The unit suite also verifies deduplication when one function is attached to multiple triggers.
 
-This is a source/catalog inventory and static guardrail, not a substitute for a manual semantic review of every PL/pgSQL branch or for fault-injection tests of each trigger transition. The remaining per-function and per-trigger semantic review is tracked separately.
+### 4.1 Manual semantic review of all 28 trigger functions and 50 trigger attachments
+
+The live catalog definitions were read and grouped by actual trigger attachment. The review covers every function, including functions shared by multiple triggers; the 28 unique function definitions cover all 50 trigger rows.
+
+| Function group | Functions / trigger attachments | Semantic review result |
+|---|---:|---|
+| Outbox state and audit | 4 functions / 6 triggers | Reviewed pending→leased, lease renewal/reclaim, delivered, retry/dead, quarantine release, worker-scope checks and append-only hash-chain writes. Transition guard rejects unsupported state changes and expired ACK/reject/reclaim. |
+| Outbox quarantine | 2 functions / 3 triggers | Insert requires a matching dead event, attempt count and payload digest. Release is one-time, requires signed actor and release scope, and causes a dead→pending transition with an audit append. |
+| Paper execution and accounting | 4 functions / 7 triggers | Currency guard binds account to portfolio; order status guard constrains state changes; fill/lifecycle events are immutable; AFTER INSERT enqueue functions verify tenant context and idempotent payload hash, with lifecycle actor bound to signed subject. |
+| Risk-state integrity | 3 functions / 4 triggers | Audit insert must extend locked head by one version and match immutable snapshot; head must advance exactly one version and point to matching snapshot/audit event; snapshot and audit rows reject mutation. |
+| Tenant control and reconciliation | 2 functions / 2 triggers | Kill-switch generation is monotonic, resume requires a clearance digest; reconciliation break identity is immutable and terminal resolution requires a 64-hex evidence digest. |
+| Approval and managed-key lifecycle | 2 functions / 2 triggers | Approval evidence permits only one-time consumption or revocation; managed-key identity is immutable and active keys may only move to retired/revoked with transition evidence. |
+| Identity retention and revocation | 5 functions / 11 triggers | Retention policy versions are serialized and monotonic; policy/cleanup audit, membership audit, global and tenant revocation evidence reject UPDATE/DELETE/TRUNCATE; tenant/key identity rebinding and key-retirement evidence mutation are blocked. |
+| Shared immutable guards | 3 functions / 15 triggers | Shared guards reject mutation of immutable event, research and audit evidence rows. |
+
+**Per-function disposition:** all 28 definitions were present; all 50 trigger attachments resolve to one of those definitions; all six SECURITY DEFINER trigger functions have a pg_catalog-first pinned path and non-runtime owner. The automated source screen found no EXECUTE/dynamic format() candidates. This is static semantic review of the live definitions, not a claim that every runtime branch has exhaustive fault-injection coverage.
+
+### 4.2 Findings requiring remediation or explicit acceptance
+
+1. **Outbox actor attribution (medium, audit semantics):** append_outbox_audit_transition hashes and stores session_user. That is the database login/service principal, not the verified signed tenant subject. Keep the existing field explicitly named/treated as database principal, and add a separate signed actor/worker identity with provenance if audit consumers need human or logical worker attribution. Do not overwrite the current field with a client-supplied string.
+2. **Outbox worker/lease binding (review gap):** the trigger enforces signed outbox:worker scope and transition shape, but the trigger definition alone does not prove that worker_id is cryptographically bound to the signed subject or that a supplied lease token is checked by the worker-facing service before ACK. Add/verify an explicit worker identity-to-subject mapping and stale-token negative tests at the service/database boundary.
+3. **Reconciliation evidence authenticity (review gap):** guard_reconciliation_break_transition enforces immutable identity and a 64-hex resolution_evidence_hash, but the trigger does not verify the referenced evidence object, signer, or digest provenance. Require a separately verified evidence receipt/signature before accepting resolution.
+4. **Tenant control actor binding (review gap):** guard_tenant_control_state_transition checks generation, reason and a clearance digest suffix, but the trigger itself does not compare changed_by to current_subject_id(). Confirm that only a narrowly scoped SECURITY DEFINER API can write this table and bind its actor argument to signed context.
+5. **TRUNCATE/privileged path:** runtime grants in this snapshot do not include TRUNCATE on the audited tables. Nevertheless, several append-only relations rely on row-level UPDATE/DELETE triggers and do not have a TRUNCATE trigger. Table owners/superusers can also disable triggers. Add statement-level TRUNCATE guards where appropriate and external immutable audit-head anchoring; test privileged-operation controls separately.
+6. **Tenant context key material:** the trigger freezes tenant/key identity, not every mutable key-state column. Confirm key secret rotation/revocation can only occur through the approved append/versioned key lifecycle, and add tests that reject in-place secret replacement or unapproved reactivation.
+7. **Outbox audit chain anchoring:** the per-tenant hash chain serializes appends in PostgreSQL, but an in-database chain alone cannot prove resistance to a privileged database administrator. External signed/off-host head anchoring remains required.
+
+These are not all confirmed exploitable vulnerabilities. Items 2–6 are explicit verification or hardening gaps from source-level review and must remain open until ACL/API evidence and negative tests settle them.
 
 ## 5. Residual findings and acceptance boundary
 
@@ -189,6 +217,6 @@ The code/catalog review is materially stronger, but it is not independent produc
 2. **Truncation and privileged administration:** row-level immutable triggers do not stop a table owner or sufficiently privileged administrator from disabling triggers or truncating tables without a statement-level guard. The private retention/revocation ledgers and egress audit have explicit TRUNCATE guards; other audit tables still rely on least-privilege ACLs, external immutable anchoring and privileged-operation controls.
 3. **Deployment evidence:** this snapshot is from ephemeral PostgreSQL 16.16 CI. A deployed Staging catalog/ACL snapshot and operational witness are still required.
 4. **Independent review:** Security, Database and Operations sign-off has not been obtained. No reviewer is being represented as having approved this work.
-5. **Recovery evidence:** the separate PostgreSQL 16 crash/recovery workflow is being rerun on this PR. Its result must be recorded separately from the focused 29-test P5 suite.
+5. **Recovery evidence:** the separate PostgreSQL 16 outbox crash/recovery workflow is still running at [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645). Its result must be recorded separately from the focused 29-test P5 suite. A different broad PostgreSQL integration run [52958818599](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818599) failed because a test attempted SET ROLE nexora before that role existed; its metrics validator also expected two drills but only the logical backup drill was recorded. This is a test setup/coverage failure, not a passing recovery result.
 
 **Status: P5 OPEN / NOT ACCEPTED.** This document records a detailed code/catalog review and regression evidence, not production readiness. Do not merge PR #427 until the remaining evidence and approvals are available.
