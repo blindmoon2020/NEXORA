@@ -5593,6 +5593,36 @@ def test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revoca
     )
     assert expired.allowed is False
     assert expired.reason == "rights_revalidation_due"
+    outside_window = authorize_public_series_use(
+        manifest, provider_id=manifest.provider_id, dataset_id=manifest.dataset_id,
+        series_key=manifest.series_key, territory="DE",
+        purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=1_000,
+    )
+    assert outside_window.allowed is False
+    assert outside_window.reason == "rights_outside_validity_window"
+
+    # The database lock function also rejects an expired signing key.
+    expired_key_manifest = _synthetic_rights_manifest()
+    expired_key_attestation, _, expired_private_key = signed_fixture(
+        expired_key_manifest,
+        approval_id=f"synthetic-pg-expired-key-{uuid4().hex}",
+        key_id=f"synthetic-pg-expired-key-id-{uuid4().hex}",
+        issued_at_ts=200,
+        key_valid_from_ts=0,
+        key_valid_until_ts=250,
+    )
+    expired_public_key = expired_private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
+    )
+    _register_synthetic_postgres_rights(
+        connection, expired_key_manifest, expired_key_attestation, expired_public_key,
+        key_valid_from_ts=0, key_valid_until_ts=250,
+    )
+    with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
+        registry.authorize(
+            connection, expired_key_manifest, expired_key_attestation,
+            territory="DE", now_ts=300,
+        )
 
     connection.execute(
         "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
