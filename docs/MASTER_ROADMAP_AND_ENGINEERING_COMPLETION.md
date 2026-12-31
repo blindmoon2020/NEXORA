@@ -643,3 +643,10 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - Six negative-path unit tests cover PUBLIC/runtime CREATE, runtime ownership, unresolved schemas and safe pinned paths.
 - Dedicated P5 PG16 run [52933883299](https://github.com/blindmoon2020/NEXORA/actions/runs/52933883299): **12 passed in 0.70s**, zero automated catalog findings; artifact ID `18317650583`, ZIP SHA-256 `85bb6061270fefa9846ce9a99bd105e4aecef4616acfcea790ae3e0e0d5d2cbe`.
 - Remaining manual source review of all 30 SECURITY DEFINER bodies and 51 triggers, full ACL inventory, deployed Staging evidence and independent review remains open. P5 is still OPEN / NOT ACCEPTED.
+
+
+## 0F. P5 missing/forged/expired tenant-context gate — 2026-12-31
+
+- Added PostgreSQL 16 adversarial checks proving that a forged legacy `nexora.tenant_id` GUC cannot authorize RLS access and an expired, otherwise correctly signed tenant context is rejected.
+- Dedicated P5 workflow [52934854325](https://github.com/blindmoon2020/NEXORA/actions/runs/52934854325): **14 passed in 0.96s**, 0 automated catalog findings; artifact ID `18317900734`, ZIP SHA-256 `b81c161fba5f4de0bc382b8478199f8b492f478e2205f322dfa7d6231ca00ef2`.
+- P5 synthetic CI now covers missing, forged, expired and cross-tenant context cases. Deployed Staging evidence, complete source/ACL review, external audit anchoring and independent Security/Database/Operations acceptance remain open.
