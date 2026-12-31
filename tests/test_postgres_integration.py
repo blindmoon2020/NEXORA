@@ -5506,7 +5506,7 @@ def _synthetic_rights_manifest():
     return PublicSeriesRightsManifest(
         provider_id="synthetic-pg-provider",
         dataset_id="SYNTHETIC_PG_DATASET",
-        series_key="DE.PG.ATOMIC.TEST",
+        series_key=f"DE.PG.ATOMIC.{uuid4().hex}",
         source_owner="Synthetic test owner",
         source_url="https://data.example.test/synthetic",
         terms_url="https://data.example.test/terms",
