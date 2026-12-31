@@ -395,3 +395,13 @@ See [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-1
 - Read-only context key lookup by both key_id and tenant_id is covered with a shared-key-id/two-tenant regression.
 
 **P5 remains OPEN / NOT ACCEPTED.** The full PostgreSQL 16 crash/recovery rerun is separate and still pending; Staging evidence, external immutable audit anchoring and independent review remain required.
+
+
+## 23. Full PostgreSQL 16 Crash/Recovery rerun — 2026-12-31
+
+- The first full PR-code run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049) completed **75 passed / 3 failed** in 651 seconds.
+- All three failures were paper-order lifecycle event fixtures whose actor_subject values did not match the signed tenant-context subject after the new database trigger guard was introduced. The guard was retained; test fixtures were corrected to use the configured signed subject `outbox-test-service`.
+- The clean P5 catalog workflow separately passed [52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697287): **29 passed**, post-teardown catalog artifact verified, 50 triggers, 30 SECURITY DEFINER functions, 28 trigger functions and zero automated findings.
+- Full PostgreSQL 16 reruns after fixture correction are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037).
+
+**No current-code Crash/Recovery pass is claimed yet.** P5 remains OPEN / NOT ACCEPTED pending successful rerun, Staging evidence, external audit anchoring and independent review.
