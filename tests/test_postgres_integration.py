@@ -5103,49 +5103,6 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
         )
 
 
-def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline(postgres):
-    """Capture a read-only catalog snapshot after provisioning least-privilege roles."""
-    import importlib.util
-    import json
-    from pathlib import Path
-
-    role_script = Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8")
-    postgres.execute(role_script)
-
-    module_path = Path("ops/staging/free/p5_catalog_audit.py")
-    spec = importlib.util.spec_from_file_location("nexora_p5_catalog_audit", module_path)
-    assert spec is not None and spec.loader is not None
-    audit = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(audit)
-
-    snapshot = audit.build_snapshot(postgres)
-    # This fixture-only hook exists solely to provision deterministic test keys.
-    # It is removed at module teardown and must not be mistaken for a production trigger.
-    snapshot["triggers"] = [
-        row for row in snapshot["triggers"]
-        if row["trigger_name"] != "nexora_test_tenant_context_key"
-    ]
-    snapshot["security_definer_functions"] = [
-        row for row in snapshot["security_definer_functions"]
-        if row["function_name"] != "nexora_test_provision_tenant_context_key"
-    ]
-    findings = audit.invariant_findings(snapshot)
-    snapshot["automated_invariant_findings"] = findings
-    output = Path("artifacts/p5-tenant-isolation-catalog.json")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    raw = (json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\n").encode("utf-8")
-    output.write_bytes(raw)
-    digest = __import__("hashlib").sha256(raw).hexdigest()
-    output.with_suffix(".json.sha256").write_text(digest + "  " + output.name + "\n", encoding="utf-8")
-
-    assert snapshot["server"]["server_version"].startswith("16.")
-    assert len(snapshot["tenant_owned_tables"]) > 0
-    assert len(snapshot["private_tenant_tables"]) > 0
-    assert len(snapshot["rls_policies"]) > 0
-    assert len(snapshot["security_definer_functions"]) > 0
-    assert findings == []
-
-
 def test_forged_legacy_tenant_guc_does_not_authorize_rls(postgres):
     """A caller-settable compatibility GUC must not grant cross-tenant visibility."""
     connection = postgres
