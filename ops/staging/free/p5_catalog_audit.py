@@ -133,6 +133,21 @@ QUERIES = {
           AND grantee = ANY(%s)
         ORDER BY grantee, table_schema, table_name, privilege_type
     """,
+    "schema_create_grants": """
+        SELECT n.nspname AS schema_name,
+               pg_get_userbyid(n.nspowner) AS owner,
+               ARRAY(
+                   SELECT CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                               ELSE pg_get_userbyid(acl.grantee) END
+                   FROM aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) AS acl
+                   WHERE acl.privilege_type = 'CREATE'
+                   ORDER BY 1
+               ) AS create_grantees
+        FROM pg_namespace AS n
+        WHERE n.nspname NOT LIKE 'pg_%'
+          AND n.nspname <> 'information_schema'
+        ORDER BY n.nspname
+    """,
 }
 
 
@@ -154,13 +169,14 @@ def build_snapshot(connection) -> dict:
     functions = _fetch(connection, QUERIES["security_definer_functions"])
     triggers = _fetch(connection, QUERIES["triggers"])
     grants = _fetch(connection, QUERIES["runtime_table_grants"], (list(RUNTIME_ROLES),))
+    schema_create_grants = _fetch(connection, QUERIES["schema_create_grants"])
     server = _fetch(
         connection,
         "SELECT current_setting('server_version') AS server_version, "
         "current_database() AS database_name, current_user AS audit_database_role",
     )[0]
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "observed_at_utc": datetime.now(timezone.utc).isoformat(),
         "commit_sha": os.environ.get("GITHUB_SHA", "local-or-unspecified"),
         "server": server,
@@ -172,6 +188,7 @@ def build_snapshot(connection) -> dict:
         "security_definer_functions": functions,
         "triggers": triggers,
         "runtime_table_grants": grants,
+        "schema_create_grants": schema_create_grants,
     }
 
 
@@ -209,13 +226,34 @@ def invariant_findings(snapshot: dict) -> list[str]:
             findings.append(
                 f"runtime_role_has_direct_private_table_grant:{row['grantee']}:{row['table_name']}:{row['privilege_type']}"
             )
+    schema_grants = {row["schema_name"]: row for row in snapshot["schema_create_grants"]}
     for row in snapshot["security_definer_functions"]:
         settings = str(row["function_settings"] or "").replace(" ", "").lower()
-        search_paths = [part.split("=", 1)[1] for part in settings.split(",") if part.startswith("search_path=")]
-        if not search_paths or not all(path.split(",")[0] == "pg_catalog" for path in search_paths):
+        parts = settings.split(",")
+        search_path_parts = []
+        for index, part in enumerate(parts):
+            if part.startswith("search_path="):
+                search_path_parts = [part.split("=", 1)[1]] + [
+                    item for item in parts[index + 1:] if "=" not in item
+                ]
+                break
+        normalized_path = [part.strip('"') for part in search_path_parts]
+        if not normalized_path or normalized_path[0] != "pg_catalog":
             findings.append(
                 f"security_definer_search_path_not_pinned:{row['schema_name']}.{row['function_name']}"
             )
+        for schema_name in normalized_path[1:]:
+            if schema_name == "$user" or schema_name not in schema_grants:
+                findings.append(
+                    f"security_definer_search_path_schema_unresolved:{row['schema_name']}.{row['function_name']}:{schema_name}"
+                )
+                continue
+            schema_row = schema_grants[schema_name]
+            unsafe_grantees = set(schema_row["create_grantees"] or ()) & {"PUBLIC", *RUNTIME_ROLES}
+            if schema_row["owner"] in RUNTIME_ROLES or unsafe_grantees:
+                findings.append(
+                    f"security_definer_search_path_schema_writable_by_runtime:{row['schema_name']}.{row['function_name']}:{schema_name}"
+                )
         if any(grant.startswith("PUBLIC:EXECUTE") for grant in row["execute_grants"]):
             findings.append(
                 f"security_definer_public_execute:{row['schema_name']}.{row['function_name']}"
