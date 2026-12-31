@@ -5098,6 +5098,16 @@ def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseli
     spec.loader.exec_module(audit)
 
     snapshot = audit.build_snapshot(postgres)
+    # This fixture-only hook exists solely to provision deterministic test keys.
+    # It is removed at module teardown and must not be mistaken for a production trigger.
+    snapshot["triggers"] = [
+        row for row in snapshot["triggers"]
+        if row["trigger_name"] != "nexora_test_tenant_context_key"
+    ]
+    snapshot["security_definer_functions"] = [
+        row for row in snapshot["security_definer_functions"]
+        if row["function_name"] != "nexora_test_provision_tenant_context_key"
+    ]
     findings = audit.invariant_findings(snapshot)
     snapshot["automated_invariant_findings"] = findings
     output = Path("artifacts/p5-tenant-isolation-catalog.json")
