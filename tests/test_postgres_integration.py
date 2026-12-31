@@ -5149,3 +5149,67 @@ def test_expired_tenant_context_assertion_fails_closed(postgres):
             )
     finally:
         connection.execute("ROLLBACK")
+
+
+def test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc(postgres):
+    """Paper-accounting SECURITY DEFINER routines must trust only signed tenant context."""
+    import psycopg
+
+    connection = postgres
+    tenant_a, tenant_b, portfolio_b = uuid4(), uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="paper-guc-a")
+    _create_test_tenant(connection, tenant_b, label="paper-guc-b")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Tenant B protected portfolio','USD')""",
+        (tenant_b, portfolio_b),
+    )
+
+    # The final migrated definitions must no longer trust the mutable legacy GUC.
+    definitions = connection.execute(
+        """SELECT p.proname,p.prosrc,pg_get_userbyid(p.proowner),p.prosecdef
+             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='nexora'
+              AND p.proname = ANY(%s)""",
+        ([
+            "initialize_paper_account",
+            "verify_paper_accounting_audit",
+            "record_paper_fill_and_accounting",
+        ],),
+    ).fetchall()
+    assert len(definitions) == 3
+    for name, source, owner, security_definer in definitions:
+        assert security_definer is True, name
+        assert owner == "nexora_paper_execution_owner", name
+        assert "current_setting('nexora.tenant_id'" not in source, name
+        assert "nexora_private.current_tenant_id()" in source, name
+
+    stale_guc_routines = connection.execute(
+        """SELECT n.nspname,p.proname
+             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname IN ('nexora','nexora_private')
+              AND p.prosrc LIKE %s""",
+        ("%current_setting(%nexora.tenant_id%",),
+    ).fetchall()
+    assert stale_guc_routines == []
+
+    # Signed context is Tenant A; a caller-settable GUC claims Tenant B.
+    _tenant_transaction(connection, tenant_a)
+    try:
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
+        )
+        with pytest.raises(psycopg.errors.RaiseException):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'forged-guc-actor')",
+                (portfolio_b,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_accounting_accounts
+            WHERE tenant_id=%s AND portfolio_id=%s""",
+        (tenant_b, portfolio_b),
+    ).fetchone()[0] == 0
