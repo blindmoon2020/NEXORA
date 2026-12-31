@@ -13,6 +13,7 @@ from uuid import UUID
 from nexora.storage.postgres import PostgresTenantDatabase
 from .entitlements import DataUsePurpose
 from .postgres_rights_registry import PostgresRightsTrustRegistry
+from .public_series_rights import authorize_public_series_use
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,7 +317,24 @@ class PostgresMarketObservationWriter:
                 connection, manifest, attestation,
                 territory=territory, now_ts=now_ts,
             )
+            decision = authorize_public_series_use(
+                manifest,
+                provider_id=manifest.provider_id,
+                dataset_id=manifest.dataset_id,
+                series_key=manifest.series_key,
+                territory=territory,
+                purpose=DataUsePurpose.RESEARCH,
+                will_store=True,
+                now_ts=now_ts,
+            )
+            if not decision.allowed:
+                raise PermissionError(decision.reason)
             for item in observations:
+                fetched_ts = int(item.fetched_at.timestamp())
+                if not manifest.valid_from_ts <= fetched_ts < manifest.valid_until_ts:
+                    raise PermissionError("observation_outside_rights_validity_window")
+                if manifest.storage_retention_until_ts is None or fetched_ts >= manifest.storage_retention_until_ts:
+                    raise PermissionError("observation_outside_rights_storage_retention")
                 result = connection.execute(
                     self._INSERT,
                     (
