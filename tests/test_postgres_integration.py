@@ -5072,7 +5072,7 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
         )
 
 
-def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline(postgres, tmp_path):
+def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline(postgres):
     """Capture a read-only catalog snapshot after provisioning least-privilege roles."""
     import importlib.util
     import json
@@ -5092,10 +5092,10 @@ def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseli
     snapshot["automated_invariant_findings"] = findings
     output = Path("artifacts/p5-tenant-isolation-catalog.json")
     output.parent.mkdir(parents=True, exist_ok=True)
-    raw = (json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\\n").encode("utf-8")
+    raw = (json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\n").encode("utf-8")
     output.write_bytes(raw)
     digest = __import__("hashlib").sha256(raw).hexdigest()
-    output.with_suffix(".json.sha256").write_text(digest + "  " + output.name + "\\n", encoding="utf-8")
+    output.with_suffix(".json.sha256").write_text(digest + "  " + output.name + "\n", encoding="utf-8")
 
     assert snapshot["server"]["server_version"].startswith("16.")
     assert len(snapshot["tenant_owned_tables"]) > 0
