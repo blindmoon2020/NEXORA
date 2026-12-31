@@ -385,13 +385,13 @@ This closes the focused synthetic CI cases for missing, forged legacy-GUC and ex
 
 See [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md) for the per-function and per-trigger review matrix.
 
-- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **24 passed, 0 failed**.
-- Live catalog artifact ID `18324134734`; ZIP SHA-256 `810c64c38a5404b0c4751d63ddac0af93f7ecf7aad7db415502617512c3b9411`; catalog JSON SHA-256 `a51d51d29ad6593b1fcfb83d60a86636ae1779c7255c3d95de174f0cbf61e9a8`.
+- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **25 passed, 0 failed**.
+- Live catalog artifact ID `18326260386`; ZIP SHA-256 `da4feb46ffdb6b482bd29057cede70a5f1539219e1b29479f9b5d41e027cfbae`; catalog JSON SHA-256 `0b0e6d4d63f510f487c2e341b12d093c57c239d8aa6cf37cf2a8786c9280e3f9`.
 - PostgreSQL 16.16 snapshot: 37 tenant relations with 37 RLS policies; 10 private tenant metadata tables; 30 active SECURITY DEFINER functions; 50 application triggers; 28 distinct trigger functions; 6 SECURITY DEFINER trigger functions; 0 runtime-role memberships; 0 automated findings.
 - All 30 active SECURITY DEFINER definitions have pinned search_path, no PUBLIC EXECUTE, no runtime owner, no dynamic SQL and no mutable legacy tenant GUC use.
 - All 50 triggers are enabled; all trigger functions are in trusted application schemas. Catalog now captures full function and trigger-function definitions.
 - Removed the test-only tenant-key provisioning trigger/function from fixture teardown; the previous 51 count included this test-only trigger.
-- Hardened paper-account initialization actor/scope, paper-fill scope, membership audit writer tenant/actor binding, and paper lifecycle event actor binding. Added PostgreSQL regressions for each.
+- Hardened paper-account initialization actor/scope, paper-fill scope, membership audit writer tenant/actor binding, and paper lifecycle event actor binding. Added PostgreSQL regressions for each. Added a negative database test confirming a fill without the signed `paper_order:fill` scope is rejected.
 - Read-only context key lookup by both key_id and tenant_id is covered with a shared-key-id/two-tenant regression.
 
 **P5 remains OPEN / NOT ACCEPTED.** The full PostgreSQL 16 crash/recovery rerun is separate and still pending; Staging evidence, external immutable audit anchoring and independent review remain required.
