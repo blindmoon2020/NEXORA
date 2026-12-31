@@ -5103,3 +5103,48 @@ def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseli
     assert len(snapshot["rls_policies"]) > 0
     assert len(snapshot["security_definer_functions"]) > 0
     assert findings == []
+
+
+def test_forged_legacy_tenant_guc_does_not_authorize_rls(postgres):
+    """A caller-settable compatibility GUC must not grant cross-tenant visibility."""
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="forged-guc")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'GUC must not authorize','EUR')""",
+        (tenant_id, uuid4()),
+    )
+
+    connection.execute("BEGIN")
+    try:
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        )
+        assert connection.execute(
+            "SELECT tenant_id FROM nexora.portfolios"
+        ).fetchall() == []
+    finally:
+        connection.execute("ROLLBACK")
+
+
+def test_expired_tenant_context_assertion_fails_closed(postgres):
+    """The database rejects a correctly signed assertion outside its freshness window."""
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="expired-context")
+    connection.execute("BEGIN")
+    try:
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        expired_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 120_000
+        with pytest.raises(
+            Exception,
+            match="tenant context assertion has expired or is not yet valid",
+        ):
+            _bind_test_tenant(
+                connection, tenant_id, issued_at_ms=expired_at_ms
+            )
+    finally:
+        connection.execute("ROLLBACK")
