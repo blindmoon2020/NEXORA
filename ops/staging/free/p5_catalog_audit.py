@@ -105,7 +105,8 @@ QUERIES = {
                    FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
                    WHERE acl.privilege_type = 'EXECUTE'
                    ORDER BY 1
-               ) AS execute_grants
+               ) AS execute_grants,
+               pg_get_functiondef(p.oid) AS definition
         FROM pg_proc AS p
         JOIN pg_namespace AS n ON n.oid = p.pronamespace
         WHERE p.prosecdef
@@ -132,6 +133,7 @@ QUERIES = {
                COALESCE(array_to_string(p.proconfig, ','), '') AS trigger_function_settings,
                pg_get_userbyid(p.proowner) AS trigger_function_owner,
                p.prosecdef AS trigger_function_security_definer,
+               pg_get_functiondef(p.oid) AS trigger_function_definition,
                pg_get_triggerdef(t.oid, true) AS definition
         FROM pg_trigger AS t
         JOIN pg_class AS c ON c.oid = t.tgrelid
