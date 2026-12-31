@@ -1,3 +1,20 @@
+# P5 Tenant Isolation & Audit Integrity — kickoff continuation (2026-12-31)
+
+**Branch:** `audit/p5-tenant-isolation-integrity-2026-12-31` (based on main `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`).  
+**P5 status:** engineering audit started; not accepted.  
+**Audit report:** [P5 Tenant Isolation Audit & Recovery](P5_TENANT_ISOLATION_AUDIT_RECOVERY_2026-12-28.md).
+
+- Added a read-only catalog collector and a dedicated PostgreSQL 16.16 CI workflow.
+- Catalog snapshot: 37 tenant-owned relations, 37 RLS policies, 30 SECURITY DEFINER functions, 51 triggers, 0 runtime-role memberships, 0 findings in the current automated invariant set.
+- Workflow [52926424146](https://github.com/blindmoon2020/NEXORA/actions/runs/52926424146) passed; one PG16 catalog integration test passed in 0.79s.
+- Evidence artifact: `18313611878`; ZIP SHA-256 `5a69bff061652a8ef12e443562032b7a277dbcd48fa16d9d1f15789cef2e0b91`; catalog JSON SHA-256 `b3e913acf60a394232af6a800bc4d5034ad51f7da9011c4a6cfee8bd23249fc1`.
+
+**Limitations:** ephemeral CI only. SECURITY DEFINER review, private-schema/partition audit, two-tenant adversarial tests, pooled-context reuse, Outbox crash/fencing tests, deployed Staging catalog and independent Security/Database/Operations review remain open. P5 is not accepted.
+
+**Upstream gates:** P2 and P3 remain not production accepted. P4's atomic provider-to-PostgreSQL engineering path has exact-head CI and PostgreSQL 16 end-to-end evidence in PR #426, but P4 remains open pending qualified legal/provider rights, independent review and off-host signed audit-head anchoring. This P5 branch does not waive or imply closure of upstream gates.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
