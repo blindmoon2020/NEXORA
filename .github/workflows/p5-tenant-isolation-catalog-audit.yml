@@ -63,6 +63,7 @@ jobs:
           print(json.dumps({
               "server": data["server"],
               "tenant_owned_tables": len(data["tenant_owned_tables"]),
+              "private_tenant_tables": len(data["private_tenant_tables"]),
               "rls_policies": len(data["rls_policies"]),
               "security_definer_functions": len(data["security_definer_functions"]),
               "triggers": len(data["triggers"]),
