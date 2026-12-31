@@ -3,16 +3,16 @@
 **Tested source/test head:** `94f473df1fd5d22275934a33439de27b1e1f0c8d`  
 **Implementation branch:** `feat/p4-postgres-rights-python-atomic-storage-2026-12-31`  
 **PR:** [#425](https://github.com/blindmoon2020/NEXORA/pull/425), Draft / open / unmerged; stacked on PR #424.  
-**NEXORA CI:** [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818093) — **3/3 jobs successful**.
+**NEXORA CI:** [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281093) — **3/3 jobs successful**.
 
 ## Verified test evidence
 
 - Full suite: **1,375 passed, 192 skipped, 2 warnings**.
 - Focused P4 temporal/FX/Quant regression: **70 passed**.
 - Provider contract suite: **44 passed**.
-- Real PostgreSQL **16.16** Data Gateway suite: **6 passed** in 0.64s.
-- Separate PostgreSQL 16 Integration workflow [run 52921281045](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818204): successful.
-- Separate Data Gateway PostgreSQL 16 workflow [run 52921281087](https://github.com/blindmoon2020/NEXORA/actions/runs/52920818103): successful.
+- Real PostgreSQL **16.16** Data Gateway suite: **6 passed** in 0.77s.
+- Separate PostgreSQL 16 Integration workflow [run 52921281045](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281045): successful.
+- Separate Data Gateway PostgreSQL 16 workflow [run 52921281087](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281087): successful.
 
 Evidence artifacts from the exact tested head:
 - Data Gateway PostgreSQL 16 artifact ID `18311013156`; SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`.

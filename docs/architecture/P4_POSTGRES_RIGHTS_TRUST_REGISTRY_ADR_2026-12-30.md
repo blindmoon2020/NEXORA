@@ -55,7 +55,7 @@ The integration test must prove:
 - UPDATE/DELETE/TRUNCATE are rejected, including when acting as table owner;
 - concurrent approval/revocation versus lookup is serialized before the protected storage write.
 
-The exact tested head `b4681bcde418d3c9fd7d9dbe3d48cd846d7c664e` passed six real PostgreSQL 16.16 Data Gateway tests: invalid signature, manifest drift, rights revalidation/expiry, expired trust-key validity, key revocation, same-transaction writer persistence and a two-connection revocation-versus-market-write race. The full CI run 52921281093 on tested source/test head `94f473df1fd5d22275934a33439de27b1e1f0c8d` on the latest documentation-only branch head passed 3/3 jobs (1,375 passed, 192 skipped, 2 warnings; focused P4 70 passed; provider contracts 44 passed). The PG16 evidence artifact is `18311013156` with SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`.
+The exact tested source/test head `94f473df1fd5d22275934a33439de27b1e1f0c8d` passed six real PostgreSQL 16.16 Data Gateway tests: invalid signature, manifest drift, rights revalidation/expiry, expired trust-key validity, key revocation, same-transaction writer persistence and a two-connection revocation-versus-market-write race. The full CI [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281093) on that tested source/test head passed 3/3 jobs (1,375 passed, 192 skipped, 2 warnings; focused P4 70 passed; provider contracts 44 passed). The PG16 evidence artifact is `18311013156` with SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`; full P4 evidence artifact `18312070818` has SHA-256 `4ea38d4b1180e465c154665677bd7995aae755f6c58b30f4821e7397a803a4be`.
 
 ## Decision
 
