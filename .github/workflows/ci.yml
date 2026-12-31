@@ -154,7 +154,9 @@ jobs:
             --junitxml=artifacts/data-gateway-postgres16-junit.xml \
             tests/test_postgres_integration.py::test_postgres16_market_data_ingestion_enforces_tenant_scope_and_retention \
             tests/test_postgres_integration.py::test_postgres16_signed_rights_gate_denies_before_real_storage_write \
-            tests/test_postgres_integration.py::test_postgres16_durable_rights_registry_revocation_and_audit_chain
+            tests/test_postgres_integration.py::test_postgres16_durable_rights_registry_revocation_and_audit_chain \\
+            tests/test_postgres_integration.py::test_postgres16_python_rights_adapter_rejects_bad_signature_drift_and_revocation \\
+            tests/test_postgres_integration.py::test_postgres16_rights_revocation_waits_for_inflight_protected_transaction
       - name: Create PostgreSQL 16 exact-head evidence manifest
         if: always()
         run: |
