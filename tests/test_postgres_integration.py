@@ -5608,6 +5608,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
     import threading
     import time
     from decimal import Decimal
+    from dataclasses import replace
 
     psycopg = pytest.importorskip("psycopg")
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -5618,6 +5619,8 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
     dsn = os.environ["NEXORA_TEST_POSTGRES_DSN"]
     connection = postgres
     tenant_id, instrument_id, observation_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    now_ts = int(now.timestamp())
     _create_test_tenant(connection, tenant_id, label="rights-race")
     symbol = f"PG16_RACE_{instrument_id.hex[:10].upper()}"
     connection.execute(
@@ -5626,7 +5629,6 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
            VALUES (%s,%s,'fx','EUR')""",
         (instrument_id, symbol),
     )
-    epoch = datetime.fromtimestamp(0, tz=timezone.utc)
     connection.execute(
         """INSERT INTO nexora.data_entitlements
            (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
@@ -5634,17 +5636,25 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
            VALUES (%s,'synthetic-pg-provider',ARRAY[%s],ARRAY['research'],true,
                    'DE',%s,%s,%s,%s)""",
         (
-            tenant_id, symbol, epoch, datetime.fromtimestamp(1000, tz=timezone.utc),
-            datetime.fromtimestamp(800, tz=timezone.utc), "e" * 64,
+            tenant_id, symbol, now - timedelta(hours=1), now + timedelta(hours=1),
+            now + timedelta(minutes=30), "e" * 64,
         ),
     )
 
-    manifest = _synthetic_rights_manifest()
+    manifest = replace(
+        _synthetic_rights_manifest(),
+        valid_from_ts=now_ts - 3600,
+        valid_until_ts=now_ts + 3600,
+        revalidate_at_ts=now_ts + 1800,
+        storage_retention_until_ts=now_ts + 1800,
+    )
     attestation, _, private_key = signed_fixture(
         manifest,
         approval_id=f"synthetic-pg-race-{uuid4().hex}",
         key_id=f"synthetic-pg-race-key-{uuid4().hex}",
-        issued_at_ts=200,
+        issued_at_ts=now_ts - 60,
+        key_valid_from_ts=now_ts - 3600,
+        key_valid_until_ts=now_ts + 3600,
     )
     public_key = private_key.public_key().public_bytes(
         encoding=Encoding.Raw, format=PublicFormat.Raw,
@@ -5662,14 +5672,14 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         key_id=TEST_CONTEXT_KEY_ID,
     )
     registry = PostgresRightsTrustRegistry()
-    registry.authorize(connection, manifest, attestation, territory="DE", now_ts=300)
+    registry.authorize(connection, manifest, attestation, territory="DE", now_ts=now_ts)
     accepted = connection.execute(
         """SELECT nexora.ingest_market_observation(
              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
-            datetime.fromtimestamp(100, tz=timezone.utc), observation_id,
+            now - timedelta(minutes=2), observation_id,
             instrument_id, "1m", manifest.provider_id,
-            datetime.fromtimestamp(200, tz=timezone.utc),
+            now - timedelta(minutes=1),
             Decimal("1.1000000000"), Decimal("1.2000000000"),
             Decimal("1.0000000000"), Decimal("1.1500000000"),
             Decimal("25.0000000000"),
@@ -5729,7 +5739,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         _tenant_transaction(connection, tenant_id)
         with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
             registry.authorize(
-                connection, manifest, attestation, territory="DE", now_ts=300
+                connection, manifest, attestation, territory="DE", now_ts=now_ts
             )
         connection.execute("ROLLBACK")
     finally:
