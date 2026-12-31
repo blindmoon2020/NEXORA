@@ -55,6 +55,23 @@ QUERIES = {
           )
         ORDER BY n.nspname, c.relname
     """,
+    "private_tenant_tables": """
+        SELECT n.nspname AS schema_name, c.relname AS table_name,
+               pg_get_userbyid(c.relowner) AS owner,
+               c.relkind, c.relrowsecurity AS rls_enabled,
+               c.relforcerowsecurity AS force_rls,
+               (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid) AS policy_count
+        FROM pg_class AS c
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'nexora_private'
+          AND c.relkind IN ('r','p')
+          AND EXISTS (
+              SELECT 1 FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attname = 'tenant_id'
+                AND a.attnum > 0 AND NOT a.attisdropped
+          )
+        ORDER BY n.nspname, c.relname
+    """,
     "policies": """
         SELECT n.nspname AS schema_name, c.relname AS table_name,
                p.polname AS policy_name, p.polcmd AS command,
@@ -132,6 +149,7 @@ def build_snapshot(connection) -> dict:
         (list(RUNTIME_ROLES), list(RUNTIME_ROLES)),
     )
     tables = _fetch(connection, QUERIES["tenant_tables"])
+    private_tables = _fetch(connection, QUERIES["private_tenant_tables"])
     policies = _fetch(connection, QUERIES["policies"])
     functions = _fetch(connection, QUERIES["security_definer_functions"])
     triggers = _fetch(connection, QUERIES["triggers"])
@@ -149,6 +167,7 @@ def build_snapshot(connection) -> dict:
         "runtime_roles": roles,
         "runtime_role_memberships": memberships,
         "tenant_owned_tables": tables,
+        "private_tenant_tables": private_tables,
         "rls_policies": policies,
         "security_definer_functions": functions,
         "triggers": triggers,
@@ -179,6 +198,31 @@ def invariant_findings(snapshot: dict) -> list[str]:
         if row["owner"] in RUNTIME_ROLES:
             findings.append(
                 f"runtime_role_owns_tenant_table:{row['owner']}:{row['table_name']}"
+            )
+    for row in snapshot["private_tenant_tables"]:
+        if row["owner"] in RUNTIME_ROLES:
+            findings.append(
+                f"runtime_role_owns_private_tenant_table:{row['owner']}:{row['table_name']}"
+            )
+    for row in snapshot["runtime_table_grants"]:
+        if row["table_schema"] == "nexora_private":
+            findings.append(
+                f"runtime_role_has_direct_private_table_grant:{row['grantee']}:{row['table_name']}:{row['privilege_type']}"
+            )
+    for row in snapshot["security_definer_functions"]:
+        settings = str(row["function_settings"] or "").replace(" ", "").lower()
+        search_paths = [part.split("=", 1)[1] for part in settings.split(",") if part.startswith("search_path=")]
+        if not search_paths or not all(path.split(",")[0] == "pg_catalog" for path in search_paths):
+            findings.append(
+                f"security_definer_search_path_not_pinned:{row['schema_name']}.{row['function_name']}"
+            )
+        if any(grant.startswith("PUBLIC:EXECUTE") for grant in row["execute_grants"]):
+            findings.append(
+                f"security_definer_public_execute:{row['schema_name']}.{row['function_name']}"
+            )
+        if row["owner"] in RUNTIME_ROLES:
+            findings.append(
+                f"runtime_role_owns_security_definer:{row['owner']}:{row['function_name']}"
             )
     for row in snapshot["rls_policies"]:
         expression = " ".join(
