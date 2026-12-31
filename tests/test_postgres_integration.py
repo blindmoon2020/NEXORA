@@ -5395,7 +5395,7 @@ def test_postgres16_durable_rights_registry_revocation_and_audit_chain(postgres)
             %s,%s,%s,%s,%s,%s,%s,%s
         )""",
         (key_id, public_key, "synthetic-reviewer", "NEXORA test authority",
-         ["data_rights"], True, 100, 1000),
+         ["data_rights", "data_rights:approve"], True, 100, 1000),
     )
     connection.execute(
         """SELECT nexora_private.record_rights_approval(
