@@ -660,3 +660,10 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 - Catalog: 37 tenant relations/37 RLS policies; 10 private tenant tables; 30 SECURITY DEFINER functions; 50 enabled application triggers; 28 distinct trigger functions; 0 runtime-role memberships; 0 automated findings.
 - Fixed database-side signed actor/scope checks for paper-account initialization, paper fills, membership audit writes and paper-order lifecycle events. Removed test-only key-provisioning trigger contamination and expanded trigger-function catalog checks. Added a negative test for a paper fill missing the signed `paper_order:fill` scope.
 - P5 is still OPEN / NOT ACCEPTED pending the full crash/recovery rerun after aligning paper lifecycle test actors with signed tenant context, deployed Staging evidence, external immutable audit anchoring and independent review.
+
+
+### P5 Crash/Recovery rerun status — 2026-12-31
+
+- First full PR-code PostgreSQL 16 run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049): 75 passed / 3 failed in 651 seconds. Failures were stale paper lifecycle test actor fixtures, not a rollback of the signed-subject trigger guard.
+- Updated the outbox integration fixtures to use the signed tenant subject `outbox-test-service`.
+- Full reruns are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037). Current-code Crash/Recovery acceptance remains pending.
