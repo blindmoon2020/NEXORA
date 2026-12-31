@@ -1,3 +1,31 @@
+# P4 provider-to-PostgreSQL atomic ingestion — implementation submitted for CI (2026-12-31)
+
+**Branch:** `feat/p4-public-series-atomic-gateway-2026-12-31`  
+**Parent:** PR [#425](https://github.com/blindmoon2020/NEXORA/pull/425), still Draft/open/unmerged.  
+**Status:** implementation committed; exact-head CI and real PostgreSQL 16 end-to-end verification are pending. This is not acceptance evidence.
+
+## Added implementation
+
+- Added `PostgresPublicSeriesCandleStore` in `src/nexora/data/postgres_public_series.py`. It accepts only a validated `GatewayResult`, requires temporal provenance, checks provider/manifest identity, and rejects missing instrument UUID mappings.
+- Converts validated OHLCV values to `Decimal` using their string representation; preserves UTC event/fetch timestamps and accepted quality status.
+- Creates deterministic observation UUIDs from tenant, exact provider/dataset/series/instrument/timeframe/event identity and payload digest, so an identical retry uses the same observation identity.
+- Sends the complete immutable batch only to `PostgresMarketObservationWriter.append_batch_with_rights`, with the PostgreSQL trust registry, manifest and attestation. The writer performs the authoritative signed approval lookup, rights-policy check, tenant entitlement enforcement and storage under one caller-authenticated PostgreSQL transaction/connection.
+- Added `PostgresPublicSeriesIngestion.fetch_and_store` to compose the existing `PublicSeriesDataGateway` with this atomic writer path. Storage is mandatory; the orchestration refuses `will_store=False`.
+- Added focused adapter tests for Decimal conversion, deterministic replay identity, missing instrument mapping and missing temporal provenance.
+
+## Verification still required
+
+- Run the new unit tests and full CI on the exact PR head.
+- Add/execute a real PostgreSQL 16 end-to-end test that drives Provider Gateway output through this adapter into `nexora.market_observations`, including rejection and rollback cases.
+- Prove replay behavior against the actual database uniqueness/ingestion function, not only deterministic UUID generation.
+- Audit all callers and disable/remove any production-capable legacy path through `PublicSeriesCandleStore` that can persist without the PostgreSQL transaction-aware writer. The legacy wrapper is not yet removed by this change.
+- Confirm the configured instrument UUID mapping is provisioned from trusted reference data; no guessed symbols or IDs are allowed.
+- Independent Security/Database/qualified Legal-Data review, real trust roots and exact-series legal approvals, and off-host signed audit-head anchoring remain outstanding.
+
+**P4 remains OPEN / NOT ACCEPTED.** No production ingestion, redistribution, customer display, external-AI processing, backup retention or execution-price use is authorized.
+
+---
+
 # P4 verified implementation update — 2026-12-31 (PostgreSQL rights adapter and atomic storage)
 
 **Tested source/test head:** `94f473df1fd5d22275934a33439de27b1e1f0c8d`  
