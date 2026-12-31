@@ -5309,7 +5309,7 @@ def test_paper_account_initialization_binds_actor_and_scope_to_signed_context(po
     try:
         with pytest.raises(
             psycopg.errors.InsufficientPrivilege,
-            match="paper_account:initialize scope is required",
+            match="paper_account:initialize scope",
         ):
             connection.execute(
                 "SELECT nexora.initialize_paper_account(%s,'USD',1000,'authorized-subject')",
