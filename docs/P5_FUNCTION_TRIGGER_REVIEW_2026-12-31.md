@@ -237,3 +237,33 @@ Three tests were added to `tests/test_postgres_outbox.py`:
 **Important residual boundary:** test 1 proves that an already-established signed subject cannot be switched within a transaction. It does not yet prove that the initial `worker_id` supplied to `claim()` is independently authenticated when no tenant context exists. The current call path supplies `worker_id` as the subject when establishing a new context; a deployment-level worker identity registry or trusted connection-bound identity is still required to close that initial self-assertion gap. The actor-provenance test likewise preserves the distinction between worker subject and DB login but does not itself provide an external signature for the worker identity.
 
 The privileged-role tests cover the two application runtime roles only. They do not make PostgreSQL owner/superuser actions impossible; privileged-path controls and off-host audit anchoring remain separate requirements.
+
+
+## 9. PostgreSQL 16 Crash/Recovery artifact verification — 2026-12-31
+
+Workflow run: [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645)  
+Tested source commit: `639bc26f352abad66445fad3ab8a9fa39c5d9cd2` (this predates the three new negative tests committed later).  
+Job conclusion: success. PostgreSQL 16 outbox tests, recovery metrics validation and artifact upload all completed successfully.
+
+Artifact:
+- Artifact ID: `18327083954`
+- Name: `postgres16-worker-recovery-metrics-52958818645`
+- ZIP SHA-256 independently computed: `9d6de8c91455a8da017f44cbc1bddaaf21bd649d72e027100c1b672277800fa4`
+- GitHub artifact digest: `sha256:9d6de8c91455a8da017f44cbc1bddaaf21bd649d72e027100c1b672277800fa4` (exact match)
+- JSON SHA-256 independently computed: `26fef577e76fba25ce5783e2b7b4457ff7f8ea798ba8deffebb44bd7c3d4a32c`
+- Embedded JSON `.sha256` sidecar: exact match; `sha256sum -c` returned OK.
+
+Observed metrics:
+- 78 tests passed, 0 failed; pytest exit status 0.
+- 1,264 successful benchmark events; 58.409577 events/sec.
+- Event claim-to-ACK P50/P95/P99: 59.100944 / 535.912055 / 725.853778 ms.
+- 599,007 instrumented operations; unexpected operational errors 0; operational error rate 0.0.
+- Pool wait P50/P95/P99: 0.005308 / 0.00688 / 0.015606 ms; pool wait timeouts 2.
+- Lease takeovers 27; replay 7; retries 4.
+- Duplicate suppression: Inbox 7; Outbox enqueue idempotency 1.
+- Expected negative-path outcomes 20; test failure rate 0.0.
+- Worker counts observed: 8, 16 and 32.
+
+**Scope limitation:** this successful run is from commit `639bc26...`, before the three added tests for signed-subject mismatch, audit actor attribution, and privileged-role TRUNCATE/trigger-disable. The artifact's `by_test` inventory does not include those three test names. It must not be cited as evidence that the new tests passed.
+
+Exact-head PostgreSQL 16 run [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951), on source commit `7682d3cc44332c6c4213584720231e8f522f1f3e`, is still executing the outbox test step. It is the run that can validate the three new tests. As of this documentation update, it has no Artifact; do not infer a result.
