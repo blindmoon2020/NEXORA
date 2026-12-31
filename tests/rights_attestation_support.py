@@ -16,7 +16,8 @@ from nexora.data.rights_attestation import (
 
 
 def signed_fixture(manifest, *, approval_id="synthetic-approval-1", revision=1,
-                   key_id="synthetic-review-key", issued_at_ts=200):
+                   key_id="synthetic-review-key", issued_at_ts=200,
+                   key_valid_from_ts=0, key_valid_until_ts=10_000):
     private_key = Ed25519PrivateKey.generate()
     public_key = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
@@ -29,8 +30,8 @@ def signed_fixture(manifest, *, approval_id="synthetic-approval-1", revision=1,
         reviewer_id="synthetic-independent-reviewer",
         organization="NEXORA TEST FIXTURE — NOT A REAL REVIEW BODY",
         authorized_roles=frozenset({"data_rights_reviewer", "data_rights:approve"}),
-        valid_from_ts=0,
-        valid_until_ts=10_000,
+        valid_from_ts=key_valid_from_ts,
+        valid_until_ts=key_valid_until_ts,
         independent_reviewer=True,
     ))
     digest = rights_manifest_sha256(manifest)

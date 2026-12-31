@@ -1,3 +1,42 @@
+# P4 verified implementation update — 2026-12-31 (PostgreSQL rights adapter and atomic storage)
+
+**Tested source/test head:** `94f473df1fd5d22275934a33439de27b1e1f0c8d`  
+**Implementation branch:** `feat/p4-postgres-rights-python-atomic-storage-2026-12-31`  
+**PR:** [#425](https://github.com/blindmoon2020/NEXORA/pull/425), Draft / open / unmerged; stacked on PR #424.  
+**NEXORA CI:** [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281093) — **3/3 jobs successful**.
+
+## Verified test evidence
+
+- Full suite: **1,375 passed, 192 skipped, 2 warnings**.
+- Focused P4 temporal/FX/Quant regression: **70 passed**.
+- Provider contract suite: **44 passed**.
+- Real PostgreSQL **16.16** Data Gateway suite: **6 passed** in 0.77s.
+- Separate PostgreSQL 16 Integration workflow [run 52921281045](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281045): successful.
+- Separate Data Gateway PostgreSQL 16 workflow [run 52921281087](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281087): successful.
+
+Evidence artifacts from the exact tested head:
+- Data Gateway PostgreSQL 16 artifact ID `18311013156`; SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`.
+- Full P4 CI evidence artifact ID `18312070818`; SHA-256 `4ea38d4b1180e465c154665677bd7995aae755f6c58b30f4821e7397a803a4be`.
+
+## Implemented and tested
+
+- Added `PostgresRightsTrustRegistry`, which reads the exact active approval and trust key through the PostgreSQL transaction-scoped lock function and verifies signed payload, Ed25519 signature, key metadata, reviewer identity/role, revision and manifest digest.
+- Migration 0037 now returns reviewer authorized roles and independence metadata. Approval creation requires both the reviewer role and explicit `data_rights:approve` authority.
+- Granted the market-data runtime the narrow schema/function permissions required for the read-only locked approval lookup.
+- Added `PostgresMarketObservationWriter.append_batch_with_rights`. Rights verification, rights-policy evaluation and the actual `nexora.ingest_market_observation` storage call use one authenticated tenant transaction and one PostgreSQL connection.
+- Real PG16 tests prove invalid-signature rejection, manifest drift rejection, revalidation/validity expiry, expired trust-key rejection, revoked-key denial, a successful real market-observation write, denial of a subsequent write after revocation, and two-connection revocation blocking while a protected write transaction is active.
+
+## Remaining acceptance gates
+
+- The existing `PublicSeriesCandleStore` / provider gateway path is not yet fully migrated to this transaction-aware PostgreSQL writer. The tested atomic write path is `PostgresMarketObservationWriter.append_batch_with_rights`.
+- Synthetic test keys, reviewers and manifests are used only for automated tests. No real trust root, legal approval or provider rights attestation is installed.
+- Off-host signed audit-head anchoring, independent Security/Database/Legal review, and full end-to-end gateway migration remain open.
+- No production provider ingestion, redistribution, external AI processing, backup retention or execution-price use is authorized.
+
+**Status: P4 remains OPEN / NOT ACCEPTED.** PR #425 remains Draft/open/unmerged; no merge or production activation is claimed.
+
+---
+
 # Verified status update — 2026-12-30 (PostgreSQL rights Trust Registry PG16 verification)
 
 **Tested code head:** `8d57993916fa8fd27ad53b95fbba2c4bd2d91994`  

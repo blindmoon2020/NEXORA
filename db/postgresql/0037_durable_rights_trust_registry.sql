@@ -262,6 +262,7 @@ BEGIN
        OR v_key.reviewer_id<>p_reviewer_id
        OR v_key.reviewer_organization<>p_reviewer_organization
        OR NOT (p_reviewer_role=ANY(v_key.authorized_roles))
+       OR NOT ('data_rights:approve'=ANY(v_key.authorized_roles))
        OR p_issued_at_ts<v_key.valid_from_ts OR p_issued_at_ts>=v_key.valid_until_ts
        OR p_conflict_of_interest_declared IS NOT FALSE THEN
         RAISE EXCEPTION 'trust key or reviewer authority is not valid for this approval'
@@ -366,6 +367,8 @@ GRANT EXECUTE ON FUNCTION nexora_private.register_rights_trust_key(text,bytea,te
 TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
 
+DROP FUNCTION IF EXISTS nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint);
+
 CREATE OR REPLACE FUNCTION nexora_private.lock_active_rights_approval(
     p_provider_id text,p_dataset_id text,p_series_key text,p_territory_code char(2),
     p_manifest_sha256 char(64),p_now_ts bigint
@@ -374,7 +377,8 @@ RETURNS TABLE(
     approval_id text,revision integer,manifest_sha256 char(64),
     key_id text,public_key bytea,signing_payload bytea,signature bytea,
     reviewer_id text,reviewer_organization text,reviewer_role text,
-    review_reference text,issued_at_ts bigint,key_valid_from_ts bigint,key_valid_until_ts bigint
+    review_reference text,issued_at_ts bigint,key_valid_from_ts bigint,key_valid_until_ts bigint,
+    authorized_roles text[],independent_reviewer boolean
 )
 LANGUAGE plpgsql
 VOLATILE
@@ -415,7 +419,8 @@ BEGIN
         v_approval.signing_payload,v_approval.signature,v_approval.reviewer_id,
         v_approval.reviewer_organization,v_approval.reviewer_role,
         v_approval.review_reference,v_approval.issued_at_ts,
-        v_key.valid_from_ts,v_key.valid_until_ts;
+        v_key.valid_from_ts,v_key.valid_until_ts,
+        v_key.authorized_roles,v_key.independent_reviewer;
 END
 $function$;
 ALTER FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
@@ -424,6 +429,12 @@ REVOKE ALL ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
     TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
+
+-- The market-data runtime needs read-only access to the locked approval
+-- verifier so it can hold the approval/key locks during the ingestion write.
+GRANT USAGE ON SCHEMA nexora_private TO nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
+    TO nexora_market_data_runtime;
 
 CREATE OR REPLACE VIEW nexora_private.active_rights_approvals AS
 SELECT approval.*

@@ -1,9 +1,9 @@
 # ADR — PostgreSQL-backed source-rights Trust Registry and tamper-evident audit
 
 **Date:** 2026-12-30  
-**Status:** IMPLEMENTATION SLICE — NOT PRODUCTION ACCEPTED  
-**Branch:** `feat/p4-postgres-rights-trust-registry-2026-12-30`  
-**Parent:** PR #422 authenticated source-rights gate
+**Status:** IMPLEMENTATION SLICE — PG16 VERIFIED — NOT PRODUCTION ACCEPTED  
+**Branch:** `feat/p4-postgres-rights-python-atomic-storage-2026-12-31`  
+**Parent:** PR #425, stacked on PR #424 authenticated source-rights gate
 
 ## Context
 
@@ -37,7 +37,7 @@ This is **append-only and tamper-evident against application-role and ordinary o
 
 ## Deliberate limitations of this slice
 
-- Migration 0037 and its SQL write/lookup boundaries are implemented; the Python `PostgresRightsTrustRegistry` adapter and integration into `AuthenticatedRightsGate` / storage transactions are not yet complete.
+- Migration 0037 and the Python `PostgresRightsTrustRegistry` adapter are implemented. `PostgresMarketObservationWriter.append_batch_with_rights` performs approval locking, Ed25519 verification, rights-policy checks and market-observation inserts on the same authenticated PostgreSQL transaction/connection. The existing `PublicSeriesCandleStore` / provider gateway path is not yet fully migrated.
 - The database stores the exact signing payload and signature but does not itself verify Ed25519. The application must verify the signature using the returned public key before allowing the protected write.
 - No real trust key, real approval, legal decision or provider licence is provisioned by this migration.
 - No production ingestion, storage, display, redistribution, external-AI processing, backup retention or execution-price use is authorized.
@@ -55,11 +55,11 @@ The integration test must prove:
 - UPDATE/DELETE/TRUNCATE are rejected, including when acting as table owner;
 - concurrent approval/revocation versus lookup is serialized before the protected storage write.
 
-The current test covers persistence, active lookup, key revocation, audit hash continuity and owner-level mutation rejection. Dedicated multi-session race tests and the application adapter remain required.
+The exact tested source/test head `94f473df1fd5d22275934a33439de27b1e1f0c8d` passed six real PostgreSQL 16.16 Data Gateway tests: invalid signature, manifest drift, rights revalidation/expiry, expired trust-key validity, key revocation, same-transaction writer persistence and a two-connection revocation-versus-market-write race. The full CI [run 52921281093](https://github.com/blindmoon2020/NEXORA/actions/runs/52921281093) on that tested source/test head passed 3/3 jobs (1,375 passed, 192 skipped, 2 warnings; focused P4 70 passed; provider contracts 44 passed). The PG16 evidence artifact is `18311013156` with SHA-256 `d8068f04c8ecad545ad46267fc01f796fe765ca995617cc1779de78a6e3a6d60`; full P4 evidence artifact `18312070818` has SHA-256 `4ea38d4b1180e465c154665677bd7995aae755f6c58b30f4821e7397a803a4be`.
 
 ## Decision
 
-Keep PR #422 and this follow-on PR Draft/open/unmerged until the Python transaction adapter, PostgreSQL 16 concurrency tests, full CI, Security review, Database review and qualified Legal/Data review are complete. P4 remains OPEN / NOT ACCEPTED.
+Keep PR #425 Draft/open/unmerged until the existing PublicSeriesCandleStore/provider gateway is migrated, off-host audit-head anchoring is implemented, and independent Security, Database and qualified Legal/Data reviews are complete. P4 remains OPEN / NOT ACCEPTED.
 
 
 ## Verification update — 2026-12-30
