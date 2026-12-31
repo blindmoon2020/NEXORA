@@ -5688,6 +5688,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
     assert accepted is True
 
     second = psycopg.connect(dsn, autocommit=True)
+    observer = psycopg.connect(dsn, autocommit=True)
     try:
         _tenant_transaction(second, tenant_id)
         backend_pid = second.execute("SELECT pg_backend_pid()").fetchone()[0]
@@ -5713,7 +5714,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         deadline = time.monotonic() + 5
         observed_lock_wait = False
         while time.monotonic() < deadline:
-            state = connection.execute(
+            state = observer.execute(
                 "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s",
                 (backend_pid,),
             ).fetchone()
@@ -5723,7 +5724,7 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
             if finished.is_set():
                 break
             time.sleep(0.02)
-        assert observed_lock_wait, "revocation did not block on the active rights row lock"
+        assert observed_lock_wait, f"revocation did not block on the active rights row lock; finished={finished.is_set()} errors={errors}"
 
         connection.execute("COMMIT")
         worker.join(timeout=5)
@@ -5744,6 +5745,11 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         connection.execute("ROLLBACK")
     finally:
         second.close()
+        observer.close()
+        try:
+            connection.execute("ROLLBACK")
+        except Exception:
+            pass
 
 def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
     """Exercise the Python writer, rights lock and real ingestion function on PG16."""
