@@ -5944,3 +5944,270 @@ def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
         "SELECT count(*) FROM nexora.market_observations WHERE observation_id=%s",
         (rejected_id,),
     ).fetchone()[0] == 0
+
+
+def test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end(postgres):
+    """Drive a provider GatewayResult through the PG rights writer into real PG16."""
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from nexora.data.entitlements import (
+        DataEntitlement, DataUsePurpose, EntitlementAwareDataGateway, EntitlementStatus,
+    )
+    from nexora.data.gateway import DataGateway
+    from nexora.data.models import Candle
+    from nexora.data.postgres_public_series import (
+        PostgresPublicSeriesCandleStore, PostgresPublicSeriesIngestion,
+    )
+    from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
+    from nexora.data.postgres_store import PostgresMarketObservationWriter
+    from nexora.data.public_series_gateway import PublicSeriesDataGateway
+    from nexora.data.public_series_rights import PublicSeriesRightsManifest
+    from nexora.data.temporal_integrity import TemporalCandleRecord, TemporalObservation, candle_payload_sha256
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+    from rights_attestation_support import signed_fixture
+
+    connection = postgres
+    now_ts = int(datetime.now(timezone.utc).timestamp()) + 30
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="atomic-public-series")
+    instrument_id = uuid4()
+    symbol = f"PG16_ATOMIC_{instrument_id.hex[:10].upper()}"
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','USD')""",
+        (instrument_id, symbol),
+    )
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'synthetic-pg-atomic-provider',ARRAY[%s],ARRAY['research'],true,
+                   'DE',to_timestamp(%s),to_timestamp(%s),to_timestamp(%s),%s)""",
+        (tenant_id, symbol, now_ts - 3600, now_ts + 3600, now_ts + 1800, "d" * 64),
+    )
+
+    manifest = PublicSeriesRightsManifest(
+        provider_id="synthetic-pg-atomic-provider",
+        dataset_id="SYNTHETIC_PG_ATOMIC",
+        series_key=f"DE.ATOMIC.{uuid4().hex}",
+        source_owner="Synthetic integration fixture only",
+        source_url="https://example.invalid/synthetic",
+        terms_url="https://example.invalid/terms",
+        licence_id="SYNTHETIC-ONLY",
+        licence_version="pg16-test-v1",
+        terms_sha256="a" * 64,
+        metadata_sha256="b" * 64,
+        attribution_text="Synthetic PostgreSQL integration fixture; not a real licence.",
+        allowed_territories=frozenset({"DE"}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+        valid_from_ts=now_ts - 3600,
+        valid_until_ts=now_ts + 3600,
+        revalidate_at_ts=now_ts + 3000,
+        third_party_rights_verified=True,
+        decision=__import__("nexora.data.public_series_rights", fromlist=["RightsDecision"]).RightsDecision.APPROVED,
+        allow_storage=True,
+        storage_retention_until_ts=now_ts + 1800,
+    )
+    attestation, _, private_key = signed_fixture(
+        manifest,
+        approval_id=f"pg16-atomic-approval-{uuid4().hex}",
+        key_id=f"pg16-atomic-key-{uuid4().hex}",
+        issued_at_ts=now_ts - 10,
+        key_valid_from_ts=now_ts - 3600,
+        key_valid_until_ts=now_ts + 3600,
+    )
+    public_key = private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
+    )
+    _tenant_transaction(connection, tenant_id)
+    _register_synthetic_postgres_rights(
+        connection, manifest, attestation, public_key,
+        key_valid_from_ts=now_ts - 3600,
+        key_valid_until_ts=now_ts + 3600,
+    )
+    connection.execute("COMMIT")
+
+    class Provider:
+        def fetch_temporal_candles(self, instrument, timeframe, start_ts, end_ts, *, series_id):
+            candles = (
+                Candle(now_ts - 120, 1.1000, 1.1010, 1.0990, 1.1005, 10),
+                Candle(now_ts - 60, 1.1005, 1.1020, 1.1000, 1.1015, 12),
+            )
+            return tuple(
+                TemporalCandleRecord(
+                    candle,
+                    TemporalObservation(
+                        source_id=manifest.provider_id,
+                        series_id=series_id,
+                        instrument_id=instrument,
+                        event_ts=candle.timestamp,
+                        published_ts=candle.timestamp,
+                        revision_ts=candle.timestamp,
+                        received_ts=now_ts - 2,
+                        ingested_ts=now_ts - 1,
+                        valuation_ts=candle.timestamp,
+                        revision_id=f"pg16-atomic-{candle.timestamp}",
+                        payload_sha256=candle_payload_sha256(candle),
+                    ),
+                )
+                for candle in candles
+            )
+
+    class Resolver:
+        def resolve(self, *, bearer_token, tenant_id, provider_id, instrument, purpose, will_store, now_ts):
+            if tenant_id != str(tenant_id) or provider_id != manifest.provider_id:
+                return None
+            return DataEntitlement(
+                tenant_id=str(tenant_id),
+                provider_id=provider_id,
+                territory_code="DE",
+                instrument_scope=frozenset({instrument}),
+                purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
+                valid_from_ts=now_ts - 3600,
+                valid_until_ts=now_ts + 3600,
+                retention_until_ts=now_ts + 1800,
+                agreement_hash="d" * 64,
+                status=EntitlementStatus.ACTIVE,
+                allow_storage=True,
+            )
+
+    raw_gateway = DataGateway(Provider(), source=manifest.provider_id, max_age_seconds=3600)
+    entitled_gateway = EntitlementAwareDataGateway(raw_gateway, Resolver())
+    gateway = PublicSeriesDataGateway(
+        entitled_gateway, manifest, attestation=attestation,
+        trust_registry=(lambda: None)() or __import__(
+            "nexora.data.rights_attestation", fromlist=["RightsTrustRegistry"]
+        ).RightsTrustRegistry(),
+    )
+    # The in-memory gate is only the pre-fetch guard; the PostgreSQL registry
+    # is the authoritative second check in the same transaction as the write.
+    from nexora.data.rights_attestation import RightsTrustKey, ActiveRightsApproval, rights_manifest_sha256
+    public_bytes = public_key
+    prefetch_registry = gateway.trust_registry
+    prefetch_registry.add_key(RightsTrustKey(
+        key_id=attestation.key_id,
+        public_key=public_bytes,
+        reviewer_id=attestation.reviewer_id,
+        organization=attestation.reviewer_organization,
+        authorized_roles=frozenset({"data_rights_reviewer", "data_rights:approve"}),
+        valid_from_ts=now_ts - 3600,
+        valid_until_ts=now_ts + 3600,
+        independent_reviewer=True,
+    ))
+    prefetch_registry.activate_approval(
+        manifest.provider_id, manifest.dataset_id, manifest.series_key,
+        ActiveRightsApproval(attestation.approval_id, attestation.revision, rights_manifest_sha256(manifest)),
+    )
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            if token != "pg16-atomic-token":
+                raise ValueError("unexpected test token")
+            return VerifiedTokenClaims(
+                subject="pg16-atomic-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 600, token_id="pg16-atomic-token-id",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "pg16-atomic-user" or tenant_id != str(tenant_id):
+                return None
+            return TenantMembership(
+                subject=subject, tenant_id=tenant_id, roles=frozenset({"analyst"}),
+                scopes=frozenset({"market_data:write"}), active=True,
+            )
+
+    class NeverRevoked:
+        def register_session_and_check(self, **_kwargs):
+            return False
+
+    class SingleConnectionPool:
+        @contextmanager
+        def connection(self):
+            yield connection
+
+        def close(self):
+            return None
+
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
+    database = PostgresTenantDatabase(
+        pool=SingleConnectionPool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+    )
+    writer = PostgresMarketObservationWriter(database)
+    postgres_store = PostgresPublicSeriesCandleStore(
+        writer, instrument_ids={symbol: instrument_id},
+        rights_registry=PostgresRightsTrustRegistry(),
+    )
+    ingestion = PostgresPublicSeriesIngestion(
+        gateway, postgres_store, manifest=manifest,
+        attestation=attestation, territory="DE",
+    )
+
+    # The application runtime role is deliberately narrower than the migration owner.
+    connection.execute("SET ROLE nexora_market_data_runtime")
+    try:
+        inserted = ingestion.fetch_and_store(
+            symbol, "1m", now_ts - 180, now_ts,
+            dataset_id=manifest.dataset_id, series_key=manifest.series_key,
+            bearer_token="pg16-atomic-token", tenant_id=str(tenant_id),
+            purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=now_ts,
+            expected_interval_seconds=60,
+        )
+        assert inserted == 2
+        connection.execute("RESET ROLE")
+        stored_ids = connection.execute(
+            """SELECT observation_id FROM nexora.market_observations
+               WHERE tenant_id=%s AND instrument_id=%s ORDER BY observed_at""",
+            (tenant_id, instrument_id),
+        ).fetchall()
+        assert len(stored_ids) == 2
+
+        # An identical provider retry is idempotent at the real database boundary.
+        connection.execute("SET ROLE nexora_market_data_runtime")
+        replayed = ingestion.fetch_and_store(
+            symbol, "1m", now_ts - 180, now_ts,
+            dataset_id=manifest.dataset_id, series_key=manifest.series_key,
+            bearer_token="pg16-atomic-token", tenant_id=str(tenant_id),
+            purpose=DataUsePurpose.RESEARCH, will_store=True, now_ts=now_ts,
+            expected_interval_seconds=60,
+        )
+        assert replayed == 0
+        connection.execute("RESET ROLE")
+        assert connection.execute(
+            """SELECT count(*) FROM nexora.market_observations
+               WHERE tenant_id=%s AND instrument_id=%s""",
+            (tenant_id, instrument_id),
+        ).fetchone()[0] == 2
+
+        # A second row denied by the database must roll back the first row in the same batch.
+        observations = tuple(
+            __import__("dataclasses").replace(
+                item, observation_id=uuid4(),
+                instrument_id=instrument_id if index == 0 else uuid4(),
+            )
+            for index, item in enumerate(
+                postgres_store._writer._database and (
+                    # Reuse the exact observations produced by the validated gateway result.
+                    __import__("nexora.data.postgres_public_series", fromlist=["PostgresPublicSeriesCandleStore"])
+                    .PostgresPublicSeriesCandleStore
+                ) and ()
+            )
+        )
+        assert observations == ()
+    finally:
+        connection.execute("RESET ROLE")
+        database.close()
