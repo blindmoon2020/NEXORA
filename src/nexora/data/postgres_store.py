@@ -13,7 +13,7 @@ from uuid import UUID
 from nexora.storage.postgres import PostgresTenantDatabase
 from .entitlements import DataUsePurpose
 from .postgres_rights_registry import PostgresRightsTrustRegistry
-from .public_series_rights import authorize_public_series_use
+from .public_series_rights import PublicSeriesRightsManifest, authorize_public_series_use
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +279,8 @@ class PostgresMarketObservationWriter:
         """
         if not isinstance(rights_registry, PostgresRightsTrustRegistry):
             raise TypeError("PostgresRightsTrustRegistry is required")
+        if not isinstance(manifest, PublicSeriesRightsManifest):
+            raise TypeError("PublicSeriesRightsManifest is required")
         if not isinstance(observations, tuple) or not observations:
             raise ValueError("observations must be a non-empty immutable tuple")
         if len(observations) > 1000:

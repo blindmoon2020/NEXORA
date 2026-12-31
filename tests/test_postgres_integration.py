@@ -5744,7 +5744,7 @@ def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
         storage_retention_until_ts=now_ts + 1800,
     )
     attestation, _, private_key = signed_fixture(
-        manifest, approval_id=f"synthetic-pg-writer-approval-{uuid4().hex}", key_id=f"synthetic-pg-writer-key-{uuid4().hex}", issued_at_ts=now_ts - 60
+        manifest, approval_id=f"synthetic-pg-writer-approval-{uuid4().hex}", key_id=f"synthetic-pg-writer-key-{uuid4().hex}", issued_at_ts=now_ts - 60, key_valid_from_ts=now_ts - 3600, key_valid_until_ts=now_ts + 3600
     )
     public_key = private_key.public_key().public_bytes(
         encoding=Encoding.Raw, format=PublicFormat.Raw,
