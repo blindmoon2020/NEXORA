@@ -21,11 +21,12 @@ The snapshot contains:
 - 30 active SECURITY DEFINER functions.
 - 50 enabled triggers across `nexora` and `nexora_private`.
 - 28 distinct trigger functions, 6 of them SECURITY DEFINER.
+- 28/28 trigger-function source definitions captured, with attached-trigger references retained in the catalog artifact.
 - 0 automated invariant findings.
 
 ### Test-fixture correction
 
-The earlier 51-trigger count included a temporary test-only trigger, `nexora_test_tenant_context_key`, and its helper function in `public`. The PostgreSQL fixture now drops both after the integration tests, and the in-test catalog assertion explicitly excludes only this known test fixture while it is still active. The post-teardown catalog artifact contains **50 application triggers**, not 51. The collector was also expanded to inventory SECURITY DEFINER functions attached to tenant-table triggers even when their function schema is outside the normal application schemas; such external trigger functions fail closed.
+The earlier 51-trigger count included a temporary test-only trigger, `nexora_test_tenant_context_key`, and its helper function in `public`. The PostgreSQL fixture now drops both hooks in its module teardown. The catalog is no longer captured from inside the test process: the workflow waits for pytest to exit (thereby running fixture teardown), then starts a separate read-only collector process against the same PostgreSQL service. The collector does not filter or subtract fixture rows. It records the actual post-teardown catalog: **50 application triggers**, not 51. The workflow fails if either test hook remains. The collector also deduplicates all trigger functions and records every attached trigger reference, full source definition, owner, schema, SECURITY DEFINER flag and function settings.
 
 ## 2. SECURITY DEFINER review — all 30 active functions
 
@@ -140,7 +141,46 @@ All 50 triggers are enabled in PostgreSQL state `O` (origin). Their trigger func
 | 49 | nexora_private.tenant_revoked_tokens | tenant_revoked_tokens_no_truncate | BEFORE TRUNCATE — blocks tenant-revocation truncation. |
 | 50 | nexora_private.tenant_revoked_tokens | tenant_revoked_tokens_no_update_delete | BEFORE UPDATE/DELETE — immutable tenant token revocations. |
 
-## 4. Residual findings and acceptance boundary
+## 4. Trigger-function source inventory — all 28 unique functions
+
+The collector now builds a canonical, deduplicated `trigger_functions` array keyed by schema, function name and identity arguments. Each entry includes the full `pg_get_functiondef` result, owner, function settings, SECURITY DEFINER flag and every trigger that invokes it. Repeated use of a shared guard is therefore not mistaken for multiple distinct functions.
+
+| # | Qualified trigger function | SECURITY DEFINER | Main responsibility |
+|---:|---|:---:|---|
+| 1 | `nexora.append_outbox_audit_transition` | Yes | Hash-chained outbox transition audit |
+| 2 | `nexora.enqueue_paper_fill_outbox` | Yes | Idempotent paper-fill event enqueue |
+| 3 | `nexora.enqueue_paper_order_lifecycle_outbox` | Yes | Idempotent lifecycle event enqueue and signed-actor binding |
+| 4 | `nexora.guard_approval_consumption` | No | One-time approval consumption/revocation guard |
+| 5 | `nexora.guard_managed_key_transition` | No | Managed-key lifecycle guard |
+| 6 | `nexora.guard_outbox_quarantine_insert` | No | Quarantine insert evidence validation |
+| 7 | `nexora.guard_outbox_quarantine_mutation` | No | Quarantine immutability/release-field guard |
+| 8 | `nexora.guard_paper_account_currency` | No | Portfolio/account currency consistency |
+| 9 | `nexora.guard_paper_order_transition` | No | Allowed paper-order state transitions |
+| 10 | `nexora.guard_reconciliation_break_transition` | No | Reconciliation-break state transitions |
+| 11 | `nexora.guard_risk_state_audit_insert` | No | Risk audit/head/snapshot linkage |
+| 12 | `nexora.guard_risk_state_head_transition` | No | Monotonic risk-state head |
+| 13 | `nexora.guard_risk_state_snapshot_immutable` | No | Risk snapshot immutability |
+| 14 | `nexora.guard_tenant_control_state_transition` | No | Tenant control-state transitions |
+| 15 | `nexora.guard_transactional_outbox_transition` | No | Outbox lease/state transition validation |
+| 16 | `nexora.reject_egress_audit_mutation` | No | Egress audit update/delete/truncate guard |
+| 17 | `nexora.reject_immutable_event_mutation` | No | Shared immutable-event guard |
+| 18 | `nexora.reject_immutable_mutation` | No | Shared immutable-record guard |
+| 19 | `nexora.reject_outbox_audit_mutation` | No | Outbox audit immutability |
+| 20 | `nexora.release_quarantined_outbox_after_attestation` | Yes | Attested quarantine release/requeue |
+| 21 | `nexora_private.guard_identity_session_retention_policy_version` | No | Monotonic retention-policy version |
+| 22 | `nexora_private.guard_tenant_context_key_tenant` | Yes | Tenant/key identity immutability |
+| 23 | `nexora_private.reject_identity_session_retention_mutation` | No | Retention-policy and cleanup-audit immutability |
+| 24 | `nexora_private.reject_membership_lifecycle_audit_mutation` | No | Membership lifecycle audit immutability |
+| 25 | `nexora_private.reject_revoked_token_mutation` | No | Global token revocation immutability |
+| 26 | `nexora_private.reject_tenant_context_key_retirement_mutation` | Yes | Key-retirement evidence guard |
+| 27 | `nexora_private.reject_tenant_revocation_mutation` | No | Tenant token revocation immutability |
+| 28 | `nexora_private.require_outbox_worker_scope` | No | Signed worker-scope enforcement |
+
+Automated trigger-function invariants now fail closed when a trigger points outside the trusted `nexora`/`nexora_private` schemas, when a trigger function is owned by a runtime role, when a SECURITY DEFINER trigger function lacks a pinned `pg_catalog`-first search path, or when its source definition is absent from the inventory. The unit suite also verifies deduplication when one function is attached to multiple triggers.
+
+This is a source/catalog inventory and static guardrail, not a substitute for a manual semantic review of every PL/pgSQL branch or for fault-injection tests of each trigger transition. The remaining per-function and per-trigger semantic review is tracked separately.
+
+## 5. Residual findings and acceptance boundary
 
 The code/catalog review is materially stronger, but it is not independent production acceptance.
 
