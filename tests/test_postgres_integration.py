@@ -24,7 +24,8 @@ TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
 TEST_CONTEXT_SCOPES = (
     "api:rate-limit", "audit:write", "market_data:read",
     "outbox:quarantine:release", "paper_accounting:write",
-    "paper_order:create", "portfolio:read", "research:write",
+    "paper_account:initialize", "paper_order:create", "paper_order:fill",
+    "portfolio:read", "research:write",
 )
 
 
@@ -5290,7 +5291,7 @@ def test_paper_account_initialization_binds_actor_and_scope_to_signed_context(po
 
     _tenant_transaction(connection, tenant_id)
     try:
-        with pytest.raises(psycopg.errors.RaiseException, match="signed subject"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="signed subject"):
             connection.execute(
                 "SELECT nexora.initialize_paper_account(%s,'USD',1000,'forged-subject')",
                 (portfolio_id,),
@@ -5307,7 +5308,7 @@ def test_paper_account_initialization_binds_actor_and_scope_to_signed_context(po
     )
     try:
         with pytest.raises(
-            psycopg.errors.RaiseException,
+            psycopg.errors.InsufficientPrivilege,
             match="paper_account:initialize scope is required",
         ):
             connection.execute(
@@ -5339,7 +5340,7 @@ def test_membership_lifecycle_audit_helper_binds_tenant_and_actor(postgres):
     try:
         connection.execute("SET LOCAL ROLE nexora_security_owner")
         with pytest.raises(
-            psycopg.errors.RaiseException,
+            psycopg.errors.InsufficientPrivilege,
             match="audit writer arguments do not match signed tenant context",
         ):
             connection.execute(
