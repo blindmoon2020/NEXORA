@@ -5225,7 +5225,7 @@ def test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc(post
         )
         with pytest.raises(psycopg.errors.RaiseException):
             connection.execute(
-                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'forged-guc-actor')",
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'postgres-integration-test')",
                 (portfolio_b,),
             )
     finally:
