@@ -693,3 +693,14 @@ Current branch head: `7682d3cc44332c6c4213584720231e8f522f1f3e`.
 - Local R2 Integration [52959914746](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914746) — completed successfully; no artifact was returned by the artifact listing.
 
 The older Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) remains in progress on an earlier source commit and has no artifact yet. It is tracked separately and is not substituted for exact-head validation. No current-head PostgreSQL result or SHA-256 is claimed until the new run completes and its artifact is independently verified.
+
+
+### PostgreSQL 16 recovery artifact independently verified — 2026-12-31
+
+Run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645), source commit `639bc26f352abad66445fad3ab8a9fa39c5d9cd2`, completed successfully. Artifact ID `18327083954` was downloaded and independently checked:
+- ZIP SHA-256: `9d6de8c91455a8da017f44cbc1bddaaf21bd649d72e027100c1b672277800fa4` — matches GitHub artifact digest.
+- JSON SHA-256: `26fef577e76fba25ce5783e2b7b4457ff7f8ea798ba8deffebb44bd7c3d4a32c` — matches the embedded sidecar and `sha256sum -c`.
+- 78/78 tests passed; 1,264 successful benchmark events; 58.409577 events/sec; 599,007 instrumented operations; zero unexpected operational errors; 27 lease takeovers; 7 replays; 4 retries; Inbox duplicate suppression 7; Outbox enqueue idempotency 1.
+- This is an earlier source commit and does **not** include the three new negative tests. It is valid recovery baseline evidence only.
+- Exact-head run [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951) on commit `7682d3cc44332c6c4213584720231e8f522f1f3e` remains in progress at the PostgreSQL 16 outbox test step and has no artifact yet. It must validate the three new tests before they can be marked passing.
+- P5 remains OPEN / NOT ACCEPTED. Do not merge PR #427.
