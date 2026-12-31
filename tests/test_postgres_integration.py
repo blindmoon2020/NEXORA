@@ -5979,7 +5979,7 @@ def test_postgres16_public_series_gateway_uses_atomic_rights_writer_end_to_end(p
     from rights_attestation_support import signed_fixture
 
     connection = postgres
-    now_ts = int(datetime.now(timezone.utc).timestamp()) + 30
+    now_ts = int(datetime.now(timezone.utc).timestamp()) - 2
     tenant_id = uuid4()
     tenant_uuid_text = str(tenant_id)
     _create_test_tenant(connection, tenant_id, label="atomic-public-series")
