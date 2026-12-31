@@ -121,7 +121,16 @@ def postgres():
            ) TO nexora_runtime_test"""
     )
     yield connection
-    connection.close()
+    try:
+        # Remove test-only key provisioning hooks before the P5 catalog snapshot.
+        connection.execute(
+            "DROP TRIGGER IF EXISTS nexora_test_tenant_context_key ON nexora.tenants"
+        )
+        connection.execute(
+            "DROP FUNCTION IF EXISTS public.nexora_test_provision_tenant_context_key()"
+        )
+    finally:
+        connection.close()
 
 
 def _tenant_transaction(connection, tenant_id):
