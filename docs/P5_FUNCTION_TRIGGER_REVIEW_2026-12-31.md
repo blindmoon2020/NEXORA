@@ -12,6 +12,7 @@ The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and 
 - Artifact: 18327100365
 - Artifact ZIP SHA-256: `2f17008b390c567fae318cbbda86640acf21b8a98a5b67b91b804a80093f1240`
 - Catalog JSON SHA-256: `5b5d5f848640231dbafcfe021bc4e6feac25b4b6a25822b05e96ccba7ad179ae`
+- The collector writes a `.json.sha256` sidecar; the workflow independently reads and verifies it before upload.
 - Database: PostgreSQL 16.16, database `nexora_test`.
 
 The snapshot contains:
