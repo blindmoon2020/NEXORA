@@ -118,6 +118,10 @@ BEGIN
        OR NULLIF(current_setting('nexora.tenant_id',true),'')::uuid <> NEW.tenant_id THEN
         RAISE EXCEPTION 'trusted tenant context is required for paper-order lifecycle outbox';
     END IF;
+    IF nexora_private.current_subject_id() IS DISTINCT FROM NEW.actor_subject THEN
+        RAISE EXCEPTION 'paper-order lifecycle actor must match signed tenant subject'
+            USING ERRCODE='42501';
+    END IF;
     v_payload := jsonb_build_object(
         'event_type','paper.order.' || NEW.event_type,
         'tenant_id',NEW.tenant_id,
