@@ -97,6 +97,7 @@ def _trigger(**overrides):
         "trigger_function_settings": "search_path=pg_catalog,nexora",
         "trigger_function_owner": "nexora_security_owner",
         "trigger_function_security_definer": True,
+        "trigger_function_definition": "CREATE FUNCTION ...",
         "definition": "CREATE TRIGGER tenant_rows_guard ...",
     }
     row.update(overrides)
@@ -116,9 +117,34 @@ def test_tenant_trigger_audit_rejects_security_definer_outside_trusted_schema():
     ]
     findings = AUDIT.invariant_findings(snapshot)
     assert any(
+        finding.startswith("tenant_trigger_function_outside_trusted_schema:")
+        for finding in findings
+    )
+    assert any(
         finding.startswith("tenant_trigger_security_definer_outside_trusted_schema:")
         for finding in findings
     )
+
+
+def test_tenant_trigger_audit_rejects_non_security_definer_outside_trusted_schema():
+    snapshot = _snapshot()
+    snapshot["triggers"] = [
+        _trigger(trigger_function_schema="public", trigger_function_security_definer=False)
+    ]
+    findings = AUDIT.invariant_findings(snapshot)
+    assert any(
+        finding.startswith("tenant_trigger_function_outside_trusted_schema:")
+        for finding in findings
+    )
+
+
+def test_trigger_function_inventory_deduplicates_shared_trigger_functions():
+    first = _trigger(trigger_name="first_guard")
+    second = _trigger(trigger_name="second_guard", table_name="other_rows")
+    inventory = AUDIT.trigger_function_inventory([first, second])
+    assert len(inventory) == 1
+    assert len(inventory[0]["attached_triggers"]) == 2
+    assert inventory[0]["function_name"] == "guard_tenant_rows"
 
 
 def test_tenant_trigger_audit_rejects_unpinned_security_definer_search_path():
