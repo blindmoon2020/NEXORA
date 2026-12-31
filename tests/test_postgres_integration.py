@@ -41,7 +41,7 @@ def _create_test_tenant(connection, tenant_id, *, label="context-test"):
 
 def _bind_test_tenant(
     connection, tenant_id, *, subject_id="postgres-integration-test",
-    scopes=TEST_CONTEXT_SCOPES,
+    scopes=TEST_CONTEXT_SCOPES, issued_at_ms=None,
 ):
     return establish_tenant_context(
         connection,
@@ -50,6 +50,7 @@ def _bind_test_tenant(
         scopes=scopes,
         signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
+        issued_at_ms=issued_at_ms,
     )
 
 
