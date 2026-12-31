@@ -144,7 +144,7 @@ QUERIES = {
                    ORDER BY 1
                ) AS create_grantees
         FROM pg_namespace AS n
-        WHERE n.nspname NOT LIKE 'pg_%'
+        WHERE left(n.nspname, 3) <> 'pg_'
           AND n.nspname <> 'information_schema'
         ORDER BY n.nspname
     """,
