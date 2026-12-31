@@ -362,3 +362,20 @@ Negative-path unit coverage:
 - Catalog snapshot schema version: 2.
 
 **Scope:** This is catalog-level validation of search-path schema trust and CREATE grants. It does not replace manual review of all 30 function bodies, dynamic SQL at migration time, trigger transition semantics, all table/column/sequence ACLs, or deployed Staging state. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 21. P5 forged and expired tenant-context rejection — 2026-12-31
+
+**Tested commit:** `6945b9ff44e1972c5781f1ae34225def6798709a`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52934854325](https://github.com/blindmoon2020/NEXORA/actions/runs/52934854325)
+
+Two additional adversarial cases are now part of the dedicated PostgreSQL 16 gate:
+- `test_forged_legacy_tenant_guc_does_not_authorize_rls`: setting the compatibility `nexora.tenant_id` GUC to a real tenant UUID without a signed transaction-bound context still returns no tenant rows.
+- `test_expired_tenant_context_assertion_fails_closed`: a correctly signed context issued outside the database's 60-second freshness window is rejected.
+
+**Result:** 14 passed in 0.96s on PostgreSQL 16.16; all focused two-tenant, missing/forged/expired context, catalog and SECURITY DEFINER search-path tests passed. Catalog output: 37 tenant-owned relations, 37 RLS policies, 10 private tenant tables, 30 SECURITY DEFINER functions, 51 triggers, 0 runtime-role memberships and 0 automated invariant findings.
+
+- Evidence artifact ID: `18317900734`.
+- Artifact ZIP SHA-256: `b81c161fba5f4de0bc382b8478199f8b492f478e2205f322dfa7d6231ca00ef2`.
+
+This closes the focused synthetic CI cases for missing, forged legacy-GUC and expired signed context. It does not prove deployed Staging behavior, compromise of privileged roles, full function/trigger correctness, or independent review. P5 remains OPEN / NOT ACCEPTED.
