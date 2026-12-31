@@ -50,6 +50,7 @@ jobs:
             tests/test_postgres_integration.py::test_missing_tenant_context_fails_closed \
             tests/test_postgres_integration.py::test_forged_legacy_tenant_guc_does_not_authorize_rls \
             tests/test_postgres_integration.py::test_expired_tenant_context_assertion_fails_closed \
+            tests/test_postgres_integration.py::test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc \
             tests/test_postgres_integration.py::test_postgres_portfolio_store_and_api_are_tenant_isolated \
             tests/test_postgres_integration.py::test_approval_rls_hides_other_tenant_approval \
             tests/test_postgres_integration.py::test_tenant_context_key_material_cannot_be_reused_across_tenants \
