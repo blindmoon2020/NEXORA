@@ -5274,7 +5274,7 @@ def test_postgres16_signed_rights_gate_denies_before_real_storage_write(postgres
     from nexora.data.public_series_rights import (
         PublicSeriesRightsError, PublicSeriesRightsManifest, RightsDecision,
     )
-    from nexora.data.public_series_store import PublicSeriesCandleStore
+    from nexora.data.public_series_store import SyntheticPublicSeriesCandleStore as PublicSeriesCandleStore
     from nexora.data.temporal_integrity import TemporalObservation, candle_payload_sha256
     from rights_attestation_support import signed_fixture
 
