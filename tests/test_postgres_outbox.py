@@ -30,6 +30,19 @@ pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not
 MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
 
+def set_tenant_for_paper_seed(connection, tenant_id):
+    """Use the signed paper-fill scope only while seeding authoritative source rows."""
+    previous = os.environ.get("NEXORA_TENANT_CONTEXT_SCOPES")
+    os.environ["NEXORA_TENANT_CONTEXT_SCOPES"] = "outbox:worker,paper_order:fill"
+    try:
+        set_tenant(connection, tenant_id)
+    finally:
+        if previous is None:
+            os.environ.pop("NEXORA_TENANT_CONTEXT_SCOPES", None)
+        else:
+            os.environ["NEXORA_TENANT_CONTEXT_SCOPES"] = previous
+
+
 @pytest.fixture(scope="module", autouse=True)
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
@@ -2115,7 +2128,7 @@ def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deli
             (t, portfolio_id),
         )
         with admin.transaction():
-            set_tenant(admin, t)
+            set_tenant_for_paper_seed(admin, t)
             for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
                 ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
             )):
@@ -2227,7 +2240,7 @@ def _seed_four_paper_event_sources(tenant_id):
             (tenant_id, portfolio_id),
         )
         with admin.transaction():
-            set_tenant(admin, tenant_id)
+            set_tenant_for_paper_seed(admin, tenant_id)
             for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
                 ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
             )):
