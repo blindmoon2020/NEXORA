@@ -620,3 +620,18 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 0D. P5 two-tenant adversarial and Crash/Recovery checkpoint — 2026-12-31
+
+**Current P5 audit branch:** `audit/p5-tenant-isolation-integrity-2026-12-31`  
+**Dedicated two-tenant/catalog workflow:** [52933088588](https://github.com/blindmoon2020/NEXORA/actions/runs/52933088588)  
+**PG16 worker Crash/Recovery workflow:** [52927314069](https://github.com/blindmoon2020/NEXORA/actions/runs/52927314069)
+
+- Dedicated P5 PG16 gate: **6/6 passed in 1.08s** — RLS read/write isolation, missing context fail-closed, portfolio API tenant scoping, cross-tenant approval invisibility, tenant-bound key non-reuse, and catalog invariant audit.
+- Catalog artifact: ID `18316670938`; ZIP SHA-256 `7b91d823718f972b744fe6a1868150a9edd2379a70e9b7aae547e4f64fb6e34a`.
+- PG16 Crash/Recovery: **78/78 passed**, 0 failures, 0 unexpected operational errors; process termination, transaction rollback, lease reclaim/fencing, replay/idempotency, backend/database restart, pool reuse and multi-tenant worker stress exercised.
+- 10-minute worker-pool context soak: 574,449 successful operations; 0 failed operations; 0.0% measured error rate (synthetic CI only).
+- Recovery metrics JSON SHA-256: `7d21d0dcfdc0d78a1e65970aa858e9ebd8605893b2e510338cab7f36d13a086b`; artifact ID `18315020769`.
+
+**Still open:** detailed SECURITY DEFINER business-logic/dynamic-SQL review, Trigger transition semantics, complete private/partition ACL review, deployed Staging catalog/ACL evidence, external audit anchoring and independent Security/Database/Operations review. CI evidence is not production certification. **P5 remains OPEN / NOT ACCEPTED.**
