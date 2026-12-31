@@ -305,3 +305,37 @@ Verified on PostgreSQL 16.16:
 - Catalog JSON SHA-256: `c6f4c4daf74216d3531734808beba9d8047fa3fa7844fda85d2b19f5ca07e11e`.
 
 This closes only the current automated catalog-invariant check on an ephemeral CI database. It does not verify every SECURITY DEFINER function's business logic, dynamic SQL safety, every trigger's transition semantics, actual deployed role state, two-tenant adversarial access, or independent review. The next P5 work remains the adversarial two-tenant and connection-pool context tests, Outbox/audit-chain fault and replay tests, and review of function/trigger logic. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 18. P5 dedicated two-tenant adversarial gate — 2026-12-31
+
+**Tested commit:** `de1ece59ac32ba926befa8a40457647950c4f909`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52933088588](https://github.com/blindmoon2020/NEXORA/actions/runs/52933088588)
+
+The dedicated P5 PostgreSQL 16.16 workflow now executes the two-tenant adversarial cases together with the read-only catalog audit, rather than running only the catalog snapshot test.
+
+Verified tests:
+- `test_migration_applies_and_rls_isolates_tenant_rows`: Tenant A sees only A's portfolio/market observations; a cross-tenant insert is rejected by PostgreSQL RLS.
+- `test_missing_tenant_context_fails_closed`: runtime role sees no tenant rows without a verified context.
+- `test_postgres_portfolio_store_and_api_are_tenant_isolated`: authenticated portfolio API pagination remains tenant-scoped.
+- `test_approval_rls_hides_other_tenant_approval`: approvals belonging to another tenant are not visible.
+- `test_tenant_context_key_material_cannot_be_reused_across_tenants`: Tenant A's key cannot authenticate Tenant B's context; database uniqueness rejects key reuse.
+- `test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline`: catalog invariant check.
+
+**Result:** 6 passed in 1.08s on PostgreSQL 16.16; workflow and NEXORA CI succeeded. The expected negative-path database errors in the logs correspond to rejected cross-tenant writes, invalid context assertions and duplicate key material, not unexpected operational failures.
+
+Evidence artifact:
+- Artifact ID: `18316670938`.
+- Artifact ZIP SHA-256: `7b91d823718f972b744fe6a1868150a9edd2379a70e9b7aae547e4f64fb6e34a`.
+
+## 19. P5 Crash/Recovery evidence cross-reference — 2026-12-31
+
+**PostgreSQL 16 worker recovery workflow:** [run 52927314069](https://github.com/blindmoon2020/NEXORA/actions/runs/52927314069)
+
+- **78 passed, 0 failed** in 637.53 seconds.
+- Covered process SIGKILL during claim/consumer/ACK boundaries, transaction rollback, lease reclaim and stale-token fencing, replay/idempotency, database restart, backend termination/reconnect, tenant-context clearing/reuse, multi-tenant worker-pool concurrency and recovery.
+- The 10-minute tenant-context pool soak recorded 574,449 successful operations, 0 failed operations and 0.0 error rate (synthetic CI measurement).
+- Recovery metrics JSON SHA-256: `7d21d0dcfdc0d78a1e65970aa858e9ebd8605893b2e510338cab7f36d13a086b`.
+- Artifact ID: `18315020769`.
+
+**Evidence boundary:** these results are reproducible ephemeral PostgreSQL 16 CI tests. They do not establish deployed Staging configuration, production availability/RPO/RTO, external durability, or independent Security/Database/Operations acceptance. Review of SECURITY DEFINER business logic and Trigger transition semantics, deployed catalog/ACL evidence, and independent review remain open. P5 remains OPEN / NOT ACCEPTED.
