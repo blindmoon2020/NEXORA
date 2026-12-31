@@ -7,11 +7,11 @@ PR: #427 (Draft; not merged)
 
 The dedicated P5 PostgreSQL 16.16 workflow ran the tenant adversarial suite and captured the live catalog, SECURITY DEFINER source definitions, trigger-function definitions, trigger DDL, owners, ACLs and function settings.
 
-- Workflow: [P5 Tenant Isolation Catalog Audit — run 52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191)
-- Result: **24 passed, 0 failed** in 0.80 seconds.
-- Artifact: 18324134734
-- Artifact ZIP SHA-256: `810c64c38a5404b0c4751d63ddac0af93f7ecf7aad7db415502617512c3b9411`
-- Catalog JSON SHA-256: `a51d51d29ad6593b1fcfb83d60a86636ae1779c7255c3d95de174f0cbf61e9a8`
+- Workflow: [P5 Tenant Isolation Catalog Audit — run 52955139920](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191)
+- Result: **25 passed, 0 failed** in 1.74 seconds.
+- Artifact: 18326260386
+- Artifact ZIP SHA-256: `da4feb46ffdb6b482bd29057cede70a5f1539219e1b29479f9b5d41e027cfbae`
+- Catalog JSON SHA-256: `0b0e6d4d63f510f487c2e341b12d093c57c239d8aa6cf37cf2a8786c9280e3f9`
 - Database: PostgreSQL 16.16, database `nexora_test`.
 
 The snapshot contains:
@@ -78,9 +78,10 @@ Across the 30 functions:
 2. **Paper fill accounting:** added database-side `paper_order:fill` scope enforcement.
 3. **Membership audit helper:** added checks binding both `p_tenant` and `p_actor` to the signed context.
 4. **Paper lifecycle outbox trigger function:** added a check binding `NEW.actor_subject` to the signed tenant subject in both the original migration and the final schema-version migration.
+5. **Paper fill scope:** added a negative PostgreSQL test proving the fill routine rejects a signed context without `paper_order:fill`.
 5. **Read-only key resolution:** a regression test creates two tenants sharing a key ID but using distinct key material and verifies both read-only contexts resolve correctly. Migration 0028 already binds lookup to both key ID and tenant ID; the new test confirms this behavior.
 
-The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. See run 52954304191.
+The dedicated PostgreSQL 16 suite now includes positive/negative cases for these controls. See run 52955139920.
 
 ## 3. Trigger review — all 50 application triggers
 
