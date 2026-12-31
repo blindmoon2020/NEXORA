@@ -283,3 +283,25 @@ Next source/audit tasks:
 5. Obtain a deployed Staging catalog/ACL snapshot and independent Security and Database/Operations review.
 
 **P5 remains OPEN / NOT ACCEPTED.** Zero findings in this narrow automated invariant set do not constitute full tenant-isolation acceptance or independent review. P2/P3 production acceptance gates remain open. P4's atomic public-series path has exact-head CI and PG16 end-to-end evidence in PR #426, but P4 itself remains OPEN / NOT ACCEPTED pending legal rights, independent review and off-host audit anchoring. No upstream gate is waived by this P5 branch.
+
+
+## 17. Expanded P5 catalog audit — private tenant metadata and SECURITY DEFINER ACLs — 2026-12-31
+
+The catalog collector was expanded to include private-schema tenant metadata and enforce additional function/ACL invariants.
+
+**Latest tested code head:** `8ec2ab758b56eb1036c8201e4a4ce18ce01beb67`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52927052280](https://github.com/blindmoon2020/NEXORA/actions/runs/52927052280)
+
+Verified on PostgreSQL 16.16:
+- **37** tenant-owned relations in `nexora`: all ENABLE RLS, FORCE RLS, and have at least one policy.
+- **10** private-schema tenant metadata tables inventoried: no runtime role owns them and no runtime role has direct table grants.
+- **30** SECURITY DEFINER functions inventoried: all have a pinned `search_path` beginning with `pg_catalog`; none grants EXECUTE to PUBLIC; none is owned by an application/runtime role.
+- **51** triggers inventoried.
+- **0** runtime-role memberships.
+- **0** automated invariant findings.
+- Integration test: **1 passed in 0.88s**.
+- Evidence artifact ID: `18313693524`.
+- Artifact ZIP SHA-256: `326272a79bb4f152d01f0b820550e141fdfac41393366f3909a1421bccf14745`.
+- Catalog JSON SHA-256: `c6f4c4daf74216d3531734808beba9d8047fa3fa7844fda85d2b19f5ca07e11e`.
+
+This closes only the current automated catalog-invariant check on an ephemeral CI database. It does not verify every SECURITY DEFINER function's business logic, dynamic SQL safety, every trigger's transition semantics, actual deployed role state, two-tenant adversarial access, or independent review. The next P5 work remains the adversarial two-tenant and connection-pool context tests, Outbox/audit-chain fault and replay tests, and review of function/trigger logic. P5 remains OPEN / NOT ACCEPTED.
