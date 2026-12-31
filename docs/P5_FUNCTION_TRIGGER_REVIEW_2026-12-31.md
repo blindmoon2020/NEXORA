@@ -143,7 +143,7 @@ All 50 triggers are enabled in PostgreSQL state `O` (origin). Their trigger func
 
 ## 4. Trigger-function source inventory — all 28 unique functions
 
-The collector now builds a canonical, deduplicated `trigger_functions` array keyed by schema, function name and identity arguments. Each entry includes the full `pg_get_functiondef` result, owner, function settings, SECURITY DEFINER flag and every trigger that invokes it. Repeated use of a shared guard is therefore not mistaken for multiple distinct functions.
+The updated collector (current branch head; CI rerun pending) builds a canonical, deduplicated `trigger_functions` array keyed by schema, function name and identity arguments. Each entry includes the full `pg_get_functiondef` result, owner, function settings, SECURITY DEFINER flag and every trigger that invokes it. Repeated use of a shared guard is therefore not mistaken for multiple distinct functions.
 
 | # | Qualified trigger function | SECURITY DEFINER | Main responsibility |
 |---:|---|:---:|---|
@@ -176,7 +176,7 @@ The collector now builds a canonical, deduplicated `trigger_functions` array key
 | 27 | `nexora_private.reject_tenant_revocation_mutation` | No | Tenant token revocation immutability |
 | 28 | `nexora_private.require_outbox_worker_scope` | No | Signed worker-scope enforcement |
 
-Automated trigger-function invariants now fail closed when a trigger points outside the trusted `nexora`/`nexora_private` schemas, when a trigger function is owned by a runtime role, when a SECURITY DEFINER trigger function lacks a pinned `pg_catalog`-first search path, or when its source definition is absent from the inventory. The unit suite also verifies deduplication when one function is attached to multiple triggers.
+The updated automated trigger-function invariants now fail closed when a trigger points outside the trusted `nexora`/`nexora_private` schemas, when a trigger function is owned by a runtime role, when a SECURITY DEFINER trigger function lacks a pinned `pg_catalog`-first search path, or when its source definition is absent from the inventory. The unit suite also verifies deduplication when one function is attached to multiple triggers.
 
 This is a source/catalog inventory and static guardrail, not a substitute for a manual semantic review of every PL/pgSQL branch or for fault-injection tests of each trigger transition. The remaining per-function and per-trigger semantic review is tracked separately.
 
