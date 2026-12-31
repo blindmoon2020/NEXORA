@@ -1622,12 +1622,28 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
         (tenant_id, portfolio_id),
     )
 
-    _tenant_transaction(connection, tenant_id)
     first = (
         buy_fill_id, buy_order_id, Decimal("100"), Decimal("2"),
         Decimal("2"), "EUR", now + timedelta(seconds=1),
         Decimal("1"), Decimal("1.2"), Decimal("1.2"),
     )
+    scopes_without_fill = tuple(
+        scope for scope in TEST_CONTEXT_SCOPES if scope != "paper_order:fill"
+    )
+    _tenant_transaction(connection, tenant_id, scopes=scopes_without_fill)
+    try:
+        with pytest.raises(
+            __import__("psycopg").errors.InsufficientPrivilege,
+            match="paper_order:fill scope is required",
+        ):
+            connection.execute(
+                """SELECT nexora.record_paper_fill_and_accounting(
+                     %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    _tenant_transaction(connection, tenant_id)
     created = connection.execute(
         """SELECT nexora.record_paper_fill_and_accounting(
              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
