@@ -5099,6 +5099,7 @@ def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseli
 
     assert snapshot["server"]["server_version"].startswith("16.")
     assert len(snapshot["tenant_owned_tables"]) > 0
+    assert len(snapshot["private_tenant_tables"]) > 0
     assert len(snapshot["rls_policies"]) > 0
     assert len(snapshot["security_definer_functions"]) > 0
     assert findings == []
