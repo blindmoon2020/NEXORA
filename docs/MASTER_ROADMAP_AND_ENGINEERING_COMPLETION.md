@@ -655,7 +655,7 @@ PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the 
 ## 0G. P5 detailed function/trigger review — 2026-12-31
 
 - Added `docs/P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md` with a live-catalog review of all 30 SECURITY DEFINER functions and all 50 application triggers.
-- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **24 passed, 0 failed**; artifact ID `18324134734`, ZIP SHA-256 `810c64c38a5404b0c4751d63ddac0af93f7ecf7aad7db415502617512c3b9411`.
+- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **25 passed, 0 failed**; artifact ID `18326260386`, ZIP SHA-256 `da4feb46ffdb6b482bd29057cede70a5f1539219e1b29479f9b5d41e027cfbae`.
 - Catalog: 37 tenant relations/37 RLS policies; 10 private tenant tables; 30 SECURITY DEFINER functions; 50 enabled application triggers; 28 distinct trigger functions; 0 runtime-role memberships; 0 automated findings.
-- Fixed database-side signed actor/scope checks for paper-account initialization, paper fills, membership audit writes and paper-order lifecycle events. Removed test-only key-provisioning trigger contamination and expanded trigger-function catalog checks.
+- Fixed database-side signed actor/scope checks for paper-account initialization, paper fills, membership audit writes and paper-order lifecycle events. Removed test-only key-provisioning trigger contamination and expanded trigger-function catalog checks. Added a negative test for a paper fill missing the signed `paper_order:fill` scope.
 - P5 is still OPEN / NOT ACCEPTED pending the full crash/recovery rerun, deployed Staging evidence, external immutable audit anchoring and independent review.
