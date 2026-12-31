@@ -7,6 +7,7 @@ import pytest
 
 import nexora.data.postgres_public_series as atomic
 from nexora.data.gateway import GatewayResult
+from nexora.data.entitlements import DataUsePurpose
 from nexora.data.models import Candle
 from nexora.data.quality import DataQualityReport
 from nexora.data.public_series_rights import PublicSeriesRightsManifest, RightsDecision
@@ -27,7 +28,7 @@ def manifest():
         metadata_sha256="b" * 64,
         attribution_text="Synthetic test data",
         allowed_territories=frozenset({"DE"}),
-        purpose_scope=frozenset({__import__("nexora.data.entitlements", fromlist=["DataUsePurpose"]).DataUsePurpose.RESEARCH}),
+        purpose_scope=frozenset({DataUsePurpose.RESEARCH}),
         valid_from_ts=0,
         valid_until_ts=1000,
         revalidate_at_ts=900,
@@ -106,7 +107,14 @@ def test_atomic_public_series_store_converts_and_delegates_on_single_writer(monk
     assert kwargs["manifest"] is m
     assert kwargs["attestation"] is attestation
     assert kwargs["rights_registry"] is registry
-    assert observations[0].observation_id == observations[0].observation_id
+    first_ids = tuple(item.observation_id for item in observations)
+    store.append_gateway_result(
+        gateway_result(), manifest=m, attestation=attestation, territory="DE",
+        bearer_token="test-token", tenant_id="00000000-0000-0000-0000-000000000456",
+        now_ts=200,
+    )
+    replay_observations, _ = writer.call
+    assert tuple(item.observation_id for item in replay_observations) == first_ids
 
 
 def test_atomic_public_series_store_fails_closed_without_instrument_mapping(monkeypatch):
