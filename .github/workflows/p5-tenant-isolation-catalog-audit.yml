@@ -41,11 +41,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres]"
-      - name: Run read-only P5 PostgreSQL 16 catalog audit
+      - name: Run P5 two-tenant adversarial tests and PostgreSQL 16 catalog audit
         run: |
           mkdir -p artifacts
           python -u -m pytest -vv -s -ra --tb=short \
-            --junitxml=artifacts/p5-catalog-audit-junit.xml \
+            --junitxml=artifacts/p5-tenant-isolation-junit.xml \
+            tests/test_postgres_integration.py::test_migration_applies_and_rls_isolates_tenant_rows \
+            tests/test_postgres_integration.py::test_missing_tenant_context_fails_closed \
+            tests/test_postgres_integration.py::test_postgres_portfolio_store_and_api_are_tenant_isolated \
+            tests/test_postgres_integration.py::test_approval_rls_hides_other_tenant_approval \
+            tests/test_postgres_integration.py::test_tenant_context_key_material_cannot_be_reused_across_tenants \
             tests/test_postgres_integration.py::test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline
       - name: Verify and summarize catalog evidence
         if: always() && hashFiles('artifacts/p5-tenant-isolation-catalog.json') != ''
