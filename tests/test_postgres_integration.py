@@ -5090,8 +5090,12 @@ def test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseli
     snapshot = audit.build_snapshot(postgres)
     findings = audit.invariant_findings(snapshot)
     snapshot["automated_invariant_findings"] = findings
-    output = tmp_path / "p5-tenant-isolation-catalog.json"
-    output.write_text(json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\\n", encoding="utf-8")
+    output = Path("artifacts/p5-tenant-isolation-catalog.json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(snapshot, sort_keys=True, indent=2, default=str) + "\\n").encode("utf-8")
+    output.write_bytes(raw)
+    digest = __import__("hashlib").sha256(raw).hexdigest()
+    output.with_suffix(".json.sha256").write_text(digest + "  " + output.name + "\\n", encoding="utf-8")
 
     assert snapshot["server"]["server_version"].startswith("16.")
     assert len(snapshot["tenant_owned_tables"]) > 0
