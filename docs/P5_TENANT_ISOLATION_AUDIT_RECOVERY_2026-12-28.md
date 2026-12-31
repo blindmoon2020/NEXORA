@@ -386,7 +386,7 @@ This closes the focused synthetic CI cases for missing, forged legacy-GUC and ex
 See [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md) for the per-function and per-trigger review matrix.
 
 - Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **25 passed, 0 failed**.
-- Live catalog artifact ID `18327100365`; ZIP SHA-256 `2f17008b390c567fae318cbbda86640acf21b8a98a5b67b91b804a80093f1240`; catalog JSON SHA-256 `5b5d5f848640231dbafcfe021bc4e6feac25b4b6a25822b05e96ccba7ad179ae`.
+- Live catalog artifact ID `18325888337`; ZIP SHA-256 `0033fa9374c2822f03fcabebb4931267eac8bef15f89758d28131851618617e8`; catalog JSON SHA-256 `fdc237180b16c21595cd0c8e4fba85565cfac5ba9924b29f46e4a20585163771`.
 - PostgreSQL 16.16 snapshot: 37 tenant relations with 37 RLS policies; 10 private tenant metadata tables; 30 active SECURITY DEFINER functions; 50 application triggers; 28 distinct trigger functions; 6 SECURITY DEFINER trigger functions; 0 runtime-role memberships; 0 automated findings.
 - All 30 active SECURITY DEFINER definitions have pinned search_path, no PUBLIC EXECUTE, no runtime owner, no dynamic SQL and no mutable legacy tenant GUC use.
 - All 50 triggers are enabled; all trigger functions are in trusted application schemas. Catalog now captures full function and trigger-function definitions.
@@ -401,7 +401,7 @@ See [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-1
 
 - The first full PR-code run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049) completed **75 passed / 3 failed** in 651 seconds.
 - All three failures were paper-order lifecycle event fixtures whose actor_subject values did not match the signed tenant-context subject after the new database trigger guard was introduced. The guard was retained; test fixtures were corrected to use the configured signed subject `outbox-test-service`.
-- The clean P5 catalog workflow separately passed [52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697287): **29 passed**, post-teardown catalog artifact verified, 50 triggers, 30 SECURITY DEFINER functions, 28 trigger functions and zero automated findings.
+- The clean P5 catalog workflow separately passed [52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52957710133): **29 passed**, post-teardown catalog artifact verified, 50 triggers, 30 SECURITY DEFINER functions, 28 trigger functions and zero automated findings.
 - Full PostgreSQL 16 reruns after fixture correction are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037).
 
 **No current-code Crash/Recovery pass is claimed yet.** P5 remains OPEN / NOT ACCEPTED pending successful rerun, Staging evidence, external audit anchoring and independent review.
