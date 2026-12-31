@@ -5694,3 +5694,175 @@ def test_postgres16_rights_revocation_waits_for_inflight_protected_transaction(p
         connection.execute("ROLLBACK")
     finally:
         second.close()
+
+
+def test_postgres16_rights_gated_writer_commits_with_same_transaction(postgres):
+    """Exercise the Python writer, rights lock and real ingestion function on PG16."""
+    from contextlib import contextmanager
+    from decimal import Decimal
+
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from nexora.data.postgres_rights_registry import PostgresRightsTrustRegistry
+    from nexora.data.postgres_store import PostgresMarketObservation, PostgresMarketObservationWriter
+    from nexora.security.identity import (
+        AuthenticationBoundary, TenantMembership, VerifiedTokenClaims,
+    )
+    from nexora.storage.postgres import PostgresTenantDatabase
+    from rights_attestation_support import signed_fixture
+
+    connection = postgres
+    tenant_id, instrument_id = uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    now_ts = int(now.timestamp())
+    symbol = f"PG16_RIGHTS_{instrument_id.hex[:10].upper()}"
+    _create_test_tenant(connection, tenant_id, label="rights-writer")
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency)
+           VALUES (%s,%s,'fx','EUR')""",
+        (instrument_id, symbol),
+    )
+    connection.execute(
+        """INSERT INTO nexora.data_entitlements
+           (tenant_id,provider_id,instrument_scope,purpose_scope,allow_storage,
+            territory_code,valid_from,valid_until,retention_until,agreement_hash)
+           VALUES (%s,'synthetic-pg-provider',ARRAY[%s],ARRAY['research'],true,
+                   'DE',%s,%s,%s,%s)""",
+        (
+            tenant_id, symbol, now - timedelta(hours=1),
+            now + timedelta(hours=1), now + timedelta(minutes=30), "d" * 64,
+        ),
+    )
+
+    from dataclasses import replace
+    base_manifest = _synthetic_rights_manifest()
+    manifest = replace(
+        base_manifest,
+        valid_from_ts=now_ts - 3600,
+        valid_until_ts=now_ts + 3600,
+        revalidate_at_ts=now_ts + 1800,
+        storage_retention_until_ts=now_ts + 1800,
+    )
+    attestation, _, private_key = signed_fixture(
+        manifest, approval_id="synthetic-pg-writer-approval", issued_at_ts=now_ts - 60
+    )
+    public_key = private_key.public_key().public_bytes(
+        encoding=Encoding.Raw, format=PublicFormat.Raw,
+    )
+    _tenant_transaction(connection, tenant_id)
+    _register_synthetic_postgres_rights(connection, manifest, attestation, public_key)
+    connection.execute("COMMIT")
+
+    class Verifier:
+        def verify(self, token, *, issuer, audience, now_ts):
+            assert token == "rights-writer-token"
+            return VerifiedTokenClaims(
+                subject="rights-writer-user", issuer=issuer, audiences=(audience,),
+                issued_at=now_ts - 10, not_before=now_ts - 10,
+                expires_at=now_ts + 300, token_id="rights-writer-token-id",
+            )
+
+    class Memberships:
+        def get_membership(self, *, subject, tenant_id):
+            if subject != "rights-writer-user" or tenant_id != str(tenant_expected):
+                return None
+            return TenantMembership(
+                subject, tenant_id, frozenset({"market_data_writer"}),
+                frozenset({"market_data:write"}), True,
+            )
+
+    class RuntimeConnection:
+        def __init__(self, raw):
+            self.raw = raw
+
+        @contextmanager
+        def transaction(self):
+            with self.raw.transaction():
+                self.raw.execute("SET LOCAL ROLE nexora_market_data_runtime")
+                yield self
+
+        def execute(self, query, params=()):
+            return self.raw.execute(query, params)
+
+    class RuntimePool:
+        @contextmanager
+        def connection(self):
+            yield RuntimeConnection(connection)
+
+        def close(self):
+            return None
+
+    tenant_expected = tenant_id
+    authentication = AuthenticationBoundary(
+        verifier=Verifier(), memberships=Memberships(),
+        issuer="https://issuer.example", audience="nexora-api",
+        revocations=NeverRevoked(),
+    )
+    database = PostgresTenantDatabase(
+        pool=RuntimePool(), authentication=authentication,
+        tenant_context_signing_key=TEST_CONTEXT_KEY,
+        tenant_context_key_id=TEST_CONTEXT_KEY_ID,
+        statement_timeout_ms=5000, lock_timeout_ms=1000,
+        idle_transaction_timeout_ms=5000,
+    )
+    writer = PostgresMarketObservationWriter(database)
+    observed_at = now - timedelta(minutes=2)
+    fetched_at = now - timedelta(minutes=1)
+
+    def observation(observation_id):
+        return PostgresMarketObservation(
+            observed_at=observed_at,
+            observation_id=observation_id,
+            instrument_id=instrument_id,
+            interval_code="1m",
+            source_id=manifest.provider_id,
+            fetched_at=fetched_at,
+            open=Decimal("1.1000000000"),
+            high=Decimal("1.2000000000"),
+            low=Decimal("1.0000000000"),
+            close=Decimal("1.1500000000"),
+            volume=Decimal("25.0000000000"),
+            quality_status="accepted",
+        )
+
+    inserted_id = uuid4()
+    inserted = writer.append_batch_with_rights(
+        (observation(inserted_id),),
+        bearer_token="rights-writer-token",
+        tenant_id=str(tenant_id),
+        now_ts=now_ts,
+        manifest=manifest,
+        attestation=attestation,
+        territory="DE",
+        rights_registry=PostgresRightsTrustRegistry(),
+    )
+    assert inserted == 1
+    stored = connection.execute(
+        "SELECT tenant_id,source_id,quality_status FROM nexora.market_observations WHERE observation_id=%s",
+        (inserted_id,),
+    ).fetchone()
+    assert stored == (tenant_id, "synthetic-pg-provider", "accepted")
+
+    # Revocation committed before a new write is observed by the same writer.
+    _tenant_transaction(connection, tenant_id)
+    connection.execute(
+        "SELECT nexora_private.revoke_rights_trust_key(%s,%s)",
+        (attestation.key_id, "synthetic_writer_revocation"),
+    )
+    connection.execute("COMMIT")
+    rejected_id = uuid4()
+    with pytest.raises(PermissionError, match="rights_approval_not_active_or_revoked"):
+        writer.append_batch_with_rights(
+            (observation(rejected_id),),
+            bearer_token="rights-writer-token",
+            tenant_id=str(tenant_id),
+            now_ts=now_ts,
+            manifest=manifest,
+            attestation=attestation,
+            territory="DE",
+            rights_registry=PostgresRightsTrustRegistry(),
+        )
+    assert connection.execute(
+        "SELECT count(*) FROM nexora.market_observations WHERE observation_id=%s",
+        (rejected_id,),
+    ).fetchone()[0] == 0

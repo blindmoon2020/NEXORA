@@ -430,6 +430,12 @@ REVOKE ALL ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text
 GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
     TO nexora_runtime,nexora_operations_runtime,nexora_api_runtime;
 
+-- The market-data runtime needs read-only access to the locked approval
+-- verifier so it can hold the approval/key locks during the ingestion write.
+GRANT USAGE ON SCHEMA nexora_private TO nexora_market_data_runtime;
+GRANT EXECUTE ON FUNCTION nexora_private.lock_active_rights_approval(text,text,text,char,char,bigint)
+    TO nexora_market_data_runtime;
+
 CREATE OR REPLACE VIEW nexora_private.active_rights_approvals AS
 SELECT approval.*
   FROM nexora_private.rights_approvals AS approval
