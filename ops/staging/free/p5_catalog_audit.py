@@ -108,13 +108,28 @@ QUERIES = {
                ) AS execute_grants
         FROM pg_proc AS p
         JOIN pg_namespace AS n ON n.oid = p.pronamespace
-        WHERE n.nspname IN ('nexora','nexora_private')
-          AND p.prosecdef
+        WHERE p.prosecdef
+          AND (
+              n.nspname IN ('nexora','nexora_private')
+              OR EXISTS (
+                  SELECT 1
+                    FROM pg_trigger AS attached
+                    JOIN pg_class AS relation ON relation.oid=attached.tgrelid
+                    JOIN pg_namespace AS relation_schema ON relation_schema.oid=relation.relnamespace
+                   WHERE attached.tgfoid=p.oid
+                     AND NOT attached.tgisinternal
+                     AND relation_schema.nspname IN ('nexora','nexora_private')
+              )
+          )
         ORDER BY n.nspname, p.proname, identity_arguments
     """,
     "triggers": """
         SELECT n.nspname AS schema_name, c.relname AS table_name,
                t.tgname AS trigger_name, t.tgenabled AS enabled_state,
+               trigger_schema.nspname AS trigger_function_schema,
+               p.proname AS trigger_function_name,
+               pg_get_function_identity_arguments(p.oid) AS trigger_function_identity_arguments,
+               COALESCE(array_to_string(p.proconfig, ','), '') AS trigger_function_settings,
                pg_get_userbyid(p.proowner) AS trigger_function_owner,
                p.prosecdef AS trigger_function_security_definer,
                pg_get_triggerdef(t.oid, true) AS definition
@@ -122,6 +137,7 @@ QUERIES = {
         JOIN pg_class AS c ON c.oid = t.tgrelid
         JOIN pg_namespace AS n ON n.oid = c.relnamespace
         JOIN pg_proc AS p ON p.oid = t.tgfoid
+        JOIN pg_namespace AS trigger_schema ON trigger_schema.oid = p.pronamespace
         WHERE NOT t.tgisinternal
           AND n.nspname IN ('nexora','nexora_private')
         ORDER BY n.nspname, c.relname, t.tgname
@@ -262,6 +278,29 @@ def invariant_findings(snapshot: dict) -> list[str]:
             findings.append(
                 f"runtime_role_owns_security_definer:{row['owner']}:{row['function_name']}"
             )
+    for row in snapshot["triggers"]:
+        trigger_ref = f"{row['schema_name']}.{row['table_name']}.{row['trigger_name']}"
+        if row["enabled_state"] not in {"O", "A"}:
+            findings.append(f"tenant_trigger_not_enabled:{trigger_ref}:{row['enabled_state']}")
+        if row["trigger_function_security_definer"]:
+            function_schema = row["trigger_function_schema"]
+            if function_schema not in {"nexora", "nexora_private"}:
+                findings.append(
+                    f"tenant_trigger_security_definer_outside_trusted_schema:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
+                )
+            settings = str(row["trigger_function_settings"] or "").replace(" ", "").lower()
+            search_path = next(
+                (part.split("=", 1)[1] for part in settings.split(",") if part.startswith("search_path=")),
+                "",
+            )
+            if not search_path.startswith("pg_catalog"):
+                findings.append(
+                    f"tenant_trigger_security_definer_search_path_unpinned:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
+                )
+            if row["trigger_function_owner"] in RUNTIME_ROLES:
+                findings.append(
+                    f"runtime_role_owns_tenant_trigger_function:{row['trigger_function_owner']}:{trigger_ref}"
+                )
     for row in snapshot["rls_policies"]:
         expression = " ".join(
             str(row.get(field) or "")
