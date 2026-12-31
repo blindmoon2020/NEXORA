@@ -175,6 +175,39 @@ def _fetch(connection, query: str, params: tuple = ()) -> list[dict]:
     return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
 
 
+def trigger_function_inventory(triggers: list[dict]) -> list[dict]:
+    """Deduplicate trigger functions and retain every attached trigger reference."""
+    inventory = {}
+    for trigger in triggers:
+        key = (
+            trigger["trigger_function_schema"],
+            trigger["trigger_function_name"],
+            trigger["trigger_function_identity_arguments"],
+        )
+        entry = inventory.setdefault(key, {
+            "schema_name": trigger["trigger_function_schema"],
+            "function_name": trigger["trigger_function_name"],
+            "identity_arguments": trigger["trigger_function_identity_arguments"],
+            "owner": trigger["trigger_function_owner"],
+            "security_definer": trigger["trigger_function_security_definer"],
+            "function_settings": trigger["trigger_function_settings"],
+            "definition": trigger["trigger_function_definition"],
+            "attached_triggers": [],
+        })
+        entry["attached_triggers"].append({
+            "schema_name": trigger["schema_name"],
+            "table_name": trigger["table_name"],
+            "trigger_name": trigger["trigger_name"],
+        })
+    return [
+        {**entry, "attached_triggers": sorted(
+            entry["attached_triggers"],
+            key=lambda item: (item["schema_name"], item["table_name"], item["trigger_name"]),
+        )}
+        for _, entry in sorted(inventory.items())
+    ]
+
+
 def build_snapshot(connection) -> dict:
     roles = _fetch(connection, QUERIES["roles"], (list(RUNTIME_ROLES),))
     memberships = _fetch(
@@ -186,6 +219,7 @@ def build_snapshot(connection) -> dict:
     policies = _fetch(connection, QUERIES["policies"])
     functions = _fetch(connection, QUERIES["security_definer_functions"])
     triggers = _fetch(connection, QUERIES["triggers"])
+    trigger_functions = trigger_function_inventory(triggers)
     grants = _fetch(connection, QUERIES["runtime_table_grants"], (list(RUNTIME_ROLES),))
     schema_create_grants = _fetch(connection, QUERIES["schema_create_grants"])
     server = _fetch(
@@ -194,7 +228,7 @@ def build_snapshot(connection) -> dict:
         "current_database() AS database_name, current_user AS audit_database_role",
     )[0]
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "observed_at_utc": datetime.now(timezone.utc).isoformat(),
         "commit_sha": os.environ.get("GITHUB_SHA", "local-or-unspecified"),
         "server": server,
@@ -205,6 +239,7 @@ def build_snapshot(connection) -> dict:
         "rls_policies": policies,
         "security_definer_functions": functions,
         "triggers": triggers,
+        "trigger_functions": trigger_functions,
         "runtime_table_grants": grants,
         "schema_create_grants": schema_create_grants,
     }
@@ -284,8 +319,16 @@ def invariant_findings(snapshot: dict) -> list[str]:
         trigger_ref = f"{row['schema_name']}.{row['table_name']}.{row['trigger_name']}"
         if row["enabled_state"] not in {"O", "A"}:
             findings.append(f"tenant_trigger_not_enabled:{trigger_ref}:{row['enabled_state']}")
+        function_schema = row["trigger_function_schema"]
+        if function_schema not in {"nexora", "nexora_private"}:
+            findings.append(
+                f"tenant_trigger_function_outside_trusted_schema:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
+            )
+        if row["trigger_function_owner"] in RUNTIME_ROLES:
+            findings.append(
+                f"runtime_role_owns_tenant_trigger_function:{row['trigger_function_owner']}:{trigger_ref}"
+            )
         if row["trigger_function_security_definer"]:
-            function_schema = row["trigger_function_schema"]
             if function_schema not in {"nexora", "nexora_private"}:
                 findings.append(
                     f"tenant_trigger_security_definer_outside_trusted_schema:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
@@ -299,10 +342,11 @@ def invariant_findings(snapshot: dict) -> list[str]:
                 findings.append(
                     f"tenant_trigger_security_definer_search_path_unpinned:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
                 )
-            if row["trigger_function_owner"] in RUNTIME_ROLES:
-                findings.append(
-                    f"runtime_role_owns_tenant_trigger_function:{row['trigger_function_owner']}:{trigger_ref}"
-                )
+    for row in snapshot.get("trigger_functions", []):
+        if not row.get("definition"):
+            findings.append(
+                f"tenant_trigger_function_definition_missing:{row['schema_name']}.{row['function_name']}"
+            )
     for row in snapshot["rls_policies"]:
         expression = " ".join(
             str(row.get(field) or "")
@@ -341,6 +385,8 @@ def main() -> int:
     print(f"rls_policies={len(snapshot['rls_policies'])}")
     print(f"security_definer_functions={len(snapshot['security_definer_functions'])}")
     print(f"triggers={len(snapshot['triggers'])}")
+    print(f"unique_trigger_functions={len(snapshot['trigger_functions'])}")
+    print(f"security_definer_trigger_functions={sum(bool(row['security_definer']) for row in snapshot['trigger_functions'])}")
     print(f"automated_invariant_findings={len(findings)}")
     for finding in findings:
         print(f"FINDING {finding}")
