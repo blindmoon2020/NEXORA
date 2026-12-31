@@ -2,7 +2,7 @@ name: NEXORA P5 Tenant Isolation Catalog Audit
 
 on:
   push:
-    branches: ["audit/p5/**"]
+    branches: ["audit/p5-*"]
   pull_request:
     branches: ["main"]
 
