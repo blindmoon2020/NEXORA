@@ -4,13 +4,14 @@
 **P5 status:** engineering audit started; not accepted.  
 **Audit report:** [P5 Tenant Isolation Audit & Recovery](P5_TENANT_ISOLATION_AUDIT_RECOVERY_2026-12-28.md).
 
-- Added a read-only catalog collector and a dedicated PostgreSQL 16.16 CI workflow.
-- Expanded catalog snapshot: 37 tenant-owned relations with 37 RLS policies; 10 private tenant metadata tables; 30 SECURITY DEFINER functions; 51 triggers; 0 runtime-role memberships; 0 automated invariant findings.
-- The 30 SECURITY DEFINER functions all have pinned `search_path` beginning with `pg_catalog`; none grants EXECUTE to PUBLIC and none is owned by an application/runtime role. Runtime roles have no direct grants on the 10 private tenant metadata tables.
-- Latest PostgreSQL 16.16 catalog workflow [52927052280](https://github.com/blindmoon2020/NEXORA/actions/runs/52927052280) passed; one PG16 integration test passed in 0.88s.
-- Latest evidence artifact: `18313693524`; ZIP SHA-256 `326272a79bb4f152d01f0b820550e141fdfac41393366f3909a1421bccf14745`; catalog JSON SHA-256 `c6f4c4daf74216d3531734808beba9d8047fa3fa7844fda85d2b19f5ca07e11e`.
+- Added a read-only PostgreSQL catalog collector, a dedicated PG16.16 workflow, and source-level audit of SECURITY DEFINER routines and trigger functions.
+- Historical catalog baseline: 37 tenant-owned relations with 37 RLS policies; 10 private tenant metadata tables; 30 application SECURITY DEFINER functions; 50 application triggers after excluding one test-only fixture; 28 unique trigger functions, 6 SECURITY DEFINER. The historical artifact's fixture row was filtered in memory and is not proof of a post-teardown catalog.
+- Corrected the workflow so pytest fixture teardown drops both test-only provisioning hooks before a separate collector process captures the catalog; the new collector never filters fixture rows and fails if fixture trigger/function names remain. Current-head clean snapshot validation is pending.
+- Added a deduplicated 28-function trigger inventory with full source definitions, owners, schemas, SECURITY DEFINER flags, settings and attached-trigger references. Static checks now enforce trusted schemas, non-runtime ownership, pinned SECURITY DEFINER search paths, complete definitions and flag dynamic-SQL candidates for review.
+- Historical adversarial run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): 24 passed / 0 failed. Current-head P5 workflow [52955747194](https://github.com/blindmoon2020/NEXORA/actions/runs/52955747194) and PostgreSQL 16 integration [52955747203](https://github.com/blindmoon2020/NEXORA/actions/runs/52955747203) are queued; no current-head pass is claimed.
+- Detailed review: [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md).
 
-**Limitations:** ephemeral CI only. Two-tenant adversarial tests, forged/expired context and pooled-connection reuse, Outbox crash/fencing and audit-chain fault tests, deployed Staging catalog and independent Security/Database/Operations review remain open. P5 is not accepted.
+**Limitations:** evidence is ephemeral CI only. Privileged TRUNCATE/trigger-disable paths, external immutable audit anchoring, actor attribution semantics, deployed Staging catalog/ACL snapshot, witnessed recovery and independent Security/Database/Operations review remain open. P5 is not accepted.
 
 **Upstream gates:** P2 and P3 remain not production accepted. P4's atomic provider-to-PostgreSQL engineering path has exact-head CI and PostgreSQL 16 end-to-end evidence in PR #426, but P4 remains open pending qualified legal/provider rights, independent review and off-host signed audit-head anchoring. This P5 branch does not waive or imply closure of upstream gates.
 
