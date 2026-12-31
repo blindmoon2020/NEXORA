@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -245,6 +246,12 @@ def build_snapshot(connection) -> dict:
     }
 
 
+def _has_dynamic_sql_candidate(definition: str) -> bool:
+    """Conservative lexical screen; candidates require manual review, not auto execution."""
+    source = re.sub(r"--[^\\n]*|/\\*.*?\\*/", " ", definition or "", flags=re.DOTALL)
+    return bool(re.search(r"\\bEXECUTE\\b|\\bformat\\s*\\(", source, flags=re.IGNORECASE))
+
+
 def invariant_findings(snapshot: dict) -> list[str]:
     findings: list[str] = []
     roles = {row["rolname"]: row for row in snapshot["runtime_roles"]}
@@ -319,6 +326,8 @@ def invariant_findings(snapshot: dict) -> list[str]:
         trigger_ref = f"{row['schema_name']}.{row['table_name']}.{row['trigger_name']}"
         if row["enabled_state"] not in {"O", "A"}:
             findings.append(f"tenant_trigger_not_enabled:{trigger_ref}:{row['enabled_state']}")
+        if row["trigger_name"].startswith("nexora_test_"):
+            findings.append(f"test_fixture_trigger_remains:{trigger_ref}")
         function_schema = row["trigger_function_schema"]
         if function_schema not in {"nexora", "nexora_private"}:
             findings.append(
@@ -343,10 +352,13 @@ def invariant_findings(snapshot: dict) -> list[str]:
                     f"tenant_trigger_security_definer_search_path_unpinned:{trigger_ref}:{function_schema}.{row['trigger_function_name']}"
                 )
     for row in snapshot.get("trigger_functions", []):
+        function_ref = f"{row['schema_name']}.{row['function_name']}"
+        if row["function_name"].startswith("nexora_test_"):
+            findings.append(f"test_fixture_trigger_function_remains:{function_ref}")
         if not row.get("definition"):
-            findings.append(
-                f"tenant_trigger_function_definition_missing:{row['schema_name']}.{row['function_name']}"
-            )
+            findings.append(f"tenant_trigger_function_definition_missing:{function_ref}")
+        elif _has_dynamic_sql_candidate(row["definition"]):
+            findings.append(f"tenant_trigger_function_dynamic_sql_requires_review:{function_ref}")
     for row in snapshot["rls_policies"]:
         expression = " ".join(
             str(row.get(field) or "")
