@@ -5222,3 +5222,40 @@ def test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc(post
             WHERE tenant_id=%s AND portfolio_id=%s""",
         (tenant_b, portfolio_b),
     ).fetchone()[0] == 0
+
+
+def test_readonly_tenant_context_resolves_key_by_tenant_when_key_ids_repeat(postgres):
+    """A shared key_id across tenants must never make read-only context selection ambiguous."""
+    connection = postgres
+    tenant_a, tenant_b = sorted((uuid4(), uuid4()), key=str)
+    key_id = "p5-shared-key-id-review"
+    keys = {
+        tenant_a: hashlib.sha256(b"p5-readonly-key-a" + tenant_a.bytes).digest(),
+        tenant_b: hashlib.sha256(b"p5-readonly-key-b" + tenant_b.bytes).digest(),
+    }
+    for tenant_id in (tenant_a, tenant_b):
+        _create_test_tenant(connection, tenant_id, label="readonly-key-id")
+        connection.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (key_id, tenant_id, keys[tenant_id]),
+        )
+
+    for tenant_id in (tenant_a, tenant_b):
+        connection.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        try:
+            connection.execute("SET LOCAL ROLE nexora_runtime_test")
+            establish_tenant_context(
+                connection,
+                tenant_id=str(tenant_id),
+                subject_id="readonly-shared-key-id-review",
+                scopes=TEST_CONTEXT_SCOPES,
+                signing_key=keys[tenant_id],
+                key_id=key_id,
+            )
+            assert connection.execute(
+                "SELECT nexora_private.current_tenant_id()"
+            ).fetchone()[0] == str(tenant_id)
+        finally:
+            connection.execute("ROLLBACK")
