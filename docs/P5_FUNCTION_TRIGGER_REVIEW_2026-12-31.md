@@ -267,3 +267,47 @@ Observed metrics:
 **Scope limitation:** this successful run is from commit `639bc26...`, before the three added tests for signed-subject mismatch, audit actor attribution, and privileged-role TRUNCATE/trigger-disable. The artifact's `by_test` inventory does not include those three test names. It must not be cited as evidence that the new tests passed.
 
 Exact-head PostgreSQL 16 run [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951), on source commit `7682d3cc44332c6c4213584720231e8f522f1f3e`, is still executing the outbox test step. It is the run that can validate the three new tests. As of this documentation update, it has no Artifact; do not infer a result.
+
+
+## 10. Exact-head PostgreSQL 16 negative tests and recovery evidence — 2027-01-01
+
+The earlier pending statements in sections 8–9 are superseded by this exact-head run result.
+
+Workflow: [PostgreSQL 16 Integration run 52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937)  
+Tested source commit: `95b2f1144626159acb276378f7ebc957e134e5f3`.  
+Job conclusion: success. All nine workflow steps completed successfully, including PostgreSQL 16 outbox/recovery tests, metrics validation and artifact upload.
+
+Artifact:
+- Artifact ID: `18329074284`
+- Name: `postgres16-worker-recovery-metrics-52964289937`
+- ZIP SHA-256 independently computed: `b4c6a37fd27784cd22a76a68dbbecb862bf23c6c91989cf3b402c91a2d19cf69`
+- GitHub artifact digest: `sha256:b4c6a37fd27784cd22a76a68dbbecb862bf23c6c91989cf3b402c91a2d19cf69` (exact match)
+- JSON SHA-256 independently computed: `1db6cf874b55399a7ef9207504fe6af7c909904fe2f3427bb9a320b985a04b9d`
+- JSON `.sha256` sidecar: exact match.
+- Metrics schema: version 3.
+
+Test inventory:
+- 83 passed, 0 failed.
+- The JSON `test_summary.test_names` array contains all three required tests:
+  1. `test_worker_claim_rejects_identity_mismatch_with_existing_signed_context`
+  2. `test_outbox_audit_preserves_worker_subject_separately_from_database_principal`
+  3. `test_worker_and_operations_roles_cannot_truncate_audit_or_disable_triggers` (both runtime-role parameterizations are present).
+- Validator now fails if any required test name is missing from the JSON inventory.
+- The expected PermissionError from the signed-subject mismatch test is explicitly classified as an expected negative path, not an operational error.
+
+Observed metrics:
+- 1,136 successful benchmark events; 39.372391 events/sec.
+- Claim-to-ACK P50/P95/P99: 130.953955 / 799.076965 / 1,103.91828 ms.
+- 295,386 instrumented operations.
+- Unexpected operational errors: 0; operational error rate: 0.0.
+- Expected negative-path outcomes: 21.
+- Pool wait P50/P95/P99: 0.006971 / 0.010486 / 0.021475 ms; pool wait timeouts: 2.
+
+Scope and residuals:
+- This is successful synthetic PostgreSQL 16 CI evidence for the current tested commit, not production performance or availability evidence.
+- The initial worker identity self-assertion gap remains open: the mismatch test only rejects switching after a signed tenant subject is already established. It does not independently authenticate the initial worker identity when no tenant context exists.
+- Worker subject vs database principal are kept distinct in audit records, but this test does not establish an external signature for the worker subject.
+- Runtime-role TRUNCATE/trigger-disable denials do not prevent owner/superuser actions. Privileged-path controls and off-host signed audit anchoring remain required.
+- Deployed Staging evidence and independent Security/Database/Operations review remain outstanding.
+
+**Status: P5 OPEN / NOT ACCEPTED.** Do not merge PR #427.
