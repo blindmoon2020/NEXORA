@@ -727,3 +727,26 @@ Run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/529588186
 - Fresh PostgreSQL 16 and broad PostgreSQL integration workflows are pending against the corrected head. No result is claimed until both complete.
 - The focused exact-head P5 recovery run [52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937) remains successful: 83/83, schema v3, all three negative tests present in JSON, ZIP and JSON hashes independently verified.
 - P5 remains OPEN / NOT ACCEPTED.
+
+
+---
+
+# Verified checkpoint — 2027-01-01 (P5 and local web staging)
+
+## P5 — Tenant isolation, audit integrity and recovery
+
+**Exact tested source head:** `c633e373924bd552f5bfc0eb2dda78cd5bd66f02`.
+
+- PostgreSQL 16 Worker/Outbox run [53101392639](https://github.com/blindmoon2020/NEXORA/actions/runs/53101392639): 84 passed, 0 failed; 3 required P5 negative-test names present; 0 unexpected operational errors.
+- Worker benchmark: 1,168 successful events, 34.35236 events/sec; claim-to-ACK P50/P95/P99 119.260563 / 1,287.874152 / 1,821.469536 ms; worker capacities 8/16/32; 27 lease takeovers, 7 replays, 4 retries.
+- PostgreSQL 16 backup/WAL-PITR run [53101392699](https://github.com/blindmoon2020/NEXORA/actions/runs/53101392699): all steps passed; PostgreSQL 16.16; 4 archived WAL segments; base backup manifest verified; PITR restored markers A/B and excluded C. Synthetic PITR data-loss window 0.763887 seconds; recovery-start-to-query 1.029589 seconds.
+- Both ZIP artifact SHA-256 values were independently recomputed and matched GitHub's artifact digests. Worker JSON digest also matched its embedded sidecar.
+- Detailed evidence: [P5 PostgreSQL 16 Recovery Evidence](P5_POSTGRES16_RECOVERY_EVIDENCE_2027-01-01.md).
+
+**Disposition: OPEN / NOT ACCEPTED.** These are ephemeral synthetic CI results, not production RPO/RTO or SLA evidence. Initial worker identity binding, privileged owner/superuser paths, external signed/off-host audit anchoring, deployed persistent Staging, restore witness and independent Security/Database/Operations review remain open. PR #427 remains Draft/open/unmerged.
+
+## Local Web Staging workstream
+
+A separate branch, `feature/local-staging-web-2027-01-01`, was created from `main` at `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`. It is intentionally isolated from PR #427 and begins with a loopback-only static web shell, local CMD launcher, health contract and tests. It does not yet connect the authenticated API, PostgreSQL, external providers or live market feeds. The detailed plan is in [LOCAL_WEB_STAGING_PLAN.md](LOCAL_WEB_STAGING_PLAN.md).
+
+The local web workstream does not replace or reorder P1–P8. The next implementation gates remain secure local execution, authenticated API composition, rights-approved data adapters, tenant-scoped read-only portfolio views, Risk Gate and paper-only workflow, then a measured prolonged test period.
