@@ -704,3 +704,15 @@ Run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/529588186
 - This is an earlier source commit and does **not** include the three new negative tests. It is valid recovery baseline evidence only.
 - Exact-head run [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951) on commit `7682d3cc44332c6c4213584720231e8f522f1f3e` remains in progress at the PostgreSQL 16 outbox test step and has no artifact yet. It must validate the three new tests before they can be marked passing.
 - P5 remains OPEN / NOT ACCEPTED. Do not merge PR #427.
+
+
+### Exact-head PostgreSQL 16 recovery verification — 2027-01-01
+
+- Run [52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937) completed successfully on commit `95b2f1144626159acb276378f7ebc957e134e5f3`; all nine workflow steps succeeded.
+- Artifact `18329074284`; ZIP SHA-256 independently verified against GitHub digest: `b4c6a37fd27784cd22a76a68dbbecb862bf23c6c91989cf3b402c91a2d19cf69`.
+- JSON SHA-256 `1db6cf874b55399a7ef9207504fe6af7c909904fe2f3427bb9a320b985a04b9d`, exact match with embedded sidecar; schema version 3.
+- **83 passed / 0 failed.** JSON test inventory explicitly contains all three new P5 negative tests, including both worker/operations role parameterizations.
+- Metrics: 1,136 successful benchmark events; 39.372391 events/sec; claim-to-ACK P50/P95/P99 130.953955 / 799.076965 / 1,103.91828 ms; 295,386 instrumented operations; zero unexpected operational errors; 21 expected negative-path outcomes.
+- The expected PermissionError from the signed-subject mismatch test is correctly classified; validator requires the three test names in JSON.
+- This is synthetic CI evidence only. Initial worker identity authentication, privileged owner/superuser controls, external audit anchoring, deployed Staging evidence and independent reviews remain open.
+- **P5 remains OPEN / NOT ACCEPTED.** PR #427 remains Draft and unmerged.
