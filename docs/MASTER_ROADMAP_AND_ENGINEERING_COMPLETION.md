@@ -716,3 +716,14 @@ Run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/529588186
 - The expected PermissionError from the signed-subject mismatch test is correctly classified; validator requires the three test names in JSON.
 - This is synthetic CI evidence only. Initial worker identity authentication, privileged owner/superuser controls, external audit anchoring, deployed Staging evidence and independent reviews remain open.
 - **P5 remains OPEN / NOT ACCEPTED.** PR #427 remains Draft and unmerged.
+
+
+### Broad PostgreSQL integration follow-up — 2027-01-01
+
+- Run [52964289783](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289783) failed before WAL/PITR: one lifecycle actor test attempted `SET LOCAL ROLE nexora`, but its fixture creates `nexora_runtime_test`.
+- Commit `5053d1270ee0798062c07f317dfadbed2d2d84c1` changes only that test role reference to the fixture-provisioned `nexora_runtime_test`.
+- The WAL/PITR step was skipped because the preceding pytest step failed; the two-drill metrics assertion then failed because only the logical backup drill had been recorded. WAL/PITR itself was not executed in that run.
+- The runtime-security audit's failure log was the expected negative half of a test that temporarily grants UPDATE to the API role to prove the auditor detects ACL drift, then revokes it in a `finally` block.
+- Fresh PostgreSQL 16 and broad PostgreSQL integration workflows are pending against the corrected head. No result is claimed until both complete.
+- The focused exact-head P5 recovery run [52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937) remains successful: 83/83, schema v3, all three negative tests present in JSON, ZIP and JSON hashes independently verified.
+- P5 remains OPEN / NOT ACCEPTED.
