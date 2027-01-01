@@ -11,6 +11,7 @@ dependencies = ["defusedxml>=0.7.1,<1.0"]
 
 [project.scripts]
 nexora-worker = "nexora.runtime.worker_cli:main"
+nexora-local-web = "nexora.web.local_server:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=9.2.0"]
