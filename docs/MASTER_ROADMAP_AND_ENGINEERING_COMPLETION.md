@@ -1,3 +1,22 @@
+# P5 Tenant Isolation & Audit Integrity — kickoff continuation (2026-12-31)
+
+**Branch:** `audit/p5-tenant-isolation-integrity-2026-12-31` (based on main `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`).  
+**P5 status:** engineering audit started; not accepted.  
+**Audit report:** [P5 Tenant Isolation Audit & Recovery](P5_TENANT_ISOLATION_AUDIT_RECOVERY_2026-12-28.md).
+
+- Added a read-only PostgreSQL catalog collector, a dedicated PG16.16 workflow, and source-level audit of SECURITY DEFINER routines and trigger functions.
+- Clean post-teardown PostgreSQL 16.16 catalog run [52958818623](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818623): **29/29 tests passed**; no fixture trigger/function rows; 37 tenant tables / 37 RLS policies; 10 private tenant tables; 30 active SECURITY DEFINER functions; 50 enabled application triggers; 28 unique trigger functions (6 SECURITY DEFINER); 0 runtime-role memberships; 0 automated findings.
+- Artifact 18326024407; ZIP SHA-256 `8370633b947d34929d724920ec38e12df508c62b5546b8646128c3e1b0627840`; independently recomputed JSON SHA-256 `d0d6eac17485eaaeb1ae7ebebeb812bb2d39077622124a3d9e5a4830761d688c`, matching the embedded sidecar.
+- All 28 trigger-function definitions and 50 trigger attachments have been inventoried and semantically grouped. Open review items: signed actor attribution for outbox audit, worker/lease-to-subject binding, reconciliation evidence provenance, tenant-control actor binding, TRUNCATE/privileged paths, key-material lifecycle and off-host audit-head anchoring.
+- PostgreSQL 16 outbox Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) is still running; a separate broad integration run [52958818599](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818599) failed on a missing test role and incomplete recovery metrics. No Crash/Recovery acceptance is claimed.
+- Detailed review: [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md).
+
+**Limitations:** evidence is ephemeral CI only. Privileged TRUNCATE/trigger-disable paths, external immutable audit anchoring, actor attribution semantics, deployed Staging catalog/ACL snapshot, witnessed recovery and independent Security/Database/Operations review remain open. P5 is not accepted.
+
+**Upstream gates:** P2 and P3 remain not production accepted. P4's atomic provider-to-PostgreSQL engineering path has exact-head CI and PostgreSQL 16 end-to-end evidence in PR #426, but P4 remains open pending qualified legal/provider rights, independent review and off-host signed audit-head anchoring. This P5 branch does not waive or imply closure of upstream gates.
+
+---
+
 # Verified status update — 2026-12-27 (PR #370)
 
 **Main commit:** `a61f13ab96788a53d6f4a84ea9de8aafc7b1a161`  
@@ -602,3 +621,132 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## 0D. P5 two-tenant adversarial and Crash/Recovery checkpoint — 2026-12-31
+
+**Current P5 audit branch:** `audit/p5-tenant-isolation-integrity-2026-12-31`  
+**Dedicated two-tenant/catalog workflow:** [52933088588](https://github.com/blindmoon2020/NEXORA/actions/runs/52933088588)  
+**PG16 worker Crash/Recovery workflow:** [52927314069](https://github.com/blindmoon2020/NEXORA/actions/runs/52927314069)
+
+- Dedicated P5 PG16 gate: **6/6 passed in 1.08s** — RLS read/write isolation, missing context fail-closed, portfolio API tenant scoping, cross-tenant approval invisibility, tenant-bound key non-reuse, and catalog invariant audit.
+- Catalog artifact: ID `18316670938`; ZIP SHA-256 `7b91d823718f972b744fe6a1868150a9edd2379a70e9b7aae547e4f64fb6e34a`.
+- PG16 Crash/Recovery: **78/78 passed**, 0 failures, 0 unexpected operational errors; process termination, transaction rollback, lease reclaim/fencing, replay/idempotency, backend/database restart, pool reuse and multi-tenant worker stress exercised.
+- 10-minute worker-pool context soak: 574,449 successful operations; 0 failed operations; 0.0% measured error rate (synthetic CI only).
+- Recovery metrics JSON SHA-256: `7d21d0dcfdc0d78a1e65970aa858e9ebd8605893b2e510338cab7f36d13a086b`; artifact ID `18315020769`.
+
+**Still open:** detailed SECURITY DEFINER business-logic/dynamic-SQL review, Trigger transition semantics, complete private/partition ACL review, deployed Staging catalog/ACL evidence, external audit anchoring and independent Security/Database/Operations review. CI evidence is not production certification. **P5 remains OPEN / NOT ACCEPTED.**
+
+
+## 0E. P5 SECURITY DEFINER search-path trust gate — 2026-12-31
+
+- The P5 catalog collector now resolves SECURITY DEFINER `search_path` entries and records schema owners/CREATE grantees. It rejects missing schemas, runtime-owned schemas and CREATE grants to PUBLIC/runtime roles.
+- Six negative-path unit tests cover PUBLIC/runtime CREATE, runtime ownership, unresolved schemas and safe pinned paths.
+- Dedicated P5 PG16 run [52933883299](https://github.com/blindmoon2020/NEXORA/actions/runs/52933883299): **12 passed in 0.70s**, zero automated catalog findings; artifact ID `18317650583`, ZIP SHA-256 `85bb6061270fefa9846ce9a99bd105e4aecef4616acfcea790ae3e0e0d5d2cbe`.
+- Remaining manual source review of all 30 SECURITY DEFINER bodies and 51 triggers, full ACL inventory, deployed Staging evidence and independent review remains open. P5 is still OPEN / NOT ACCEPTED.
+
+
+## 0F. P5 missing/forged/expired tenant-context gate — 2026-12-31
+
+- Added PostgreSQL 16 adversarial checks proving that a forged legacy `nexora.tenant_id` GUC cannot authorize RLS access and an expired, otherwise correctly signed tenant context is rejected.
+- Dedicated P5 workflow [52934854325](https://github.com/blindmoon2020/NEXORA/actions/runs/52934854325): **14 passed in 0.96s**, 0 automated catalog findings; artifact ID `18317900734`, ZIP SHA-256 `b81c161fba5f4de0bc382b8478199f8b492f478e2205f322dfa7d6231ca00ef2`.
+- P5 synthetic CI now covers missing, forged, expired and cross-tenant context cases. Deployed Staging evidence, complete source/ACL review, external audit anchoring and independent Security/Database/Operations acceptance remain open.
+
+
+## 0G. P5 detailed function/trigger review — 2026-12-31
+
+- Added `docs/P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md` with a live-catalog review of all 30 SECURITY DEFINER functions and all 50 application triggers.
+- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **29 passed, 0 failed**; artifact ID `18325888337`, ZIP SHA-256 `0033fa9374c2822f03fcabebb4931267eac8bef15f89758d28131851618617e8`.
+- Catalog: 37 tenant relations/37 RLS policies; 10 private tenant tables; 30 SECURITY DEFINER functions; 50 enabled application triggers; 28 distinct trigger functions; 0 runtime-role memberships; 0 automated findings.
+- Fixed database-side signed actor/scope checks for paper-account initialization, paper fills, membership audit writes and paper-order lifecycle events. Removed test-only key-provisioning trigger contamination and expanded trigger-function catalog checks. Added a negative test for a paper fill missing the signed `paper_order:fill` scope.
+- P5 is still OPEN / NOT ACCEPTED pending the full crash/recovery rerun after aligning paper lifecycle test actors with signed tenant context, deployed Staging evidence, external immutable audit anchoring and independent review.
+
+
+### P5 Crash/Recovery rerun status — 2026-12-31
+
+- First full PR-code PostgreSQL 16 run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049): 75 passed / 3 failed in 651 seconds. Failures were stale paper lifecycle test actor fixtures, not a rollback of the signed-subject trigger guard.
+- Updated the outbox integration fixtures to use the signed tenant subject `outbox-test-service`.
+- Full reruns are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037). Current-code Crash/Recovery acceptance remains pending.
+
+
+### P5 execution continuation — 2026-12-31 (latest)
+
+- Clean catalog workflow [52958818623](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818623) completed **29/29 passed** on PostgreSQL 16.16; artifact ID `18326024407`; ZIP SHA-256 `8370633b947d34929d724920ec38e12df508c62b5546b8646128c3e1b0627840`; catalog JSON SHA-256 `d0d6eac17485eaaeb1ae7ebebeb812bb2d39077622124a3d9e5a4830761d688c`.
+- Catalog reconciliation: 50 enabled application triggers, 28 unique trigger functions, 6 SECURITY DEFINER trigger functions, 0 fixture rows; all 28 definitions captured and 50 trigger attachments accounted for.
+- Full source semantics and residuals are recorded in `docs/P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md`.
+- Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) is still in progress at the PostgreSQL 16 outbox test step; no artifact is available and no result is claimed.
+- Commit `61c64dba614e4632644e2f7715d9ec9b52306f05` adds three negative PostgreSQL tests for signed-subject mismatch after context establishment, distinct worker-subject/DB-principal audit attribution, and runtime/operations TRUNCATE/trigger-disable denial. The tests have not yet run on PostgreSQL 16; the earlier Crash/Recovery run does not include this commit.
+- **Identity boundary remains open:** the new mismatch test covers an already-established signed context only. Initial worker identity binding when no context exists still requires a trusted worker-to-subject mapping; passing `worker_id` into context establishment is not independent authentication.
+- **Current P5 decision:** OPEN / NOT ACCEPTED. Continue two-tenant and crash/recovery validation, privileged-owner controls, signed evidence provenance, external audit anchoring, and independent review. Do not merge PR #427.
+
+
+### Exact-head CI launched for current P5 branch head — 2026-12-31
+
+Current branch head: `7682d3cc44332c6c4213584720231e8f522f1f3e`.
+
+- PostgreSQL 16 Integration [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951) — running; the job is still initializing its PostgreSQL service. This workflow includes the outbox crash/recovery instrumentation and is the first exact-head execution that can validate the newly added negative tests.
+- P5 Tenant Isolation Catalog Audit [52959914691](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914691) — running; PostgreSQL service initialization in progress.
+- NEXORA CI [52959914669](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914669) — queued.
+- Worker Soak [52959914653](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914653) — pending.
+- Security Checks [52959914720](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914720) — queued.
+- S3-Compatible Backup Integration [52959914677](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914677) — queued.
+- Local R2 Integration [52959914746](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914746) — completed successfully; no artifact was returned by the artifact listing.
+
+The older Crash/Recovery run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645) remains in progress on an earlier source commit and has no artifact yet. It is tracked separately and is not substituted for exact-head validation. No current-head PostgreSQL result or SHA-256 is claimed until the new run completes and its artifact is independently verified.
+
+
+### PostgreSQL 16 recovery artifact independently verified — 2026-12-31
+
+Run [52958818645](https://github.com/blindmoon2020/NEXORA/actions/runs/52958818645), source commit `639bc26f352abad66445fad3ab8a9fa39c5d9cd2`, completed successfully. Artifact ID `18327083954` was downloaded and independently checked:
+- ZIP SHA-256: `9d6de8c91455a8da017f44cbc1bddaaf21bd649d72e027100c1b672277800fa4` — matches GitHub artifact digest.
+- JSON SHA-256: `26fef577e76fba25ce5783e2b7b4457ff7f8ea798ba8deffebb44bd7c3d4a32c` — matches the embedded sidecar and `sha256sum -c`.
+- 78/78 tests passed; 1,264 successful benchmark events; 58.409577 events/sec; 599,007 instrumented operations; zero unexpected operational errors; 27 lease takeovers; 7 replays; 4 retries; Inbox duplicate suppression 7; Outbox enqueue idempotency 1.
+- This is an earlier source commit and does **not** include the three new negative tests. It is valid recovery baseline evidence only.
+- Exact-head run [52959914951](https://github.com/blindmoon2020/NEXORA/actions/runs/52959914951) on commit `7682d3cc44332c6c4213584720231e8f522f1f3e` remains in progress at the PostgreSQL 16 outbox test step and has no artifact yet. It must validate the three new tests before they can be marked passing.
+- P5 remains OPEN / NOT ACCEPTED. Do not merge PR #427.
+
+
+### Exact-head PostgreSQL 16 recovery verification — 2027-01-01
+
+- Run [52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937) completed successfully on commit `95b2f1144626159acb276378f7ebc957e134e5f3`; all nine workflow steps succeeded.
+- Artifact `18329074284`; ZIP SHA-256 independently verified against GitHub digest: `b4c6a37fd27784cd22a76a68dbbecb862bf23c6c91989cf3b402c91a2d19cf69`.
+- JSON SHA-256 `1db6cf874b55399a7ef9207504fe6af7c909904fe2f3427bb9a320b985a04b9d`, exact match with embedded sidecar; schema version 3.
+- **83 passed / 0 failed.** JSON test inventory explicitly contains all three new P5 negative tests, including both worker/operations role parameterizations.
+- Metrics: 1,136 successful benchmark events; 39.372391 events/sec; claim-to-ACK P50/P95/P99 130.953955 / 799.076965 / 1,103.91828 ms; 295,386 instrumented operations; zero unexpected operational errors; 21 expected negative-path outcomes.
+- The expected PermissionError from the signed-subject mismatch test is correctly classified; validator requires the three test names in JSON.
+- This is synthetic CI evidence only. Initial worker identity authentication, privileged owner/superuser controls, external audit anchoring, deployed Staging evidence and independent reviews remain open.
+- **P5 remains OPEN / NOT ACCEPTED.** PR #427 remains Draft and unmerged.
+
+
+### Broad PostgreSQL integration follow-up — 2027-01-01
+
+- Run [52964289783](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289783) failed before WAL/PITR: one lifecycle actor test attempted `SET LOCAL ROLE nexora`, but its fixture creates `nexora_runtime_test`.
+- Commit `5053d1270ee0798062c07f317dfadbed2d2d84c1` changes only that test role reference to the fixture-provisioned `nexora_runtime_test`.
+- The WAL/PITR step was skipped because the preceding pytest step failed; the two-drill metrics assertion then failed because only the logical backup drill had been recorded. WAL/PITR itself was not executed in that run.
+- The runtime-security audit's failure log was the expected negative half of a test that temporarily grants UPDATE to the API role to prove the auditor detects ACL drift, then revokes it in a `finally` block.
+- Fresh PostgreSQL 16 and broad PostgreSQL integration workflows are pending against the corrected head. No result is claimed until both complete.
+- The focused exact-head P5 recovery run [52964289937](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289937) remains successful: 83/83, schema v3, all three negative tests present in JSON, ZIP and JSON hashes independently verified.
+- P5 remains OPEN / NOT ACCEPTED.
+
+
+---
+
+# Verified checkpoint — 2027-01-01 (P5 and local web staging)
+
+## P5 — Tenant isolation, audit integrity and recovery
+
+**Exact tested source head:** `c633e373924bd552f5bfc0eb2dda78cd5bd66f02`.
+
+- PostgreSQL 16 Worker/Outbox run [53101392639](https://github.com/blindmoon2020/NEXORA/actions/runs/53101392639): 84 passed, 0 failed; 3 required P5 negative-test names present; 0 unexpected operational errors.
+- Worker benchmark: 1,168 successful events, 34.35236 events/sec; claim-to-ACK P50/P95/P99 119.260563 / 1,287.874152 / 1,821.469536 ms; worker capacities 8/16/32; 27 lease takeovers, 7 replays, 4 retries.
+- PostgreSQL 16 backup/WAL-PITR run [53101392699](https://github.com/blindmoon2020/NEXORA/actions/runs/53101392699): all steps passed; PostgreSQL 16.16; 4 archived WAL segments; base backup manifest verified; PITR restored markers A/B and excluded C. Synthetic PITR data-loss window 0.763887 seconds; recovery-start-to-query 1.029589 seconds.
+- Both ZIP artifact SHA-256 values were independently recomputed and matched GitHub's artifact digests. Worker JSON digest also matched its embedded sidecar.
+- Detailed evidence: [P5 PostgreSQL 16 Recovery Evidence](P5_POSTGRES16_RECOVERY_EVIDENCE_2027-01-01.md).
+
+**Disposition: OPEN / NOT ACCEPTED.** These are ephemeral synthetic CI results, not production RPO/RTO or SLA evidence. Initial worker identity binding, privileged owner/superuser paths, external signed/off-host audit anchoring, deployed persistent Staging, restore witness and independent Security/Database/Operations review remain open. PR #427 remains Draft/open/unmerged.
+
+## Local Web Staging workstream
+
+A separate branch, `feature/local-staging-web-2027-01-01`, was created from `main` at `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`. It is intentionally isolated from PR #427 and begins with a loopback-only static web shell, local CMD launcher, health contract and tests. It does not yet connect the authenticated API, PostgreSQL, external providers or live market feeds. The detailed plan is in [LOCAL_WEB_STAGING_PLAN.md](LOCAL_WEB_STAGING_PLAN.md).
+
+The local web workstream does not replace or reorder P1–P8. The next implementation gates remain secure local execution, authenticated API composition, rights-approved data adapters, tenant-scoped read-only portfolio views, Risk Gate and paper-only workflow, then a measured prolonged test period.

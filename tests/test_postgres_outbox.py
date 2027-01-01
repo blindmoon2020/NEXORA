@@ -30,6 +30,19 @@ pytestmark = pytest.mark.skipif(not DSN, reason="NEXORA_TEST_POSTGRES_DSN is not
 MIGRATIONS = Path(__file__).parents[1] / "db" / "postgresql"
 
 
+def set_tenant_for_paper_seed(connection, tenant_id):
+    """Use the signed paper-fill scope only while seeding authoritative source rows."""
+    previous = os.environ.get("NEXORA_TENANT_CONTEXT_SCOPES")
+    os.environ["NEXORA_TENANT_CONTEXT_SCOPES"] = "outbox:worker,paper_order:fill"
+    try:
+        set_tenant(connection, tenant_id)
+    finally:
+        if previous is None:
+            os.environ.pop("NEXORA_TENANT_CONTEXT_SCOPES", None)
+        else:
+            os.environ["NEXORA_TENANT_CONTEXT_SCOPES"] = previous
+
+
 @pytest.fixture(scope="module", autouse=True)
 def schema():
     with psycopg.connect(DSN, autocommit=True) as conn:
@@ -111,6 +124,8 @@ def schema():
     yield
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("TRUNCATE nexora.outbox_inbox,nexora.outbox_consumer_probe,nexora.outbox_audit,nexora.outbox_quarantine,nexora.transactional_outbox")
+        conn.execute("DROP TRIGGER IF EXISTS nexora_outbox_test_key ON nexora.tenants")
+        conn.execute("DROP FUNCTION IF EXISTS public.nexora_outbox_test_provision_key()")
     for key, value in previous_context_env.items():
         if value is None:
             os.environ.pop(key, None)
@@ -2113,7 +2128,7 @@ def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deli
             (t, portfolio_id),
         )
         with admin.transaction():
-            set_tenant(admin, t)
+            set_tenant_for_paper_seed(admin, t)
             for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
                 ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
             )):
@@ -2122,7 +2137,7 @@ def test_all_four_paper_event_handlers_verify_real_postgres_source_rows_and_deli
                     """INSERT INTO nexora.paper_order_lifecycle_events
                        (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
                         actor_subject,reason,payload_sha256,occurred_at)
-                       VALUES (%s,%s,%s,%s,%s,'paper-event-test',%s,%s,%s)""",
+                       VALUES (%s,%s,%s,%s,%s,'outbox-test-service',%s,%s,%s)""",
                     (t, lifecycle_id, order_id, event_type,
                      f"paper-event-handler-lifecycle-{index}",
                      f"source-backed {event_type} event",
@@ -2225,7 +2240,7 @@ def _seed_four_paper_event_sources(tenant_id):
             (tenant_id, portfolio_id),
         )
         with admin.transaction():
-            set_tenant(admin, tenant_id)
+            set_tenant_for_paper_seed(admin, tenant_id)
             for index, (event_type, order_id, lifecycle_id) in enumerate(zip(
                 ("accepted", "cancelled", "rejected"), order_ids[1:], lifecycle_ids
             )):
@@ -2234,7 +2249,7 @@ def _seed_four_paper_event_sources(tenant_id):
                     """INSERT INTO nexora.paper_order_lifecycle_events
                        (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
                         actor_subject,reason,payload_sha256,occurred_at)
-                       VALUES (%s,%s,%s,%s,%s,'paper-security-test',%s,%s,%s)""",
+                       VALUES (%s,%s,%s,%s,%s,'outbox-test-service',%s,%s,%s)""",
                     (tenant_id, lifecycle_id, order_id, event_type,
                      f"paper-security-lifecycle-{index}-{uuid4().hex}",
                      f"source-backed {event_type} event",
@@ -2257,7 +2272,7 @@ def _seed_four_paper_event_sources(tenant_id):
                 "lifecycle_event_id": str(lifecycle_ids[index]),
                 "order_id": str(order_ids[index + 1]),
                 "event_type": event_type,
-                "actor_subject": "paper-security-test",
+                "actor_subject": "outbox-test-service",
                 "reason": f"source-backed {event_type} event",
                 "occurred_at": now_at + timedelta(milliseconds=index),
             }
@@ -3675,3 +3690,106 @@ def test_expired_lease_takeover_is_fenced_under_simultaneous_worker_competition(
                    WHERE tenant_id=%s AND event_id=%s""",
                 (tenant_id, event_id),
             ).fetchone() == (0,)
+
+
+
+def test_worker_claim_rejects_identity_mismatch_with_existing_signed_context():
+    """A worker cannot change the signed subject while a tenant transaction is active."""
+    t = tenant()
+    event = "worker-binding-" + uuid.uuid4().hex
+    start = now()
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="worker.binding",
+                    payload={"event_id": event}, occurred_at=start)
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(
+                conn, t, subject_id="verified-worker-identity",
+                scopes=("outbox:worker",),
+            )
+            with pytest.raises(PermissionError, match="cannot switch authenticated subject"):
+                claim(
+                    conn, tenant_id=t, worker_id="spoofed-worker-id",
+                    now=start + timedelta(seconds=1), lease_seconds=10, limit=1,
+                )
+
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            row = conn.execute(
+                "SELECT state, worker_id FROM nexora.transactional_outbox "
+                "WHERE tenant_id=%s AND event_id=%s",
+                (t, event),
+            ).fetchone()
+            assert row == ("pending", None)
+
+
+def test_outbox_audit_preserves_worker_subject_separately_from_database_principal():
+    """Audit provenance must not confuse a worker subject with its DB login."""
+    t = tenant()
+    event = "actor-provenance-" + uuid.uuid4().hex
+    start = now()
+    worker_subject = "audit-provenance-worker"
+    with db() as conn:
+        with conn.transaction():
+            enqueue(conn, tenant_id=t, event_id=event, topic="audit.provenance",
+                    payload={"event_id": event}, occurred_at=start)
+    with db() as conn:
+        with conn.transaction():
+            lease = claim(
+                conn, tenant_id=t, worker_id=worker_subject,
+                now=start + timedelta(seconds=1), lease_seconds=20, limit=1,
+            )[0]
+            acknowledge(conn, lease, now=start + timedelta(seconds=2))
+    with db() as conn:
+        with conn.transaction():
+            set_tenant(conn, t)
+            rows = conn.execute(
+                "SELECT action, worker_id, actor_principal "
+                "FROM nexora.outbox_audit WHERE tenant_id=%s AND event_id=%s "
+                "ORDER BY audit_id",
+                (t, event),
+            ).fetchall()
+    assert [row[0] for row in rows] == ["claimed", "delivered"]
+    assert [row[1] for row in rows] == [worker_subject, worker_subject]
+    assert [row[2] for row in rows] == ["nexora_worker_ci", "nexora_worker_ci"]
+    assert all(row[1] != row[2] for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("connect", "runtime_role"),
+    [
+        (db, "nexora_runtime"),
+        (db_ops, "nexora_operations_runtime"),
+    ],
+)
+def test_worker_and_operations_roles_cannot_truncate_audit_or_disable_triggers(
+    connect, runtime_role,
+):
+    """Least-privilege roles cannot bypass append-only guards with TRUNCATE/DDL."""
+    protected_tables = (
+        "nexora.outbox_audit",
+        "nexora.outbox_inbox",
+        "nexora.outbox_quarantine",
+        "nexora.transactional_outbox",
+    )
+    with connect() as conn:
+        with conn.transaction():
+            assert conn.execute("SELECT current_user").fetchone()[0] == runtime_role
+            for index, table in enumerate(protected_tables):
+                savepoint = f"truncate_guard_{index}"
+                conn.execute(f"SAVEPOINT {savepoint}")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(f"TRUNCATE TABLE {table}")
+                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+
+            conn.execute("SAVEPOINT disable_trigger_guard")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    "ALTER TABLE nexora.outbox_audit DISABLE TRIGGER ALL"
+                )
+            conn.execute("ROLLBACK TO SAVEPOINT disable_trigger_guard")
+            conn.execute("RELEASE SAVEPOINT disable_trigger_guard")

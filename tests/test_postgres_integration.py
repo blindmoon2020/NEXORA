@@ -24,7 +24,8 @@ TEST_CONTEXT_KEY_ID = "postgres-integration-v1"
 TEST_CONTEXT_SCOPES = (
     "api:rate-limit", "audit:write", "market_data:read",
     "outbox:quarantine:release", "paper_accounting:write",
-    "paper_order:create", "portfolio:read", "research:write",
+    "paper_account:initialize", "paper_order:create", "paper_order:fill",
+    "portfolio:read", "research:write",
 )
 
 
@@ -41,7 +42,7 @@ def _create_test_tenant(connection, tenant_id, *, label="context-test"):
 
 def _bind_test_tenant(
     connection, tenant_id, *, subject_id="postgres-integration-test",
-    scopes=TEST_CONTEXT_SCOPES,
+    scopes=TEST_CONTEXT_SCOPES, issued_at_ms=None,
 ):
     return establish_tenant_context(
         connection,
@@ -50,6 +51,7 @@ def _bind_test_tenant(
         scopes=scopes,
         signing_key=_tenant_test_key(tenant_id),
         key_id=TEST_CONTEXT_KEY_ID,
+        issued_at_ms=issued_at_ms,
     )
 
 
@@ -120,13 +122,25 @@ def postgres():
            ) TO nexora_runtime_test"""
     )
     yield connection
-    connection.close()
+    try:
+        # Remove test-only key provisioning hooks before the P5 catalog snapshot.
+        connection.execute(
+            "DROP TRIGGER IF EXISTS nexora_test_tenant_context_key ON nexora.tenants"
+        )
+        connection.execute(
+            "DROP FUNCTION IF EXISTS public.nexora_test_provision_tenant_context_key()"
+        )
+    finally:
+        connection.close()
 
 
-def _tenant_transaction(connection, tenant_id):
+def _tenant_transaction(
+    connection, tenant_id, *, scopes=TEST_CONTEXT_SCOPES,
+    subject_id="postgres-integration-test",
+):
     connection.execute("BEGIN")
     connection.execute("SET LOCAL ROLE nexora_runtime_test")
-    _bind_test_tenant(connection, tenant_id)
+    _bind_test_tenant(connection, tenant_id, scopes=scopes, subject_id=subject_id)
 
 
 
@@ -1557,6 +1571,7 @@ def test_postgres_shared_rate_limiter_pruning_is_tenant_scoped(postgres):
 # PostgreSQL atomic paper accounting acceptance (migration 0009).
 
 def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(postgres):
+    import psycopg
     from decimal import Decimal
 
     connection = postgres
@@ -1608,12 +1623,28 @@ def test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped(post
         (tenant_id, portfolio_id),
     )
 
-    _tenant_transaction(connection, tenant_id)
     first = (
         buy_fill_id, buy_order_id, Decimal("100"), Decimal("2"),
         Decimal("2"), "EUR", now + timedelta(seconds=1),
         Decimal("1"), Decimal("1.2"), Decimal("1.2"),
     )
+    scopes_without_fill = tuple(
+        scope for scope in TEST_CONTEXT_SCOPES if scope != "paper_order:fill"
+    )
+    _tenant_transaction(connection, tenant_id, scopes=scopes_without_fill)
+    try:
+        with pytest.raises(
+            psycopg.errors.InsufficientPrivilege,
+            match="paper_order:fill scope is required",
+        ):
+            connection.execute(
+                """SELECT nexora.record_paper_fill_and_accounting(
+                     %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    _tenant_transaction(connection, tenant_id)
     created = connection.execute(
         """SELECT nexora.record_paper_fill_and_accounting(
              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", first
@@ -5070,3 +5101,300 @@ def test_tenant_context_key_material_cannot_be_reused_across_tenants(postgres):
                VALUES (%s,%s,%s,true,NULL)""",
             (f"duplicate-{uuid4().hex[:8]}", tenant_b, key_a),
         )
+
+
+def test_forged_legacy_tenant_guc_does_not_authorize_rls(postgres):
+    """A caller-settable compatibility GUC must not grant cross-tenant visibility."""
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="forged-guc")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'GUC must not authorize','EUR')""",
+        (tenant_id, uuid4()),
+    )
+
+    connection.execute("BEGIN")
+    try:
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_id),)
+        )
+        assert connection.execute(
+            "SELECT tenant_id FROM nexora.portfolios"
+        ).fetchall() == []
+    finally:
+        connection.execute("ROLLBACK")
+
+
+def test_expired_tenant_context_assertion_fails_closed(postgres):
+    """The database rejects a correctly signed assertion outside its freshness window."""
+    connection = postgres
+    tenant_id = uuid4()
+    _create_test_tenant(connection, tenant_id, label="expired-context")
+    connection.execute("BEGIN")
+    try:
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        expired_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 120_000
+        with pytest.raises(
+            Exception,
+            match="tenant context assertion has expired or is not yet valid",
+        ):
+            _bind_test_tenant(
+                connection, tenant_id, issued_at_ms=expired_at_ms
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+
+def test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc(postgres):
+    """Paper-accounting SECURITY DEFINER routines must trust only signed tenant context."""
+    import psycopg
+
+    connection = postgres
+    tenant_a, tenant_b, portfolio_b = uuid4(), uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="paper-guc-a")
+    _create_test_tenant(connection, tenant_b, label="paper-guc-b")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Tenant B protected portfolio','USD')""",
+        (tenant_b, portfolio_b),
+    )
+
+    # The final migrated definitions must no longer trust the mutable legacy GUC.
+    definitions = connection.execute(
+        """SELECT p.proname,p.prosrc,pg_get_userbyid(p.proowner),p.prosecdef
+             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='nexora'
+              AND p.proname = ANY(%s)""",
+        ([
+            "initialize_paper_account",
+            "verify_paper_accounting_audit",
+            "record_paper_fill_and_accounting",
+        ],),
+    ).fetchall()
+    assert len(definitions) == 3
+    for name, source, owner, security_definer in definitions:
+        assert security_definer is True, name
+        assert owner == "nexora_paper_execution_owner", name
+        assert "current_setting('nexora.tenant_id'" not in source, name
+        assert "nexora_private.current_tenant_id()" in source, name
+
+    stale_guc_routines = connection.execute(
+        """SELECT n.nspname,p.proname
+             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname IN ('nexora','nexora_private')
+              AND p.prosrc LIKE %s""",
+        ("%current_setting(%nexora.tenant_id%",),
+    ).fetchall()
+    assert stale_guc_routines == []
+
+    # Signed context is Tenant A; a caller-settable GUC claims Tenant B.
+    _tenant_transaction(connection, tenant_a)
+    try:
+        connection.execute(
+            "SELECT set_config('nexora.tenant_id',%s,true)", (str(tenant_b),)
+        )
+        with pytest.raises(psycopg.errors.RaiseException):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'postgres-integration-test')",
+                (portfolio_b,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_accounting_accounts
+            WHERE tenant_id=%s AND portfolio_id=%s""",
+        (tenant_b, portfolio_b),
+    ).fetchone()[0] == 0
+
+
+def test_readonly_tenant_context_resolves_key_by_tenant_when_key_ids_repeat(postgres):
+    """A shared key_id across tenants must never make read-only context selection ambiguous."""
+    connection = postgres
+    tenant_a, tenant_b = sorted((uuid4(), uuid4()), key=str)
+    key_id = "p5-shared-key-id-review"
+    keys = {
+        tenant_a: hashlib.sha256(b"p5-readonly-key-a" + tenant_a.bytes).digest(),
+        tenant_b: hashlib.sha256(b"p5-readonly-key-b" + tenant_b.bytes).digest(),
+    }
+    for tenant_id in (tenant_a, tenant_b):
+        _create_test_tenant(connection, tenant_id, label="readonly-key-id")
+        connection.execute(
+            """INSERT INTO nexora_private.tenant_context_keys
+               (key_id,tenant_id,secret,active,revoked_at)
+               VALUES (%s,%s,%s,true,NULL)""",
+            (key_id, tenant_id, keys[tenant_id]),
+        )
+
+    for tenant_id in (tenant_a, tenant_b):
+        connection.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        try:
+            connection.execute("SET LOCAL ROLE nexora_runtime_test")
+            establish_tenant_context(
+                connection,
+                tenant_id=str(tenant_id),
+                subject_id="readonly-shared-key-id-review",
+                scopes=TEST_CONTEXT_SCOPES,
+                signing_key=keys[tenant_id],
+                key_id=key_id,
+            )
+            assert connection.execute(
+                "SELECT nexora_private.current_tenant_id()"
+            ).fetchone()[0] == str(tenant_id)
+        finally:
+            connection.execute("ROLLBACK")
+
+
+def test_paper_account_initialization_binds_actor_and_scope_to_signed_context(postgres):
+    """A paper account cannot be initialized under a forged actor or missing scope."""
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_id, label="paper-account-actor")
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Actor binding portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+
+    _tenant_transaction(connection, tenant_id)
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="signed subject"):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'forged-subject')",
+                (portfolio_id,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    scopes_without_initialize = tuple(
+        scope for scope in TEST_CONTEXT_SCOPES if scope != "paper_account:initialize"
+    )
+    _tenant_transaction(
+        connection, tenant_id, scopes=scopes_without_initialize,
+        subject_id="authorized-subject",
+    )
+    try:
+        with pytest.raises(
+            psycopg.errors.InsufficientPrivilege,
+            match="paper_account:initialize scope",
+        ):
+            connection.execute(
+                "SELECT nexora.initialize_paper_account(%s,'USD',1000,'authorized-subject')",
+                (portfolio_id,),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_accounting_accounts
+            WHERE tenant_id=%s AND portfolio_id=%s""",
+        (tenant_id, portfolio_id),
+    ).fetchone()[0] == 0
+
+
+def test_membership_lifecycle_audit_helper_binds_tenant_and_actor(postgres):
+    """The private audit writer cannot accept another tenant or a forged actor."""
+    import psycopg
+
+    connection = postgres
+    tenant_a, tenant_b = uuid4(), uuid4()
+    _create_test_tenant(connection, tenant_a, label="audit-helper-a")
+    _create_test_tenant(connection, tenant_b, label="audit-helper-b")
+
+    _tenant_transaction(
+        connection, tenant_a, subject_id="signed-audit-actor"
+    )
+    try:
+        connection.execute("SET LOCAL ROLE nexora_security_owner")
+        with pytest.raises(
+            psycopg.errors.InsufficientPrivilege,
+            match="audit writer arguments do not match signed tenant context",
+        ):
+            connection.execute(
+                """SELECT nexora_private.write_membership_lifecycle_audit(
+                    %s,'forged-actor','target','test_event','security_incident',
+                    %s,NULL,'{}'::jsonb)""",
+                (tenant_b, uuid4()),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+
+def test_paper_order_lifecycle_trigger_binds_actor_to_signed_subject(postgres):
+    """A lifecycle event cannot forge its actor while preserving the tenant context."""
+    import psycopg
+
+    connection = postgres
+    tenant_id, portfolio_id, instrument_id = uuid4(), uuid4(), uuid4()
+    approval_id, order_id, lifecycle_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(timezone.utc)
+    _create_test_tenant(connection, tenant_id, label="lifecycle-actor")
+    connection.execute(
+        """INSERT INTO nexora.instruments
+           (instrument_id,canonical_symbol,asset_class,quote_currency,active)
+           VALUES (%s,%s,'fx','USD',true)""",
+        (instrument_id, f"P5{uuid4().hex[:10].upper()}"),
+    )
+    connection.execute(
+        """INSERT INTO nexora.portfolios
+           (tenant_id,portfolio_id,name,base_currency)
+           VALUES (%s,%s,'Lifecycle actor portfolio','USD')""",
+        (tenant_id, portfolio_id),
+    )
+    decision_hash = hashlib.sha256(b"p5-lifecycle-actor-approval").hexdigest()
+    connection.execute(
+        """INSERT INTO nexora.human_approvals
+           (tenant_id,approval_id,nonce_hash,initiator_subject,approver_subject,
+            decision_hash,action_scope,authentication_strength,mfa_verified_at,expires_at)
+           VALUES (%s,%s,%s,'initiator','approver',%s,'paper_order:cancel','mfa',%s,%s)""",
+        (
+            tenant_id, approval_id,
+            hashlib.sha256(b"p5-lifecycle-actor-nonce").hexdigest(),
+            decision_hash, now - timedelta(seconds=1), now + timedelta(minutes=5),
+        ),
+    )
+    connection.execute(
+        """INSERT INTO nexora.paper_orders
+           (tenant_id,order_id,portfolio_id,instrument_id,approval_id,idempotency_key,
+            decision_hash,side,quantity,order_status)
+           VALUES (%s,%s,%s,%s,%s,'p5-lifecycle-order-001',%s,'buy',1,'accepted')""",
+        (tenant_id, order_id, portfolio_id, instrument_id, approval_id, decision_hash),
+    )
+
+    _tenant_transaction(
+        connection, tenant_id, subject_id="signed-lifecycle-actor"
+    )
+    try:
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
+        with pytest.raises(
+            psycopg.errors.InsufficientPrivilege,
+            match="paper-order lifecycle actor must match signed tenant subject",
+        ):
+            connection.execute(
+                """INSERT INTO nexora.paper_order_lifecycle_events
+                   (tenant_id,lifecycle_event_id,order_id,event_type,idempotency_key,
+                    actor_subject,reason,payload_sha256)
+                   VALUES (%s,%s,%s,'cancelled','p5-lifecycle-event-001',
+                           'forged-lifecycle-actor','test',%s)""",
+                (tenant_id, lifecycle_id, order_id, "a" * 64),
+            )
+    finally:
+        connection.execute("ROLLBACK")
+
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.paper_order_lifecycle_events
+            WHERE tenant_id=%s AND lifecycle_event_id=%s""",
+        (tenant_id, lifecycle_id),
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        """SELECT count(*) FROM nexora.transactional_outbox
+            WHERE tenant_id=%s AND event_id=%s""",
+        (tenant_id, lifecycle_id.hex),
+    ).fetchone()[0] == 0

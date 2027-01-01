@@ -67,7 +67,12 @@ DECLARE
 BEGIN
     IF nexora_private.current_tenant_id() IS NULL
        OR nexora_private.current_tenant_id() <> NEW.tenant_id::text THEN
-        RAISE EXCEPTION 'authenticated tenant context is required for paper-order lifecycle outbox';
+        RAISE EXCEPTION 'authenticated tenant context is required for paper-order lifecycle outbox'
+            USING ERRCODE='42501';
+    END IF;
+    IF nexora_private.current_subject_id() IS DISTINCT FROM NEW.actor_subject THEN
+        RAISE EXCEPTION 'paper-order lifecycle actor must match signed tenant subject'
+            USING ERRCODE='42501';
     END IF;
     v_payload := jsonb_build_object(
         'schema_version', 1,

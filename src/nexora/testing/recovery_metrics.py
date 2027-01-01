@@ -42,6 +42,7 @@ _EXPECTED_NEGATIVE_PATHS: dict[str, frozenset[str]] = {
     }),
     "PermissionError": frozenset({
         "test_outbox_worker_state_changes_require_worker_scope_and_subject_binding",
+        "test_worker_claim_rejects_identity_mismatch_with_existing_signed_context",
     }),
     "PermanentEventError": frozenset({
         "test_paper_fill_handler_missing_source_is_quarantined_immediately_in_postgres",
@@ -276,7 +277,7 @@ def _summary() -> dict[str, Any]:
     test_failures = _STATE["test_failures"]
     total_ops = _STATE["operation_calls"]
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "measurement": {
             "started_at_utc": _STATE["started_at_utc"],
             "duration_seconds": round(duration, 6),
@@ -346,6 +347,7 @@ def _summary() -> dict[str, Any]:
             "tests_observed": len(_STATE["test_outcomes"]),
             "passed": sum(value == "passed" for value in _STATE["test_outcomes"].values()),
             "failed": test_failures,
+            "test_names": sorted(_STATE["test_outcomes"]),
         },
     }
 

@@ -241,3 +241,167 @@ Review note: `approve_membership_governance_request(uuid,text)` validates that t
 - The PostgreSQL 16 recovery job is synthetic CI evidence. The event-rate and latency figures are not production performance claims; the test does not establish production RPO/RTO, remote backup durability, KMS key recovery or an independent restore witness.
 
 **P5 decision:** CI source-level evidence is green for this documentation correction. P5 remains OPEN / NOT ACCEPTED because no deployed Staging catalog/ACL snapshot or independent Security/Database/Operations witness has been reviewed.
+
+
+## 16. P5 continuation — read-only PostgreSQL 16 catalog audit — 2026-12-31
+
+**Audit branch:** `audit/p5-tenant-isolation-integrity-2026-12-31`  
+**Base main SHA:** `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52926424146](https://github.com/blindmoon2020/NEXORA/actions/runs/52926424146)
+
+### New audit tooling
+
+- Added `ops/staging/free/p5_catalog_audit.py`, a read-only PostgreSQL catalog collector. It emits no passwords, DSNs, secrets or tenant business rows.
+- Captures PostgreSQL version/database/audit role, four runtime-role attributes, role memberships, every `nexora` tenant-owned table, RLS policies and expressions, SECURITY DEFINER function owners/settings/EXECUTE grants, triggers, and runtime table grants.
+- Automated invariants fail closed when a runtime role is missing, SUPERUSER/BYPASSRLS/INHERIT is enabled, a runtime role has a role membership, a tenant-owned table lacks ENABLE+FORCE RLS or a policy, a runtime role owns a tenant table, or a policy still relies on the mutable legacy tenant GUC.
+- Added a dedicated PostgreSQL 16.16 workflow and integration test. The test applies the reviewed staging role script only to an ephemeral CI database, then collects a catalog snapshot.
+
+### Verified synthetic PG16 result
+
+- P5 catalog workflow: **success**.
+- Test: **1 passed in 0.79s**.
+- PostgreSQL: **16.16**.
+- Tenant-owned tables inspected: **37**.
+- RLS policies inspected: **37**.
+- SECURITY DEFINER functions inventoried: **30**.
+- Triggers inventoried: **51**.
+- Runtime-role memberships: **0**.
+- Automated invariant findings: **0**.
+- Evidence artifact ID: `18313611878`.
+- Artifact ZIP SHA-256: `5a69bff061652a8ef12e443562032b7a277dbcd48fa16d9d1f15789cef2e0b91`.
+- Catalog JSON SHA-256: `b3e913acf60a394232af6a800bc4d5034ad51f7da9011c4a6cfee8bd23249fc1`.
+
+### Evidence boundary and next audit work
+
+This is a reproducible catalog check against an ephemeral PostgreSQL 16.16 database after repository migrations and the staging role script. It is **not** a deployed Staging catalog snapshot, a two-tenant attack simulation, a privileged-host threat test, or an independent Security/Database review.
+
+Next source/audit tasks:
+1. Review all 30 inventoried SECURITY DEFINER functions for fixed search_path, owner, PUBLIC EXECUTE, and role-specific grants; record exceptions and remediate only demonstrated gaps.
+2. Expand the tenant-table inventory to protected/private schemas and partition-child access boundaries; distinguish private owner-only metadata from public tenant relations.
+3. Run explicit two-tenant read/write denial tests and forged/missing/expired context tests under the actual least-privilege API/runtime roles, including pooled connection reuse.
+4. Extend the P5 evidence run to Outbox lease fencing, stale-token rejection, audit-chain append/replay/tamper, and crash/recovery on PostgreSQL 16.
+5. Obtain a deployed Staging catalog/ACL snapshot and independent Security and Database/Operations review.
+
+**P5 remains OPEN / NOT ACCEPTED.** Zero findings in this narrow automated invariant set do not constitute full tenant-isolation acceptance or independent review. P2/P3 production acceptance gates remain open. P4's atomic public-series path has exact-head CI and PG16 end-to-end evidence in PR #426, but P4 itself remains OPEN / NOT ACCEPTED pending legal rights, independent review and off-host audit anchoring. No upstream gate is waived by this P5 branch.
+
+
+## 17. Expanded P5 catalog audit — private tenant metadata and SECURITY DEFINER ACLs — 2026-12-31
+
+The catalog collector was expanded to include private-schema tenant metadata and enforce additional function/ACL invariants.
+
+**Latest tested code head:** `8ec2ab758b56eb1036c8201e4a4ce18ce01beb67`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52927052280](https://github.com/blindmoon2020/NEXORA/actions/runs/52927052280)
+
+Verified on PostgreSQL 16.16:
+- **37** tenant-owned relations in `nexora`: all ENABLE RLS, FORCE RLS, and have at least one policy.
+- **10** private-schema tenant metadata tables inventoried: no runtime role owns them and no runtime role has direct table grants.
+- **30** SECURITY DEFINER functions inventoried: all have a pinned `search_path` beginning with `pg_catalog`; none grants EXECUTE to PUBLIC; none is owned by an application/runtime role.
+- **51** triggers inventoried.
+- **0** runtime-role memberships.
+- **0** automated invariant findings.
+- Integration test: **1 passed in 0.88s**.
+- Evidence artifact ID: `18313693524`.
+- Artifact ZIP SHA-256: `326272a79bb4f152d01f0b820550e141fdfac41393366f3909a1421bccf14745`.
+- Catalog JSON SHA-256: `c6f4c4daf74216d3531734808beba9d8047fa3fa7844fda85d2b19f5ca07e11e`.
+
+This closes only the current automated catalog-invariant check on an ephemeral CI database. It does not verify every SECURITY DEFINER function's business logic, dynamic SQL safety, every trigger's transition semantics, actual deployed role state, two-tenant adversarial access, or independent review. The next P5 work remains the adversarial two-tenant and connection-pool context tests, Outbox/audit-chain fault and replay tests, and review of function/trigger logic. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 18. P5 dedicated two-tenant adversarial gate — 2026-12-31
+
+**Tested commit:** `de1ece59ac32ba926befa8a40457647950c4f909`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52933088588](https://github.com/blindmoon2020/NEXORA/actions/runs/52933088588)
+
+The dedicated P5 PostgreSQL 16.16 workflow now executes the two-tenant adversarial cases together with the read-only catalog audit, rather than running only the catalog snapshot test.
+
+Verified tests:
+- `test_migration_applies_and_rls_isolates_tenant_rows`: Tenant A sees only A's portfolio/market observations; a cross-tenant insert is rejected by PostgreSQL RLS.
+- `test_missing_tenant_context_fails_closed`: runtime role sees no tenant rows without a verified context.
+- `test_postgres_portfolio_store_and_api_are_tenant_isolated`: authenticated portfolio API pagination remains tenant-scoped.
+- `test_approval_rls_hides_other_tenant_approval`: approvals belonging to another tenant are not visible.
+- `test_tenant_context_key_material_cannot_be_reused_across_tenants`: Tenant A's key cannot authenticate Tenant B's context; database uniqueness rejects key reuse.
+- `test_postgres16_p5_catalog_audit_enforces_tenant_rls_and_runtime_role_baseline`: catalog invariant check.
+
+**Result:** 6 passed in 1.08s on PostgreSQL 16.16; workflow and NEXORA CI succeeded. The expected negative-path database errors in the logs correspond to rejected cross-tenant writes, invalid context assertions and duplicate key material, not unexpected operational failures.
+
+Evidence artifact:
+- Artifact ID: `18316670938`.
+- Artifact ZIP SHA-256: `7b91d823718f972b744fe6a1868150a9edd2379a70e9b7aae547e4f64fb6e34a`.
+
+## 19. P5 Crash/Recovery evidence cross-reference — 2026-12-31
+
+**PostgreSQL 16 worker recovery workflow:** [run 52927314069](https://github.com/blindmoon2020/NEXORA/actions/runs/52927314069)
+
+- **78 passed, 0 failed** in 637.53 seconds.
+- Covered process SIGKILL during claim/consumer/ACK boundaries, transaction rollback, lease reclaim and stale-token fencing, replay/idempotency, database restart, backend termination/reconnect, tenant-context clearing/reuse, multi-tenant worker-pool concurrency and recovery.
+- The 10-minute tenant-context pool soak recorded 574,449 successful operations, 0 failed operations and 0.0 error rate (synthetic CI measurement).
+- Recovery metrics JSON SHA-256: `7d21d0dcfdc0d78a1e65970aa858e9ebd8605893b2e510338cab7f36d13a086b`.
+- Artifact ID: `18315020769`.
+
+**Evidence boundary:** these results are reproducible ephemeral PostgreSQL 16 CI tests. They do not establish deployed Staging configuration, production availability/RPO/RTO, external durability, or independent Security/Database/Operations acceptance. Review of SECURITY DEFINER business logic and Trigger transition semantics, deployed catalog/ACL evidence, and independent review remain open. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 20. P5 SECURITY DEFINER search-path schema trust gate — 2026-12-31
+
+**Tested commit:** `81f3b9d0b264bde43fa6e2323466debcd9ed4513`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52933883299](https://github.com/blindmoon2020/NEXORA/actions/runs/52933883299)
+
+The catalog collector now records schema owners and CREATE grantees for non-system schemas. For each SECURITY DEFINER function it resolves every schema in the configured `search_path` after `pg_catalog` and fails closed if a schema is missing, owned by a runtime role, or grants CREATE to PUBLIC or an application runtime role. This closes a blind spot in the earlier check, which verified only that the first search-path entry was `pg_catalog`.
+
+Negative-path unit coverage:
+- PUBLIC CREATE on a referenced schema is rejected.
+- Runtime-role CREATE grants are rejected.
+- Runtime-role schema ownership is rejected.
+- Unresolved search-path schemas are rejected.
+- A pinned path to a non-writable schema is accepted.
+
+**Result:** 12 passed in 0.70s on PostgreSQL 16.16; dedicated P5 workflow and NEXORA CI succeeded; catalog evidence SHA verification succeeded; 0 automated invariant findings. The 12 tests comprise the six P5 database adversarial/catalog tests and six SECURITY DEFINER search-path invariant tests.
+
+- Evidence artifact ID: `18317650583`.
+- Artifact ZIP SHA-256: `85bb6061270fefa9846ce9a99bd105e4aecef4616acfcea790ae3e0e0d5d2cbe`.
+- Catalog snapshot schema version: 2.
+
+**Scope:** This is catalog-level validation of search-path schema trust and CREATE grants. It does not replace manual review of all 30 function bodies, dynamic SQL at migration time, trigger transition semantics, all table/column/sequence ACLs, or deployed Staging state. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 21. P5 forged and expired tenant-context rejection — 2026-12-31
+
+**Tested commit:** `6945b9ff44e1972c5781f1ae34225def6798709a`  
+**Workflow:** [P5 Tenant Isolation Catalog Audit — run 52934854325](https://github.com/blindmoon2020/NEXORA/actions/runs/52934854325)
+
+Two additional adversarial cases are now part of the dedicated PostgreSQL 16 gate:
+- `test_forged_legacy_tenant_guc_does_not_authorize_rls`: setting the compatibility `nexora.tenant_id` GUC to a real tenant UUID without a signed transaction-bound context still returns no tenant rows.
+- `test_expired_tenant_context_assertion_fails_closed`: a correctly signed context issued outside the database's 60-second freshness window is rejected.
+
+**Result:** 14 passed in 0.96s on PostgreSQL 16.16; all focused two-tenant, missing/forged/expired context, catalog and SECURITY DEFINER search-path tests passed. Catalog output: 37 tenant-owned relations, 37 RLS policies, 10 private tenant tables, 30 SECURITY DEFINER functions, 51 triggers, 0 runtime-role memberships and 0 automated invariant findings.
+
+- Evidence artifact ID: `18317900734`.
+- Artifact ZIP SHA-256: `b81c161fba5f4de0bc382b8478199f8b492f478e2205f322dfa7d6231ca00ef2`.
+
+This closes the focused synthetic CI cases for missing, forged legacy-GUC and expired signed context. It does not prove deployed Staging behavior, compromise of privileged roles, full function/trigger correctness, or independent review. P5 remains OPEN / NOT ACCEPTED.
+
+
+## 22. Detailed SECURITY DEFINER and Trigger source review — 2026-12-31
+
+See [P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md](P5_FUNCTION_TRIGGER_REVIEW_2026-12-31.md) for the per-function and per-trigger review matrix.
+
+- Focused P5 PostgreSQL 16.16 run [52954304191](https://github.com/blindmoon2020/NEXORA/actions/runs/52954304191): **25 passed, 0 failed**.
+- Live catalog artifact ID `18325888337`; ZIP SHA-256 `0033fa9374c2822f03fcabebb4931267eac8bef15f89758d28131851618617e8`; catalog JSON SHA-256 `fdc237180b16c21595cd0c8e4fba85565cfac5ba9924b29f46e4a20585163771`.
+- PostgreSQL 16.16 snapshot: 37 tenant relations with 37 RLS policies; 10 private tenant metadata tables; 30 active SECURITY DEFINER functions; 50 application triggers; 28 distinct trigger functions; 6 SECURITY DEFINER trigger functions; 0 runtime-role memberships; 0 automated findings.
+- All 30 active SECURITY DEFINER definitions have pinned search_path, no PUBLIC EXECUTE, no runtime owner, no dynamic SQL and no mutable legacy tenant GUC use.
+- All 50 triggers are enabled; all trigger functions are in trusted application schemas. Catalog now captures full function and trigger-function definitions.
+- Removed the test-only tenant-key provisioning trigger/function from fixture teardown; the previous 51 count included this test-only trigger.
+- Hardened paper-account initialization actor/scope, paper-fill scope, membership audit writer tenant/actor binding, and paper lifecycle event actor binding. Added PostgreSQL regressions for each. Added a negative database test confirming a fill without the signed `paper_order:fill` scope is rejected.
+- Read-only context key lookup by both key_id and tenant_id is covered with a shared-key-id/two-tenant regression.
+
+**P5 remains OPEN / NOT ACCEPTED.** The full PostgreSQL 16 crash/recovery rerun is separate and still pending; Staging evidence, external immutable audit anchoring and independent review remain required.
+
+
+## 23. Full PostgreSQL 16 Crash/Recovery rerun — 2026-12-31
+
+- The first full PR-code run [52954087049](https://github.com/blindmoon2020/NEXORA/actions/runs/52954087049) completed **75 passed / 3 failed** in 651 seconds.
+- All three failures were paper-order lifecycle event fixtures whose actor_subject values did not match the signed tenant-context subject after the new database trigger guard was introduced. The guard was retained; test fixtures were corrected to use the configured signed subject `outbox-test-service`.
+- The clean P5 catalog workflow separately passed [52956697287](https://github.com/blindmoon2020/NEXORA/actions/runs/52957710133): **29 passed**, post-teardown catalog artifact verified, 50 triggers, 30 SECURITY DEFINER functions, 28 trigger functions and zero automated findings.
+- Full PostgreSQL 16 reruns after fixture correction are queued: [52956697493](https://github.com/blindmoon2020/NEXORA/actions/runs/52956697493) and latest-head [52957108037](https://github.com/blindmoon2020/NEXORA/actions/runs/52957108037).
+
+**No current-code Crash/Recovery pass is claimed yet.** P5 remains OPEN / NOT ACCEPTED pending successful rerun, Staging evidence, external audit anchoring and independent review.

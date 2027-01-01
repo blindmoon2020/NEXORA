@@ -1,0 +1,110 @@
+name: NEXORA P5 Tenant Isolation Catalog Audit
+
+on:
+  push:
+    branches: ["audit/p5-*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  p5-catalog-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora
+          POSTGRES_PASSWORD: nexora_test_only
+          POSTGRES_DB: nexora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora -d nexora_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NEXORA_TEST_POSTGRES_DSN: postgresql://nexora:nexora_test_only@localhost:5432/nexora_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PostgreSQL audit dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,postgres]"
+      - name: Run P5 two-tenant adversarial tests and PostgreSQL 16 catalog audit
+        run: |
+          mkdir -p artifacts
+          python -u -m pytest -vv -s -ra --tb=short \
+            --junitxml=artifacts/p5-tenant-isolation-junit.xml \
+            tests/test_postgres_integration.py::test_migration_applies_and_rls_isolates_tenant_rows \
+            tests/test_postgres_integration.py::test_missing_tenant_context_fails_closed \
+            tests/test_postgres_integration.py::test_forged_legacy_tenant_guc_does_not_authorize_rls \
+            tests/test_postgres_integration.py::test_expired_tenant_context_assertion_fails_closed \
+            tests/test_postgres_integration.py::test_paper_accounting_security_definer_ignores_forged_legacy_tenant_guc \
+            tests/test_postgres_integration.py::test_paper_account_initialization_binds_actor_and_scope_to_signed_context \
+            tests/test_postgres_integration.py::test_phase12_postgres_paper_fill_accounting_is_atomic_and_tenant_scoped \
+            tests/test_postgres_integration.py::test_membership_lifecycle_audit_helper_binds_tenant_and_actor \
+            tests/test_postgres_integration.py::test_paper_order_lifecycle_trigger_binds_actor_to_signed_subject \
+            tests/test_postgres_integration.py::test_readonly_tenant_context_resolves_key_by_tenant_when_key_ids_repeat \
+            tests/test_postgres_integration.py::test_postgres_portfolio_store_and_api_are_tenant_isolated \
+            tests/test_postgres_integration.py::test_approval_rls_hides_other_tenant_approval \
+            tests/test_postgres_integration.py::test_tenant_context_key_material_cannot_be_reused_across_tenants \
+            tests/test_p5_catalog_audit.py
+      - name: Capture catalog after test fixture teardown
+        if: success()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import psycopg
+          with psycopg.connect(os.environ["NEXORA_TEST_POSTGRES_DSN"], autocommit=True) as connection:
+              connection.execute(Path("ops/staging/free/worker-roles.sql").read_text(encoding="utf-8"))
+          PY
+          python ops/staging/free/p5_catalog_audit.py \
+            --output artifacts/p5-tenant-isolation-catalog.json \
+            --assert-invariants
+      - name: Verify and summarize catalog evidence
+        if: always() && hashFiles('artifacts/p5-tenant-isolation-catalog.json') != ''
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          path = Path("artifacts/p5-tenant-isolation-catalog.json")
+          raw = path.read_bytes()
+          expected = path.with_suffix(".json.sha256").read_text(encoding="utf-8").split()[0]
+          actual = hashlib.sha256(raw).hexdigest()
+          assert actual == expected, "P5 catalog evidence SHA-256 mismatch"
+          data = json.loads(raw)
+          print(json.dumps({
+              "server": data["server"],
+              "tenant_owned_tables": len(data["tenant_owned_tables"]),
+              "private_tenant_tables": len(data["private_tenant_tables"]),
+              "rls_policies": len(data["rls_policies"]),
+              "security_definer_functions": len(data["security_definer_functions"]),
+              "triggers": len(data["triggers"]),
+              "unique_trigger_functions": len(data["trigger_functions"]),
+              "security_definer_trigger_functions": sum(bool(row["security_definer"]) for row in data["trigger_functions"]),
+              "runtime_role_memberships": len(data["runtime_role_memberships"]),
+              "automated_invariant_findings": data["automated_invariant_findings"],
+              "sha256": actual,
+          }, indent=2, sort_keys=True))
+          PY
+      - name: Upload P5 catalog audit evidence
+        if: always() && hashFiles('artifacts/*') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: p5-tenant-isolation-catalog-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30

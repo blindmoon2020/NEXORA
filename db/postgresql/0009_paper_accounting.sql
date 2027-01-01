@@ -164,6 +164,11 @@ BEGIN
     IF v_tenant IS NULL THEN
         RAISE EXCEPTION 'tenant context is required';
     END IF;
+    IF p_actor_subject IS DISTINCT FROM nexora_private.current_subject_id()
+       OR NOT nexora_private.current_has_scope('paper_account:initialize') THEN
+        RAISE EXCEPTION 'signed subject and paper_account:initialize scope are required'
+            USING ERRCODE='42501';
+    END IF;
     IF p_portfolio_id IS NULL OR p_base_currency IS NULL
        OR p_base_currency <> upper(trim(p_base_currency))
        OR upper(trim(p_base_currency)) !~ '^[A-Z]{3}$'
@@ -328,6 +333,10 @@ DECLARE
 BEGIN
     IF v_tenant IS NULL THEN
         RAISE EXCEPTION 'tenant context is required';
+    END IF;
+    IF NOT nexora_private.current_has_scope('paper_order:fill') THEN
+        RAISE EXCEPTION 'paper_order:fill scope is required'
+            USING ERRCODE='42501';
     END IF;
     IF p_fill_id IS NULL OR p_order_id IS NULL OR p_executed_at IS NULL
        OR NOT isfinite(p_executed_at)
