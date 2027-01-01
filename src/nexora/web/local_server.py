@@ -10,7 +10,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 from pathlib import Path
-from typing import Callable
 from urllib.parse import urlsplit
 
 
@@ -115,7 +114,7 @@ def create_local_server(
         raise ValueError("NEXORA local web server may bind only to a loopback address")
     if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
         raise ValueError("port must be an integer between 0 and 65535")
-    root = (web_root or Path(__file__).resolve().parents[4] / "web").resolve()
+    root = (web_root or Path(__file__).resolve().parents[3] / "web").resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"web asset directory does not exist: {root}")
     return ThreadingHTTPServer((host, port), make_handler(root))
