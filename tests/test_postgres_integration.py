@@ -5372,7 +5372,7 @@ def test_paper_order_lifecycle_trigger_binds_actor_to_signed_subject(postgres):
         connection, tenant_id, subject_id="signed-lifecycle-actor"
     )
     try:
-        connection.execute("SET LOCAL ROLE nexora")
+        connection.execute("SET LOCAL ROLE nexora_runtime_test")
         with pytest.raises(
             psycopg.errors.InsufficientPrivilege,
             match="paper-order lifecycle actor must match signed tenant subject",
