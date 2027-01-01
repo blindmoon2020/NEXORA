@@ -129,3 +129,8 @@ def test_recovery_summary_includes_all_executed_test_nodeids(monkeypatch):
     assert any("test_worker_claim_rejects_identity_mismatch_with_existing_signed_context" in name for name in names)
     assert any("test_outbox_audit_preserves_worker_subject_separately_from_database_principal" in name for name in names)
     assert any("test_worker_and_operations_roles_cannot_truncate_audit_or_disable_triggers" in name for name in names)
+
+    # Restore the live instrumentation state before pytest's call report hook.
+    # Otherwise this test's synthetic _STATE absorbs its own report and the
+    # real recovery artifact undercounts the executed test inventory.
+    monkeypatch.undo()
