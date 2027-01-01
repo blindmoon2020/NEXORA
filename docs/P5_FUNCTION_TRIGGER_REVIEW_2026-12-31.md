@@ -311,3 +311,22 @@ Scope and residuals:
 - Deployed Staging evidence and independent Security/Database/Operations review remain outstanding.
 
 **Status: P5 OPEN / NOT ACCEPTED.** Do not merge PR #427.
+
+
+## 11. Follow-up diagnosis of the broad PostgreSQL integration run — 2027-01-01
+
+Run [52964289783](https://github.com/blindmoon2020/NEXORA/actions/runs/52964289783) failed in the broad integration suite before the WAL/PITR drill could execute.
+
+Root cause confirmed from source and CI log:
+- `tests/test_postgres_integration.py` creates and provisions the test role `nexora_runtime_test`.
+- `test_paper_order_lifecycle_trigger_binds_actor_to_signed_subject` incorrectly attempted `SET LOCAL ROLE nexora`, a role that is not created by this fixture. PostgreSQL raised `role "nexora" does not exist`.
+- Commit `5053d1270ee0798062c07f317dfadbed2d2d84c1` corrects this single test-role reference to the fixture's actual `nexora_runtime_test`. No application SQL, migration, runtime ACL, or production role was changed for this correction.
+- Because the first pytest step failed, the dependent WAL/PITR step did not run. The later always-run metrics validator therefore saw only `logical_custom_archive_restore` and failed its two-drill assertion. This is a downstream consequence, not evidence that the WAL/PITR drill itself failed.
+- The `NEXORA runtime security audit FAILED` log entry came from the test's intentional ACL-drift injection: after a successful baseline audit, the test temporarily grants UPDATE on `nexora.outbox_audit`, expects the read-only auditor to detect that mutation right, and revokes it in a `finally` block. It is not the recorded pytest failure in this run.
+
+Verification status:
+- The exact source correction is committed and the PR head is `5053d1270ee0798062c07f317dfadbed2d2d84c1`.
+- A fresh PostgreSQL 16 Integration run and a fresh broad NEXORA PostgreSQL Integration run have been queued against this head. Their results are pending; no passing result is claimed yet.
+- The earlier exact-head P5 worker/recovery result (83/83) remains valid for commit `95b2f114...`; this follow-up test-only correction is outside that focused test selection.
+
+P5 remains OPEN / NOT ACCEPTED. The initial worker identity authentication boundary, privileged owner/superuser paths, external audit anchoring, deployed Staging evidence and independent reviews remain open.
