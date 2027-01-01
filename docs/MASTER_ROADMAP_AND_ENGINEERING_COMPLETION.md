@@ -602,3 +602,14 @@ These are CI and synthetic-domain results only. The audit chain is not a durable
 - [PR #381 — P5 tenant isolation/audit/recovery kickoff](https://github.com/blindmoon2020/NEXORA/pull/381) — open/draft; source-audit plan and initial findings only.
 
 PR #378 is merged; PRs #379–#382 remain unmerged. Paper execution remains the only permitted execution mode; live trading and production investor data remain disabled.
+
+
+## Web/API local staging workstream — 2027-01-01
+
+A dedicated branch, `feature/nexora-local-staging-platform`, was created from the verified `main` branch head `aec7392cd9d9d7de43ff2cbaa9e51ae52b884d77`. The first branch commit adds [the Local Staging Web Platform Engineering Plan](WEB_LOCAL_STAGING_ENGINEERING_PLAN.md).
+
+Baseline inspection confirms that `web/` currently contains a static Persian RTL prototype (`index.html`, `app.js`, `styles.css`) with local-only navigation and a demonstrative Risk Gate denial interaction. It is not yet connected to a backend API or live data. The Python package has existing domain modules under `src/nexora`; the base project dependencies do not include a web framework. Existing free staging assets are under `ops/staging/free`.
+
+**Next implementation gate:** inspect the existing data-provider, runtime, security and service interfaces; then implement a loopback-only API skeleton with health/readiness endpoints and automated tests. Local Windows prerequisites must be verified before claiming a successful local deployment.
+
+This workstream is independent of P5 PR #427, which remains Draft/open/unmerged. It does not close or supersede P1–P5 gates, does not authorize real investor data, and does not enable live execution or paid services. Synthetic tenants and approved public/free data only.
